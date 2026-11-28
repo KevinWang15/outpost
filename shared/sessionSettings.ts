@@ -1,7 +1,10 @@
+// A session's settings as forms edit them, shared by the web's dialogs and Outpost
+// Desktop: a draft of the launch settings, checks that say in words what is wrong, and
+// what an edit changes. Both check what they send the same way; the server validates again.
 import { Value } from 'typebox/value'
-import { harnessIds, harnessLabel, nativeIdHint, validNativeId } from '../../shared/harnesses'
-import type { LaunchSettings, SessionSettings } from '../../shared/model'
-import { sessionSettings } from '../../shared/schemas'
+import { harnessIds, harnessLabel, nativeIdHint, validNativeId } from './harnesses'
+import type { LaunchSettings, Session, SessionInput, SessionSettings, SessionUpdate } from './model'
+import { sessionSettings } from './schemas'
 
 /** A form's copy of launch settings: text as typed, environment as rows. */
 export interface LaunchDraft {
@@ -14,10 +17,13 @@ export interface LaunchDraft {
   env: EnvRow[]
 }
 interface EnvRow {
+  /** Identifies the row while it is edited; never sent. */
   id: number
   name: string
   value: string
 }
+/** A draft as a form outside the web holds it: the same, without row identities. */
+export type LaunchDraftValues = Omit<LaunchDraft, 'env'> & { env: readonly Pick<EnvRow, 'name' | 'value'>[] }
 
 let nextRow = 0
 export const envRow = (name = '', value = ''): EnvRow => ({ id: nextRow++, name, value })
@@ -32,7 +38,7 @@ export const launchDraft = (settings?: LaunchSettings): LaunchDraft => ({
 })
 
 /** The settings a draft holds. Throws when the form cannot express them. */
-export function readDraft(draft: LaunchDraft): LaunchSettings {
+export function readDraft(draft: LaunchDraftValues): LaunchSettings {
   const names = draft.env.map(row => row.name)
   if (new Set(names).size !== names.length) throw new Error('Environment variable names must be unique.')
   let mcpServers: LaunchSettings['mcpServers'] = {}
@@ -111,4 +117,70 @@ export function parseSource(text: string): SessionSettings {
   const problem = settingsProblem(value)
   if (problem) throw new Error(problem)
   return value as SessionSettings
+}
+
+/** A session's settings, as Edit session shows them. */
+export const settingsOf = ({
+  name,
+  tool,
+  rootDir,
+  conversation,
+  delivery,
+  config: { revision: _, ...launch },
+}: Session): SessionSettings => ({ name, tool, rootDir, conversation, delivery, ...launch })
+
+/** A form's settings: its fields and its launch draft, checked. Throws with what is wrong. */
+export function formSettings(
+  fields: Pick<SessionSettings, 'name' | 'tool' | 'rootDir' | 'conversation' | 'delivery'>,
+  draft: LaunchDraftValues,
+): SessionSettings {
+  const settings = { ...fields, ...readDraft(draft) }
+  const problem = settingsProblem(settings)
+  if (problem) throw new Error(problem)
+  return settings
+}
+
+/** Settings that apply only when the coding tool next starts; the name and delivery apply at once. */
+const restartKeys = new Set<keyof SessionSettings>([
+  'tool',
+  'rootDir',
+  'conversation',
+  'instructions',
+  'model',
+  'mode',
+  'mcpServers',
+  'args',
+  'env',
+])
+
+/** What saving `settings` changes on `session`: the update to send, null when nothing
+ * changed, and whether its coding tool must restart for the change to apply. */
+export function settingsChange(session: Session, settings: SessionSettings) {
+  const before = settingsOf(session)
+  const update: SessionUpdate = { revision: session.config.revision }
+  let restart = false
+  for (const key of Object.keys(settings) as (keyof SessionSettings)[])
+    if (JSON.stringify(settings[key]) !== JSON.stringify(before[key])) {
+      Object.assign(update, { [key]: settings[key] })
+      if (restartKeys.has(key)) restart = true
+    }
+  return Object.keys(update).length > 1 ? { update, restart } : { update: null, restart: false }
+}
+
+/** A new session's input from a form, checked as an edit is. Throws with what is wrong. */
+export function newSessionInput(
+  fields: Pick<SessionInput, 'name' | 'tool' | 'rootDir' | 'createDirectory' | 'conversation' | 'storage'>,
+  draft: LaunchDraftValues,
+): SessionInput {
+  const launch = readDraft(draft)
+  const problem = settingsProblem({
+    name: fields.name,
+    tool: fields.tool,
+    rootDir: fields.rootDir,
+    conversation: fields.conversation ?? null,
+    delivery: 'auto',
+    ...launch,
+  })
+  if (problem) throw new Error(problem)
+  return { ...fields, ...launch }
 }

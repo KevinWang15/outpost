@@ -5,23 +5,43 @@ import {
   type DesktopSessionChoice,
   type DesktopAccount,
 } from '../../shared/desktopAuth'
-import type { DirectorySuggestions, SessionInput } from '../../shared/model'
+import type { DirectorySuggestions, Session, SessionInput, SessionUpdate } from '../../shared/model'
 import { harnessIds } from '../../shared/harnesses'
 import { softwareIds } from '../../shared/schemas'
 import type { SessionCreationOptions } from '../../shared/sessionCreation'
 import { parseServerTargets } from './server-targets'
 import { ServerApiError } from './server-api'
 
-type Request = (path: string, options?: { signal?: AbortSignal; body?: unknown }) => Promise<unknown>
+type Request = (path: string, options?: { signal?: AbortSignal; body?: unknown; method?: string }) => Promise<unknown>
 
-/** A creation capability bound to one saved login. ServerAccounts rechecks that
- * login before and after every request; the dialog never selects a credential. */
-export function sessionCreationServer(summary: { origin: string; account: DesktopAccount }, request: Request) {
+/** Creating and editing sessions, bound to one saved login. ServerAccounts rechecks that
+ * login before and after every request; the forms never select a credential. */
+export function sessionServer(summary: { origin: string; account: DesktopAccount }, request: Request) {
   const path = (targetId: string) => {
     if (!validDesktopId(targetId)) throw new Error('Choose a machine.')
     return `/targets/${encodeURIComponent(targetId)}`
   }
+  const sessionPath = (targetId: string, sessionId: string) => {
+    if (!validDesktopId(sessionId)) throw new Error('Choose a session.')
+    return `${path(targetId)}/sessions/${encodeURIComponent(sessionId)}`
+  }
+  /** A session as the server describes it; its fields are checked where they are used. */
+  const session = (value: unknown, sessionId: string) => {
+    const result = value as Session
+    if (!result || typeof result !== 'object' || result.id !== sessionId || !result.config)
+      throw new Error('Invalid session response.')
+    return result
+  }
   return {
+    async session(targetId: string, sessionId: string, signal?: AbortSignal) {
+      return session(await request(sessionPath(targetId, sessionId), { signal }), sessionId)
+    },
+    async update(targetId: string, sessionId: string, update: SessionUpdate) {
+      return session(await request(sessionPath(targetId, sessionId), { method: 'PATCH', body: update }), sessionId)
+    },
+    async terminate(targetId: string, sessionId: string) {
+      await request(`${sessionPath(targetId, sessionId)}/terminate`, { method: 'POST' })
+    },
     async targets(signal: AbortSignal) {
       return parseServerTargets(await request('/targets', { signal }))
     },

@@ -210,8 +210,8 @@ impl Workspace {
                 content = content.child(self.settings_view(cx));
             }
             Page::Choose | Page::Switch => {}
-            Page::Create => {
-                content = content.child(self.create_view(cx));
+            Page::SessionForm => {
+                content = content.child(self.session_form_view(cx));
             }
             Page::Compose => {}
             Page::Terminal => {}

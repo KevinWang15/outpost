@@ -1,5 +1,4 @@
 mod chrome;
-mod create;
 mod drag;
 mod events;
 pub(crate) mod files;
@@ -7,6 +6,7 @@ mod find;
 mod home;
 mod panes;
 mod picker;
+mod session_form;
 mod settings;
 mod shortcuts;
 mod ui;
@@ -28,7 +28,6 @@ use crate::{
     terminal::{ConnectionState, Pane, PaneChanged, SearchOptions},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use create::CreateForm;
 use drag::{DragLabel, DragState};
 use gpui::components::InputEvent;
 use gpui::{
@@ -38,6 +37,7 @@ use gpui::{
     *,
 };
 use serde_json::{Value, json};
+use session_form::SessionForm;
 use std::{
     collections::{BTreeMap, HashMap},
     sync::Arc,
@@ -54,7 +54,7 @@ enum Page {
     Switch,
     Choose,
     Settings,
-    Create,
+    SessionForm,
     Compose,
 }
 
@@ -177,7 +177,7 @@ pub struct Workspace {
     split_at: Option<(Id, Axis)>,
     bounds: HashMap<Id, Bounds<Pixels>>,
     resizing: Option<(Id, Axis)>,
-    create: CreateForm,
+    form: SessionForm,
     picker: PickerState,
     files: FilesState,
     #[cfg(feature = "ui-tests")]
@@ -342,7 +342,7 @@ impl Workspace {
         focus.focus(w, cx);
         cx.on_focus_lost(w, |s, w, cx| s.restore_focus(w, cx))
             .detach();
-        let create = CreateForm::new(w, cx);
+        let form = SessionForm::new(w, cx);
         Self {
             watches: HashMap::new(),
             drag: DragState::default(),
@@ -385,7 +385,7 @@ impl Workspace {
             split_at: None,
             bounds: Default::default(),
             resizing: None,
-            create,
+            form,
             picker: PickerState {
                 index: 0,
                 scroll: ScrollHandle::new(),
@@ -446,14 +446,14 @@ impl Workspace {
         } else {
             page
         };
-        if !matches!(self.page, Page::Choose | Page::Create) {
+        if !matches!(self.page, Page::Choose | Page::SessionForm) {
             self.split_at = None;
         }
         self.message.clear();
         self.overlay = None;
         self.files.preview_id = None;
         self.files.preview = None;
-        self.create.close_all(cx);
+        self.form.close_all(cx);
         if self.page != Page::Terminal && self.find.open {
             self.find.open = false;
             self.clear_find_highlights(cx);
@@ -1064,6 +1064,7 @@ impl Workspace {
         confirm(
             "Restart this local terminal?",
             "Restarting ends the current shell and discards its draft.",
+            ["Cancel", "Continue"],
             w,
             cx,
             move |s, w, cx| s.restart_local_pane(id, w, cx),
@@ -1148,32 +1149,42 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Coming from Edit session, the form starts over.
+        if self.form.editing.take().is_some() {
+            self.form.origin.clear();
+        }
         self.switch_create_server(origin, account_id, cx);
-        self.show(Page::Create, w, cx)
+        self.show(Page::SessionForm, w, cx)
     }
 
     fn select_target(&mut self, id: String, cx: &mut Context<Self>) {
-        self.create.target = id.clone();
-        self.create.options = Value::Null;
-        self.create.tool.clear();
+        self.form.target = id.clone();
+        self.form.options = Value::Null;
+        self.form.tool.clear();
         self.message.clear();
-        self.create
-            .cancel_directory_lookups(self.create.target.is_empty(), cx);
+        self.form
+            .cancel_directory_lookups(self.form.target.is_empty(), cx);
         self.sync_machine_select(cx);
         self.sync_tool_select(cx);
         self.call(json!({
             "op": "options",
-            "origin": self.create.origin,
-            "accountId": self.create.account_id,
+            "origin": self.form.origin,
+            "accountId": self.form.account_id,
             "target": id,
         }));
     }
 
-    fn creation_ready(&self) -> bool {
-        !self.create.creating
-            && self.create.options.is_object()
-            && !self.create.tool.is_empty()
-            && items(&self.create.options["missing"]).is_empty()
+    /// The form can be submitted: not already busy, with a coding tool, and either the
+    /// edited session's settings loaded or, for a new session, the machine ready.
+    fn form_ready(&self) -> bool {
+        !self.form.busy
+            && !self.form.tool.is_empty()
+            && match &self.form.editing {
+                Some(editing) => editing.loaded,
+                None => {
+                    self.form.options.is_object() && items(&self.form.options["missing"]).is_empty()
+                }
+            }
     }
 
     fn submit(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -1203,7 +1214,7 @@ impl Workspace {
                     }
                 }
             }
-            Page::Create => self.submit_create(cx),
+            Page::SessionForm => self.submit_session_form(cx),
             Page::Switch | Page::Choose => {
                 let index = self.picker.index;
                 self.activate_picker_item(index, w, cx);

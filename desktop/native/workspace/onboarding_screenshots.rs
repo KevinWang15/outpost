@@ -177,12 +177,11 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
                 w,
                 cx,
             );
-            s.create.select_tool("claude", cx);
-            s.create
-                .name
-                .update(cx, |name, cx| name.set_value_silent("Billing API refactor", cx));
-            s.create
-                .set_directory_silent("~/projects/billing-api", cx);
+            s.form.select_tool("claude", cx);
+            s.form.name.update(cx, |name, cx| {
+                name.set_value_silent("Billing API refactor", cx)
+            });
+            s.form.set_directory_silent("~/projects/billing-api", cx);
             cx.notify();
         });
     })?;

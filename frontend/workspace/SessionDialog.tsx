@@ -6,7 +6,7 @@ import { ToolIcon } from '../ui/ToolIcon'
 import { Dialog } from '../ui/Dialog'
 import DirectoryInput, { type DirectorySource } from './DirectoryInput'
 import LaunchFields from './LaunchFields'
-import { launchDraft, readDraft, settingsProblem } from './launch'
+import { launchDraft, newSessionInput } from '../../shared/sessionSettings'
 
 /** An existing session whose settings a new one can start from. */
 export interface SettingsSource {
@@ -71,27 +71,19 @@ export default function SessionDialog({
     setError('')
     try {
       if (!tool) throw new Error('Install a coding tool on this machine first.')
-      const name = String(data.get('name')).trim()
-      const rootDir = String(data.get('rootDir'))
-      const settings = readDraft(launch)
-      const problem = settingsProblem({
-        name,
-        tool,
-        rootDir,
-        conversation: conversation?.conversation ?? null,
-        delivery: 'auto',
-        ...settings,
-      })
-      if (problem) throw new Error(problem)
-      await onSave({
-        tool,
-        name,
-        rootDir,
-        ...(conversation
-          ? { conversation: conversation.conversation, storage: conversation.storage }
-          : { createDirectory: data.get('createDirectory') === 'on' }),
-        ...settings,
-      })
+      await onSave(
+        newSessionInput(
+          {
+            tool,
+            name: String(data.get('name')).trim(),
+            rootDir: String(data.get('rootDir')),
+            ...(conversation
+              ? { conversation: conversation.conversation, storage: conversation.storage }
+              : { createDirectory: data.get('createDirectory') === 'on' }),
+          },
+          launch,
+        ),
+      )
     } catch (problem) {
       setError((problem as Error).message)
       setBusy(false)

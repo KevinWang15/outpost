@@ -1022,6 +1022,15 @@ have separate hit targets. Dragging transfers the existing terminal and its
 draft when the pointer is released. Closing a pane, tab or window confirms
 the affected terminals and keeps any sessions on their machines running.
 
+New session and Edit session share one GPUI form (`workspace/session_form.rs`).
+It sends the form's fields to the helper, which checks and converts them with
+the web dialogs' code in `shared/sessionSettings.ts`. Edit session saves only
+the fields that changed against the revision it loaded, and asks to restart a
+running session when a changed setting applies at the next start. The helper
+uses `/api/desktop/targets/:t/sessions` and `/api/desktop/targets/:t/sessions/:s`
+(`GET`, `PATCH`, `POST …/terminate`), which run the web's session actions and
+record the same activity entries.
+
 The UI preserves the black title bar, shell tabs, splits and server launcher.
 On Windows, the tab strip supplies the native caption hit targets for dragging,
 snapping and window controls. The executable and installer share the Outpost icon.

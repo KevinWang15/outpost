@@ -166,9 +166,9 @@ impl Workspace {
         let k = &e.keystroke;
         let m = k.modifiers;
         let key = k.key.as_str();
-        if self.page == Page::Create && self.create.any_open(cx) {
+        if self.page == Page::SessionForm && self.form.any_open(cx) {
             if key == "escape" {
-                self.create.close_all(cx);
+                self.form.close_all(cx);
                 w.prevent_default();
                 cx.stop_propagation();
             }
@@ -246,7 +246,7 @@ impl Workspace {
             && (no_mod || shift_only)
             && !matches!(self.page, Page::Terminal | Page::Settings)
             && (self.page != Page::Compose || !m.shift)
-            && !(self.page == Page::Create && self.create.any_focused(w, cx))
+            && !(self.page == Page::SessionForm && self.form.any_focused(w, cx))
         {
             self.submit(w, cx)
         } else if (mac && m.control && m.platform && !m.alt && !m.shift && key == "f")

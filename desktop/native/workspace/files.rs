@@ -254,6 +254,7 @@ impl Workspace {
                         confirm(
                             "Remove session file?",
                             &strval(&file, "name"),
+                            ["Cancel", "Remove"],
                             w,
                             cx,
                             move |_, _, cx| {

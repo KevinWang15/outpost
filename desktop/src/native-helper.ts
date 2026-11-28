@@ -5,9 +5,10 @@ import { join } from 'node:path'
 import { mkdir } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { parseDesktopEntry, type DesktopSessionChoice, type DesktopSessionReference } from '../../shared/desktopAuth'
-import { softwareLabel } from '../../shared/model'
+import { softwareLabel, type Session } from '../../shared/model'
 import { uuidRegexCaseInsensitive } from '../../shared/schemas'
 import { serverOrigin } from '../../shared/serverOrigin'
+import { formSettings, launchDraft, newSessionInput, settingsChange } from '../../shared/sessionSettings'
 import { errorMessage, type HelperCommand } from './helper-protocol'
 import { PaneRegistry } from './pane-session'
 import { Preferences } from './preferences'
@@ -55,6 +56,15 @@ const recent = new RecentSessions(join(dir, 'recent-sessions.json'))
 const prefs = new Preferences(join(dir, 'preferences.json'))
 const profiles = shellProfiles()
 let catalogue: DesktopSessionChoice[] = []
+/** Sessions open in Edit session, by pane, as the form loaded them: saving changes what
+ * the form showed, against that revision, as the web's dialog does. */
+const editing = new Map<number, Session>()
+/** A form's fields as the settings take them: name and directory trimmed, as on the web. */
+const trimmed = <T extends { name: string; rootDir: string }>(fields: T) => ({
+  ...fields,
+  name: fields.name.trim(),
+  rootDir: fields.rootDir.trim(),
+})
 let listing: AbortController | undefined
 
 const ownsSession = (ref: DesktopSessionReference) => accounts.hasAccount(ref.server, ref.accountId)
@@ -260,7 +270,7 @@ async function handle(c: HelperCommand) {
       const lookup = startLookup(map, c.window, c.origin, c.accountId)
       const context = { window: c.window, origin: c.origin, accountId: c.accountId }
       try {
-        const server = accounts.creationServer(c.origin, c.accountId)
+        const server = accounts.sessionServer(c.origin, c.accountId)
         if (c.op === 'targets') {
           const targets = await server.targets(lookup.controller.signal)
           if (!lookup.controller.signal.aborted) emit('targets', { ...context, targets })
@@ -287,7 +297,7 @@ async function handle(c: HelperCommand) {
         path: c.path,
       }
       try {
-        const server = accounts.creationServer(c.origin, c.accountId)
+        const server = accounts.sessionServer(c.origin, c.accountId)
         const result = await server.directories(c.target, c.path ?? '', lookup.controller.signal)
         if (!lookup.controller.signal.aborted) emit('directories', { ...context, ...result })
       } catch (error) {
@@ -298,19 +308,66 @@ async function handle(c: HelperCommand) {
       return
     }
     case 'create': {
-      const server = accounts.creationServer(c.origin, c.accountId)
-      const key = JSON.stringify([c.origin, c.accountId, c.target, c.input])
+      const server = accounts.sessionServer(c.origin, c.accountId)
+      const { draft, ...fields } = c.form
+      const input = newSessionInput(trimmed(fields), draft)
+      const key = JSON.stringify([c.origin, c.accountId, c.target, input])
       let request = creations.get(c.window)
       if (request?.key !== key) {
         request = { origin: c.origin, accountId: c.accountId, key, id: randomUUID() }
         creations.set(c.window, request)
       }
-      const item = await server.create(c.target, c.input, request.id)
+      const item = await server.create(c.target, input, request.id)
       await panes.attach(await accounts.launch(item), c.window)
       creations.delete(c.window)
       return
     }
+    case 'editSession': {
+      const ref = panes.session(c.pane)
+      const session = await accounts.sessionServer(ref.server, ref.accountId).session(ref.targetId, ref.sessionId)
+      editing.set(c.pane, session)
+      // The conversation each coding tool would resume here, for when the form switches tool.
+      const conversations: Record<string, string> = {}
+      for (const item of session.conversations) if (!item.movedTo) conversations[item.tool] = item.id
+      conversations[session.tool] = session.conversation ?? ''
+      const { env, ...draft } = launchDraft(session.config)
+      emit('sessionSettings', {
+        pane: c.pane,
+        origin: ref.server,
+        accountId: ref.accountId,
+        target: ref.targetId,
+        name: session.name,
+        tool: session.tool,
+        rootDir: session.rootDir,
+        conversation: session.conversation ?? '',
+        delivery: session.delivery,
+        draft: { ...draft, env: env.map(({ name, value }) => ({ name, value })) },
+        conversations,
+      })
+      return
+    }
+    case 'saveSession': {
+      const loaded = editing.get(c.pane)
+      if (!loaded) throw new Error('Open Edit session again to save it.')
+      const ref = panes.session(c.pane)
+      const { draft, ...fields } = c.form
+      const settings = formSettings({ ...trimmed(fields), conversation: fields.conversation.trim() || null }, draft)
+      const { update, restart } = settingsChange(loaded, settings)
+      const saved = update
+        ? await accounts.sessionServer(ref.server, ref.accountId).update(ref.targetId, ref.sessionId, update)
+        : loaded
+      editing.delete(c.pane)
+      emit('session', { pane: c.pane, title: saved.name, tool: saved.tool })
+      emit('sessionSaved', { pane: c.pane, restart: restart && saved.driver !== null })
+      return
+    }
+    case 'restartSession': {
+      const ref = panes.session(c.pane)
+      await accounts.sessionServer(ref.server, ref.accountId).terminate(ref.targetId, ref.sessionId)
+      return panes.reconnect(c.pane)
+    }
     default:
+      if (c.op === 'close') editing.delete(c.pane)
       return panes.handle(c)
   }
 }

@@ -167,20 +167,16 @@ pub(super) fn home_dir() -> PathBuf {
         .unwrap_or_default()
 }
 
+/// Ask before `f` runs; `answers` are the buttons, declining first.
 pub(super) fn confirm(
     title: &str,
     detail: &str,
+    answers: [&str; 2],
     w: &mut Window,
     cx: &mut Context<Workspace>,
     f: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>) + 'static,
 ) {
-    let response = w.prompt(
-        PromptLevel::Warning,
-        title,
-        Some(detail),
-        &["Cancel", "Continue"],
-        cx,
-    );
+    let response = w.prompt(PromptLevel::Warning, title, Some(detail), &answers, cx);
     cx.spawn_in(w, async move |this, cx| {
         if response.await == Ok(1) {
             let _ = this.update_in(cx, f);

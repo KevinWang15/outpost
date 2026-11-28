@@ -50,6 +50,19 @@ export class PaneRegistry {
 
   constructor(private host: PaneHost) {}
 
+  /** The session a pane shows. */
+  session(pane: number): DesktopSessionReference {
+    const p = this.panes.get(pane)
+    if (!p) throw new Error('This pane is no longer open.')
+    return p.launch
+  }
+
+  /** Reconnect a pane with a fresh launch, as Reload terminal does. */
+  reconnect(pane: number) {
+    const p = this.panes.get(pane)
+    if (p) return this.reconnectPane(pane, p)
+  }
+
   setScrollback(scrollback: Scrollback) {
     for (const pane of this.panes.values()) pane.socket.setScrollback(scrollback)
   }

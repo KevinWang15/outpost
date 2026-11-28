@@ -1,4 +1,6 @@
-import type { SessionInput } from '../../shared/model'
+import type { HarnessId } from '../../shared/harnesses'
+import type { SessionSettings } from '../../shared/model'
+import type { LaunchDraftValues } from '../../shared/sessionSettings'
 import type { ImagePasteMode } from '../../shared/terminalFiles'
 
 export type Emit = (event: string, payload?: object) => void
@@ -23,6 +25,14 @@ export type PaneCommand =
   | { op: 'preview'; pane: number; file: unknown }
   | { op: 'saveFile'; pane: number; file: unknown; path: string }
   | { op: 'deleteFile'; pane: number; file: unknown }
+
+/** A session form as the native app sends it: fields as typed, and its launch draft. */
+interface SessionForm {
+  name: string
+  tool: HarnessId
+  rootDir: string
+  draft: LaunchDraftValues
+}
 
 export type HelperCommand =
   | PaneCommand
@@ -55,4 +65,19 @@ export type HelperCommand =
   | { op: 'targets'; window: number; origin: string; accountId: string }
   | { op: 'options'; window: number; origin: string; accountId: string; target: string }
   | { op: 'directories'; window: number; id: number; origin: string; accountId: string; target: string; path?: string }
-  | { op: 'create'; window: number; origin: string; accountId: string; target: string; input: SessionInput }
+  | {
+      op: 'create'
+      window: number
+      origin: string
+      accountId: string
+      target: string
+      form: SessionForm & { createDirectory: boolean }
+    }
+  /** Edit session: read the pane's session for the form, save the form, restart its coding tool. */
+  | { op: 'editSession'; pane: number }
+  | {
+      op: 'saveSession'
+      pane: number
+      form: SessionForm & { conversation: string; delivery: SessionSettings['delivery'] }
+    }
+  | { op: 'restartSession'; pane: number }

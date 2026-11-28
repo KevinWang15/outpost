@@ -34,7 +34,7 @@ for (const mode of ['local', 'hosted'] as const) {
       await rm(directory, { recursive: true, force: true })
     })
     let cookie = ''
-    const call = async (method: 'GET' | 'POST', path: string, payload?: object, token?: string) => {
+    const call = async (method: 'GET' | 'POST' | 'PATCH', path: string, payload?: object, token?: string) => {
       const response = await app.inject({
         method,
         url: '/api' + path,
@@ -110,7 +110,27 @@ for (const mode of ['local', 'hosted'] as const) {
     assert.notEqual(keys[0], keys[2])
     await call('POST', path, { requestId: randomUUID(), input }, token)
     assert.notEqual(keys[0], keys[3])
+    // Edit session reads, saves and stops a session with the app's sign-in, as the web does.
+    const sessionUrl = `${path}/${result.body.sessionId}`
+    assert.equal((await call('GET', sessionUrl)).status, 401)
+    const loaded = await call('GET', sessionUrl, undefined, token)
+    assert.equal(loaded.status, 200)
+    assert.equal(loaded.body.name, 'Created')
+    const revision = loaded.body.config.revision
+    for (const invalid of [{ revision }, { name: 'Renamed' }, { revision, name: 'Renamed', extra: true }])
+      assert.equal((await call('PATCH', sessionUrl, invalid, token)).status, 400)
+    assert.equal((await call('PATCH', sessionUrl, { revision, name: 'Renamed' })).status, 401)
+    const renamed = await call('PATCH', sessionUrl, { revision, name: 'Renamed', model: 'opus' }, token)
+    assert.equal(renamed.status, 200)
+    assert.equal(renamed.body.name, 'Renamed')
+    assert.equal(renamed.body.config.model, 'opus')
+    assert.equal((await call('PATCH', sessionUrl, { revision, name: 'Stale' }, token)).status, 409)
+    assert.equal((await call('POST', `${sessionUrl}/terminate`)).status, 401)
+    const stopped = await call('POST', `${sessionUrl}/terminate`, undefined, token)
+    assert.equal(stopped.status, 200)
+    assert.equal(stopped.body.status, 'stopped')
     await call('POST', '/desktop/logout', undefined, token)
+    assert.equal((await call('GET', sessionUrl, undefined, token)).status, 401)
     assert.equal((await call('POST', path, { requestId, input }, token)).status, 401)
     assert.equal(keys.length, 4)
   })

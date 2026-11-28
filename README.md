@@ -92,12 +92,13 @@ Each new workspace entry has its own machine identity, including when you add th
 ## Edit a session and its conversations
 
 **Edit session** in a session’s **…** menu changes its name, how messages reach
-its terminal, its instructions and, under **Model, MCP servers and launch**, its
-model, agent mode for Chat, MCP servers, arguments and environment. The name and message
+its terminal, its coding tool and project directory, its instructions and, under
+**Model, MCP servers and launch**, its model, agent mode for Chat, MCP servers,
+arguments and environment. In Outpost Desktop, **Edit session…** is in a managed
+pane's **…** menu and the terminal's right-click menu. The name and message
 delivery change at once. The rest applies when the session next starts: a running
 session shows **Changes apply at the next start** with **Restart now**, which
-restarts it in the same conversation. The coding tool and project directory stay
-fixed; fork the session to work in another directory. **Edit source** shows the
+restarts it in the same conversation. **Edit source** shows the
 same settings as one JSON document, for editing or pasting in bulk:
 
 ```json

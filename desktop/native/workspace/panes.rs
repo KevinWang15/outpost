@@ -225,6 +225,13 @@ impl Workspace {
         self.select(id, w, cx);
     }
 
+    /// The pane shows a managed Outpost session, not a local shell.
+    fn is_managed(&self, id: Id, cx: &App) -> bool {
+        self.panes
+            .get(&id)
+            .is_some_and(|p| p.read(cx).server.is_some())
+    }
+
     fn toggle_pane_menu(&mut self, id: Id, open: bool, w: &mut Window, cx: &mut Context<Self>) {
         if open {
             self.select(id, w, cx);
@@ -465,13 +472,20 @@ impl Workspace {
                 s.reload_selected(w, cx)
             })
             .with_shortcut(if mac { "⌘R" } else { "Ctrl+Shift+R" }),
-            MenuEntry::destructive_item(
-                "Close pane",
-                Some(LucideIcon::X),
-                cx.listener(move |s, _, w, cx| s.close(id, w, cx)),
-            )
-            .with_shortcut(if mac { "⌘W" } else { "Ctrl+Shift+W" }),
         ]);
+        if self.is_managed(id, cx) {
+            entries.push(item(
+                "Edit session…",
+                LucideIcon::Settings2,
+                Self::open_edit_session,
+            ));
+        }
+        entries.extend([MenuEntry::destructive_item(
+            "Close pane",
+            Some(LucideIcon::X),
+            cx.listener(move |s, _, w, cx| s.close(id, w, cx)),
+        )
+        .with_shortcut(if mac { "⌘W" } else { "Ctrl+Shift+W" })]);
         entries
     }
 
@@ -903,11 +917,18 @@ impl Workspace {
                     .with_shortcut(if mac { "⌘R" } else { "Ctrl+Shift+R" }),
                 );
             if managed {
-                menu = menu.entry(MenuEntry::item_with_icon(
-                    "Session files",
-                    LucideIcon::FolderOpen,
-                    cx.listener(move |s, _, w, cx| s.open_files(id, w, cx)),
-                ));
+                menu = menu
+                    .entry(MenuEntry::Separator)
+                    .entry(MenuEntry::item_with_icon(
+                        "Session files",
+                        LucideIcon::FolderOpen,
+                        cx.listener(move |s, _, w, cx| s.open_files(id, w, cx)),
+                    ))
+                    .entry(MenuEntry::item_with_icon(
+                        "Edit session…",
+                        LucideIcon::Settings2,
+                        cx.listener(move |s, _, w, cx| s.open_edit_session(id, w, cx)),
+                    ));
             }
         }
 

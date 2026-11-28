@@ -12,7 +12,7 @@ import { parseDesktopLaunch } from './launch'
 import { ServerLoginStore, type SavedServerLogin } from './server-login-store'
 import { ServerSignIn, type ServerSignInSummary } from './server-sign-in'
 import { loadSessionCatalogue, type SessionCatalogue } from './server-catalogue'
-import { sessionCreationServer } from './server-session-creation'
+import { sessionServer } from './server-sessions'
 
 export type ServerConnection = 'checking' | 'connected' | 'offline' | 'expired' | 'signing-out'
 
@@ -241,13 +241,11 @@ export class ServerAccounts {
       previous,
     )
   }
-  creationServer(origin: string, accountId: string) {
+  sessionServer(origin: string, accountId: string) {
     const entry = this.store.get(origin)
     if (!entry || entry.account.id !== accountId || !this.valid(entry))
-      throw new Error('Sign in to this server account again to create a session.')
-    return sessionCreationServer({ origin, account: entry.account }, (path, options) =>
-      this.request(entry, path, options),
-    )
+      throw new Error('Sign in to this server account again to manage its sessions.')
+    return sessionServer({ origin, account: entry.account }, (path, options) => this.request(entry, path, options))
   }
   async launch(session: DesktopSessionReference, signal?: AbortSignal) {
     const entry = this.store.get(session.server)

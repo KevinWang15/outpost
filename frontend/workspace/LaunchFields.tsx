@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ChevronRight, Plus, Trash2 } from 'lucide-react'
 import { appliesIn, harnessLabel, supportsTerminal, type HarnessId } from '../../shared/harnesses'
-import { envRow, type LaunchDraft } from './launch'
+import { envRow, type LaunchDraft } from '../../shared/sessionSettings'
 
 const where = (drivers: readonly string[]) =>
   drivers.length === 2 ? 'in terminals and in chat' : `in ${drivers[0]} only`

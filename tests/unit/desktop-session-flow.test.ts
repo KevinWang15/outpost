@@ -8,7 +8,7 @@ import {
   type DesktopSessionChoice,
 } from '../../shared/desktopAuth'
 import { loadSessionCatalogue, type SessionCatalogue } from '../../desktop/src/server-catalogue'
-import { sessionCreationServer } from '../../desktop/src/server-session-creation'
+import { sessionServer } from '../../desktop/src/server-sessions'
 import { ServerApiError } from '../../desktop/src/server-api'
 
 test('public, account and session links use the same Desktop action on macOS and Windows', () => {
@@ -155,10 +155,10 @@ test('catalogue and session recency comparators sort most recently used first', 
   )
 })
 
-test('creation capability sends the request identity and validates display metadata', async () => {
+test('session capability sends the request identity and validates display metadata', async () => {
   const summary = { origin: 'https://example.com', account: { id: 'account', name: 'Account', email: null } }
   const calls: unknown[] = []
-  const server = sessionCreationServer(summary, async (path, options) => {
+  const server = sessionServer(summary, async (path, options) => {
     calls.push({ path, options })
     return { sessionId: 'created', targetId: 'target', title: 'Created', detail: 'codex', tool: 'codex' }
   })
@@ -167,24 +167,45 @@ test('creation capability sends the request identity and validates display metad
   assert.deepEqual(calls, [{ path: '/targets/target/sessions', options: { body: { requestId: 'request-id', input } } }])
   assert.equal(result.id, choice('created').id)
   assert.equal(result.title, 'Created')
-  const bad = sessionCreationServer(summary, async () => ({ sessionId: 'created', targetId: 'wrong' }))
+  const bad = sessionServer(summary, async () => ({ sessionId: 'created', targetId: 'wrong' }))
   await assert.rejects(bad.create('target', input, 'request-id'), /could not be confirmed/)
-  const expired = sessionCreationServer(summary, async () => {
+  const expired = sessionServer(summary, async () => {
     throw new ServerApiError('Expired', 401)
   })
   await assert.rejects(expired.create('target', input, 'request-id'), /Expired/)
 })
 
-test('creation capability fetches and validates remote directory suggestions', async () => {
+test('session capability reads, saves and stops one session', async () => {
+  const summary = { origin: 'https://example.com', account: { id: 'account', name: 'Account', email: null } }
+  const calls: unknown[] = []
+  const server = sessionServer(summary, async (path, options) => {
+    calls.push({ path, options })
+    return { id: 'session', config: { revision: 2 } }
+  })
+  const signal = new AbortController().signal
+  assert.equal((await server.session('target', 'session', signal)).id, 'session')
+  await server.update('target', 'session', { revision: 1, name: 'Renamed' })
+  await server.terminate('target', 'session')
+  assert.deepEqual(calls, [
+    { path: '/targets/target/sessions/session', options: { signal } },
+    { path: '/targets/target/sessions/session', options: { method: 'PATCH', body: { revision: 1, name: 'Renamed' } } },
+    { path: '/targets/target/sessions/session/terminate', options: { method: 'POST' } },
+  ])
+  await assert.rejects(server.session('target', '../other'), /Choose a session/)
+  const other = sessionServer(summary, async () => ({ id: 'other', config: { revision: 1 } }))
+  await assert.rejects(other.session('target', 'session'), /Invalid session response/)
+})
+
+test('session capability fetches and validates remote directory suggestions', async () => {
   const summary = { origin: 'https://example.com', account: { id: 'account', name: 'Account', email: null } }
   const seen: string[] = []
-  const server = sessionCreationServer(summary, async path => {
+  const server = sessionServer(summary, async path => {
     seen.push(path)
     return { directories: ['~/dev/', '~/projects/'], truncated: true }
   })
   const result = await server.directories('target', '~/', new AbortController().signal)
   assert.deepEqual(seen, ['/targets/target/directories?path=~%2F'])
   assert.deepEqual(result, { directories: ['~/dev/', '~/projects/'], truncated: true })
-  const malformed = sessionCreationServer(summary, async () => ({ directories: [''], truncated: false }))
+  const malformed = sessionServer(summary, async () => ({ directories: [''], truncated: false }))
   await assert.rejects(malformed.directories('target', '~/', new AbortController().signal), /Invalid directory/)
 })

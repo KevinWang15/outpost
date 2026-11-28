@@ -6,35 +6,7 @@ import { Dialog } from '../ui/Dialog'
 import { ToolIcon } from '../ui/ToolIcon'
 import DirectoryInput, { type DirectorySource } from './DirectoryInput'
 import LaunchFields from './LaunchFields'
-import { launchDraft, parseSource, readDraft, settingsProblem } from './launch'
-
-const settingsOf = ({
-  name,
-  tool,
-  rootDir,
-  conversation,
-  delivery,
-  config: { revision: _, ...launch },
-}: Session): SessionSettings => ({
-  name,
-  tool,
-  rootDir,
-  conversation,
-  delivery,
-  ...launch,
-})
-
-const restartKeys = new Set<keyof SessionSettings>([
-  'tool',
-  'rootDir',
-  'conversation',
-  'instructions',
-  'model',
-  'mode',
-  'mcpServers',
-  'args',
-  'env',
-])
+import { formSettings, launchDraft, parseSource, readDraft, settingsChange } from '../../shared/sessionSettings'
 
 const latestRemembered = (session: Session, tool: HarnessId) => {
   for (let i = session.conversations.length - 1; i >= 0; i--) {
@@ -84,14 +56,14 @@ export default function SessionSettingsDialog({
     : [...harnessIds]
   const rememberedForTool = [...session.conversations].reverse().filter(item => item.tool === tool)
 
-  const fromForm = (): SessionSettings => ({
+  const fields = () => ({
     name: name.trim(),
     tool,
     rootDir: rootDir.trim(),
     conversation: conversation.trim() || null,
     delivery,
-    ...readDraft(launch),
   })
+  const fromForm = (): SessionSettings => ({ ...fields(), ...readDraft(launch) })
 
   const preview = previewStartCommand(
     tool,
@@ -132,24 +104,15 @@ export default function SessionSettingsDialog({
     if (busy) return
     setError('')
     try {
-      const settings = source === null ? fromForm() : parseSource(source)
-      const problem = settingsProblem(settings)
-      if (problem) throw new Error(problem)
-      const before = settingsOf(session)
-      const update: SessionUpdate = { revision: session.config.revision }
-      let needsRestart = false
-      for (const key of Object.keys(settings) as (keyof SessionSettings)[])
-        if (JSON.stringify(settings[key]) !== JSON.stringify(before[key])) {
-          Object.assign(update, { [key]: settings[key] })
-          if (restartKeys.has(key)) needsRestart = true
-        }
-      if (Object.keys(update).length <= 1) {
+      const settings = source === null ? formSettings(fields(), launch) : parseSource(source)
+      const { update, restart } = settingsChange(session, settings)
+      if (!update) {
         onClose()
         return
       }
       setBusy(true)
       const saved = await onSave(update)
-      if (running && needsRestart) {
+      if (running && restart) {
         setRestartPrompt(saved)
         setBusy(false)
         return

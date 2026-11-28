@@ -22,15 +22,20 @@ impl Workspace {
             "accounts" => {
                 self.accounts = e;
                 self.picker.refreshing = false;
-                if self.page == Page::Create {
+                if self.page == Page::SessionForm {
                     if !items(&self.accounts["accounts"]).iter().any(|a| {
-                        a["origin"] == self.create.origin
-                            && a["account"]["id"] == self.create.account_id
+                        a["origin"] == self.form.origin
+                            && a["account"]["id"] == self.form.account_id
                             && a["canCreate"] == true
                     }) {
-                        self.create.creating = false;
+                        self.form.busy = false;
+                        let editing = self.form.editing.take().is_some();
                         self.show(Page::Home, w, cx);
-                        self.message = "Choose a signed-in account to create a session.".into();
+                        self.message = if editing {
+                            "Sign in to this server again to edit its session.".into()
+                        } else {
+                            "Choose a signed-in account to create a session.".into()
+                        };
                     } else {
                         self.sync_server_select(cx);
                     }
@@ -47,7 +52,7 @@ impl Workspace {
             }
             "opened" => {
                 if let Some(b) = self.bridge.clone() {
-                    self.create.creating = false;
+                    self.form.busy = false;
                     let fs = self.prefs.font_size;
                     let p = cx.new(|cx| {
                         let mut pane = Pane::remote(
@@ -69,7 +74,7 @@ impl Workspace {
             }
             "select" => {
                 self.split_at = None;
-                self.create.creating = false;
+                self.form.busy = false;
                 w.activate_window();
                 if let Some(&id) = self.remote.get(&n) {
                     self.select(id, w, cx)
@@ -119,7 +124,7 @@ impl Workspace {
                         p.update(cx, |p, _| p.sending = false);
                     }
                 }
-                self.create.creating = false;
+                self.form.busy = false;
                 self.picker.refreshing = false;
                 let error_message = strval(&e, "message");
                 if self.startup_local && self.panes.is_empty() {
@@ -135,21 +140,20 @@ impl Workspace {
                     self.show_toast(None, error_message.clone(), false, cx);
                 }
                 self.message = error_message;
-                if self.page == Page::Create {
+                if self.page == Page::SessionForm {
                     self.sync_machine_select(cx);
                     self.sync_tool_select(cx);
                 }
             }
             "targets"
-                if self.create.origin == e["origin"]
-                    && self.create.account_id == e["accountId"] =>
+                if self.form.origin == e["origin"] && self.form.account_id == e["accountId"] =>
             {
-                self.create.targets = e["targets"].clone();
-                let first = items(&self.create.targets)
+                self.form.targets = e["targets"].clone();
+                let first = items(&self.form.targets)
                     .first()
                     .map(|t| strval(t, "id"))
                     .filter(|id| !id.is_empty());
-                if self.create.target.is_empty()
+                if self.form.target.is_empty()
                     && let Some(id) = first
                 {
                     self.select_target(id, cx);
@@ -158,23 +162,36 @@ impl Workspace {
                 }
             }
             "options"
-                if self.create.origin == e["origin"]
-                    && self.create.account_id == e["accountId"]
-                    && self.create.target == e["target"] =>
+                if self.form.origin == e["origin"]
+                    && self.form.account_id == e["accountId"]
+                    && self.form.target == e["target"] =>
             {
                 let tools: Vec<&str> = items(&e["tools"])
                     .iter()
                     .filter_map(Value::as_str)
                     .collect();
-                if self.create.tool.is_empty() || !tools.contains(&self.create.tool.as_str()) {
-                    self.create.tool = tools.first().copied().unwrap_or("").into();
+                // Edit session keeps the session's own tool, installed or not.
+                if self.form.editing.is_none()
+                    && (self.form.tool.is_empty() || !tools.contains(&self.form.tool.as_str()))
+                {
+                    self.form.tool = tools.first().copied().unwrap_or("").into();
                 }
-                self.create.options = e;
+                self.form.options = e;
                 self.sync_tool_select(cx);
             }
             "directories" => {
                 self.handle_directory_suggestions(e);
                 return;
+            }
+            "sessionSettings" => {
+                if let Some(&id) = self.remote.get(&n) {
+                    self.handle_session_settings(id, &e, cx);
+                }
+            }
+            "sessionSaved" => {
+                if let Some(&id) = self.remote.get(&n) {
+                    self.handle_session_saved(id, e["restart"] == true, w, cx);
+                }
             }
             "submitted" => {
                 if let Some(id) = self.remote.get(&n)

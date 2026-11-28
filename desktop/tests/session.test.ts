@@ -432,9 +432,9 @@ test('repeated machine requests notify desktop windows only when the account sta
     if (failure) throw new Error(failure)
     return Response.json([])
   })
-  const list = () => accounts.creationServer(origin, 'account').targets(AbortSignal.timeout(1000))
+  const list = () => accounts.sessionServer(origin, 'account').targets(AbortSignal.timeout(1000))
   assert.equal(accounts.snapshot().accounts[0].canCreate, true)
-  assert.throws(() => accounts.creationServer(origin, 'previous'), /Sign in/)
+  assert.throws(() => accounts.sessionServer(origin, 'previous'), /Sign in/)
   await list()
   await list()
   failure = 'Server unreachable'
@@ -453,7 +453,7 @@ test('repeated machine requests notify desktop windows only when the account sta
   t.mock.method(globalThis, 'fetch', async () => Response.json({ error: 'Expired' }, { status: 401 }))
   await assert.rejects(list)
   assert.equal(accounts.snapshot().accounts[0].canCreate, false)
-  assert.throws(() => accounts.creationServer(origin, 'account'), /Sign in/)
+  assert.throws(() => accounts.sessionServer(origin, 'account'), /Sign in/)
 })
 
 test('sign-out clears only the selected server when revocation fails', async t => {

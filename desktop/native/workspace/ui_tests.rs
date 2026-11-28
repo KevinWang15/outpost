@@ -134,7 +134,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         test.update_window(window.into(), |root, w, cx| {
             root.downcast::<Workspace>()
                 .unwrap()
-                .update(cx, |s, cx| s.create.open_tool_menu(w, cx));
+                .update(cx, |s, cx| s.form.open_tool_menu(w, cx));
         })?;
         draw(&mut test);
         test.capture_screenshot(window.into())?
@@ -188,20 +188,20 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
                 w,
                 cx,
             );
-            assert_eq!(s.create.target, "machine");
+            assert_eq!(s.form.target, "machine");
             let probe = commands.try_recv().unwrap();
             assert_eq!(probe["op"], "options");
             assert_eq!(probe["target"], "machine");
-            s.create
+            s.form
                 .name
                 .update(cx, |name, cx| name.set_value_silent("Review", cx));
-            s.create.set_directory_silent("/work", cx);
+            s.form.set_directory_silent("/work", cx);
             // Remote directory suggestions round-trip through PathInputState.
-            s.create.open_directory_suggestions(cx);
+            s.form.open_directory_suggestions(cx);
             let mut options = json!({"event":"options","origin":origin,"accountId":"first","target":"machine","tools":["codex","claude"],"missing":["bash"]});
             s.event(options.clone(), w, cx);
             s.submit(w, cx);
-            assert!(!s.creation_ready());
+            assert!(!s.form_ready());
             assert!(commands.try_recv().is_err());
             // Core software ready, but no coding tools installed yet.
             s.event(
@@ -209,21 +209,34 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
                 w,
                 cx,
             );
-            assert!(!s.creation_ready());
+            assert!(!s.form_ready());
             options["missing"] = json!([]);
             s.event(options, w, cx);
-            assert!(s.creation_ready());
-            assert_eq!(s.create.tool, "codex");
+            assert!(s.form_ready());
+            assert_eq!(s.form.tool, "codex");
             // Switching coding tool through the searchable ComboBox updates the selected tool.
-            s.create.select_tool("claude", cx);
+            s.form.select_tool("claude", cx);
             // Custom program args, createDirectory, and env vars are validated and submitted.
-            s.create.set_create_directory(true);
-            s.create.set_args_silent("--verbose --model opus", cx);
-            s.create.push_env("API_MODE", "fast", cx);
-            s.create.push_env("API_MODE", "dup", cx);
+            s.form.set_create_directory(true);
+            s.form.set_args_silent("--verbose --model opus", cx);
+            s.form.push_env("API_MODE", "fast", cx);
+            s.form.push_env("API_MODE", "dup", cx);
+            // The helper checks the form with the web's checks and answers with an error.
             s.submit(w, cx);
-            assert!(s.message.contains("Duplicate"));
-            assert!(!s.create.creating);
+            let rejected = commands.try_recv().unwrap();
+            assert_eq!(rejected["op"], "create");
+            assert_eq!(
+                rejected["form"]["draft"]["env"],
+                json!([{"name":"API_MODE","value":"fast"},{"name":"API_MODE","value":"dup"}])
+            );
+            assert!(s.form.busy);
+            s.event(
+                json!({"event":"error","window":1,"message":"Environment variable names must be unique."}),
+                w,
+                cx,
+            );
+            assert!(s.message.contains("unique"));
+            assert!(!s.form.busy);
         });
         w.draw(cx).clear(cx);
     })?;
@@ -260,7 +273,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
                 .downcast::<Workspace>()
                 .unwrap()
                 .read(cx)
-                .create
+                .form
                 .directory_entries(cx);
             assert_eq!(entries, vec!["/work/outpost/", "/work/gpui/"]);
         })?;
@@ -269,25 +282,28 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         let ws = root.downcast::<Workspace>().unwrap();
         ws.update(cx, |s, cx| {
             let origin = "https://example.com";
-            assert_eq!(s.create.tool, "claude");
+            assert_eq!(s.form.tool, "claude");
             // Replace duplicate env with a valid unique variable and submit.
-            s.create.cancel_directory_lookups(false, cx);
-            s.create.clear_env();
-            s.create.set_directory_silent("/work/outpost/", cx);
-            s.create.set_create_directory(true);
-            s.create.set_args_silent("--verbose --model opus", cx);
-            s.create.push_env("API_MODE", "fast", cx);
-            s.create.push_env("EXTRA_FLAG", "1", cx);
+            s.form.cancel_directory_lookups(false, cx);
+            s.form.clear_env();
+            s.form.set_directory_silent("/work/outpost/", cx);
+            s.form.set_create_directory(true);
+            s.form.set_args_silent("--verbose --model opus", cx);
+            s.form.push_env("API_MODE", "fast", cx);
+            s.form.push_env("EXTRA_FLAG", "1", cx);
             s.submit(w, cx);
             let created = commands.try_recv().unwrap();
             assert_eq!(created["op"], "create");
             assert_eq!(created["accountId"], "first");
-            assert_eq!(created["input"]["tool"], "claude");
-            assert_eq!(created["input"]["rootDir"], "/work/outpost/");
-            assert_eq!(created["input"]["createDirectory"], true);
-            assert_eq!(created["input"]["args"], "--verbose --model opus");
-            assert_eq!(created["input"]["env"]["API_MODE"], "fast");
-            assert_eq!(created["input"]["env"]["EXTRA_FLAG"], "1");
+            assert_eq!(created["form"]["tool"], "claude");
+            assert_eq!(created["form"]["name"], "Review");
+            assert_eq!(created["form"]["rootDir"], "/work/outpost/");
+            assert_eq!(created["form"]["createDirectory"], true);
+            assert_eq!(created["form"]["draft"]["args"], "--verbose --model opus");
+            assert_eq!(
+                created["form"]["draft"]["env"],
+                json!([{"name":"API_MODE","value":"fast"},{"name":"EXTRA_FLAG","value":"1"}])
+            );
             s.event(
                 json!({"event":"accounts","accounts":[{"origin":origin,"account":{"id":"second"},"canCreate":true}]}),
                 w,
@@ -324,6 +340,92 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
     let mut switched = focused();
     switched.sort_unstable();
     assert_eq!(switched, vec![(1, false), (2, true)]);
+    // Edit session: the pane's session fills the form New session uses, and saving sends that form.
+    let origin = "https://example.com";
+    test.update_window(remote_window.into(), |root, w, cx| {
+        root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+            let id = s.remote[&2];
+            s.open_edit_session(id, w, cx);
+            assert!(s.page == Page::SessionForm);
+            assert!(!s.form_ready(), "nothing to save before the settings arrive");
+            let asked = std::iter::from_fn(|| commands.try_recv().ok())
+                .find(|c| c["op"] == "editSession")
+                .unwrap();
+            assert_eq!(asked["pane"], 2);
+            s.event(
+                json!({
+                    "event": "sessionSettings", "pane": 2, "origin": origin, "accountId": "first",
+                    "target": "machine", "name": "Billing", "tool": "claude", "rootDir": "/work/billing",
+                    "conversation": "c1", "delivery": "manual",
+                    "draft": {"instructions": "Be brief.", "model": "opus", "mode": "", "servers": "",
+                              "args": "--verbose", "env": [{"name": "API_MODE", "value": "fast"}]},
+                    "conversations": {"claude": "c1", "codex": "x9"}
+                }),
+                w,
+                cx,
+            );
+            assert!(s.form_ready());
+            let checked = std::iter::from_fn(|| commands.try_recv().ok())
+                .find(|c| c["op"] == "options")
+                .unwrap();
+            assert_eq!(checked["target"], "machine");
+            // The machine no longer reports the session's tool; the session keeps it.
+            s.event(
+                json!({"event":"options","origin":origin,"accountId":"first","target":"machine","tools":["codex"],"missing":[]}),
+                w,
+                cx,
+            );
+            assert_eq!(s.form.tool, "claude");
+            assert_eq!(s.form.conversation_value(cx), "c1");
+            s.form.select_tool("codex", cx);
+        });
+        w.draw(cx).clear(cx);
+    })?;
+    test.run_until_parked();
+    test.update_window(remote_window.into(), |root, w, cx| {
+        root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+            assert_eq!(s.form.tool, "codex");
+            assert_eq!(
+                s.form.conversation_value(cx),
+                "x9",
+                "a tool resumes what it last had here"
+            );
+            s.form
+                .name
+                .update(cx, |name, cx| name.set_value_silent("Billing API", cx));
+            s.submit(w, cx);
+            let saved = std::iter::from_fn(|| commands.try_recv().ok())
+                .find(|c| c["op"] == "saveSession")
+                .unwrap();
+            assert_eq!(saved["pane"], 2);
+            assert_eq!(saved["form"]["name"], "Billing API");
+            assert_eq!(saved["form"]["tool"], "codex");
+            assert_eq!(saved["form"]["rootDir"], "/work/billing");
+            assert_eq!(saved["form"]["conversation"], "x9");
+            assert_eq!(saved["form"]["delivery"], "manual");
+            assert_eq!(saved["form"]["draft"]["instructions"], "Be brief.");
+            assert_eq!(saved["form"]["draft"]["model"], "opus");
+            assert_eq!(
+                saved["form"]["draft"]["env"],
+                json!([{"name":"API_MODE","value":"fast"}])
+            );
+            assert!(!s.form_ready(), "one save at a time");
+            s.event(
+                json!({"event":"sessionSaved","pane":2,"restart":false}),
+                w,
+                cx,
+            );
+            assert!(s.page == Page::Terminal);
+            assert!(s.form.editing.is_none());
+            // New session starts from an empty form again.
+            s.create_form(origin.into(), "first".into(), w, cx);
+            assert!(s.form.editing.is_none());
+            assert_eq!(s.form.name.read(cx).value(), "");
+            s.dismiss_page(w, cx);
+        });
+    })?;
+    test.run_until_parked();
+    let _ = focused();
     test.update_window(remote_window.into(), |root, w, cx| {
         let ws = root.downcast::<Workspace>().unwrap();
         ws.update(cx, |s, cx| {
@@ -1194,8 +1296,8 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             assert!(matches!(switch_items[0], picker::PickerItem::OpenPane(id) if id == p2));
             assert!(matches!(switch_items[1], picker::PickerItem::OpenPane(id) if id == p1));
             s.open_create_session(w, cx);
-            assert!(s.page == Page::Create);
-            assert_eq!(s.create.origin, "https://outpost.zoco.cc");
+            assert!(s.page == Page::SessionForm);
+            assert_eq!(s.form.origin, "https://outpost.zoco.cc");
             s.show(Page::Terminal, w, cx);
         });
         // Verify iTerm2-style overlay scrollbar: hover reveal, track jump, off-lane thumb drag,

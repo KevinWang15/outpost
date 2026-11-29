@@ -134,7 +134,13 @@ try {
   await page.locator('dialog[open]').waitFor()
   await page.locator('dialog[open] input[name="name"]').fill('Billing API refactor')
   await page.locator('dialog[open] input[name="rootDir"]').fill('~/projects/billing-api')
-  await page.waitForTimeout(200)
+  // The machine's directory suggestion, not the lookup still in progress.
+  await page
+    .locator('dialog[open]')
+    .getByRole('listbox', { name: 'Directories on the machine' })
+    .getByRole('option')
+    .first()
+    .waitFor()
   await page.screenshot({ path: resolve(outDir, 'web-new-session.png') })
   await page.locator('dialog[open]').getByRole('button', { name: 'Cancel' }).click()
   await page.locator('dialog[open]').waitFor({ state: 'detached' })

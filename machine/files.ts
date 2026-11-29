@@ -1,7 +1,9 @@
 // A session's files, in both directions: files its agent published and files
 // sent to it in messages. Each is `<id>/metadata.json` beside
 // `<id>/content/<name>`, so the agent's own tools see the real filename.
+import type * as acp from '@agentclientprotocol/sdk'
 import { open } from 'node:fs/promises'
+import { pathToFileURL } from 'node:url'
 import { terminalFileChunk } from '../shared/terminalFiles'
 import { randomUUID } from 'node:crypto'
 import {
@@ -25,6 +27,7 @@ import {
   maxSessionFileBytes,
   maxSessionFiles,
   parseSessionFile,
+  previewImage,
   sessionFileId,
   sessionFileName,
   sniffMediaType,
@@ -173,6 +176,20 @@ export function readFile(session: string, id: unknown) {
   const path = contentPath(session, file)
   if (statSync(path).size !== file.size) throw new RegistryError('The stored file is incomplete.', 500)
   return { file, path }
+}
+
+/** A prompt's link to one stored session file, as Chat shows it and the agent's own
+ * tools read it. Throws when the file is no longer there. */
+export function fileLink(session: string, id: unknown): acp.ContentBlock {
+  const { file, path } = readFile(session, id)
+  return {
+    type: 'resource_link',
+    name: file.name,
+    uri: pathToFileURL(path).href,
+    size: file.size,
+    ...(previewImage(file) ? { mimeType: file.mediaType } : {}),
+    _meta: { outpost: { file } },
+  }
 }
 
 /** Read only the requested range from this session's immutable published file. */

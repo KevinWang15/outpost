@@ -5,7 +5,6 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { chmodSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs'
 import { createServer, type Server, type Socket } from 'node:net'
-import { pathToFileURL } from 'node:url'
 import * as acp from '@agentclientprotocol/sdk'
 import type { SessionActivity } from '../shared/activity'
 import {
@@ -28,7 +27,7 @@ import { parseSessionFile, previewImage, sessionFileId } from '../shared/session
 import { activity as makeActivity, readActivity, sameActivity, saveActivity } from './activity'
 import { recordEvent } from './events'
 import { followConversation } from './registry'
-import { contentPath, filesDirectory, readFile } from './files'
+import { contentPath, fileLink, filesDirectory } from './files'
 import { readLaunchConfig, socketAddress, statePath } from './state'
 import { terminalService } from '../shared/terminalService'
 
@@ -276,7 +275,11 @@ export class ChatHost {
     this.info.nativeId = this.sessionId
     this.setState('ready')
     void connection.closed.then(() => {
-      if (!this.ended) this.fail(this.exitMessage('The coding tool closed its connection.'))
+      if (this.ended) return
+      // A tool that exits closes its connection too, just before its exit status
+      // arrives, and that status says more.
+      const closed = setTimeout(() => this.fail(this.exitMessage('The coding tool closed its connection.')), 1000)
+      this.child?.once('exit', () => clearTimeout(closed))
     })
     this.pump()
   }
@@ -455,10 +458,14 @@ export class ChatHost {
     this.lastTurn = next.turn
     this.record({ kind: 'started', turn: next.turn })
     this.activityChanged()
-    const agent = this.connection.agent
-    agent.request('session/prompt', { sessionId: this.sessionId, prompt: this.inline(next.prompt) }).then(
+    const connection = this.connection
+    connection.agent.request('session/prompt', { sessionId: this.sessionId, prompt: this.inline(next.prompt) }).then(
       result => this.finish(next.turn, result.stopReason, null),
-      error => this.finish(next.turn, 'error', describeError(error)),
+      error => {
+        // A connection that closed says nothing of why: the tool's exit (or its
+        // closed connection, if it stays) ends the turn with the reason.
+        if (!connection.signal.aborted) this.finish(next.turn, 'error', describeError(error))
+      },
     )
   }
 
@@ -466,20 +473,10 @@ export class ChatHost {
 
   /** A resource link to one stored session file, which the agent reads with its own tools. */
   private link(id: string): acp.ContentBlock {
-    let stored: ReturnType<typeof readFile>
     try {
-      stored = readFile(this.launch.session, id)
+      return fileLink(this.launch.session, id)
     } catch {
       throw new Error('An attached file is no longer in this session. Attach it again.')
-    }
-    const { file, path } = stored
-    return {
-      type: 'resource_link',
-      name: file.name,
-      uri: pathToFileURL(path).href,
-      size: file.size,
-      ...(previewImage(file) ? { mimeType: file.mediaType } : {}),
-      _meta: { outpost: { file } },
     }
   }
 

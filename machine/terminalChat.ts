@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { statSync } from 'node:fs'
+import { relative, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type * as acp from '@agentclientprotocol/sdk'
 import { ChatJournal, chatHost, validChatOrigin, type ChatEntryInput, type ChatInfo } from '../shared/chatHost'
 import type { SessionRecord } from '../shared/model'
@@ -11,7 +13,7 @@ import { harness } from './harnesses'
 import { current, readRegistry, session as findSession } from './registry'
 import { readJson, statePath, terminalSocket } from './state'
 import { lines, reverseRecords, Scan } from './stores'
-import { filesDirectory, listFiles } from './files'
+import { fileLink, filesDirectory, listFiles } from './files'
 import type { SessionFile } from '../shared/sessionFiles'
 import type { Delivery } from './delivery'
 import { ViewStream } from './viewStream'
@@ -25,6 +27,41 @@ const chatPrompt = (text: string) => {
   return match ? { key: match[1], text: text.slice(match.index + match[0].length) } : { key: null, text }
 }
 const textBlock = (text: string) => ({ type: 'text' as const, text })
+/** A link to a stored file as an ACP adapter writes it into the prompt
+ * (`[@name](file://…)`), or a path on a line of its own, as a delivered message
+ * lists its files. */
+const fileReference = /\[@[^\]\n]*\]\((file:\/\/[^)\s]+)\)|^(\/[^\n]+)$/gm
+
+/** A prompt's blocks: its text, with each reference to one of the session's stored
+ * files as that file, so Chat shows it as it shows attachments. */
+export function promptBlocks(session: string, text: string): acp.ContentBlock[] {
+  const files = filesDirectory(session)
+  const blocks: acp.ContentBlock[] = []
+  let rest = 0
+  for (const match of text.matchAll(fileReference)) {
+    let path: string
+    try {
+      path = match[1] ? fileURLToPath(match[1]) : match[2]
+    } catch {
+      continue
+    }
+    const [id, content, name, ...more] = relative(files, path).split(sep)
+    if (content !== 'content' || !name || more.length) continue
+    let link: acp.ContentBlock
+    try {
+      link = fileLink(session, id)
+    } catch {
+      continue // Removed since: the reference stays text.
+    }
+    const before = text.slice(rest, match.index).trim()
+    if (before) blocks.push(textBlock(before))
+    blocks.push(link)
+    rest = match.index + match[0].length
+  }
+  const after = text.slice(rest).trim()
+  if (after || !blocks.length) blocks.push(textBlock(blocks.length ? after : text))
+  return blocks
+}
 const signature = (path: string) => {
   const s = statSync(path, { throwIfNoEntry: false })
   return s ? [s.ino, s.mtimeMs, s.size].join(':') : ''
@@ -240,7 +277,7 @@ export class TerminalChat extends ViewStream {
     }
     const start = (id: string, text: string, key: string | null) => {
       turn = id
-      add({ kind: 'queued', turn, key, origin: { kind: 'user' }, prompt: [textBlock(text)] })
+      add({ kind: 'queued', turn, key, origin: { kind: 'user' }, prompt: promptBlocks(this.record.id, text) })
       add({ kind: 'started', turn })
     }
     for (const m of this.tail.messages) {
@@ -251,7 +288,9 @@ export class TerminalChat extends ViewStream {
         if (key) seen.add(key)
         const id = key ?? 'terminal-' + m.id
         if (m.turnId) nativeTurns.set(m.turnId, id)
-        start(id, text, key)
+        // A prompt from Chat shows as it was sent; the tool may record its files its own way.
+        const sent = key ? this.receipts.find(d => d.key === key) : undefined
+        start(id, sent ? chatPrompt(sent.text).text : text, key)
       } else
         add({
           kind: 'update',
@@ -276,7 +315,7 @@ export class TerminalChat extends ViewStream {
         turn: d.key,
         key: d.key,
         origin: { kind: 'user' },
-        prompt: [textBlock(chatPrompt(d.text).text)],
+        prompt: promptBlocks(this.record.id, chatPrompt(d.text).text),
       })
       if (d.state === 'waiting') continue
       add({ kind: 'started', turn: d.key })

@@ -121,9 +121,9 @@ test('a coding tool that crashes mid-turn ends its delivery with a notice', asyn
     const channel = await hub.saveChannel(chat.owner, { name: 'crash', topic: '', members: [chat.ref(coder)] })
     await hub.post(chat.owner, channel.id, 'p1', '@coder crash now')
     const notice = await until(() => chat.messages().find(message => message.author.kind === 'outpost'), 'a notice')
-    assert.match(notice.text, /@coder failed: The coding tool closed its connection/)
+    assert.match(notice.text, /@coder failed: The coding tool exited with status 3/)
     assert.equal(chat.deliveries()[0].state, 'done')
-    assert.match(chat.deliveries()[0].error ?? '', /closed its connection/)
+    assert.match(chat.deliveries()[0].error ?? '', /exited with status 3/)
   } finally {
     await chat.close()
   }

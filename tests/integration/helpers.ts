@@ -110,12 +110,16 @@ export async function removeHome(directory: string, home: string) {
   const registry = JSON.parse(
     await readFile(join(home, '.outpost', 'registry.json'), 'utf8').catch(() => '{"sessions":[]}'),
   )
-  const previous = state.directory
+  // As the machine's own processes do, work in its state directory: a long socket path
+  // is addressed relative to it.
+  const previous = { directory: state.directory, cwd: process.cwd() }
   state.directory = join(home, '.outpost')
+  process.chdir(state.directory)
   try {
     for (const session of registry.sessions) await stopDriver(session.id)
   } finally {
-    state.directory = previous
+    process.chdir(previous.cwd)
+    state.directory = previous.directory
   }
   // Processes just killed (an app's helpers, say) may still be writing into it.
   await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })

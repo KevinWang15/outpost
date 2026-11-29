@@ -5,7 +5,8 @@ use std::io::Cursor;
 #[derive(Default)]
 pub(crate) struct FilePreviews {
     entries: HashMap<String, PreviewState>,
-    most_recent: Option<(String, Arc<Image>)>,
+    /// The last full image decoded, with its size in pixels.
+    most_recent: Option<(String, Arc<Image>, (u32, u32))>,
     badge: SnapshotSource,
 }
 enum PreviewState {
@@ -20,7 +21,7 @@ impl FilePreviews {
         if self
             .most_recent
             .as_ref()
-            .is_some_and(|(id, _)| !self.entries.contains_key(id))
+            .is_some_and(|(id, ..)| !self.entries.contains_key(id))
         {
             self.most_recent = None;
         }
@@ -66,13 +67,14 @@ impl Workspace {
     fn view_file(&mut self, id: Id, file: &Value, cx: &mut Context<Self>) {
         self.overlay = None;
         self.files.preview_id = Some(strval(file, "id"));
-        self.files.preview = self.panes[&id]
+        let ready = self.panes[&id]
             .read(cx)
             .file_previews
             .most_recent
             .as_ref()
-            .filter(|(key, _)| file["id"] == *key)
-            .map(|(_, image)| image.clone());
+            .filter(|(key, ..)| file["id"] == *key)
+            .map(|(_, image, size)| (image.clone(), *size));
+        self.set_preview(ready);
         self.message.clear();
         if self.files.preview.is_none() && supported(file) {
             self.request_preview(id, file, cx);
@@ -143,6 +145,7 @@ impl Workspace {
                     Ok::<_, anyhow::Error>((
                         Arc::new(Image::from_bytes(format, bytes)),
                         Arc::new(Image::from_bytes(ImageFormat::Png, png.into_inner())),
+                        (w, h),
                     ))
                 });
                 let pane = pane.downgrade();
@@ -153,15 +156,16 @@ impl Workspace {
                             return;
                         }
                         match result {
-                            Ok((original, thumb)) => {
+                            Ok((original, thumb, size)) => {
                                 p.file_previews
                                     .entries
                                     .insert(file.clone(), PreviewState::Ready(thumb));
                                 p.file_previews.most_recent =
-                                    Some((file.clone(), original.clone()));
+                                    Some((file.clone(), original.clone(), size));
                                 cx.emit(PreviewReady {
                                     file,
                                     image: original,
+                                    size,
                                 });
                             }
                             Err(error) => {
@@ -178,9 +182,9 @@ impl Workspace {
             _ => {}
         }
     }
-    fn close_viewer(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close_viewer(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.files.preview_id = None;
-        self.files.preview = None;
+        self.set_preview(None);
         self.overlay = self
             .tabs
             .get(self.current)
@@ -208,10 +212,15 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.files.preview_id.is_some() {
+            let center = point(0., 0.);
             match e.keystroke.key.as_str() {
                 "escape" => self.close_viewer(w, cx),
                 "left" => self.browse_file(-1, cx),
                 "right" => self.browse_file(1, cx),
+                "=" | "+" => self.zoom_image(|v, s| v.zoom(image_view::STEP, center, s), w, cx),
+                "-" => self.zoom_image(|v, s| v.zoom(1. / image_view::STEP, center, s), w, cx),
+                "0" => self.zoom_image(|v, s| v.zoom_to(None, center, s), w, cx),
+                "1" => self.zoom_image(|v, s| v.zoom_to(Some(1.), center, s), w, cx),
                 _ => {}
             }
         } else if matches!(self.overlay, Some(OverlayMenu::Files(_))) && e.keystroke.key == "escape"
@@ -425,19 +434,8 @@ impl Workspace {
         let files = items(&pane.files);
         let idx = files.iter().position(|f| f["id"] == key)?;
         let file = &files[idx];
-        let stage = if let Some(image) = &self.files.preview {
-            img(image.clone())
-                .size_full()
-                .object_fit(ObjectFit::Contain)
-                .with_fallback(|| {
-                    text(
-                        "Could not display this image. Use Save as… to open it locally.",
-                        14.,
-                        TEXT,
-                    )
-                    .into_any_element()
-                })
-                .into_any_element()
+        let stage = if let (Some(image), Some(view)) = (&self.files.preview, self.files.view) {
+            self.image_stage(image.clone(), view, cx)
         } else if !supported(file) {
             empty_state(LucideIcon::File, "Preview not supported")
                 .description("Save this file to open it locally.")
@@ -532,17 +530,298 @@ impl Workspace {
                                 .on_click(cx.listener(|s, _, _, cx| s.browse_file(1, cx))),
                         ),
                 )
-                .child(row().justify_center().py(px(8.)).child(text(
-                    format!("{} / {}", idx + 1, files.len()),
-                    12.,
-                    MUTED,
-                )))
+                .child(
+                    row()
+                        .justify_center()
+                        .gap(px(4.))
+                        .py(px(6.))
+                        .children(self.zoom_controls(cx))
+                        .child(text(format!("{} / {}", idx + 1, files.len()), 12., MUTED)),
+                )
                 .into_any_element(),
         )
     }
 }
+/// A mouse wheel's zoom per line it scrolls: three lines, one notch, is a fifth.
+const WHEEL_ZOOM: f32 = 1.0627;
+const ZOOM_SECS: f32 = 0.16;
+
+fn stage_size(bounds: Bounds<Pixels>) -> Size<f32> {
+    size(f32::from(bounds.size.width), f32::from(bounds.size.height))
+}
+
+impl Workspace {
+    /// Show `ready` (an image and its size in pixels), at its fit, or nothing.
+    pub(super) fn set_preview(&mut self, ready: Option<(Arc<Image>, (u32, u32))>) {
+        self.files.view = ready
+            .as_ref()
+            .map(|(_, (w, h))| image_view::ImageView::new(*w, *h));
+        self.files.preview = ready.map(|(image, _)| image);
+        self.files.panning = None;
+        self.files.zooming = None;
+    }
+
+    /// The stage's size, and `position` relative to its center.
+    fn stage_point(&self, position: Point<Pixels>) -> Option<(Size<f32>, Point<f32>)> {
+        let bounds = self.files.stage?;
+        let center = bounds.center();
+        Some((
+            stage_size(bounds),
+            point(
+                f32::from(position.x - center.x),
+                f32::from(position.y - center.y),
+            ),
+        ))
+    }
+
+    /// Change the view at once, as wheels, pinches and drags do.
+    fn adjust_image(
+        &mut self,
+        change: impl FnOnce(&mut image_view::ImageView, Size<f32>),
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(bounds), Some(view)) = (self.files.stage, self.files.view.as_mut()) else {
+            return;
+        };
+        self.files.zooming = None;
+        change(view, stage_size(bounds));
+        cx.notify();
+    }
+
+    /// Change the view in a short animation, as buttons, keys and double-clicks do.
+    pub(super) fn zoom_image(
+        &mut self,
+        change: impl FnOnce(&mut image_view::ImageView, Size<f32>),
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(bounds), Some(from)) = (self.files.stage, self.files.view) else {
+            return;
+        };
+        // A zoom in progress continues from where its target is.
+        let mut to = self.files.zooming.map_or(from, |(_, _, to)| to);
+        change(&mut to, stage_size(bounds));
+        self.files.zooming = Some((std::time::Instant::now(), from, to));
+        self.step_zoom(w, cx);
+    }
+
+    fn step_zoom(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let (Some((start, from, to)), Some(bounds)) = (self.files.zooming, self.files.stage) else {
+            return;
+        };
+        let t = (start.elapsed().as_secs_f32() / ZOOM_SECS).clamp(0., 1.);
+        let eased = 1. - (1. - t).powi(3);
+        if t >= 1. {
+            self.files.view = Some(to);
+            self.files.zooming = None;
+        } else {
+            self.files.view = Some(image_view::ImageView::between(
+                &from,
+                &to,
+                eased,
+                stage_size(bounds),
+            ));
+            let weak = cx.weak_entity();
+            w.on_next_frame(move |w, cx| {
+                let _ = weak.update(cx, |s, cx| s.step_zoom(w, cx));
+            });
+        }
+        cx.notify();
+    }
+
+    fn image_stage(
+        &self,
+        image: Arc<Image>,
+        view: image_view::ImageView,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let this = cx.weak_entity();
+        let probe = canvas(
+            move |bounds, _, cx| {
+                let _ = this.update(cx, |s, cx| {
+                    if s.files.stage != Some(bounds) {
+                        s.files.stage = Some(bounds);
+                        cx.notify();
+                    }
+                });
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
+        let picture = img(image).with_fallback(|| {
+            text(
+                "Could not display this image. Use Save as… to open it locally.",
+                14.,
+                TEXT,
+            )
+            .into_any_element()
+        });
+        let stage = self.files.stage.map(stage_size);
+        let picture = match stage {
+            Some(stage) => {
+                let (origin, shown) = view.frame(stage);
+                picture
+                    .absolute()
+                    .left(px(origin.x))
+                    .top(px(origin.y))
+                    .w(px(shown.width))
+                    .h(px(shown.height))
+                    .object_fit(ObjectFit::Fill)
+            }
+            // Before the stage is measured, the first frame shows the fit.
+            None => picture.size_full().object_fit(ObjectFit::ScaleDown),
+        };
+        let grabbable = stage.is_some_and(|stage| view.can_pan(stage));
+        div()
+            .id("image-stage")
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .when(grabbable, |d| {
+                d.cursor(if self.files.panning.is_some() {
+                    CursorStyle::ClosedHand
+                } else {
+                    CursorStyle::OpenHand
+                })
+            })
+            .on_scroll(cx.listener(|s, e: &ScrollEvent, _, cx| {
+                let Some((_, anchor)) = s.stage_point(e.position) else {
+                    return;
+                };
+                let zoom = e.modifiers.control || e.modifiers.platform;
+                s.adjust_image(
+                    |view, stage| match e.delta {
+                        // A mouse wheel zooms where it points.
+                        ScrollDelta::Lines(lines) => {
+                            view.zoom(WHEEL_ZOOM.powf(lines.y), anchor, stage)
+                        }
+                        // A touchpad scroll moves the image; with Ctrl (or ⌘) it zooms,
+                        // as touchpads that send a pinch as Ctrl+scroll expect.
+                        ScrollDelta::Pixels(delta) if zoom => {
+                            view.zoom((f32::from(delta.y) / 200.).exp(), anchor, stage)
+                        }
+                        ScrollDelta::Pixels(delta) => {
+                            view.pan(point(f32::from(delta.x), f32::from(delta.y)), stage)
+                        }
+                    },
+                    cx,
+                );
+                cx.stop_propagation();
+            }))
+            .on_pinch(cx.listener(|s, e: &PinchEvent, _, cx| {
+                let Some((_, anchor)) = s.stage_point(e.position) else {
+                    return;
+                };
+                s.adjust_image(
+                    |view, stage| view.zoom((1. + e.delta).max(0.05), anchor, stage),
+                    cx,
+                );
+                cx.stop_propagation();
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|s, e: &MouseDownEvent, w, cx| {
+                    if e.click_count == 2 {
+                        if let Some((_, anchor)) = s.stage_point(e.position) {
+                            s.zoom_image(|view, stage| view.toggle(anchor, stage), w, cx);
+                        }
+                        return;
+                    }
+                    if s.files
+                        .stage
+                        .is_some_and(|b| s.files.view.is_some_and(|v| v.can_pan(stage_size(b))))
+                    {
+                        s.files.panning = Some(e.position);
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
+                let Some(last) = s.files.panning else {
+                    return;
+                };
+                if e.pressed_button != Some(MouseButton::Left) {
+                    s.files.panning = None;
+                    cx.notify();
+                    return;
+                }
+                s.files.panning = Some(e.position);
+                let delta = point(
+                    f32::from(e.position.x - last.x),
+                    f32::from(e.position.y - last.y),
+                );
+                s.adjust_image(|view, stage| view.pan(delta, stage), cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|s, _: &MouseUpEvent, _, cx| {
+                    s.files.panning = None;
+                    cx.notify();
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|s, _: &MouseUpEvent, _, cx| {
+                    s.files.panning = None;
+                    cx.notify();
+                }),
+            )
+            .child(probe)
+            .child(picture)
+            .into_any_element()
+    }
+
+    /// Zoom out, the zoom level (which toggles fit and actual size) and zoom in.
+    fn zoom_controls(&self, cx: &Context<Self>) -> Option<Div> {
+        let view = self.files.view?;
+        self.files.preview.as_ref()?;
+        let stage = self.files.stage.map(stage_size)?;
+        let shown = self.files.zooming.map_or(view, |(_, _, to)| to);
+        let fitted = shown.fitted();
+        let fit = shown.fit(stage);
+        let scale = shown.scale(stage);
+        let center = point(0., 0.);
+        Some(
+            row()
+                .gap(px(2.))
+                .mr(px(10.))
+                .child(
+                    action("zoom-out", LucideIcon::ZoomOut, "Zoom out (−)")
+                        .disabled(scale <= fit * 1.0001)
+                        .on_click(cx.listener(move |s, _, w, cx| {
+                            s.zoom_image(|v, st| v.zoom(1. / image_view::STEP, center, st), w, cx)
+                        })),
+                )
+                .child(
+                    Button::new("zoom-level")
+                        .ghost()
+                        .size(ComponentSize::Sm)
+                        .label(format!("{}%", shown.percent(stage)))
+                        .tooltip_text(if fitted {
+                            "Actual size (1)"
+                        } else {
+                            "Fit to window (0)"
+                        })
+                        .on_click(cx.listener(move |s, _, w, cx| {
+                            s.zoom_image(|v, st| v.toggle(center, st), w, cx)
+                        })),
+                )
+                .child(
+                    action("zoom-in", LucideIcon::ZoomIn, "Zoom in (+)")
+                        .disabled(scale >= image_view::MAX_SCALE.max(fit) * 0.9999)
+                        .on_click(cx.listener(move |s, _, w, cx| {
+                            s.zoom_image(|v, st| v.zoom(image_view::STEP, center, st), w, cx)
+                        })),
+                ),
+        )
+    }
+}
+
 pub(crate) struct PreviewReady {
     pub file: String,
     pub image: Arc<Image>,
+    /// Width and height in pixels.
+    pub size: (u32, u32),
 }
 impl gpui::EventEmitter<PreviewReady> for Pane {}

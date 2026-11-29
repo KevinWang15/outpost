@@ -236,7 +236,7 @@ impl Workspace {
                             .is_some_and(|id| !items(&e["files"]).iter().any(|f| f["id"] == *id))
                     {
                         self.files.preview_id = None;
-                        self.files.preview = None;
+                        self.set_preview(None);
                     }
                 }
             }

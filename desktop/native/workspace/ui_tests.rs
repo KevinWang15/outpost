@@ -162,6 +162,178 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             frames.push(frame);
         }
     }
+    // The file viewer zooms and pans an image with the wheel, a pinch, a drag,
+    // a double-click and keys.
+    {
+        let viewer = test.open_window(size(px(1000.), px(700.)), |w, cx| {
+            cx.new(|cx| Workspace::new(false, w, cx))
+        })?;
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_fn(1600, 1200, |x, y| {
+            if (x / 100 + y / 100) % 2 == 0 {
+                image::Rgba([40, 120, 200, 255])
+            } else {
+                image::Rgba([235, 235, 235, 255])
+            }
+        })
+        .write_to(&mut png, image::ImageFormat::Png)?;
+        let picture = Arc::new(gpui::Image::from_bytes(
+            gpui::ImageFormat::Png,
+            png.into_inner(),
+        ));
+        let render = |test: &mut HeadlessAppContext| {
+            test.run_until_parked();
+            test.update_window(viewer.into(), |_, w, cx| w.draw(cx).clear(cx))
+                .unwrap();
+        };
+        test.update_window(viewer.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.local(None, w, cx);
+                let pane = s.active().unwrap();
+                pane.update(cx, |p, _| {
+                    p.files = json!([{"id": "shot", "name": "shot.png", "mediaType": "image/png",
+                        "size": 1, "createdAt": "2026-11-29T12:00:00.000Z"}]);
+                });
+                s.files.preview_id = Some("shot".into());
+                s.set_preview(Some((picture.clone(), (1600, 1200))));
+            });
+        })?;
+        render(&mut test);
+        // Render twice: the first frame measures the stage.
+        render(&mut test);
+        let state = |test: &mut HeadlessAppContext| {
+            test.update_window(viewer.into(), |root, _, cx| {
+                let s = root.downcast::<Workspace>().unwrap().read(cx);
+                let bounds = s.files.stage.expect("the stage is measured");
+                let stage = size(f32::from(bounds.size.width), f32::from(bounds.size.height));
+                (bounds, s.files.view.unwrap(), stage)
+            })
+            .unwrap()
+        };
+        let (bounds, view, stage) = state(&mut test);
+        assert!(view.fitted() && view.fit(stage) < 1.);
+        let center = bounds.center();
+        let dispatch = |test: &mut HeadlessAppContext, event: PlatformInput| {
+            test.update_window(viewer.into(), |_, w, cx| {
+                w.dispatch_event(event, cx);
+            })
+            .unwrap();
+        };
+        // A wheel notch up zooms in where the pointer is.
+        let pointer = point(center.x + px(120.), center.y - px(80.));
+        dispatch(
+            &mut test,
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position: pointer,
+                ..Default::default()
+            }),
+        );
+        dispatch(
+            &mut test,
+            PlatformInput::Scroll(ScrollEvent {
+                position: pointer,
+                delta: ScrollDelta::Lines(point(0., 3.)),
+                ..Default::default()
+            }),
+        );
+        let (_, zoomed, _) = state(&mut test);
+        let fit = view.fit(stage);
+        assert!(
+            (zoomed.scale(stage) / fit - 1.2).abs() < 0.01,
+            "one notch is a fifth larger"
+        );
+        assert!(
+            zoomed.offset.x < 0. && zoomed.offset.y > 0.,
+            "the image grows away from the pointer"
+        );
+        // A pinch zooms further.
+        dispatch(
+            &mut test,
+            PlatformInput::Pinch(PinchEvent {
+                position: center,
+                delta: 1.,
+                ..Default::default()
+            }),
+        );
+        let (_, pinched, _) = state(&mut test);
+        assert!((pinched.scale(stage) / zoomed.scale(stage) - 2.).abs() < 0.01);
+        assert!(pinched.can_pan(stage));
+        // A drag moves it, by as much as the pointer moved.
+        let start = center;
+        let end = point(center.x - px(60.), center.y - px(40.));
+        dispatch(
+            &mut test,
+            PlatformInput::MouseDown(MouseDownEvent {
+                position: start,
+                button: MouseButton::Left,
+                click_count: 1,
+                ..Default::default()
+            }),
+        );
+        dispatch(
+            &mut test,
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position: end,
+                pressed_button: Some(MouseButton::Left),
+                ..Default::default()
+            }),
+        );
+        dispatch(
+            &mut test,
+            PlatformInput::MouseUp(MouseUpEvent {
+                position: end,
+                button: MouseButton::Left,
+                click_count: 1,
+                ..Default::default()
+            }),
+        );
+        let (_, dragged, _) = state(&mut test);
+        assert!((dragged.offset.x - (pinched.offset.x - 60.)).abs() < 0.5);
+        assert!((dragged.offset.y - (pinched.offset.y - 40.)).abs() < 0.5);
+        render(&mut test);
+        if let Some(dir) = std::env::var_os("OUTPOST_TEST_SCREENSHOTS") {
+            test.capture_screenshot(viewer.into())?
+                .save(PathBuf::from(&dir).join("image-viewer-zoomed.png"))?;
+        }
+        // 0 fits it again (animated), and a double-click shows it at its own size.
+        test.update_window(viewer.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.zoom_image(|v, st| v.zoom_to(None, point(0., 0.), st), w, cx);
+            });
+        })?;
+        let settle = |test: &mut HeadlessAppContext| {
+            for _ in 0..40 {
+                test.update_window(viewer.into(), |_, w, cx| {
+                    w.simulate_next_frame(cx);
+                })
+                .unwrap();
+                render(test);
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        };
+        settle(&mut test);
+        assert!(state(&mut test).1.fitted());
+        dispatch(
+            &mut test,
+            PlatformInput::MouseDown(MouseDownEvent {
+                position: center,
+                button: MouseButton::Left,
+                click_count: 2,
+                ..Default::default()
+            }),
+        );
+        settle(&mut test);
+        let (_, actual, _) = state(&mut test);
+        assert_eq!(actual.percent(stage), 100);
+        test.update_window(viewer.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.close_viewer(w, cx);
+                assert!(s.files.view.is_none() && s.files.preview.is_none());
+            });
+            w.remove_window();
+        })?;
+        test.run_until_parked();
+    }
     // Drive remote panes through the same focus and window activation callbacks as the app.
     let (bridge, commands) = Bridge::recording();
     let remote_window = test.open_window(size(px(700.), px(500.)), |w, cx| {

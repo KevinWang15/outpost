@@ -524,7 +524,9 @@ that pane. The **×** in the tab strip closes the whole tab.
 Right-click a tab or the terminal to open terminal actions. You can search
 scrollback, change its limit in **Terminal Settings**, compose a multiline message, clear the screen, copy a selection or
 paste text. Managed panes can attach clipboard images, list session files, preview raster
-images and save files through a native file dialog. Closing a local terminal
+images and save files through a native file dialog. In the preview, the mouse wheel, a
+pinch or + and − zoom where you point, a drag moves a zoomed image, a double-click or the
+percentage switches between fit and actual size, and 0 fits it again. Closing a local terminal
 ends its shell. A managed session continues running on its machine.
 
 | Action | macOS | Windows |

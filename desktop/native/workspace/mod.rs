@@ -4,6 +4,7 @@ mod events;
 pub(crate) mod files;
 mod find;
 mod home;
+mod image_view;
 mod panes;
 mod picker;
 mod session_form;
@@ -102,6 +103,14 @@ struct PickerState {
 struct FilesState {
     preview_id: Option<String>,
     preview: Option<Arc<Image>>,
+    /// How the previewed image is zoomed and panned.
+    view: Option<image_view::ImageView>,
+    /// The viewer's stage, as last laid out.
+    stage: Option<Bounds<Pixels>>,
+    /// Where the pointer was while a drag pans the image.
+    panning: Option<Point<Pixels>>,
+    /// An animated zoom: when it started, and the views it goes between.
+    zooming: Option<(std::time::Instant, image_view::ImageView, image_view::ImageView)>,
 }
 
 type Transfer = (Tab, BTreeMap<Id, Entity<Pane>>, HashMap<u64, Id>);
@@ -452,7 +461,7 @@ impl Workspace {
         self.message.clear();
         self.overlay = None;
         self.files.preview_id = None;
-        self.files.preview = None;
+        self.set_preview(None);
         self.form.close_all(cx);
         if self.page != Page::Terminal && self.find.open {
             self.find.open = false;
@@ -607,7 +616,7 @@ impl Workspace {
         });
         let ready = cx.subscribe(p, move |s, p, e: &files::PreviewReady, cx| {
             if s.active().as_ref() == Some(&p) && s.files.preview_id.as_deref() == Some(&e.file) {
-                s.files.preview = Some(e.image.clone());
+                s.set_preview(Some((e.image.clone(), e.size)));
                 cx.notify();
             }
         });
@@ -1040,7 +1049,7 @@ impl Workspace {
         self.clear_pane_sticky_toast(id);
         if self.active().as_ref() == Some(&pane) && self.files.preview_id.is_some() {
             self.files.preview_id = None;
-            self.files.preview = None;
+            self.set_preview(None);
         }
         pane.update(cx, |p, cx| p.reconnect(cx));
     }

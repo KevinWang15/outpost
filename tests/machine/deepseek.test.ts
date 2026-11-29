@@ -43,6 +43,15 @@ function records(id = 'native-example', version = 4): Record<string, unknown>[] 
       time: 1794380400002,
       data: { turn: 1, message: { role: 'tool', content: [{ type: 'text', text: 'Cache test passed' }] } },
     },
+    {
+      type: 'user/message',
+      seq: 3,
+      data: {
+        role: 'user',
+        source: { kind: 'runtime-context', form: 'snapshot' },
+        content: [{ type: 'text', text: 'Current runtime context. RUNTIME_CONTEXT' }],
+      },
+    },
     { type: 'system/message', seq: 3, data: { message: { content: 'SYSTEM_SECRET' } } },
     { type: 'request/header', seq: 4, data: { credentials: 'CREDENTIAL_SECRET' } },
     { type: 'session/title', seq: 5, data: { title: 'Named DeepSeek session' } },
@@ -82,7 +91,13 @@ test('raw and compressed generations read once, as canonical messages, and are s
   const messages = batch.files.flatMap(file => file.messages)
   assert.equal(messages.length, 15)
   assert.deepEqual(new Set(messages.map(message => message.role)), new Set(['user', 'assistant', 'tool']))
-  for (const forbidden of ['SYSTEM_SECRET', 'CREDENTIAL_SECRET', 'IMAGE_SECRET', 'DUPLICATE_RAW_DELTAS'])
+  for (const forbidden of [
+    'SYSTEM_SECRET',
+    'CREDENTIAL_SECRET',
+    'IMAGE_SECRET',
+    'DUPLICATE_RAW_DELTAS',
+    'RUNTIME_CONTEXT',
+  ])
     assert.ok(!JSON.stringify(messages).includes(forbidden), forbidden)
   const found = searchConversations('缓存', 'deepseek', [])
   assert.equal(found.sessions.length, 5)

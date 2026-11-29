@@ -176,6 +176,19 @@ export class DeepSeek extends Harness {
     yield* this.generations(home)
   }
 
+  /** A conversation's committed user and assistant messages, oldest first. */
+  *messages(home: string, conversation: string) {
+    for (const path of this.generations(home)) {
+      if (path.split(sep).at(-2) !== conversation) continue
+      for (const line of this.historyBytes(path).data.toString('utf8').split('\n')) {
+        const record = decode(line)
+        if (!record) continue
+        for (const message of this.historyMessages(record))
+          if (message.kind === 'message' && message.role !== 'tool' && message.text.trim()) yield message
+      }
+    }
+  }
+
   historySession(path: string, home: string) {
     const parts = relative(home, path).split(sep)
     if (parts.length !== 4 || parts[0] !== 'sessions' || !generation.test(parts[3]))
@@ -188,6 +201,9 @@ export class DeepSeek extends Harness {
     const data = record.data
     if (!role || !isRecord(data)) return
     const entry = isRecord(data.message) ? data.message : data
+    // The harness adds its own context (runtime snapshots, model-change notices)
+    // as user messages with another source; they are not the user's words.
+    if (role === 'user' && isRecord(entry.source) && entry.source.kind !== 'user') return
     // Only committed messages; deltas, attempts, credentials and prompts are absent.
     yield historyMessage(
       role,

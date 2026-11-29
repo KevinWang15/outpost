@@ -942,7 +942,10 @@ never construct Outpost's server:
   preferences. Only a missing registry is initialized; malformed registry data
   is rejected. Plugin commands must be names on the PATH, so the plugin runs
   `env` with the exact `outpost-terminal` path. An ordinary Kimi launch loads
-  the installed plugin with no binding and sees no Outpost tools.
+  the installed plugin with no binding and sees no Outpost tools. Chat runs
+  `kimi acp` through `outpost-terminal agent kimi` (`machine/agents/kimi.ts`): a
+  reopened conversation replays each prompt joined with the `<system-reminder>`
+  blocks Kimi added to it, and the transport removes them from the replay.
 - **Antigravity CLI:** one Outpost plugin in `~/.outpost/integrations/antigravity/outpost/`
   registered in `.gemini/config/plugins.json` declares activity hooks and
   Outpost's server for terminal launches (`agy acp` does not load plugin MCP
@@ -1240,8 +1243,13 @@ ID, with `DSH_HOME` pinned per session. Its official package exposes ACP. Outpos
 and serves its interactive transcript to web and desktop terminals. `outpost-terminal agent
 deepseek` (`machine/agents/deepseek.ts`) maps the chat host's `session/load` to
 the advertised `session/resume`, forwarding all other requests, permissions,
-updates and invocation-scoped MCP descriptors. It does not add replay or
-system-prompt capabilities the native server lacks.
+updates and invocation-scoped MCP descriptors. Resume replays nothing, so the
+transport replays the conversation's latest messages from the native history
+(at most 300, or 512 KiB), as `session/load` would. It adds no system-prompt
+capability the native server lacks. DeepSeek stores its own context (runtime
+snapshots, model-change notices) as user messages with another `source.kind`;
+history reads and the replay leave them out. The tool transports share one
+stdio relay (`machine/agents/relay.ts`).
 
 Native DeepSeek session stores select the highest JSONL generation per session,
 including `.jsonl.zstd`. The adapter's `historyBytes` decodes a file with the

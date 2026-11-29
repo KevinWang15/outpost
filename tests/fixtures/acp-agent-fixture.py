@@ -427,7 +427,11 @@ def handle(message):
             send({'jsonrpc': '2.0', 'id': identifier, 'error': {'code': -32002, 'message': 'Session not found'}})
             return
         session = open_session(params, params['sessionId'])
-        for index, (kind, text) in enumerate(records):
+        # DeepSeek Harness's session/resume, like ACP's, does not replay the conversation.
+        for index, (kind, text) in enumerate([] if variant == 'deepseek' else records):
+            # Kimi Code replays each prompt joined with the reminders it added to it.
+            if variant == 'kimi' and kind == 'user':
+                text += '<system-reminder>\nToday is the fixture date.\n</system-reminder>'
             notify(
                 params['sessionId'],
                 {

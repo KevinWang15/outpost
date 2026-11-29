@@ -6,7 +6,7 @@ import type { SessionRecord } from '../../shared/model'
 import { shellJoin } from '../../shared/shell'
 import { terminalService } from '../../shared/terminalService'
 import { withRpc } from '../rpc'
-import { locked, readJson, statePath, writeJson } from '../state'
+import { locked, machineExecutable, readJson, statePath, writeJson } from '../state'
 import { foldLines, glob, isRecord, newest, strings, timestamp, type Scan } from '../stores'
 import {
   acpServer,
@@ -228,7 +228,8 @@ export class Kimi extends Harness {
   }
 
   chat(executable: string) {
-    return { command: [executable, 'acp'], env: {} }
+    // A small transport keeps Kimi's own reminders out of reopened conversations.
+    return { command: [machineExecutable(), 'agent', 'kimi', executable], env: {} }
   }
 
   async chatServers(launch: Launch) {

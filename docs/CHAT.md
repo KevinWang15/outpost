@@ -61,7 +61,7 @@ coding tool's ACP server: claude-agent-acp · codex-acp (bundled) · kimi acp ·
 | --- | --- | --- |
 | Claude Code | Official [`claude-agent-acp`](https://github.com/agentclientprotocol/claude-agent-acp) release, run with the machine's own `claude` (`CLAUDE_CODE_EXECUTABLE`) | Installed separately on the machine at the version pinned in `shared/chatAgents.json`. The native CLI can start without the ACP adapter. |
 | Codex | Official [`codex-acp`](https://github.com/agentclientprotocol/codex-acp), run with the machine's own `codex` (`CODEX_PATH`) | Bundled in Outpost machine service (`outpost-terminal agent codex`), fetched with an integrity pin by `scripts/vendor-agents.mjs` |
-| Kimi Code | `kimi acp` | Kimi itself |
+| Kimi Code | `kimi acp`, through `outpost-terminal agent kimi` | Kimi itself |
 | DeepSeek Harness | `dsh --profile acp`, through `outpost-terminal agent deepseek` | DeepSeek itself |
 | Antigravity CLI | `agy acp`, through `outpost-terminal agent antigravity` | Antigravity CLI itself |
 

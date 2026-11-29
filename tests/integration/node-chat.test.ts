@@ -360,7 +360,29 @@ test('DeepSeek resumes the same conversation from either view', { timeout: 120_0
   assert.ok(chat.messages.some(message => message.type === 'entry' && message.entry.kind === 'file'))
   await sessions.terminate(context, session.id)
   const reopened = await open(session.id)
-  assert.equal((await reopened.ready()).info.nativeId, native)
+  const welcome = await reopened.ready()
+  assert.equal(welcome.info.nativeId, native)
+  // DeepSeek's resume replays nothing; Outpost replays the conversation from its history.
+  const replayed = async () => {
+    const entries = [
+      ...(welcome.type === 'welcome' ? welcome.journal.entries : []),
+      ...reopened.messages.flatMap(message => (message.type === 'entry' ? [message.entry] : [])),
+    ]
+    if (!entries.some(entry => entry.kind === 'history' && entry.phase === 'end')) return null
+    return entries.flatMap(entry =>
+      entry.kind === 'update' &&
+      !entry.turn &&
+      (entry.update.sessionUpdate === 'user_message_chunk' || entry.update.sessionUpdate === 'agent_message_chunk') &&
+      entry.update.content.type === 'text'
+        ? [[entry.update.sessionUpdate, entry.update.content.text]]
+        : [],
+    )
+  }
+  for (let i = 0; i < 100 && !(await replayed()); i++) await new Promise(resolve => setTimeout(resolve, 100))
+  assert.deepEqual(await replayed(), [
+    ['user_message_chunk', 'publish deepseek-result.txt'],
+    ['agent_message_chunk', chat.reply()],
+  ])
   await sessions.terminate(context, session.id)
   const terminal = terminalViewer(await sessions.attach(context, session.id, 80, 24, true))
   await terminal.ready()
@@ -410,10 +432,10 @@ test('chat starts with the session model, mode and MCP servers', { timeout: 120_
 })
 
 test(
-  "Kimi chats get Outpost's tools from its plugin and report unsupported instructions",
+  "Kimi chats get Outpost's tools from its plugin, report unsupported instructions and replay prompts without Kimi's reminders",
   { timeout: 120_000 },
   async t => {
-    const { create, open, calls } = await machine(t)
+    const { context, sessions, create, open, calls } = await machine(t)
     const session = await create({ tool: 'kimi', instructions: 'Be brief.' })
     const chat = await open(session.id)
     const ready = await chat.ready()
@@ -431,6 +453,28 @@ test(
       ['list_sessions'],
     )
     assert.match(chat.reply(), /Other/)
+
+    // Kimi replays each prompt joined with its own reminders; Outpost shows the prompt.
+    await sessions.terminate(context, session.id)
+    const reopened = await open(session.id)
+    const welcome = await reopened.ready()
+    const replayed = async () => {
+      const all = [
+        ...(welcome.type === 'welcome' ? welcome.journal.entries : []),
+        ...reopened.messages.flatMap(message => (message.type === 'entry' ? [message.entry] : [])),
+      ]
+      if (!all.some(entry => entry.kind === 'history' && entry.phase === 'end')) return null
+      return all.flatMap(entry =>
+        entry.kind === 'update' &&
+        !entry.turn &&
+        entry.update.sessionUpdate === 'user_message_chunk' &&
+        entry.update.content.type === 'text'
+          ? [entry.update.content.text]
+          : [],
+      )
+    }
+    for (let i = 0; i < 100 && !(await replayed()); i++) await new Promise(resolve => setTimeout(resolve, 100))
+    assert.deepEqual(await replayed(), ['list sessions'])
   },
 )
 

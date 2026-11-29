@@ -212,7 +212,7 @@ export function ScheduleDialog({
             <input
               value={cron}
               spellCheck={false}
-              pattern="[0-9*,/ \-]+"
+              pattern="[0-9*,\/ \-]+"
               onChange={event => setCron(event.target.value)}
             />
             <small>minute hour day month weekday — {describeCron(cron)}</small>

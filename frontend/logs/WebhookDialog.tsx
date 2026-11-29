@@ -178,7 +178,7 @@ export default function WebhookDialog({
                 aria-label={`Header ${index + 1} name`}
                 required
                 maxLength={100}
-                pattern="[!#$%&'*+.^_`|~0-9A-Za-z\-]+"
+                pattern="[!#$%&'*+.^_`\|~0-9A-Za-z\-]+"
                 placeholder="Authorization"
                 spellCheck={false}
                 defaultValue={header.name}

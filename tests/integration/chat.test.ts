@@ -11,10 +11,8 @@ test('chat hub: channels pass the floor, sessions message each other, schedules 
     const [coder, writer, reviewer] = chat.sessions
     const { owner } = chat
     const listed = chat.received.flatMap(message => (message.type === 'sessions' ? [message.sessions] : [])).at(-1)
-    assert.deepEqual(
-      listed?.map(item => item.handle),
-      ['coder', 'writer', 'reviewer'],
-    )
+    // The list is most recently used first; each session gets a handle from its name.
+    assert.deepEqual(listed?.map(item => item.handle).sort(), ['coder', 'reviewer', 'writer'])
     const channel = await hub.saveChannel(owner, {
       name: 'release',
       topic: 'Ship 1.2',

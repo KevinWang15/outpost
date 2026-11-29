@@ -254,6 +254,11 @@ export function transcript(entries: readonly ChatEntry[], truncated = false): Tr
         break
       case 'started': {
         const turn = live(entry.turn, entry.at)
+        // Turns show in the order they ran. A prompt that arrives while the chat host is
+        // starting is queued before the conversation replays, and runs after it.
+        turns.splice(turns.indexOf(turn), 1)
+        turns.push(turn)
+        historyTurn = null
         turn.status = 'running'
         turn.startedAt = entry.at
         break

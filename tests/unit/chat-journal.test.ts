@@ -179,6 +179,37 @@ test('chat transcript: live turns, permissions, queue and replayed history', () 
   assert.equal(view.pending.length, 0)
 })
 
+test('chat transcript: a prompt that starts a stopped chat shows after the history it resumes', () => {
+  // A schedule, mention or message that starts the chat host is queued before the
+  // conversation replays.
+  const { host } = replay([
+    { kind: 'queued', turn: 't1', key: 'k', origin: { kind: 'user' }, prompt: [{ type: 'text', text: 'Now' }] },
+    { kind: 'history', phase: 'begin' },
+    {
+      kind: 'update',
+      turn: null,
+      update: { sessionUpdate: 'user_message_chunk', messageId: 'u1', content: { type: 'text', text: 'Earlier' } },
+    },
+    { kind: 'update', turn: null, update: chunk('Earlier reply', 'a1') },
+    { kind: 'history', phase: 'end' },
+    { kind: 'started', turn: 't1' },
+    { kind: 'update', turn: 't1', update: chunk('Reply now', 'a2') },
+    { kind: 'ended', turn: 't1', stopReason: 'end_turn', error: null },
+    { kind: 'update', turn: null, update: chunk('Stray', 'a3') },
+  ])
+  assert.deepEqual(
+    transcript(host.entries).turns.map(turn => [
+      turn.id.startsWith('history:') ? 'history' : turn.id,
+      turn.items.flatMap(item => (item.type === 'text' ? [item.text] : [])).join(''),
+    ]),
+    [
+      ['history', 'Earlier reply'],
+      ['t1', 'Reply now'],
+      ['history', 'Stray'],
+    ],
+  )
+})
+
 test('chat journal: prompts keep image metadata without bytes', () => {
   const block = journalBlock({ type: 'image', mimeType: 'image/png', data: 'A'.repeat(1000) })
   assert.equal(block.type === 'image' && block.data, '')

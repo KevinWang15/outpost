@@ -21,15 +21,16 @@ const digest = (data: string | Buffer) => createHash('sha256').update(data).dige
 /** Every native store a session (or the default environment) points at. */
 function roots(sessions: SessionRecord[]) {
   const found = new Map<string, { adapter: Harness; home: string }>()
-  const scopes: { env: Record<string, string>; cwd?: string }[] = [{ env: process.env as Record<string, string> }]
+  const base = process.env as Record<string, string>
+  for (const adapter of allHarnesses()) {
+    const home = adapter.home(base)
+    found.set(`${adapter.id}\0${home}`, { adapter, home })
+  }
+  // A session's pinned store selects only its own tool's: tools can share a storage variable.
   for (const session of sessions)
-    scopes.push({
-      env: { ...(process.env as Record<string, string>), ...session.config.env, ...session.storage },
-      cwd: session.rootDir,
-    })
-  for (const { env, cwd } of scopes)
     for (const adapter of allHarnesses()) {
-      const home = adapter.home(env, cwd)
+      const env = { ...base, ...session.config.env, ...(adapter.id === session.tool ? session.storage : {}) }
+      const home = adapter.home(env, session.rootDir)
       found.set(`${adapter.id}\0${home}`, { adapter, home })
     }
   return found

@@ -40,10 +40,12 @@ export async function fixtureHome(prefix: string) {
   const service = join(home, '.outpost', 'bin')
   await mkdir(service, { recursive: true })
   await copyFile(terminalBinary, join(service, 'outpost-terminal'))
-  for (const tool of ['claude', 'codex', 'kimi', 'dsh', 'agy', 'nex'])
+  for (const tool of ['claude', 'codex', 'kimi', 'dsh', 'agy', 'pi', 'omp', 'nex'])
     await copyFile(join(fixtures, 'coding-tool-fixture.py'), join(bin, tool))
-  for (const tool of ['claude', 'codex', 'kimi', 'dsh', 'agy', 'nex'])
+  for (const tool of ['claude', 'codex', 'kimi', 'dsh', 'agy', 'pi', 'omp', 'nex'])
     await import('node:fs/promises').then(fs => fs.chmod(join(bin, tool), 0o700))
+  // Pi's RPC mode, for Outpost's Pi bridge.
+  await copyFile(join(fixtures, 'pi-rpc-fixture.py'), join(bin, 'pi-rpc-fixture'))
   // Outpost Chat: the scripted ACP agent stands in for Claude Code's adapter and Kimi's own server.
   await copyFile(join(fixtures, 'acp-agent-fixture.py'), join(bin, 'acp-agent-fixture'))
   await copyFile(join(fixtures, 'acp-agent-fixture.py'), join(service, 'claude-agent-acp'))

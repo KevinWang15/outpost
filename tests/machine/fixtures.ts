@@ -59,12 +59,13 @@ const fixtures = fileURLToPath(new URL('../fixtures/', import.meta.url))
 export function tools(t: TestContext, home: string) {
   const bin = join(home, 'bin')
   mkdirSync(bin, { recursive: true })
-  for (const tool of ['claude', 'codex', 'kimi', 'dsh', 'agy', 'nex']) {
+  for (const tool of ['claude', 'codex', 'kimi', 'dsh', 'agy', 'pi', 'omp', 'nex']) {
     copyFileSync(join(fixtures, 'coding-tool-fixture.py'), join(bin, tool))
     chmodSync(join(bin, tool), 0o700)
   }
   copyFileSync(join(fixtures, 'acp-agent-fixture.py'), join(bin, 'acp-agent-fixture'))
   chmodSync(join(bin, 'acp-agent-fixture'), 0o700)
+  copyFileSync(join(fixtures, 'pi-rpc-fixture.py'), join(bin, 'pi-rpc-fixture'))
   const previous = { ...process.env }
   // Never the binding of a session these tests may run in.
   for (const key of Object.keys(process.env)) if (key.startsWith('OUTPOST_')) delete process.env[key]

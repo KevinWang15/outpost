@@ -17,9 +17,16 @@ export function searchConversations(query: unknown, tool: unknown, sessions: Ses
   if (tool !== undefined && !isHarnessId(tool)) throw new RegistryError('Unsupported coding tool', 400)
   const needle = query.trim().toLowerCase()
   const env = process.env as Record<string, string>
-  const scopes = [{ env, cwd: undefined as string | undefined }]
+  const scopes = [
+    { env, cwd: undefined as string | undefined, tool: null as string | null, storage: {} as Record<string, string> },
+  ]
   for (const session of sessions)
-    scopes.push({ env: { ...env, ...session.config.env, ...session.storage }, cwd: session.rootDir })
+    scopes.push({
+      env: { ...env, ...session.config.env },
+      cwd: session.rootDir,
+      tool: session.tool,
+      storage: session.storage,
+    })
   const scan = new Scan()
   const results: ConversationMatch[] = []
   const warnings: string[] = []
@@ -27,7 +34,9 @@ export function searchConversations(query: unknown, tool: unknown, sessions: Ses
   let truncated = false
   try {
     for (const adapter of tool ? [harness(tool)] : allHarnesses())
-      for (const { env: environment, cwd } of scopes)
+      for (const { env: scoped, cwd, tool: owner, storage } of scopes) {
+        // A session's pinned store selects only its own tool's: tools can share a storage variable.
+        const environment = owner === adapter.id ? { ...scoped, ...storage } : scoped
         for (const conversation of adapter.discover(environment, scan, cwd)) {
           const key = JSON.stringify([adapter.id, conversation.id, conversation.storage])
           if (seen.has(key)) continue
@@ -69,6 +78,7 @@ export function searchConversations(query: unknown, tool: unknown, sessions: Ses
             truncated = true
           }
         }
+      }
   } catch (error) {
     if (!(error instanceof SearchLimit)) throw error
     truncated = true

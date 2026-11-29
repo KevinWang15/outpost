@@ -64,6 +64,9 @@ def store(session_id):
         return Path(os.environ['DSH_HOME']) / 'sessions' / 'fixture' / session_id / 'session.v4.jsonl'
     if variant == 'nex':
         return Path.home() / '.config' / 'nex' / 'sessions' / (session_id + '.jsonl')
+    if variant == 'omp':
+        folder = Path(os.environ['PI_CODING_AGENT_DIR']) / 'sessions' / 'fixture'
+        return folder / ('2026-11-30T00-00-00-000Z_' + session_id + '.jsonl')
     if variant == 'kimi':
         home = Path(os.environ['KIMI_CODE_HOME'])
         return home / 'sessions' / 'fixture' / session_id / 'conversation.jsonl'
@@ -86,6 +89,13 @@ def history(session_id):
                 records.append(('user', match.group(1) if match else content))
             elif record.get('type') == 'PLANNER_RESPONSE' and content:
                 records.append(('assistant', content))
+            continue
+        if variant == 'omp':
+            message = record.get('message', {})
+            if record.get('type') == 'message' and message.get('role') in ('user', 'assistant'):
+                content = message.get('content', '')
+                text = content if isinstance(content, str) else ''.join(part.get('text', '') for part in content)
+                records.append((message['role'], text))
             continue
         if variant == 'nex':
             message = record.get('msg', {})
@@ -118,6 +128,13 @@ def append(session_id, kind, text, cwd):
                 'status': 'DONE',
                 'created_at': '2026-11-16T00:00:00Z',
                 'content': wrapped if kind == 'user' else text,
+            }
+        elif variant == 'omp':
+            record = {
+                'type': 'message',
+                'id': uuid.uuid4().hex[:8],
+                'timestamp': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                'message': {'role': kind, 'content': [{'type': 'text', 'text': text}], 'stopReason': 'stop'},
             }
         elif variant == 'nex':
             record = {
@@ -423,6 +440,11 @@ def handle(message):
             create_kimi(session_id, params['cwd'])
         if variant == 'antigravity':
             create_antigravity(session_id, params['cwd'])
+        if variant == 'omp':
+            path = store(session_id)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            header = {'type': 'session', 'version': 3, 'id': session_id, 'cwd': params['cwd']}
+            path.write_text(json.dumps({'type': 'title', 'v': 1, 'title': ''}) + '\n' + json.dumps(header) + '\n')
         if variant == 'nex':
             path = store(session_id)
             path.parent.mkdir(parents=True, exist_ok=True)

@@ -64,6 +64,8 @@ coding tool's ACP server: claude-agent-acp · codex-acp (bundled) · kimi acp ·
 | Kimi Code | `kimi acp`, through `outpost-terminal agent kimi` | Kimi itself |
 | DeepSeek Harness | `dsh --profile acp`, through `outpost-terminal agent deepseek` | DeepSeek itself |
 | Antigravity CLI | `agy acp`, through `outpost-terminal agent antigravity` | Antigravity CLI itself |
+| Pi | Outpost's bridge to `pi --mode rpc` (`outpost-terminal agent pi`); Pi has no ACP server | Pi itself (npm) |
+| omp | `omp acp` | omp itself |
 | Nex | `nex acp`, through `outpost-terminal agent nex` | Installed beforehand; Outpost has no installer for it |
 
 The Claude adapter depends on Anthropic's proprietary Agent SDK. Outpost does not
@@ -74,7 +76,8 @@ dependencies are Apache-2.0/MIT/BSD JavaScript using only Node built-ins.
 
 Session instructions (part of the session's configuration) are sent as ACP
 `systemPrompt` in `append` mode. Claude Code, Codex and Antigravity CLI advertise
-it; Kimi and Nex do not, and the chat says so. The session's MCP servers follow Outpost's in
+it, and so does Outpost's Pi bridge (as `--append-system-prompt`); Kimi, omp and
+Nex do not, and the chat says so. The session's MCP servers follow Outpost's in
 `mcpServers`; servers by URL only when the agent advertises
 `mcpCapabilities.http`, and otherwise the chat names the ones it left out. After
 `session/new` or `session/load` (and for **New conversation**), the host selects

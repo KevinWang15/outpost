@@ -54,6 +54,14 @@ if tool == 'dsh' and sys.argv[1:] == ['--profile', 'acp']:
     agent = Path(sys.argv[0]).resolve().parent / 'acp-agent-fixture'
     os.execve(sys.executable, [sys.executable, str(agent)], {**os.environ, 'FIXTURE_ACP_VARIANT': 'deepseek'})
 
+if tool == 'pi' and '--mode' in sys.argv and 'rpc' in sys.argv:
+    rpc = Path(sys.argv[0]).resolve().parent / 'pi-rpc-fixture'
+    os.execve(sys.executable, [sys.executable, str(rpc), *sys.argv[1:]], dict(os.environ))
+
+if tool == 'omp' and sys.argv[1:] == ['acp']:
+    agent = Path(sys.argv[0]).resolve().parent / 'acp-agent-fixture'
+    os.execve(sys.executable, [sys.executable, str(agent)], {**os.environ, 'FIXTURE_ACP_VARIANT': 'omp'})
+
 if tool == 'nex' and sys.argv[1:] == ['acp']:
     agent = Path(sys.argv[0]).resolve().parent / 'acp-agent-fixture'
     os.execve(sys.executable, [sys.executable, str(agent)], {**os.environ, 'FIXTURE_ACP_VARIANT': 'nex'})
@@ -85,10 +93,32 @@ if sys.argv[1:2] == ['background-service']:
 native_arguments = sys.argv[1:]
 settings = {}
 # Launches put integration options (MCP, activity hooks) before the conversation selector.
-while len(native_arguments) >= 2 and native_arguments[0] in ('--mcp-config', '--settings', '-c', '--model'):
+while native_arguments and native_arguments[0] in (
+    '--mcp-config',
+    '--settings',
+    '-c',
+    '--model',
+    '-e',
+    '--append-system-prompt',
+    '--plugin-dir',
+    '--allow-home',
+):
+    if native_arguments[0] == '--allow-home':
+        native_arguments = native_arguments[1:]
+        continue
     if native_arguments[0] == '--settings':
         settings = json.loads(native_arguments[1])
     native_arguments = native_arguments[2:]
+
+
+def pi_report(session_id):
+    """Pi's and omp's Outpost extension: report the conversation through the hook."""
+    hook = json.loads(os.environ.get('OUTPOST_PI_HOOK', 'null'))
+    if hook:
+        payload = json.dumps({'session_id': session_id, 'hook_event_name': 'SessionStart', 'source': 'startup'})
+        subprocess.run(hook, input=payload.encode(), timeout=10)
+
+
 if tool == 'codex' and len(native_arguments) >= 2 and native_arguments[0] == 'resume':
     cli_session_id = native_arguments[1]
     history = next((Path(os.environ['CODEX_HOME']) / 'sessions').glob('**/*' + cli_session_id + '.jsonl'))
@@ -120,6 +150,30 @@ elif tool == 'kimi' and len(native_arguments) >= 2 and native_arguments[0] == '-
     cli_session_id = native_arguments[1]
     assert any((Path(os.environ['KIMI_CODE_HOME']) / 'sessions').glob('*/' + cli_session_id + '/state.json'))
     arguments = native_arguments[2:]
+elif tool == 'pi' and len(native_arguments) >= 2 and native_arguments[0] == '--session-id':
+    cli_session_id = native_arguments[1]
+    arguments = native_arguments[2:]
+    pi_report(cli_session_id)
+elif tool == 'omp':
+    # omp names a new session itself, or resumes one with --resume.
+    store = (
+        Path(os.environ['PI_CODING_AGENT_DIR']) / 'sessions' / ('--' + os.getcwd().strip('/').replace('/', '-') + '--')
+    )
+    if len(native_arguments) >= 2 and native_arguments[0] == '--resume':
+        cli_session_id = native_arguments[1]
+        assert any(store.glob('*_' + cli_session_id + '.jsonl'))
+        arguments = native_arguments[2:]
+    else:
+        cli_session_id = str(uuid.uuid4())
+        store.mkdir(parents=True, exist_ok=True)
+        (store / ('2026-11-30T00-00-00-000Z_' + cli_session_id + '.jsonl')).write_text(
+            json.dumps({'type': 'title', 'v': 1, 'title': ''})
+            + '\n'
+            + json.dumps({'type': 'session', 'version': 3, 'id': cli_session_id, 'cwd': os.getcwd()})
+            + '\n'
+        )
+        arguments = native_arguments
+    pi_report(cli_session_id)
 elif tool == 'nex':
     # Nex names its session when it starts, or resumes one with -r; it holds the file open.
     sessions = Path.home() / '.config' / 'nex' / 'sessions'

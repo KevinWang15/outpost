@@ -1259,6 +1259,25 @@ snapshots, model-change notices) as user messages with another `source.kind`;
 history reads and the replay leave them out. The tool transports share one
 stdio relay (`machine/agents/relay.ts`).
 
+Pi and omp (a fork of Pi) share one adapter module (`machine/harnesses/pi.ts`):
+one JSONL file per session in `<agent dir>/sessions/<cwd>/<time>_<id>.jsonl`, the
+agent directory selected by `PI_CODING_AGENT_DIR` (default `~/.pi/agent` and
+`~/.omp/agent`). Both tools read that variable, so a session's pinned store
+applies only to its own tool when history and search gather stores. Terminal
+launches load Outpost's extension (`-e`, installed in
+`~/.outpost/integrations/pi/outpost.js`), which reports the conversation through
+`outpost-terminal hook` on `session_start` and switches, and in Pi registers
+Outpost's MCP server (with `direct` exposure) and the session's own. Pi takes a
+new session's ID (`--session-id`), so `create` allocates one; omp names it when it
+starts. omp's terminals get the servers from a per-session Agent Plugin
+(`--plugin-dir`, `plugin.json` and `mcp.json`); each stdio server runs from a
+script in the plugin, since a plugin's command must be in the plugin. Both report
+their state with OSC 7501. Pi has no ACP server, so `outpost-terminal agent pi`
+(`machine/agents/pi.ts`) is one: each session runs `pi --mode rpc`, with prompts,
+streamed text, thinking and tool calls mapped onto ACP, the model onto a config
+option, instructions onto `--append-system-prompt`, and a reopened session's
+messages replayed from `get_messages`. omp's chat is its own `omp acp`.
+
 The Nex adapter (`machine/harnesses/nex.ts`) reads one JSONL file per session in
 `~/.config/nex/sessions/<id>.jsonl`, so `HOME` is its storage variable. Nex has no
 per-launch instructions, model, MCP configuration or hooks, and names a session

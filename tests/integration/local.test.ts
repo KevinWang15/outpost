@@ -49,6 +49,8 @@ test(
         ['kimi', 'installed'],
         ['deepseek', 'installed'],
         ['antigravity', 'installed'],
+        ['pi', 'installed'],
+        ['omp', 'installed'],
         ['nex', 'installed'],
         ['claude-agent-acp', 'installed'],
       ],

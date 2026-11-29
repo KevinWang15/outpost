@@ -478,6 +478,99 @@ test(
   },
 )
 
+for (const tool of ['pi', 'omp'] as const)
+  test(
+    `${tool} chats get Outpost's tools, take instructions where they can, and reopen with their history`,
+    { timeout: 120_000 },
+    async t => {
+      const { context, sessions, create, open, calls, project } = await machine(t)
+      const session = await create({ name: tool, tool, instructions: 'Be brief.' })
+      const chat = await open(session.id)
+      const ready = await chat.ready()
+      // Pi's bridge takes instructions (as --append-system-prompt); omp's ACP server does not.
+      assert.equal(ready.info.instructions, tool === 'pi' ? 'applied' : 'unsupported')
+      if (tool === 'pi') {
+        assert.deepEqual(
+          ready.info.config.map(option => [option.id, option.currentValue]),
+          [['model', 'fixture/fixture-fast']],
+        )
+        const args = JSON.parse(await readFile(join(project, 'pi-rpc-args.json'), 'utf8')) as string[]
+        const at = args.indexOf('--append-system-prompt')
+        assert.deepEqual(args.slice(at, at + 2), ['--append-system-prompt', 'Be brief.'])
+      }
+      chat.prompt('p1', 'list sessions')
+      assert.equal((await chat.entry('ended')).entry.stopReason, 'end_turn')
+      assert.deepEqual(
+        calls.map(call => call.tool),
+        ['list_sessions'],
+      )
+      const reply = chat.reply()
+      let conversation: string | null = null
+      for (let i = 0; i < 100 && !conversation; i++) {
+        conversation = (await sessions.get(context, session.id)).conversation
+        if (!conversation) await new Promise(resolve => setTimeout(resolve, 100))
+      }
+      assert.ok(conversation)
+      await sessions.terminate(context, session.id)
+      const reopened = await open(session.id)
+      const welcome = await reopened.ready()
+      assert.equal(welcome.info.nativeId, conversation)
+      const replayed = async () => {
+        const all = [
+          ...(welcome.type === 'welcome' ? welcome.journal.entries : []),
+          ...reopened.messages.flatMap(message => (message.type === 'entry' ? [message.entry] : [])),
+        ]
+        if (!all.some(entry => entry.kind === 'history' && entry.phase === 'end')) return null
+        return all.flatMap(entry =>
+          entry.kind === 'update' &&
+          !entry.turn &&
+          (entry.update.sessionUpdate === 'user_message_chunk' ||
+            entry.update.sessionUpdate === 'agent_message_chunk') &&
+          entry.update.content.type === 'text'
+            ? [[entry.update.sessionUpdate, entry.update.content.text]]
+            : [],
+        )
+      }
+      for (let i = 0; i < 100 && !(await replayed()); i++) await new Promise(resolve => setTimeout(resolve, 100))
+      assert.deepEqual(await replayed(), [
+        ['user_message_chunk', 'list sessions'],
+        ['agent_message_chunk', reply],
+      ])
+    },
+  )
+
+for (const tool of ['pi', 'omp'] as const)
+  test(
+    `a ${tool} terminal reports its conversation through Outpost's extension, and resumes it`,
+    { timeout: 120_000 },
+    async t => {
+      const { context, sessions, create, project } = await machine(t)
+      const session = await create({ name: `${tool} terminal`, tool })
+      // Pi takes the ID of a new session; omp names it when it starts.
+      assert.equal(session.conversation === null, tool === 'omp')
+      const heartbeat = async () => JSON.parse(await readFile(join(project, 'heartbeat.json'), 'utf8'))
+      const first = terminalViewer(await sessions.attach(context, session.id, 80, 24, true))
+      await first.ready()
+      let conversation: string | null = null
+      for (let i = 0; i < 100; i++) {
+        conversation = (await sessions.get(context, session.id)).conversation
+        const running = await heartbeat().catch(() => null)
+        if (running && conversation === running.cliSessionId) break
+        await new Promise(resolve => setTimeout(resolve, 100))
+      }
+      assert.equal(conversation, (await heartbeat()).cliSessionId)
+      first.close()
+      await sessions.terminate(context, session.id)
+      const second = terminalViewer(await sessions.attach(context, session.id, 80, 24, true))
+      await second.ready()
+      const resume = tool === 'pi' ? ['--session-id', conversation] : ['--resume', conversation]
+      for (let i = 0; i < 100 && JSON.stringify((await heartbeat()).nativeArgs) !== JSON.stringify(resume); i++)
+        await new Promise(resolve => setTimeout(resolve, 100))
+      assert.deepEqual((await heartbeat()).nativeArgs, resume)
+      second.close()
+    },
+  )
+
 test(
   "Nex chats name their own conversation, get Outpost's tools, and reopen with Outpost's replay",
   { timeout: 120_000 },

@@ -61,15 +61,17 @@ echo "Claude Code ACP adapter $version installed."
 echo '${harness.label} is not installed for this account, or \`${harness.command}\` is not on its login PATH. Outpost does not install ${harness.label}: install it on this machine, then check software again.' >&2
 exit 1
 `
-  if (harness && 'npm' in harness.installer)
+  if (harness && 'npm' in harness.installer) {
+    const [major, minor] = harness.installer.node.split('.').map(Number)
     return `#!/bin/sh
 set -eu
-# Install the official DeepSeek Harness CLI as the execution user.
-command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 || { echo 'Install Node.js 24.9 or newer and npm first.' >&2; exit 1; }
-node -e 'const [major,minor]=process.versions.node.split(".").map(Number);if(major<24||(major===24&&minor<9))process.exit(1)' || { echo 'Node.js 24.9 or newer is required.' >&2; exit 1; }
+# Install the official ${harness.label} package from npm as the execution user.
+command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 || { echo 'Install Node.js ${harness.installer.node} or newer and npm first.' >&2; exit 1; }
+node -e 'const [major,minor]=process.versions.node.split(".").map(Number);if(major<${major}||(major===${major}&&minor<${minor}))process.exit(1)' || { echo 'Node.js ${harness.installer.node} or newer is required.' >&2; exit 1; }
 npm install --global --prefix "$HOME/.local" '${harness.installer.npm}'
-echo '${harness.label} installed. Configure its DeepSeek credentials before opening a chat.'
+echo '${harness.label} installed. Configure its model provider before starting a session.'
 `
+  }
   if (harness && 'url' in harness.installer)
     return `#!/bin/sh
 set -eu

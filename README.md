@@ -4,7 +4,7 @@
 
 Outpost runs coding agents on your Linux machines. Open **Machines** to choose
 a machine, start a session in a project directory, or reconnect to a running
-agent. Claude Code, Codex, Kimi Code, Antigravity CLI and Nex offer persistent
+agent. Claude Code, Codex, Kimi Code, Antigravity CLI, Pi, omp and Nex offer persistent
 terminals in the browser and Outpost Desktop. DeepSeek Harness opens the same
 conversation in Chat or either terminal.
 
@@ -16,7 +16,7 @@ conversation in Chat or either terminal.
 - **Know what needs you.** Each session shows whether the agent is working, idle, or finished a turn you haven't seen.
 - **Find any conversation.** Search the coding tools' history on all your machines, including conversations started outside Outpost, and resume them as sessions.
 - **See what happened.** Logs records when agents start, work, finish or fail, every message passed between sessions, channels and schedules, and errors, and sends what you choose to your own webhooks.
-- **Recall work across machines.** The built-in Outpost MCP searches indexed Claude Code, Codex, Kimi Code, DeepSeek Harness, Antigravity CLI and Nex histories across your machines using keyword, semantic, or mixed search. Results identify the machine and tool, and you can read the surrounding conversation.
+- **Recall work across machines.** The built-in Outpost MCP searches indexed Claude Code, Codex, Kimi Code, DeepSeek Harness, Antigravity CLI, Pi, omp and Nex histories across your machines using keyword, semantic, or mixed search. Results identify the machine and tool, and you can read the surrounding conversation.
 
 ![Outpost's Machines view: a machine with three sessions and their activity](docs/images/workspace.png)
 
@@ -118,8 +118,9 @@ same settings as one JSON document, for editing or pasting in bulk:
 ```
 
 - **Instructions** are added to the tool's own: in terminals and chat for Claude
-  Code (`--append-system-prompt`) and Codex (`developer_instructions`), in chat
-  for Antigravity CLI, and not yet for Kimi Code, DeepSeek Harness or Nex.
+  Code and Pi (`--append-system-prompt`) and Codex (`developer_instructions`), in
+  terminals for omp, in chat for Antigravity CLI, and not yet for Kimi Code,
+  DeepSeek Harness or Nex.
 - **Model** and **mode** use the tool's own names for them, as its chat menus
   show them. Chat selects both whenever a conversation opens, and says so when
   the tool offers no such choice. Terminals start with the model.
@@ -383,7 +384,7 @@ you return to it.
 
 ### Session files
 
-Managed Codex, Claude Code, Kimi Code, DeepSeek Harness, Antigravity CLI and Nex sessions receive an **Outpost MCP** tool named `publish_file`.
+Managed Codex, Claude Code, Kimi Code, DeepSeek Harness, Antigravity CLI, Pi, omp and Nex sessions receive an **Outpost MCP** tool named `publish_file`.
 Ask the agent to publish a generated image or document to your Outpost session;
 the tool takes an absolute `path` and an optional download `name`. Any managed
 coding tool can also publish from its shell:
@@ -426,7 +427,7 @@ Update the server and desktop app together for native file downloads.
 
 ### Cross-machine history MCP
 
-Managed Claude Code, Codex, Kimi Code, DeepSeek Harness, Antigravity CLI and Nex sessions receive five history tools in
+Managed Claude Code, Codex, Kimi Code, DeepSeek Harness, Antigravity CLI, Pi, omp and Nex sessions receive five history tools in
 the same **Outpost MCP** as `publish_file`, with no additional registration:
 
 | Tool | Purpose |

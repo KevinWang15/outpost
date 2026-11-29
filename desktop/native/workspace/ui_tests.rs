@@ -146,7 +146,16 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         })?;
         // Only the agent changes. Identical frames would mean the marks failed to paint.
         let mut frames = Vec::new();
-        for tool in ["claude", "codex", "kimi", "deepseek", "antigravity", "nex"] {
+        for tool in [
+            "claude",
+            "codex",
+            "kimi",
+            "deepseek",
+            "antigravity",
+            "pi",
+            "omp",
+            "nex",
+        ] {
             test.update_window(window.into(), |root, _, cx| {
                 root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
                     s.accounts = json!({"recent":[{"id":"fixture","title":"Session","server":"example","tool":tool}]});

@@ -100,7 +100,7 @@ fn valid_id(value: &str) -> bool {
 fn valid_tool(value: &str) -> bool {
     matches!(
         value,
-        "claude" | "codex" | "kimi" | "deepseek" | "antigravity" | "nex"
+        "claude" | "codex" | "kimi" | "deepseek" | "antigravity" | "pi" | "omp" | "nex"
     )
 }
 

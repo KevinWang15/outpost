@@ -8,6 +8,8 @@ pub(super) const HARNESSES: &[(&str, &str, &str)] = &[
     ("codex", "Codex", "codex"),
     ("kimi", "Kimi Code", "kimi"),
     ("antigravity", "Antigravity CLI", "agy"),
+    ("pi", "Pi", "pi"),
+    ("omp", "omp", "omp"),
     ("nex", "Nex", "nex"),
 ];
 

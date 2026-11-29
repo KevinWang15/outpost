@@ -6,6 +6,7 @@ import { DeepSeek } from './deepseek'
 import type { Harness } from './harness'
 import { Kimi } from './kimi'
 import { Nex } from './nex'
+import { Omp, Pi } from './pi'
 
 const adapters: Record<HarnessId, Harness> = {
   claude: new Claude(),
@@ -13,6 +14,8 @@ const adapters: Record<HarnessId, Harness> = {
   kimi: new Kimi(),
   deepseek: new DeepSeek(),
   antigravity: new Antigravity(),
+  pi: new Pi(),
+  omp: new Omp(),
   nex: new Nex(),
 }
 export const harness = (id: HarnessId) => adapters[id]

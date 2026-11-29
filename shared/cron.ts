@@ -1,5 +1,6 @@
 // Standard five-field cron (minute hour day-of-month month day-of-week),
 // evaluated in an IANA time zone. Lists, ranges and steps; 0 or 7 is Sunday.
+import type { ScheduleWhen } from './chatApi'
 
 const fields = [
   { name: 'minute', min: 0, max: 59 },
@@ -37,10 +38,11 @@ export function parseCron(expression: string): Cron {
 
 const weekdays: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 }
 
-/** The wall-clock fields of an instant in a time zone. */
-export function zonedParts(date: Date, timeZone: string) {
-  const values = Object.fromEntries(
-    new Intl.DateTimeFormat('en-US', {
+const formats = new Map<string, Intl.DateTimeFormat>()
+const format = (timeZone: string) => {
+  let found = formats.get(timeZone)
+  if (!found) {
+    found = new Intl.DateTimeFormat('en-US', {
       timeZone,
       hourCycle: 'h23',
       minute: 'numeric',
@@ -50,6 +52,15 @@ export function zonedParts(date: Date, timeZone: string) {
       year: 'numeric',
       weekday: 'short',
     })
+    formats.set(timeZone, found)
+  }
+  return found
+}
+
+/** The wall-clock fields of an instant in a time zone. */
+export function zonedParts(date: Date, timeZone: string) {
+  const values = Object.fromEntries(
+    format(timeZone)
       .formatToParts(date)
       .map(part => [part.type, part.value]),
   )
@@ -78,6 +89,25 @@ export function nextRun(cron: Cron, timeZone: string, from = new Date()) {
   for (let index = 0; index < 366 * 24 * 60; index++, date.setTime(date.getTime() + 60_000))
     if (cronMatches(cron, date, timeZone)) return new Date(date)
   return null
+}
+
+/** The fewest minutes between two runs in the `days` after `from`; Infinity for fewer than two runs. */
+export function shortestGap(cron: Cron, timeZone: string, from = new Date(), days = 7) {
+  const date = new Date(Math.floor(from.getTime() / 60_000) * 60_000 + 60_000)
+  let previous: number | null = null
+  let gap = Infinity
+  for (let index = 0; index < days * 24 * 60 && gap > 1; index++, date.setTime(date.getTime() + 60_000)) {
+    if (!cronMatches(cron, date, timeZone)) continue
+    if (previous !== null) gap = Math.min(gap, (date.getTime() - previous) / 60_000)
+    previous = date.getTime()
+  }
+  return gap
+}
+
+/** When a schedule next runs after `from`: a one-time schedule whose time has
+ * passed runs at the next chance, so this is its own time. */
+export function nextScheduleRun(when: ScheduleWhen, from = new Date()) {
+  return when.kind === 'once' ? new Date(when.at) : nextRun(parseCron(when.cron), when.timeZone, from)
 }
 
 export function validTimeZone(timeZone: string) {

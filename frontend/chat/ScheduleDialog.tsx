@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react'
 import { Play, Trash2 } from 'lucide-react'
 import { describeCron, nextRun, parseCron } from '../../shared/cron'
-import { parseSessionKey, sessionKey, type SessionRef } from '../../shared/chatApi'
+import { chatLimits, parseSessionKey, sessionKey, type SessionRef } from '../../shared/chatApi'
 import { Dialog } from '../ui/Dialog'
 import { useChat } from './context'
 import { DialogFooter } from './Dialogs'
+import { dateTime } from './format'
 
 const presets = [
   { id: 'daily', label: 'Every day', cron: (h: number, m: number) => `${m} ${h} * * *` },
@@ -12,6 +13,18 @@ const presets = [
   { id: 'weekly', label: 'Every Monday', cron: (h: number, m: number) => `${m} ${h} * * 1` },
   { id: 'hourly', label: 'Every hour', cron: (_h: number, m: number) => `${m} * * * *` },
 ] as const
+
+const pad = (value: number) => String(value).padStart(2, '0')
+/** An instant as a `datetime-local` value, in the browser's time zone. */
+const localInput = (date: Date) =>
+  `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+const nextHour = () => new Date(Math.ceil((Date.now() + 1) / 3_600_000) * 3_600_000)
+const oncePreview = (at: Date) =>
+  Number.isNaN(at.getTime())
+    ? 'Choose a date and time.'
+    : at.getTime() > Date.now()
+      ? `Runs ${dateTime(at)}, then is removed.`
+      : 'That time has passed.'
 
 export function ScheduleDialog({
   scheduleId,
@@ -35,8 +48,11 @@ export function ScheduleDialog({
           : '',
   )
   const [prompt, setPrompt] = useState(existing?.prompt ?? '')
-  const [cron, setCron] = useState(existing?.cron ?? '0 9 * * 1-5')
-  const [timeZone, setTimeZone] = useState(existing?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone)
+  const repeat = existing?.when.kind === 'repeat' ? existing.when : null
+  const [once, setOnce] = useState(existing?.when.kind === 'once')
+  const [at, setAt] = useState(localInput(existing?.when.kind === 'once' ? new Date(existing.when.at) : nextHour()))
+  const [cron, setCron] = useState(repeat?.cron ?? '0 9 * * 1-5')
+  const [timeZone, setTimeZone] = useState(repeat?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone)
   const [enabled, setEnabled] = useState(existing?.enabled ?? true)
   const [custom, setCustom] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -47,13 +63,12 @@ export function ScheduleDialog({
   const preview = useMemo(() => {
     try {
       const next = nextRun(parseCron(cron), timeZone)
-      return next
-        ? `Next: ${next.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
-        : 'Never runs.'
+      return next ? `Next: ${dateTime(next)}` : 'Never runs.'
     } catch (problem) {
       return (problem as Error).message
     }
   }, [cron, timeZone])
+  const onceAt = new Date(at)
   async function submit(event: React.FormEvent) {
     event.preventDefault()
     setBusy(true)
@@ -61,6 +76,7 @@ export function ScheduleDialog({
     try {
       const ref = parseSessionKey(target)
       if (!ref) throw new Error('Choose a target session.')
+      if (once && Number.isNaN(onceAt.getTime())) throw new Error('Choose a date and time.')
       await client.call({
         type: 'schedule-save',
         schedule: {
@@ -69,8 +85,7 @@ export function ScheduleDialog({
           targetId: ref.targetId,
           sessionId: ref.sessionId,
           prompt,
-          cron,
-          timeZone,
+          when: once ? { kind: 'once', at: onceAt.toISOString() } : { kind: 'repeat', cron, timeZone },
           enabled,
         },
       })
@@ -83,7 +98,7 @@ export function ScheduleDialog({
   return (
     <Dialog
       title={existing ? existing.name : 'New schedule'}
-      description="Sends a message to a session at set times, while Outpost is running. Replies appear in that session’s chat."
+      description="Sends a message to a session once or at set times, while Outpost is running. Replies appear in that session’s chat."
       busy={busy}
       onClose={onClose}
       footer={
@@ -157,7 +172,7 @@ export function ScheduleDialog({
           <textarea
             required
             rows={4}
-            maxLength={16384}
+            maxLength={chatLimits.schedulePrompt}
             value={prompt}
             placeholder="Summarize what changed on main since yesterday and flag anything risky."
             onChange={event => setPrompt(event.target.value)}
@@ -165,15 +180,17 @@ export function ScheduleDialog({
         </label>
         <div className="form-row">
           <label className="field grow">
-            <span className="label">Repeat</span>
+            <span className="label">When</span>
             <select
-              value={custom ? 'custom' : preset}
+              value={once ? 'once' : custom ? 'custom' : preset}
               onChange={event => {
                 const chosen = presets.find(item => item.id === event.target.value)
-                setCustom(!chosen)
+                setOnce(event.target.value === 'once')
+                setCustom(event.target.value === 'custom')
                 if (chosen) setCron(chosen.cron(hour, minute))
               }}
             >
+              <option value="once">Once</option>
               {presets.map(item => (
                 <option key={item.id} value={item.id}>
                   {item.label}
@@ -182,7 +199,13 @@ export function ScheduleDialog({
               <option value="custom">Custom (cron)</option>
             </select>
           </label>
-          {!custom && preset !== 'custom' && (
+          {once && (
+            <label className="field">
+              <span className="label">Date and time</span>
+              <input type="datetime-local" required value={at} onChange={event => setAt(event.target.value)} />
+            </label>
+          )}
+          {!once && !custom && preset !== 'custom' && (
             <label className="field">
               <span className="label">{preset === 'hourly' ? 'Minute' : 'Time'}</span>
               {preset === 'hourly' ? (
@@ -206,7 +229,7 @@ export function ScheduleDialog({
             </label>
           )}
         </div>
-        {(custom || preset === 'custom') && (
+        {!once && (custom || preset === 'custom') && (
           <label className="field">
             <span className="label">Cron expression</span>
             <input
@@ -218,15 +241,20 @@ export function ScheduleDialog({
             <small>minute hour day month weekday — {describeCron(cron)}</small>
           </label>
         )}
-        <label className="field">
-          <span className="label">Time zone</span>
-          <input value={timeZone} spellCheck={false} onChange={event => setTimeZone(event.target.value)} />
-          <small>{preview}</small>
-        </label>
+        {once ? (
+          <p className="hint">{oncePreview(onceAt)}</p>
+        ) : (
+          <label className="field">
+            <span className="label">Time zone</span>
+            <input value={timeZone} spellCheck={false} onChange={event => setTimeZone(event.target.value)} />
+            <small>{preview}</small>
+          </label>
+        )}
         <label className="check">
           <input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} />
           Enabled
         </label>
+        {existing?.createdBy === 'session' && <p className="hint">The session set this up for itself.</p>}
         {existing?.lastRun && (
           <p className={existing.lastRun.ok ? 'hint' : 'error'}>
             Last run {new Date(existing.lastRun.at).toLocaleString()}:{' '}

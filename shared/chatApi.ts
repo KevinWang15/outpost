@@ -17,12 +17,18 @@ import {
 } from './schemas'
 import { fileIdPattern, sessionFileSchema } from './sessionFiles'
 
-export const chatProtocol = 4
+export const chatProtocol = 5
 export const chatLimits = {
   text: 32 * 1024,
   members: 24,
   channels: 200,
   schedules: 100,
+  /** A schedule's message. */
+  schedulePrompt: 16 * 1024,
+  /** Schedules one session's agent may set up for itself. */
+  sessionSchedules: 10,
+  /** The shortest interval between runs of a repeating schedule an agent sets up. */
+  sessionScheduleMinutes: 10,
   /** Channel messages a member receives per turn, newest first. */
   delta: 30,
   deltaBytes: 16 * 1024,
@@ -32,8 +38,10 @@ export const chatLimits = {
   chain: 12,
   /** Messages and channel posts one session's agent may send a minute. */
   sendsPerMinute: 20,
-  /** Session-to-session messages within one thread. */
+  /** Session-to-session messages within one thread, including first messages to sessions agents start. */
   threadHops: 6,
+  /** Sessions one session's agent may start in an hour. */
+  sessionStartsPerHour: 5,
   page: 100,
 } as const
 
@@ -145,14 +153,40 @@ const channelInput = Type.Union([
   Type.Object({ id: uuid, ...channelDetails }, strict),
   Type.Object({ id: uuid, add: memberRefs, remove: memberRefs }, strict),
 ])
-const scheduleInput = Type.Object(
+/** An ISO 8601 date and time with its offset, e.g. 2026-12-01T09:00:00+01:00. */
+export const isoInstant = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/
+/** When a schedule runs: at the minutes a five-field cron matches in an IANA
+ * time zone, or once, at or after an instant. */
+const scheduleWhen = Type.Union([
+  Type.Object(
+    {
+      kind: Type.Literal('repeat'),
+      cron: Type.String({ minLength: 9, maxLength: 120, pattern: '^[0-9*,/ -]+$' }),
+      timeZone: Type.String({ minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9_+/-]+$' }),
+    },
+    strict,
+  ),
+  Type.Object(
+    {
+      kind: Type.Literal('once'),
+      /** An ISO 8601 date and time with its offset; stored in UTC. */
+      at: Type.String({ maxLength: 40, pattern: isoInstant.source }),
+    },
+    strict,
+  ),
+])
+export type ScheduleWhen = Static<typeof scheduleWhen>
+export const scheduleInput = Type.Object(
   {
     id: Type.Optional(uuid),
     name: Type.String({ minLength: 1, maxLength: 80, pattern: '^[^\\u0000-\\u001f\\u007f]+$' }),
     ...session,
-    prompt: Type.String({ minLength: 1, maxLength: 16 * 1024, pattern: '^[^\\u0000]*\\S[^\\u0000]*$' }),
-    cron: Type.String({ minLength: 9, maxLength: 120, pattern: '^[0-9*,/ -]+$' }),
-    timeZone: Type.String({ minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9_+/-]+$' }),
+    prompt: Type.String({
+      minLength: 1,
+      maxLength: chatLimits.schedulePrompt,
+      pattern: '^[^\\u0000]*\\S[^\\u0000]*$',
+    }),
+    when: scheduleWhen,
     enabled: Type.Boolean(),
   },
   strict,
@@ -162,6 +196,8 @@ export const scheduleRecord = Type.Object(
     ...scheduleInput.properties,
     id: uuid,
     createdAt: string,
+    /** The user set it up in Chat, or the session's agent set it up for itself. */
+    createdBy: Type.Enum(['user', 'session']),
     lastRun: Type.Union([
       Type.Object({ at: string, ok: Type.Boolean(), message: nullableString }, strict),
       Type.Null(),

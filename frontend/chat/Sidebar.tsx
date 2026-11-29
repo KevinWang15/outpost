@@ -10,7 +10,6 @@ import {
   TriangleAlert,
   X,
 } from 'lucide-react'
-import { describeCron } from '../../shared/cron'
 import { sessionKey, type ChannelView, type ChatSession } from '../../shared/chatApi'
 import { compareSessionsByRecency } from '../../shared/model'
 import { isMac } from '../browser'
@@ -19,7 +18,7 @@ import { placeLabel } from '../workspace/labels'
 import { Avatar } from './Avatar'
 import { useChat, type Selection } from './context'
 import { MachineLink } from './Dialogs'
-import { needsYou, presence, presenceLabel } from './format'
+import { describeSchedule, needsYou, presence, presenceLabel } from './format'
 
 const unread = (channel: ChannelView) => Boolean(channel.lastAt && (!channel.readAt || channel.lastAt > channel.readAt))
 
@@ -247,7 +246,7 @@ export default function Sidebar({ selection }: { selection: Selection }) {
                   <span className="chat-row-text">
                     <strong>{schedule.name}</strong>
                     <small>
-                      {schedule.enabled ? describeCron(schedule.cron) : 'Paused'}
+                      {describeSchedule(schedule)}
                       {target ? ` · ${target.name}` : ''}
                     </small>
                   </span>

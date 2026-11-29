@@ -904,8 +904,21 @@ references to its text chunks. A durable queue prioritizes a representative
 chunk from each conversation. Machines sharing a chunk in an account share
 its vector. Workers use one server-local embedding model.
 `message_session` returns immediately and the reply arrives as a new message.
+`read_session` shows another session's latest turns as its chat link has them
+(`backend/chat/digest.ts`): each turn's prompt, last reply text and latest tool
+calls, and for a running turn its current step and pending approval. It connects without starting a stopped coding tool, and for a
+stopped session names its ID for the history tools. `start_session` creates a
+session (on any machine, with the caller's tool and directory unless given, and
+only a name, directory, tool and instructions) and sends it the task as a
+message from the caller, which starts it in chat. A session can start 5 an hour,
+and the first message counts toward the thread's 6.
 `post_to_channel` posts to a channel the session belongs to. `fetch_file`
 copies another session's file into this one and returns its local path.
+`schedule_task`, `list_schedules` and `cancel_schedule` let an agent schedule
+messages to its own session: once, after a delay or at a time, or repeating on
+a cron in a time zone (the machine's unless given). They are ordinary Chat
+schedules marked as set up by the session. A session can have 10, a repeating
+one runs at most every 10 minutes, and an agent can cancel only its own.
 Messages and posts share a limit of 20 per minute per session, and a thread
 between sessions allows 6 messages. `outpost publish FILE` publishes from
 any shell in a managed session.

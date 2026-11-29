@@ -383,7 +383,12 @@ test(
       'list_machines',
       'list_sessions',
       'message_session',
+      'read_session',
+      'start_session',
       'post_to_channel',
+      'schedule_task',
+      'list_schedules',
+      'cancel_schedule',
       'fetch_file',
     ]
     for (const [driver, expected] of [

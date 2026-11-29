@@ -561,11 +561,14 @@ slash commands.
   member passes the conversation on. Files attached in a channel are copied to
   each member that receives them.
 - **Sessions message each other.** Agents get Outpost tools to list your
-  machines and sessions, ask one of them for help, post to their channels and
-  copy each other's files; the answer comes back as a message. A session running
+  machines and sessions, ask one of them for help, see what one is doing, post to
+  their channels and copy each other's files; the answer comes back as a message.
+  An agent can also start a new session for work that should run on its own, on
+  any machine and with any coding tool; it appears with your other sessions and
+  reports back like any other. A session running
   in a terminal gets messages typed in when its agent is idle and you are not
   typing, or holds them until you choose **Deliver now** (**Edit session**).
-- **Schedules** send a session a message at set times, such as a weekday summary. Outpost must be running and able to reach the recipient when delivery is due. With hosted Outpost, your laptop can be asleep.
+- **Schedules** send a session a message once or at set times, such as a weekday summary. An agent can also schedule a message to its own session, in a terminal or in Chat: to check on a build in 20 minutes, or to review changes every morning. Those show under **Schedules** too, where you can change or delete them. Outpost must be running and able to reach the recipient when delivery is due. With hosted Outpost, your laptop can be asleep.
 - **Instructions** give a session a role, added to the coding tool's own.
   A session can also start with a model, an agent mode for Chat and MCP servers of its
   own, next to Outpost's.

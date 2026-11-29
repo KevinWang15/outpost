@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { handles, mentions } from '../../shared/chatMentions'
-import { cronMatches, describeCron, nextRun, parseCron } from '../../shared/cron'
+import { cronMatches, describeCron, nextRun, parseCron, shortestGap } from '../../shared/cron'
 import { channelPrompt } from '../../backend/chat/prompts'
 import { promptHeaderPattern } from '../../shared/chatTranscript'
 import type { Channel, ChannelMessage } from '../../shared/chatApi'
@@ -48,6 +48,12 @@ test('cron: fields, steps, weekday OR rule and time zones', () => {
   assert.throws(() => parseCron('60 * * * *'), /Invalid minute/)
   assert.equal(describeCron('0 9 * * 1-5'), 'Weekdays at 09:00')
   assert.equal(describeCron('5 */4 * * *'), 'Every 4 hours at :05')
+  // The closest two runs: a burst within one hour counts, however rare the hour.
+  const from = new Date('2026-11-10T00:00:00Z')
+  assert.equal(shortestGap(parseCron('0 * * * *'), 'UTC', from), 60)
+  assert.equal(shortestGap(parseCron('0,5 9 * * 1'), 'UTC', from), 5)
+  assert.equal(shortestGap(parseCron('0 9 * * 1-5'), 'UTC', from), 24 * 60)
+  assert.equal(shortestGap(parseCron('0 9 1 1 *'), 'UTC', from), Infinity)
 })
 
 test('channel prompts: attributed header, newest messages within bounds', () => {

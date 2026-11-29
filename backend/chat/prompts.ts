@@ -2,7 +2,7 @@
 // The first line is the header the transcript uses to attribute replayed turns.
 // What is asked comes next, as its first paragraph, and the instructions for
 // answering after it; a conversation's title is the header and that paragraph.
-import { chatLimits, type Channel, type ChannelMessage } from '../../shared/chatApi'
+import { chatLimits, type Channel, type ChannelMessage, type Schedule } from '../../shared/chatApi'
 import { promptHeader } from '../../shared/chatTranscript'
 
 const fileNames = (message: ChannelMessage) =>
@@ -55,8 +55,15 @@ export function replyPrompt(from: string, text: string) {
   ].join('\n')
 }
 
-export function schedulePrompt(name: string, text: string) {
-  return [`${promptHeader(`Scheduled · ${name}`)}${text}`, '', `This is the scheduled task "${name}".`].join('\n')
+export function schedulePrompt(schedule: Schedule) {
+  const { name, prompt, createdBy } = schedule
+  return [
+    `${promptHeader(`Scheduled · ${name}`)}${prompt}`,
+    '',
+    createdBy === 'session'
+      ? `This is the scheduled task "${name}", which you set up with schedule_task.`
+      : `This is the scheduled task "${name}".`,
+  ].join('\n')
 }
 
 /** Short display text for an origin. */

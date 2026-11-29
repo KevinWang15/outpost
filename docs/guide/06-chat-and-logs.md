@@ -20,9 +20,10 @@ Open [Chat](/chat) from the sidebar to converse with any session in a clean turn
 
 ## Schedules
 
-Attach recurring or one-shot **Schedules** to a session from its menu (**Schedule**):
+Attach recurring or one-time **Schedules** to a session from its menu (**Schedule**):
 
-- Prompts are delivered automatically on the configured cadence.
+- Prompts are delivered automatically on the configured cadence, or once at the chosen time.
+- Agents can schedule messages to their own session with the Outpost MCP tool `schedule_task`, for example to check on a build later. These appear in the same list, marked as set up by the session, and you can change or delete them.
 - For terminal sessions, message delivery respects the session's **Delivery** setting (`auto` waits for the agent to finish its current turn before typing, or `manual` queues messages until you deliver them).
 
 ## Cross-machine history recall (Outpost MCP)

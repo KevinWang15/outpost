@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { MachineAssets } from './machineAssets'
 import { machineInstaller } from './machineInstaller'
@@ -14,6 +15,7 @@ import { Installations } from './installations'
 import { SessionClient, type SessionService } from './sessions'
 import { SessionFileClient } from './sessionFiles'
 import { SoftwareClient, type SoftwareService } from './software'
+import { createSession } from './session-actions'
 import { targetResolver, type Services } from './services'
 import { TerminalBroker } from './terminal/broker'
 import { ConnectTokens } from './terminal/tokens'
@@ -110,6 +112,7 @@ export async function createApp(options: AppOptions) {
     terminals: sessions,
     list: async (context, signal) => (await sessions.list(context, signal)).sessions,
     connect: options.chatConnector ?? machineConnector(sessions),
+    create: (context, input, by) => createSession(services, context, input, randomUUID(), by),
     log: (owner, input) => log.record(owner, input),
   })
   const machineEvents = new MachineEventLog({

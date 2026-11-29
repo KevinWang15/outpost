@@ -173,9 +173,20 @@ export class FakeSessions implements SessionService {
     this.delivered.push({ id, key, text })
     return { key, state: 'waiting' as const, reply: null, error: null, files: [] }
   }
+  /** How the terminal answered a delivered message, by key; others are still waiting. */
+  outcomes = new Map<string, { state: 'done'; reply: string } | { state: 'failed'; error: string }>()
   async deliveries(context: TargetContext, id: string, keys: string[]) {
     this.find(context, id)
-    return keys.map(key => ({ key, state: 'waiting' as const, reply: null, error: null, files: [] }))
+    return keys.map(key => {
+      const outcome = this.outcomes.get(key)
+      return {
+        key,
+        state: outcome?.state ?? ('waiting' as const),
+        reply: outcome?.state === 'done' ? outcome.reply : null,
+        error: outcome?.state === 'failed' ? outcome.error : null,
+        files: [],
+      }
+    })
   }
   async acknowledge(context: TargetContext, id: string) {
     return this.find(context, id)

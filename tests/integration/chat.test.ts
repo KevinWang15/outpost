@@ -96,8 +96,7 @@ test('chat hub: channels pass the floor, sessions message each other, schedules 
       name: 'Morning check',
       ...chat.ref(writer),
       prompt: 'Summarize overnight changes',
-      cron: '0 9 * * 1-5',
-      timeZone: 'UTC',
+      when: { kind: 'repeat', cron: '0 9 * * 1-5', timeZone: 'UTC' },
       enabled: true,
     })
     await hub.runSchedule(owner, schedule.id)
@@ -109,7 +108,10 @@ test('chat hub: channels pass the floor, sessions message each other, schedules 
       'the schedule run',
     )
     assert.equal(ran.lastRun!.ok, true)
-    await assert.rejects(hub.saveSchedule(owner, { ...schedule, cron: '61 * * * *' }), /Invalid minute/)
+    await assert.rejects(
+      hub.saveSchedule(owner, { ...schedule, when: { kind: 'repeat', cron: '61 * * * *', timeZone: 'UTC' } }),
+      /Invalid minute/,
+    )
   } finally {
     await chat.close()
   }
@@ -353,6 +355,151 @@ test("agents' tools: machines, channel posts within their channels, other sessio
     for (let index = 1; index < chatLimits.sendsPerMinute; index++)
       await call('post_to_channel', { channel: 'release', message: `Update ${index}` })
     await assert.rejects(call('post_to_channel', { channel: 'release', message: 'One too many' }), /Too many/)
+  } finally {
+    await chat.close()
+  }
+})
+
+test('an agent reads what another session is doing and starts a new session that reports back', async () => {
+  const chat = await chatHarness(['Coder', 'Reviewer'])
+  try {
+    const hub = await chat.startHub()
+    const [coder, reviewer] = chat.sessions
+    const { owner } = chat
+    type Read = {
+      running: boolean
+      id: string
+      note?: string
+      activity?: string
+      turns?: {
+        status: string
+        from: string
+        prompt: string
+        reply: string
+        steps: number
+        tools: string[]
+        waitingFor?: string
+      }[]
+    }
+    const call = (tool: string, args: Record<string, unknown> = {}) =>
+      hub.agent(owner, chat.ref(coder), tool, args) as Promise<Record<string, unknown>>
+    const read = (session: string, turns?: number) =>
+      call('read_session', { session, ...(turns ? { turns } : {}) }) as Promise<Read>
+    const reading = async (label: string, check: (seen: Read) => boolean, session = 'reviewer', turns = 2) => {
+      for (const deadline = Date.now() + 20_000; Date.now() < deadline; await pause(100)) {
+        const seen = await read(session, turns)
+        if (check(seen)) return seen
+      }
+      throw new Error(`Timed out waiting for ${label}`)
+    }
+
+    // The session list names each session's ID, for search_history.
+    const listed = (await call('list_sessions')) as { sessions: { handle: string; id: string }[] }
+    assert.deepEqual(
+      listed.sessions.map(item => [item.handle, item.id]),
+      [['@reviewer', reviewer.id]],
+    )
+
+    // Reading a stopped session does not start it.
+    const stopped = await read('@reviewer')
+    assert.equal(stopped.running, false)
+    assert.match(stopped.note!, new RegExp(`sessionId ${reviewer.id}`))
+    assert.equal(chat.hosts.has(reviewer.id), false)
+
+    const link = await hub.link(owner, chat.ref(reviewer))
+    link.ensure(true)
+    await until(() => link.state === 'live', 'the reviewer chat')
+    const prompt = (key: string, text: string) =>
+      link.request({ type: 'prompt', key, origin: { kind: 'user' }, prompt: [{ type: 'text', text }], files: [] })
+    await prompt('check', 'Check the build')
+    await reading('the finished turn', seen => seen.turns?.at(-1)?.status === 'done')
+    // A turn that waits for the user's approval shows what it waits for.
+    await prompt('approval', 'Please ask permission first')
+    const waiting = await reading('the waiting turn', seen => Boolean(seen.turns?.at(-1)?.waitingFor), 'Reviewer')
+    assert.equal(waiting.running, true)
+    assert.deepEqual(
+      waiting.turns!.map(turn => [
+        turn.status,
+        turn.from,
+        turn.prompt,
+        turn.reply,
+        turn.steps,
+        turn.tools,
+        turn.waitingFor,
+      ]),
+      [
+        [
+          'done',
+          'the user',
+          'Check the build',
+          'Fixture reply to: Check the build',
+          1,
+          ['Run fixture check'],
+          undefined,
+        ],
+        [
+          'running',
+          'the user',
+          'Please ask permission first',
+          '',
+          1,
+          ['Run fixture check'],
+          'approval: Run fixture check',
+        ],
+      ],
+    )
+    assert.deepEqual(
+      (await read('reviewer', 1)).turns!.map(turn => turn.prompt),
+      ['Please ask permission first'],
+    )
+    await assert.rejects(read('reviewer', 11), /from 1 to 10/)
+    const asked = link.journal.entries.find(entry => entry.kind === 'permission')
+    assert.ok(asked?.kind === 'permission')
+    await link.request({ type: 'permission', request: asked.id, optionId: 'allow' })
+
+    // A new session gets the task as a message from this session and replies to it.
+    await assert.rejects(call('start_session', { name: 'Docs', message: 'Hi', tool: 'emacs' }), /tool is one of/)
+    await assert.rejects(call('start_session', { name: 'Docs', message: 'Hi', machine: 'Elsewhere' }), /No machine/)
+    await assert.rejects(call('start_session', { name: '', message: 'Hi' }), /not valid/)
+    const started = await call('start_session', {
+      name: 'Docs',
+      message: 'Write the release notes',
+      instructions: 'You write documentation.',
+    })
+    assert.deepEqual(chat.started, [
+      {
+        input: { name: 'Docs', rootDir: coder.rootDir, tool: 'claude', instructions: 'You write documentation.' },
+        by: '@coder',
+      },
+    ])
+    assert.equal(started.session, '@docs')
+    const back = await until(
+      () =>
+        chat
+          .deliveries()
+          .find(item => item.sessionId === coder.id && item.source.kind === 'session' && item.source.reply),
+      'the reply to the starting session',
+    )
+    await until(() => chat.deliveries().find(item => item.id === back.id)?.state === 'done', 'the reply turn')
+    const docs = await read('@docs')
+    assert.deepEqual(
+      docs.turns!.map(turn => [turn.from, turn.prompt.split('\n')[0], turn.reply.split('\n')[0]]),
+      [['From Coder', 'Write the release notes', 'Fixture reply to: Write the release notes']],
+    )
+
+    // At most a few an hour; one that could not be created does not count.
+    await assert.rejects(call('start_session', { name: 'docs', message: 'Again' }), /already exists/)
+    for (let index = 2; index <= chatLimits.sessionStartsPerHour; index++)
+      await call('start_session', { name: `Helper ${index}`, message: 'Look into it' })
+    await assert.rejects(call('start_session', { name: 'One more', message: 'Look' }), /started 5 sessions/)
+    assert.equal(chat.started.length, chatLimits.sessionStartsPerHour)
+    // Each started session answers, and its reply reaches this one.
+    await until(
+      () =>
+        chat.deliveries().length === 2 * chatLimits.sessionStartsPerHour &&
+        chat.deliveries().every(item => item.state === 'done'),
+      'every first message and its reply',
+    )
   } finally {
     await chat.close()
   }

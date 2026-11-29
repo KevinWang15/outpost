@@ -41,6 +41,7 @@ test('channels keep offline members and remove deleted sessions once across chan
       connect() {
         throw new Error('Unexpected chat connection')
       },
+      create: (context, input) => sessions.create(context, input),
       list: async context => {
         if (offline) throw new Error('Machine offline')
         return (await sessions.list(context)).sessions
@@ -107,8 +108,7 @@ test('channels keep offline members and remove deleted sessions once across chan
     ...ref(two.id),
     name: 'Review',
     prompt: 'Review the build',
-    cron: '0 9 * * *',
-    timeZone: 'UTC',
+    when: { kind: 'repeat', cron: '0 9 * * *', timeZone: 'UTC' },
     enabled: false,
   })
   await hub.runSchedule(owner, schedule.id)
@@ -127,7 +127,8 @@ test('channels keep offline members and remove deleted sessions once across chan
       ),
     ),
   )
-  assert.match(schedule.lastRun?.message ?? '', /session was deleted/i)
+  // The hub retires the delivery, unless the terminal poller found the session gone first.
+  assert.match(schedule.lastRun?.message ?? '', /session was deleted|session not found/i)
   assert.deepEqual(
     (await hub.attach(client)).hello.channels.map(channel => channel.members),
     [[], []],
@@ -152,6 +153,9 @@ test('concurrent and old channel drafts acknowledge only a saved post in the sam
       files: new SessionFileClient(),
       list: async () => [],
       connect() {
+        throw new Error('No machines')
+      },
+      create() {
         throw new Error('No machines')
       },
     })

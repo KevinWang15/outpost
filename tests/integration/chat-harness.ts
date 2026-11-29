@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 import type { ChatServerMessage, ChannelMessage, Delivery } from '../../shared/chatApi'
 import type { ChatHostMessage, ChatHostRequest } from '../../shared/chatHost'
 import { FrameDecoder, terminalControl } from '../../shared/node/terminalFrames'
-import type { SessionRecord } from '../../shared/model'
+import type { SessionInput, SessionRecord } from '../../shared/model'
 import { LocalDeployment } from '../../backend/deployment'
 import { ChatHub } from '../../backend/chat/hub'
 import type { LogInput } from '../../backend/logs/activity'
@@ -61,7 +61,7 @@ export async function chatHarness(names: string[], options: { idleMs?: number; t
   /** Faults: the connection stays open but nothing arrives from the host. */
   const frozen = new Set<string>()
 
-  const created: SessionRecord[] = names.map(name => {
+  const record = (name: string, instructions: string | null = null): SessionRecord => {
     const conversation = randomUUID()
     return {
       id: randomUUID(),
@@ -72,12 +72,24 @@ export async function chatHarness(names: string[], options: { idleMs?: number; t
       lastConnectedAt: null,
       storage: { CLAUDE_CONFIG_DIR: home },
       delivery: 'auto',
-      config: { revision: 1, instructions: null, model: null, mode: null, mcpServers: {}, args: '', env: {} },
+      config: { revision: 1, instructions, model: null, mode: null, mcpServers: {}, args: '', env: {} },
       conversation,
       conversations: [{ id: conversation, tool: 'claude', startedAt: new Date().toISOString(), movedTo: null }],
     }
-  })
+  }
+  const created: SessionRecord[] = names.map(name => record(name))
   await changeRegistry(registry => void registry.sessions.push(...created))
+  /** Sessions agents started: what each asked for. Each runs like the others, in this directory. */
+  const started: { input: SessionInput; by: string }[] = []
+  async function create(_context: unknown, input: SessionInput, by: string) {
+    if (created.some(item => item.name.toLowerCase() === input.name.toLowerCase()))
+      throw new Error('A session with this name already exists on this machine')
+    started.push({ input, by })
+    const session = record(input.name, input.instructions ?? null)
+    created.push(session)
+    await changeRegistry(registry => void registry.sessions.push(session))
+    return (await listSessions()).find(item => item.id === session.id)!
+  }
 
   function startHost(session: SessionRecord) {
     const host = new ChatHost(
@@ -241,6 +253,7 @@ export async function chatHarness(names: string[], options: { idleMs?: number; t
       files,
       terminals,
       connect: connector,
+      create,
       terminalPollMs: 100,
       log: (_owner, input) => logged.push(input),
       ...timing,
@@ -263,6 +276,7 @@ export async function chatHarness(names: string[], options: { idleMs?: number; t
     owner,
     target,
     sessions: created,
+    started,
     /** What the hub recorded in the activity log. */
     logged,
     files,

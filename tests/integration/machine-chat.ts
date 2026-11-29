@@ -104,8 +104,7 @@ export async function exerciseMachineChat(origin: string, ref: SessionRef, heade
         ...ref,
         name: 'Unattended',
         prompt: 'publish unattended.txt',
-        cron: '* * * * *',
-        timeZone: 'UTC',
+        when: { kind: 'repeat', cron: '* * * * *', timeZone: 'UTC' },
         enabled: true,
       },
     })

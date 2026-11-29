@@ -8,7 +8,7 @@ import {
   type Delivery,
   type SessionRef,
 } from '../../shared/chatApi'
-import type { Session } from '../../shared/model'
+import type { Session, SessionInput } from '../../shared/model'
 import type { Deployment, Owner } from '../deployment'
 import type { LogInput } from '../logs/activity'
 import type { SessionFileClient } from '../sessionFiles'
@@ -51,12 +51,16 @@ export interface ChatHubDependencies {
   /** Sessions running in a terminal take messages through their terminal service. */
   terminals: Pick<SessionClient, 'deliver' | 'deliveries'>
   connect: ChatConnector
+  /** Create a session an agent started; `by` names it in the activity log. */
+  create(context: TargetContext, input: SessionInput, by: string): Promise<Session>
   /** How long a target may take to accept a composed prompt. */
   promptMs?: number
   /** How long a connected chat may stay silent (tests). */
   probeMs?: number
   /** How often messages typed into terminals are checked on (tests). */
   terminalPollMs?: number
+  /** How often schedules are checked (tests). */
+  scheduleTickMs?: number
   /** Records what the hub did in the account's activity log. */
   log?(owner: Owner, input: LogInput): void
 }
@@ -114,6 +118,7 @@ export interface HubRuntime {
   account(owner: Owner): Promise<Account>
   evictAccount(userId: string): void
   fresh(account: Account): Promise<void>
+  refresh(account: Account): Promise<void>
   link(owner: Owner, ref: SessionRef): Promise<ChatLink>
   log(account: Account, input: LogInput): void
 }

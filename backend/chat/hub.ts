@@ -55,7 +55,7 @@ export class ChatHub implements HubRuntime {
     })
     this.channels = new ChannelManager(this, this.deliveries)
     this.schedules = new ScheduleManager(this, this.deliveries)
-    this.tools = new AgentTools(this, this.deliveries, this.channels)
+    this.tools = new AgentTools(this, this.deliveries, this.channels, this.schedules)
   }
 
   // Accounts -------------------------------------------------------------------------
@@ -125,7 +125,7 @@ export class ChatHub implements HubRuntime {
         // A store with an invalid schema stays untouched; its owner sees the error.
       }
     }
-    this.ticker = setInterval(() => void this.schedules.tick(), 20_000)
+    this.ticker = setInterval(() => void this.schedules.tick(), this.dependencies.scheduleTickMs ?? 20_000)
     this.ticker.unref()
   }
 

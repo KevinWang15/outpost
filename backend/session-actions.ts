@@ -43,12 +43,14 @@ export function sessionCreationKey(services: Services, userId: string, targetId:
     : undefined
 }
 
-/** Creation is a durable operation with the same policy for browser and app owners. */
+/** Creation is a durable operation with the same policy for browser and app owners.
+ * `startedBy` names the session whose agent started this one. */
 export async function createSession(
   services: Services,
   context: TargetContext,
   input: SessionInput,
   requestId?: string,
+  startedBy?: string,
 ) {
   const { owner, target } = context
   if (!services.active(owner)) throw new AppError('Sign in again to create a session.', 401)
@@ -63,10 +65,12 @@ export async function createSession(
     type: 'created',
     message: input.conversation
       ? `${session.name} was linked to an existing conversation`
-      : `${session.name} was created`,
+      : startedBy
+        ? `${session.name} was started by ${startedBy}`
+        : `${session.name} was created`,
     machine: machine(context),
     session: named(session),
-    details: { tool: session.tool, directory: session.rootDir },
+    details: { tool: session.tool, directory: session.rootDir, ...(startedBy ? { startedBy } : {}) },
   })
   return session
 }

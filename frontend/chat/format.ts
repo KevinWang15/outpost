@@ -1,5 +1,6 @@
 import type { ActivityState } from '../../shared/activity'
-import type { ChatSession } from '../../shared/chatApi'
+import type { ChatSession, Schedule } from '../../shared/chatApi'
+import { describeCron } from '../../shared/cron'
 
 export function clock(value: string) {
   return new Date(value).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
@@ -45,3 +46,22 @@ export const presenceLabel: Record<Presence, string> = {
 }
 
 export const needsYou = (session: ChatSession) => ['waiting', 'finished', 'error'].includes(presence(session))
+
+export const dateTime = (value: string | Date) =>
+  new Date(value).toLocaleString([], {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+
+/** When a schedule runs, as its row in the sidebar shows it. */
+export function describeSchedule(schedule: Schedule) {
+  const { when } = schedule
+  if (when.kind === 'repeat') return schedule.enabled ? describeCron(when.cron) : 'Paused'
+  if (schedule.enabled) return `Once, ${dateTime(when.at)}`
+  // A one-time schedule turns off as it fires and is removed once it has run.
+  if (schedule.lastRun && !schedule.lastRun.ok) return 'Did not finish'
+  return new Date(when.at).getTime() <= Date.now() ? 'Running' : 'Paused'
+}

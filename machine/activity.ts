@@ -11,7 +11,21 @@ import type { Harness } from './harnesses/harness'
 import { recordEvent } from './events'
 import { followConversation } from './registry'
 import { readJson, statePath, writeJson } from './state'
-import { reverseRecords, Scan } from './stores'
+import { lines, Scan } from './stores'
+
+/** Where a conversation's transcript ended when a message was typed into its terminal. */
+export interface TranscriptMark {
+  conversation: string
+  offset: number
+}
+
+/** The agent's answer to a typed message, as its transcript holds it so far. */
+export interface Answer {
+  /** The transcript records the end of the message's turn. */
+  ended: boolean
+  /** The agent's last message in that turn. */
+  reply: string | null
+}
 
 interface ActivityRecord {
   last: SessionActivity
@@ -250,22 +264,38 @@ export class TerminalActivity {
     await followConversation(this.session.id, 'terminal', native).catch(() => {})
   }
 
-  /** The agent's newest message in the current conversation, read on demand
-   * from its transcript when a delivered message finishes. */
-  lastReply(limit = 16_000) {
-    if (!this.conversation) return null
-    let path: string | null
+  private transcript(conversation: string) {
     try {
-      path = this.harness.transcript(this.session, this.conversation)
+      return this.harness.transcript(this.session, conversation)
     } catch {
       return null
     }
-    if (!path) return null
+  }
+
+  /** Where the current conversation's transcript ends: the tool records a message typed
+   * now, and its answer, after this point. */
+  mark(): TranscriptMark | null {
+    if (!this.conversation) return null
+    const path = this.transcript(this.conversation)
+    let offset = 0
+    try {
+      if (path) offset = lstatSync(path).size
+    } catch {
+      /* Not written yet: everything it will hold comes after. */
+    }
+    return { conversation: this.conversation, offset }
+  }
+
+  /** The agent's answer to `prompt`, typed at `mark`: its last message after the prompt,
+   * and whether the transcript records the turn as ended. Read on demand. */
+  answer(mark: TranscriptMark | null, prompt: string, limit = 16_000): Answer {
+    const path = mark && this.transcript(mark.conversation)
+    if (!path) return { ended: false, reply: null }
     let size: number
     try {
       size = lstatSync(path).size
     } catch {
-      return null
+      return { ended: false, reply: null }
     }
     let format = ''
     try {
@@ -273,14 +303,22 @@ export class TerminalActivity {
     } catch {
       /* Fall back to default format if metadata is not yet present. */
     }
-    let records = 0
-    for (const { record } of reverseRecords(path, size)) {
-      if (++records > 2000) break
-      for (const message of this.harness.historyMessages(record, format))
-        if (message.role === 'assistant' && message.kind === 'message' && message.text.trim())
-          return message.text.slice(0, limit)
+    // The prompt is the first user message after the mark that begins as it does (its
+    // `[Outpost: …]` header); a tool's own context messages come before it. A transcript
+    // rewritten since holds it from the start.
+    const first = prompt.trimStart().split('\n', 1)[0].trimEnd()
+    let prompted = false
+    let reply: string | null = null
+    for (const { record } of lines(path, mark.offset <= size ? mark.offset : 0)) {
+      if (!record) continue
+      for (const message of this.harness.historyMessages(record, format)) {
+        if (message.kind !== 'message' || !message.text.trim()) continue
+        if (message.role === 'user') prompted ||= message.text.trimStart().startsWith(first)
+        else if (prompted && message.role === 'assistant') reply = message.text.slice(0, limit)
+      }
+      if (prompted && this.harness.endsTurn?.(record, format)) return { ended: true, reply }
     }
-    return null
+    return { ended: false, reply }
   }
 
   /** The user typed into the terminal: a shown reply is now seen. */

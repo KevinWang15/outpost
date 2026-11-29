@@ -21,6 +21,7 @@ import {
 } from '../../machine/activity'
 import { readEvents } from '../../machine/events'
 import { harness } from '../../machine/harnesses'
+import { harnesses } from '../../shared/harnesses'
 import { readRegistry } from '../../machine/registry'
 import { Sequences } from '../../machine/sequences'
 import { statePath } from '../../machine/state'
@@ -347,32 +348,142 @@ test('Antigravity: camelCase session hooks switch root conversations and ignore 
   assert.equal(activity.currentConversation, switched)
 })
 
-test('lastReply reads the latest complete assistant message on demand and rejects escaped symlinks', async t => {
-  const { start, path } = await fixture(t, 'claude')
-  const activity = start()
-  assert.equal(activity.lastReply(), null)
-  appendFileSync(
-    path,
-    JSON.stringify({
-      type: 'assistant',
-      timestamp: '2026-10-01T00:00:01Z',
-      message: { role: 'assistant', content: [{ type: 'text', text: 'First reply' }] },
-    }) + '\n',
-  )
-  // Append a torn line without trailing newline — must be skipped cleanly.
-  appendFileSync(path, '{"type":"assistant","message":{"role":"assistant","content":"Torn')
-  assert.equal(activity.lastReply(), 'First reply')
+// One turn in each terminal tool's transcript: a prompt, an answer that calls a tool, its
+// result, the final answer, and the record that ends the turn.
+const turns: Record<Exclude<Tool, 'deepseek'>, (prompt: string) => { open: object[]; end: object[] }> = {
+  claude: prompt => ({
+    open: [
+      { type: 'user', uuid: 'u1', timestamp: '2026-10-01T00:00:01Z', message: { role: 'user', content: prompt } },
+      {
+        type: 'assistant',
+        message: { role: 'assistant', stop_reason: 'tool_use', content: [{ type: 'thinking', thinking: 'Hidden' }] },
+      },
+      {
+        type: 'assistant',
+        message: {
+          role: 'assistant',
+          stop_reason: 'tool_use',
+          content: [
+            { type: 'text', text: 'Checking' },
+            { type: 'tool_use', name: 'Bash', input: { command: 'make' } },
+          ],
+        },
+      },
+      { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', content: 'ok' }] } },
+    ],
+    end: [
+      {
+        type: 'assistant',
+        message: { role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: 'The build passes' }] },
+      },
+      { type: 'system', subtype: 'turn_duration', durationMs: 3000 },
+    ],
+  }),
+  codex: prompt => ({
+    open: [
+      {
+        type: 'response_item',
+        payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: prompt }] },
+      },
+      {
+        type: 'response_item',
+        payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Checking' }] },
+      },
+      { type: 'response_item', payload: { type: 'function_call_output', output: 'ok' } },
+    ],
+    end: [
+      {
+        type: 'response_item',
+        payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'The build passes' }] },
+      },
+      { type: 'event_msg', payload: { type: 'task_complete', last_agent_message: 'The build passes' } },
+    ],
+  }),
+  kimi: prompt => ({
+    open: [
+      { type: 'context.append_message', message: { role: 'user', content: [{ type: 'text', text: prompt }] } },
+      { type: 'context.append_loop_event', event: { type: 'content.part', part: { type: 'text', text: 'Checking' } } },
+      { type: 'context.append_loop_event', event: { type: 'tool.result', result: { output: 'ok' } } },
+    ],
+    end: [
+      {
+        type: 'context.append_loop_event',
+        event: { type: 'content.part', part: { type: 'text', text: 'The build passes' } },
+      },
+      { type: 'turn.ended', reason: 'completed' },
+    ],
+  }),
+  antigravity: prompt => ({
+    open: [
+      { type: 'USER_INPUT', status: 'DONE', content: `<USER_REQUEST>\n${prompt}\n</USER_REQUEST>` },
+      { type: 'PLANNER_RESPONSE', status: 'DONE', content: 'Checking', tool_calls: [{ name: 'run_command' }] },
+      { type: 'GENERIC', source: 'MODEL', status: 'DONE', content: 'ok' },
+    ],
+    // Answering without a tool call ends the turn.
+    end: [{ type: 'PLANNER_RESPONSE', status: 'DONE', content: 'The build passes', tool_calls: [] }],
+  }),
+}
 
-  // Codex refuses rollouts symlinked outside its pinned store.
+for (const [tool, turn] of Object.entries(turns) as [keyof typeof turns, (typeof turns)[keyof typeof turns]][])
+  test(`${tool}: a typed message's answer is its turn's last message, once the transcript records the end`, async t => {
+    const { start, path } = await fixture(t, tool)
+    const append = (records: object[]) => appendFileSync(path, records.map(r => JSON.stringify(r) + '\n').join(''))
+    const activity = start()
+    const prompt = '[Outpost: #release]\nthe user: @coder check the build'
+    const earlier = turn('[Outpost: #release]\nthe user: an earlier prompt')
+    append([...earlier.open, ...earlier.end])
+    const mark = activity.mark()
+    assert.deepEqual(
+      activity.answer(mark, prompt),
+      { ended: false, reply: null },
+      'nothing recorded since it was typed',
+    )
+    const typed = turn(prompt)
+    append(typed.open)
+    assert.deepEqual(activity.answer(mark, prompt), { ended: false, reply: 'Checking' })
+    append(typed.end)
+    // A torn line, still being written, is not read.
+    appendFileSync(path, '{"type":"assistant","message":')
+    assert.deepEqual(activity.answer(mark, prompt), { ended: true, reply: 'The build passes' })
+    assert.deepEqual(activity.answer(null, prompt), { ended: false, reply: null })
+  })
+
+test('every tool that runs in a terminal records where its turns end', () => {
+  for (const definition of harnesses)
+    if (definition.terminal) assert.equal(typeof harness(definition.id).endsTurn, 'function', definition.id)
+})
+
+test("a message's answer follows its own prompt, not an earlier turn's late end or the tool's context", async t => {
+  const { start, path } = await fixture(t, 'claude')
+  const append = (records: object[]) => appendFileSync(path, records.map(r => JSON.stringify(r) + '\n').join(''))
+  const activity = start()
+  const prompt = '[Outpost: From @writer]\nCheck the build'
+  const earlier = turns.claude('An earlier prompt')
+  append(earlier.open)
+  const mark = activity.mark()
+  // The earlier turn's end is written after the message was typed.
+  append(earlier.end)
+  assert.deepEqual(activity.answer(mark, prompt), { ended: false, reply: null })
+  // Context the tool adds as a user message is not the prompt.
+  append([{ type: 'user', isMeta: true, message: { role: 'user', content: 'Caveat: local command output follows' } }])
+  append(earlier.end)
+  assert.deepEqual(activity.answer(mark, prompt), { ended: false, reply: null })
+  const typed = turns.claude(prompt)
+  append([...typed.open, ...typed.end])
+  assert.deepEqual(activity.answer(mark, prompt), { ended: true, reply: 'The build passes' })
+})
+
+test('answers are read only from the session store: an escaped symlink reads as none', async t => {
   const codex = await fixture(t, 'codex')
   const outside = join(codex.home, 'secret.jsonl')
-  writeFileSync(
-    outside,
-    '{"type":"response_item","payload":{"type":"message","role":"assistant","content":"SECRET"}}\n',
-  )
+  const { open, end } = turns.codex('Prompt')
+  writeFileSync(outside, [...open, ...end].map(r => JSON.stringify(r) + '\n').join(''))
   unlinkSync(codex.path)
   symlinkSync(outside, codex.path)
-  assert.equal(codex.start().lastReply(), null)
+  assert.deepEqual(codex.start().answer({ conversation: codex.conversation, offset: 0 }, 'Prompt'), {
+    ended: false,
+    reply: null,
+  })
 })
 
 test('focus reports are not input; keys and pastes are', () => {

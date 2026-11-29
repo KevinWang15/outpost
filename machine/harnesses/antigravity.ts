@@ -279,6 +279,15 @@ export class Antigravity extends Harness {
       yield historyMessage('tool', record.content, at, null, 'tool_result')
   }
 
+  /** A turn ends when the model answers without calling a tool. */
+  endsTurn(record: Record<string, unknown>) {
+    return (
+      record.type === 'PLANNER_RESPONSE' &&
+      record.status === 'DONE' &&
+      (!Array.isArray(record.tool_calls) || record.tool_calls.length === 0)
+    )
+  }
+
   async create(root: string, environment: Record<string, string>, executable: string) {
     const home = this.home(environment, root)
     try {

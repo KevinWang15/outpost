@@ -91,17 +91,37 @@ export class Claude extends Harness {
     return { ...this.conversation(main, home), history: [path] }
   }
 
+  /** A record's text is its message: a prompt or an answer. Tool results come back in
+   * user records and are tool messages. Reasoning and tool calls are steps, not messages. */
   *historyMessages(record: Record<string, unknown>) {
-    if ((record.type === 'user' || record.type === 'assistant') && isRecord(record.message))
+    if ((record.type !== 'user' && record.type !== 'assistant') || !isRecord(record.message)) return
+    const { content } = record.message
+    const text: string[] = []
+    const results: string[] = []
+    for (const block of Array.isArray(content) ? content : [content]) {
+      if (typeof block === 'string') text.push(...strings(block))
+      else if (isRecord(block) && block.type === 'text') text.push(...strings(block.text))
+      else if (isRecord(block) && block.type === 'tool_result') results.push(...strings(block.content))
+    }
+    const at = timestamp(record.timestamp)
+    const uuid = typeof record.uuid === 'string' ? record.uuid : null
+    if (results.length)
+      yield historyMessage('tool', results.join('\n'), at, record.turnId, 'tool_result', uuid && `${uuid}:result`)
+    if (text.length)
       yield historyMessage(
         record.type,
-        [...strings(record.message.content)].join('\n'),
-        timestamp(record.timestamp),
+        text.join('\n'),
+        at,
         record.turnId,
         // After a compact boundary, Claude Code's summary stands in for what came before.
         record.isCompactSummary === true ? 'summary' : 'message',
-        record.uuid,
+        uuid,
       )
+  }
+
+  /** Claude Code records a turn's duration after its last message. */
+  endsTurn(record: Record<string, unknown>) {
+    return record.type === 'system' && record.subtype === 'turn_duration'
   }
 
   private mcpConfigArgs(list: McpServer[]) {

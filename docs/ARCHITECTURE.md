@@ -830,9 +830,16 @@ you started typing in the tool is unfinished (no Enter, Ctrl+C or Ctrl+U since);
 and you have not typed for 3 seconds. The message is pasted (bracketed when the
 program asked for that) under its `[Outpost: …]` header, then Enter follows on
 its own; keys you press meanwhile wait until after it. One message goes in at a
-time. Its turn ending returns the agent's last transcript message as the reply;
-an interrupted or failed turn, or one that never starts within a minute, fails
-it with a notice. A session can hold messages instead (**Edit session**): they
+time. Its reply is the agent's last message in the turn it starts: after the
+point where the transcript ended when it was typed, the first prompt that begins
+with its header is the message, and the turn runs to the record that ends it
+(each adapter's `endsTurn`: Claude Code's turn duration, Codex's completed task,
+Kimi Code's turn end, an Antigravity CLI answer without a tool call). A tool
+reports its turn finished before its transcript may hold the answer, so the reply
+waits for that record; without one 10 seconds after the report, the message fails
+with a notice rather than pass on a message that may not be the answer. An
+interrupted or failed turn, or one that never starts within a minute, fails it
+with a notice. A session can hold messages instead (**Edit session**): they
 wait, the terminal shows how many, and **Deliver now** types the next one in once
 the agent is idle. The queue is kept in `~/.outpost/deliveries/<session>.json`
 and keyed by the server's delivery, so a resend after a reconnect or restart

@@ -7,6 +7,7 @@ import test, { type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { HistorySource } from '../../shared/history'
 import { HistoryIndex } from '../../backend/history/index'
+import { harness } from '../../machine/harnesses'
 import { catalog, readBatch, readMessage } from '../../machine/history'
 import { machine, tools } from './fixtures'
 
@@ -222,6 +223,50 @@ test('Kimi: the current wire format reads canonical messages without duplicate c
       ['assistant', 'The certificate expired'],
     ],
   )
+})
+
+test("Claude: a record's text is its message; tool results are tool messages; reasoning and tool calls are neither", () => {
+  const claude = harness('claude')
+  const read = (record: object) =>
+    [...claude.historyMessages(record as Record<string, unknown>, '')].map(m => [m.role, m.kind, m.text, m.identity])
+  assert.deepEqual(read({ type: 'user', uuid: 'u1', message: { role: 'user', content: 'Check the build' } }), [
+    ['user', 'message', 'Check the build', 'u1'],
+  ])
+  assert.deepEqual(
+    read({
+      type: 'assistant',
+      uuid: 'a1',
+      message: {
+        content: [
+          { type: 'thinking', thinking: 'Hidden reasoning', signature: 'sig' },
+          { type: 'text', text: 'Running the tests' },
+          { type: 'tool_use', name: 'Bash', input: { command: 'npm test' } },
+        ],
+      },
+    }),
+    [['assistant', 'message', 'Running the tests', 'a1']],
+  )
+  assert.deepEqual(read({ type: 'assistant', message: { content: [{ type: 'thinking', thinking: 'Only this' }] } }), [])
+  assert.deepEqual(
+    read({
+      type: 'user',
+      uuid: 'u2',
+      message: {
+        content: [
+          { type: 'tool_result', tool_use_id: 't1', content: [{ type: 'text', text: '12 passed' }] },
+          { type: 'text', text: 'Also check the lint' },
+        ],
+      },
+    }),
+    [
+      ['tool', 'tool_result', '12 passed', 'u2:result'],
+      ['user', 'message', 'Also check the lint', 'u2'],
+    ],
+  )
+  assert.deepEqual(read({ type: 'user', isCompactSummary: true, message: { content: 'Summary so far' } }), [
+    ['user', 'summary', 'Summary so far', null],
+  ])
+  assert.deepEqual(read({ type: 'system', subtype: 'turn_duration' }), [])
 })
 
 test('Kimi: protocol 1.5 without agent.message.appended reads context messages, assistant text, and tool results', async t => {

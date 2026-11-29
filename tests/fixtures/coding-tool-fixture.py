@@ -224,6 +224,9 @@ def answer(prompt):
                 }
             )
             + '\n'
+            # Claude Code records the turn's end after its last message.
+            + json.dumps({'type': 'system', 'subtype': 'turn_duration', 'durationMs': 300})
+            + '\n'
         )
     sys.stdout.write('\x1b]7501;state=done:app=claude-code\x1b\\')
     sys.stdout.flush()

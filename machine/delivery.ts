@@ -5,6 +5,7 @@
 import type { SessionActivity } from '../shared/activity'
 import type { TerminalDelivery } from '../shared/machine'
 import type { SessionFile } from '../shared/sessionFiles'
+import type { Answer, TranscriptMark } from './activity'
 import { readFile } from './files'
 import { readJson, statePath, writeJson } from './state'
 
@@ -15,8 +16,12 @@ export interface Delivery extends Omit<TerminalDelivery, 'files'> {
   /** You chose Deliver now: it goes in once the agent is idle, even in manual mode. */
   forced: boolean
   typedAt: number | null
+  /** Where the transcript ended when it was typed; its answer follows. */
+  mark: TranscriptMark | null
   /** The agent started working on it. */
   started: boolean
+  /** The tool reported its turn finished; the answer is read from the transcript. */
+  finishedAt: number | null
 }
 
 interface Options {
@@ -24,17 +29,25 @@ interface Options {
   activity(): SessionActivity
   /** Paste the message and press Enter. */
   type(text: string): void
-  /** The agent's last message in the conversation, read from its transcript. */
-  reply(): string | null
+  /** Where the agent's transcript ends now. */
+  mark(): TranscriptMark | null
+  /** The agent's answer to `prompt`, typed at `mark`, read from its transcript. */
+  answer(mark: TranscriptMark | null, prompt: string): Answer
   /** The number of messages waiting changed. */
   changed(waiting: number): void
   now?: () => number
+  /** Run `callback` after `delay` ms (a timer that does not keep the process alive). */
+  later?: (callback: () => void, delay: number) => void
 }
 
 /** Quiet time after your last keystroke before a message goes in. */
 export const typingPause = 3000
 /** A typed message that never starts a turn (a menu was open, say) gives up after this. */
 const startLimit = 60_000
+/** A tool can report its turn finished before its transcript records the end. The reply
+ * is read again until it does; one that is not there this long after the report fails. */
+const answerLimit = 10_000
+const answerPoll = 250
 const kept = 50
 
 function receipt({ key, state, reply, error, files = [] }: Delivery): TerminalDelivery {
@@ -49,6 +62,8 @@ export class Deliveries {
   /** Viewers with a draft in their message box. */
   private drafts = new Set<unknown>()
   private now: () => number
+  private later: (callback: () => void, delay: number) => void
+  private pending = false
   private waiting = -1
 
   constructor(
@@ -56,6 +71,7 @@ export class Deliveries {
     private options: Options,
   ) {
     this.now = options.now ?? Date.now
+    this.later = options.later ?? ((callback, delay) => setTimeout(callback, delay).unref())
     this.items = readJson<{ items: Delivery[] } | null>(this.path, null, 16 * 1024 * 1024)?.items ?? []
   }
 
@@ -100,7 +116,9 @@ export class Deliveries {
         error: null,
         forced: false,
         typedAt: null,
+        mark: null,
         started: false,
+        finishedAt: null,
       }
       this.items.push(item)
       this.save()
@@ -163,11 +181,19 @@ export class Deliveries {
     this.tick()
   }
 
-  /** The coding tool exited: what was typed and not answered failed. */
+  /** The coding tool exited: a message whose transcript records its answer is answered;
+   * anything else that was typed failed. */
   exited() {
-    for (const item of this.items)
-      if (item.state === 'typed')
-        Object.assign(item, { state: 'failed', error: 'The coding tool exited before replying.' })
+    for (const item of this.items) {
+      if (item.state !== 'typed') continue
+      const { ended, reply } = this.options.answer(item.mark, item.text)
+      Object.assign(
+        item,
+        ended
+          ? { state: 'done', error: null, reply }
+          : { state: 'failed', error: 'The coding tool exited before replying.' },
+      )
+    }
     this.save()
   }
 
@@ -175,7 +201,21 @@ export class Deliveries {
   tick() {
     const activity = this.options.activity()
     const typed = this.items.find(item => item.state === 'typed')
-    if (typed) {
+    if (typed) return this.progress(typed, activity)
+    const next = this.items.find(item => item.state === 'waiting')
+    if (!next || (this.options.mode() === 'manual' && !next.forced)) return
+    if (activity.state !== 'idle' && activity.state !== 'finished') return
+    if (!next.forced && (this.drafts.size || this.lineOpen)) return
+    if (this.now() - this.lastInput < typingPause) return
+    Object.assign(next, { state: 'typed', typedAt: this.now(), mark: this.options.mark() })
+    this.save()
+    this.options.type(next.text)
+  }
+
+  /** The message typed in: it starts a turn, and it is answered once the tool reports the
+   * turn finished and its transcript records the end. */
+  private progress(typed: Delivery, activity: SessionActivity) {
+    if (!typed.finishedAt) {
       if (activity.state === 'working' || activity.state === 'waiting') {
         if (!typed.started) Object.assign(typed, { started: true })
         return
@@ -185,19 +225,24 @@ export class Deliveries {
           this.settle(typed, 'failed', 'The coding tool did not start working on the message.')
         return
       }
-      if (activity.state === 'finished') this.settle(typed, 'done', null, this.options.reply())
-      else if (activity.state === 'error') this.settle(typed, 'failed', activity.detail ?? 'The turn failed.')
-      else if (activity.state === 'idle') this.settle(typed, 'failed', 'The turn was interrupted.')
-      return
+      if (activity.state === 'error') return this.settle(typed, 'failed', activity.detail ?? 'The turn failed.')
+      if (activity.state === 'idle') return this.settle(typed, 'failed', 'The turn was interrupted.')
+      typed.finishedAt = this.now()
     }
-    const next = this.items.find(item => item.state === 'waiting')
-    if (!next || (this.options.mode() === 'manual' && !next.forced)) return
-    if (activity.state !== 'idle' && activity.state !== 'finished') return
-    if (!next.forced && (this.drafts.size || this.lineOpen)) return
-    if (this.now() - this.lastInput < typingPause) return
-    Object.assign(next, { state: 'typed', typedAt: this.now() })
-    this.save()
-    this.options.type(next.text)
+    const { ended, reply } = this.options.answer(typed.mark, typed.text)
+    if (ended) return this.settle(typed, 'done', null, reply)
+    if (this.now() - typed.finishedAt >= answerLimit)
+      return this.settle(
+        typed,
+        'failed',
+        "The turn finished, but the coding tool's transcript does not record a reply.",
+      )
+    if (this.pending) return
+    this.pending = true
+    this.later(() => {
+      this.pending = false
+      this.tick()
+    }, answerPoll)
   }
 
   private settle(item: Delivery, state: 'done' | 'failed', error: string | null, reply: string | null = null) {

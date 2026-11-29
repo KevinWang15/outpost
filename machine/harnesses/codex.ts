@@ -168,6 +168,11 @@ export class Codex extends Harness {
       yield historyMessage('assistant', [...strings(payload.message)].join('\n'), at, null, 'summary')
   }
 
+  /** Codex records a completed task after its last message. */
+  endsTurn(record: Record<string, unknown>) {
+    return record.type === 'event_msg' && isRecord(record.payload) && record.payload.type === 'task_complete'
+  }
+
   /** Codex resumes by ID but has no new-ID flag, and defers writing an empty
    * thread. A metadata-only rollout reserves the ID without a model request. */
   async create(root: string, environment: Record<string, string>, executable: string) {

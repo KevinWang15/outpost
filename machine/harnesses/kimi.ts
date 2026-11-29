@@ -122,6 +122,11 @@ export class Kimi extends Harness {
     }
   }
 
+  /** Kimi Code records the end of each of its turns. */
+  endsTurn(record: Record<string, unknown>) {
+    return record.type === 'turn.ended'
+  }
+
   async create(root: string, environment: Record<string, string>, executable: string) {
     const result = await withRpc([executable, 'acp'], environment, root, async rpc => {
       await rpc.call('initialize', {

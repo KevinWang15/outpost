@@ -113,6 +113,10 @@ export abstract class Harness {
   abstract historyPaths(home: string): Iterable<string>
   abstract historySession(path: string, home: string, scan: Scan, cache: Map<string, unknown>): NativeConversation
   abstract historyMessages(record: Record<string, unknown>, format: string): Iterable<HistoryMessage>
+  /** Whether a transcript record ends a turn: the tool has finished answering the prompt
+   * before it. A message typed into a terminal takes the agent's last message in its turn
+   * as its reply. Every tool that runs in a terminal records one. */
+  endsTurn?(record: Record<string, unknown>, format: string): boolean
   /** The transcript's logical bytes (adapters with compressed stores decode). */
   historyBytes?(path: string): { data: Buffer; incomplete: boolean; sourceSize: number; modified: string }
 

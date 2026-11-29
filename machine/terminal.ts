@@ -184,7 +184,8 @@ export async function serveTerminal() {
       }
     },
     activity: () => activity.current,
-    reply: () => activity.lastReply(),
+    mark: () => activity.mark(),
+    answer: (mark, prompt) => activity.answer(mark, prompt),
     changed: waiting => broadcast(terminalControl({ type: 'deliveries', waiting })),
     type(text) {
       if (childExited) return

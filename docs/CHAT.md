@@ -16,7 +16,7 @@ closed. [V3 connectivity design](V3.md#what-the-connection-carries)
 1. **The coding tool's own protocol.** When Chat starts an agent, the chat host speaks
    the Agent Client Protocol (ACP v1) over local stdio to the tool or its adapter.
    [Agent Client Protocol](https://agentclientprotocol.com)
-2. **One agent can serve both views.** The first explicit start chooses the native CLI or its ACP agent. Opening another view attaches to that running process. When the CLI owns the session, Chat follows its native conversation records and sends prompts through the terminal delivery queue. When ACP owns it, Terminal renders the same journal as Chat and submits prompts and approvals to the same host. Keyboard drafts belong to each viewer. A pending approval can be answered once.
+2. **One agent can serve both views.** The first explicit start chooses the native CLI or its ACP agent. Opening another view attaches to that running process. When the CLI owns the session, Chat follows its native conversation records, the prompts and the agent's messages (tool steps and reasoning stay in the terminal), and sends prompts through the terminal delivery queue. When ACP owns it, Terminal renders the same journal as Chat and submits prompts and approvals to the same host. Keyboard drafts belong to each viewer. A pending approval can be answered once.
 3. **The machine owns the chat**, as it owns the terminal. A chat host on the
    machine keeps the agent, its prompt queue and its history while browsers,
    machine connections and the Outpost server come and go.

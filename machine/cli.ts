@@ -599,7 +599,7 @@ export async function runAttachCommand(argv: string[]) {
 export function runInstallCliCommand(argv: string[], initialCwd: string) {
   if (argv.includes('-h') || argv.includes('--help')) {
     console.log(
-      'Usage: outpost install-cli [--dir PATH]\n\nInstall the `outpost` CLI wrapper onto PATH (default: ~/.local/bin or /usr/local/bin for root).',
+      'Usage: outpost install-cli [--dir PATH]\n\nInstall the `outpost` CLI wrapper onto PATH (default: ~/.local/bin).',
     )
     return
   }
@@ -616,7 +616,7 @@ export function runInstallCliCommand(argv: string[], initialCwd: string) {
     }
   }
   installHelpers()
-  const binDir = targetDir ?? (process.getuid?.() === 0 ? '/usr/local/bin' : join(homedir(), '.local', 'bin'))
+  const binDir = targetDir ?? join(homedir(), '.local', 'bin')
   mkdirSync(binDir, { recursive: true, mode: 0o755 })
   const wrapper = join(binDir, 'outpost')
   const content = `#!/bin/sh\nexec ${quote(machineExecutable())} "$@"\n`

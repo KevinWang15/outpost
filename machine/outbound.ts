@@ -1,6 +1,7 @@
 // The outbound service carries the Outpost node protocol for one enrollment.
 import { once } from 'node:events'
 import { spawn } from 'node:child_process'
+import { userInfo } from 'node:os'
 import { createInterface } from 'node:readline/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import WebSocket from 'ws'
@@ -19,7 +20,8 @@ import {
   runtimeLock,
   type OutboundEnrollment,
 } from './installation'
-import { installSupervisor, type Supervisor } from './supervisor'
+import { installBootStart } from './bootStart'
+import { LockBusy } from './state'
 
 async function readLine(prompt: string) {
   process.stderr.write(prompt)
@@ -58,15 +60,21 @@ async function confirmEnrollment(origin: string, targetId: string, credential: s
   })
 }
 
-export async function enrollOutbound(address: string, targetId: string, manager?: Supervisor) {
+export async function enrollOutbound(address: string, targetId: string, install: boolean) {
   const origin = serverOrigin(address)
   const code = await readLine('Outpost enrollment code: ')
-  await installationLock(async () => {
-    const reservation = await reserveOutbound(origin, targetId, manager !== undefined)
+  const boot = await installationLock(async () => {
+    const reservation = await reserveOutbound(origin, targetId, install)
     if (reservation) await confirmEnrollment(origin, targetId, reservation.credential, code)
-    if (manager) await installSupervisor(manager)
+    return install ? installBootStart() : undefined
   })
   console.log('Outbound machine enrolled.')
+  if (boot === 'systemd') console.log('It connects now and at boot, as the systemd user service outpost-machine.')
+  else if (boot === 'cron') console.log('It connects now, and at boot from this account’s crontab.')
+  else if (boot === null)
+    console.log(
+      `It connects now, until the machine restarts: this account cannot start it at boot. To fix that, an administrator can run \`loginctl enable-linger ${userInfo().username}\` (then run this setup again), or connect the machine over SSH.`,
+    )
 }
 
 function connectOnce(enrollment: OutboundEnrollment, signal: AbortSignal): Promise<'stable' | 'retry' | 'revoked'> {
@@ -152,7 +160,7 @@ async function maintainConnection(enrollment: OutboundEnrollment, signal: AbortS
     const stable = await connectOnce(enrollment, signal)
     if (stable === 'revoked') {
       console.error('Outpost revoked this machine credential. Release the local enrollment to set it up again.')
-      // Keep supervisors from restarting a revoked credential and contacting the server again.
+      // Keep running, so neither systemd nor the crontab starts a revoked credential and contacts the server again.
       if (!signal.aborted) await once(signal, 'abort')
       return
     }
@@ -161,10 +169,14 @@ async function maintainConnection(enrollment: OutboundEnrollment, signal: AbortS
     backoff = Math.min(30000, backoff * 2)
   }
 }
+/** Maintain the enrolled connection. Started again while it runs (as the crontab
+ * does every minute), it leaves the running one be. */
 export async function runOutbound() {
   const initial = installation()
   if (initial?.mode !== 'outbound') throw Error('Enroll this machine first.')
+  let started = false
   return runtimeLock(async () => {
+    started = true
     const enrollment = installation()
     if (enrollment?.mode !== 'outbound' || enrollment.generation !== initial.generation)
       throw Error('Installation changed.')
@@ -180,5 +192,8 @@ export async function runOutbound() {
       process.off('SIGTERM', shutdown)
       process.off('SIGINT', shutdown)
     }
+  }).catch(error => {
+    if (started || !(error instanceof LockBusy)) throw error
+    if (process.stdout.isTTY) console.log('This account’s outbound connection is already running.')
   })
 }

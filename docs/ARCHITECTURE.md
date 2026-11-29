@@ -78,7 +78,7 @@ browser page must be registered there so development and production agree.
 
 | Role | Supported |
 | --- | --- |
-| Machines (where sessions run) | Linux (including WSL) with Bash, `setsid` (util-linux) and the Outpost machine service. Forks also require Git. |
+| Machines (where sessions run) | Linux (including WSL) with Bash, `setsid` (util-linux) and the Outpost machine service, installed by any account. Forks also require Git. |
 | Outpost server | Node.js 24+ with OpenSSH, on Linux (including WSL) or macOS. Hosted deployments run on Linux. |
 | Web terminal | Any current browser, including phones. |
 | Outpost Desktop | GPUI desktop for macOS arm64/x64 and Windows x64. |
@@ -439,9 +439,13 @@ stream on behalf of a channel, schedule or another session while the terminal cl
 #### Installing and removing a machine
 
 Choose the connection method in **Machines → Add a machine**. Both methods install the same
-executable for one Linux execution account. A private record in
-`/var/lib/outpost-machine/machine.json` binds the machine to its Outpost server and workspace
-owner. Session data belongs to the execution account under `~/.outpost`.
+executable for one Linux execution account. Outpost never uses administrator rights on a
+machine: no `sudo`, nothing installed outside the account's home, no system services or packages.
+A system command setup needs and the account lacks (Bash, `curl`, `tar`) stops setup with
+its name, for an administrator to install. A private
+record in that account's `~/.outpost/installation/machine.json` binds it to its Outpost server
+and workspace owner, beside its session data under `~/.outpost`. Each account enrolls on its
+own: two accounts on one host are two machines.
 
 - **Connect over SSH** is the default. On first connection Outpost checks the platform and
   installed software, transfers the matching service and release checksum over SSH, and
@@ -459,8 +463,13 @@ owner. Session data belongs to the execution account under `~/.outpost`.
   redemption, so `status` and `unenroll` are available even if that request fails.
   The service saves its random credential locally and the server binds it to the owner
   and machine. Retries with that credential receive the same receipt. Enrollment and
-  boot-service activation share the local ownership lock with removal. A service
-  manager then starts the outbound connection at boot and restores it after link loss.
+  boot-start activation share the local ownership lock with removal. The connection
+  starts at once and restores itself after link loss. At boot it starts as a systemd user
+  service (`~/.config/systemd/user/outpost-machine.service`) when the account lingers: setup
+  enables lingering, which most systems let an account do for itself. Otherwise a line in
+  the account's crontab starts it every minute unless it runs, which covers boot and a
+  crash; `connect` leaves a running connection be. With neither, it runs until the machine
+  restarts, and setup names the fix (`loginctl enable-linger` by an administrator, or SSH).
 
 Switching methods or transferring a machine requires releasing its local enrollment and
 enrolling it again. Removing the machine from its old workspace revokes Outpost access
@@ -470,23 +479,10 @@ also lose SSH access.
 
 Releasing the enrollment or removing the executable preserves the account’s session
 data and published files. Stop coding tools before uninstalling the executable.
-Both `unenroll` and `uninstall` remove the outbound service when installed. A new
-owner using the same Linux account can access its existing session data. Use a
-fresh account to keep owners’ data separate.
+Both `unenroll` and `uninstall` remove the outbound connection's boot start; the running
+connection stops once its enrollment is gone. A new owner using the same Linux account can
+access its existing session data. Use a fresh account to keep owners’ data separate.
 The [operator instructions](../README.md#machine-setup-and-removal) cover setup, revocation and removal.
-
-#### Linux account handoff
-
-Release the enrollment as the original Linux user, remove the old workspace entry and
-revoke its dedicated SSH key. Finish any setup or removal commands before the handoff
-and keep the former account from starting another setup during it.
-
-As root, confirm that `/var/lib/outpost-machine/machine.json` is absent. Transfer
-ownership of `/var/lib/outpost-machine`, its `locks` directory and the existing
-`*.lock` files inside it to the new Linux user. Keep the directories at mode 0700
-and the lock files at 0600. Change ownership in place so the locks retain their
-inodes. The former account keeps its own `~/.outpost` session history and files.
-Add the machine from the new workspace and run setup as the new execution user.
 
 #### Shared machine protocol
 
@@ -1128,7 +1124,7 @@ current conversation.
 | --- | --- |
 | Session registry | `~/.outpost/registry.json` |
 | Locks | `~/.outpost/locks/<name>.lock` |
-| Installed owner and node endpoint | `/var/lib/outpost-machine/machine.json`, `~/.outpost/run/node-<id>.sock` |
+| Installed owner and node endpoint | `~/.outpost/installation/machine.json`, `~/.outpost/run/node-<id>.sock` |
 | Terminal services and chat hosts | `~/.outpost/terminals/<session>.sock`, `~/.outpost/chats/<session>.sock`, logs in `~/.outpost/logs/` |
 | Activity | `~/.outpost/activity/<session>.json` |
 | Messages waiting for a terminal | `~/.outpost/deliveries/<session>.json` |

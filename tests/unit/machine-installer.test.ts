@@ -8,16 +8,16 @@ test('outbound installer accepts HTTP loopback at default or custom ports and re
   const preflight = (origin: string) =>
     spawnSync('/bin/sh', ['-s', '--', origin, 'test-machine'], {
       input: machineInstaller(),
-      // Stop at boot-manager discovery, before installing anything.
-      env: { OUTPOST_ENROLLMENT: 'test-code', PATH: '/no-boot-manager' },
+      // Without uname on PATH it stops at platform detection, before installing anything.
+      env: { OUTPOST_ENROLLMENT: 'test-code', PATH: '/no-tools' },
       encoding: 'utf8',
     }).stderr
   for (const host of ['localhost', '127.0.0.1', '[::1]']) {
     for (const port of ['', ':80', ':45123']) {
-      assert.match(preflight(serverOrigin('http://' + host + port)), /requires systemd or OpenRC/)
+      assert.match(preflight(serverOrigin('http://' + host + port)), /require Linux/)
     }
   }
-  assert.match(preflight(serverOrigin('https://workspace.example')), /requires systemd or OpenRC/)
+  assert.match(preflight(serverOrigin('https://workspace.example')), /require Linux/)
   for (const origin of [
     'http://workspace.example',
     'http://localhost:',

@@ -68,14 +68,14 @@ export default function MachineInstall({ id, onReady }: { id: string; onReady: (
       <h2>{enrolled ? 'Waiting for the machine' : 'Run setup on the machine'}</h2>
       {enrolled ? (
         <p>
-          The machine is enrolled. Check <code>systemctl status outpost-machine</code> or{' '}
-          <code>rc-service outpost-machine status</code> on the machine. To repair its service, run the setup command
-          again under the same account.
+          The machine is enrolled. As that account on the machine, check{' '}
+          <code>systemctl --user status outpost-machine</code> or <code>crontab -l</code>. To repair its connection, run
+          the setup command again under the same account.
         </p>
       ) : (
         <p>
           Open a shell as the Linux user who will run the coding agents. This command installs the machine service and
-          starts its outbound connection to this Outpost server at boot.
+          starts its outbound connection to this Outpost server, now and at boot.
         </p>
       )}
       <button type="button" className="button" disabled={busy} onClick={() => void generate()}>
@@ -89,8 +89,8 @@ export default function MachineInstall({ id, onReady }: { id: string; onReady: (
       {setup && (
         <>
           <p>
-            This private command is valid for five minutes. Setup needs systemd or OpenRC and permission to install a
-            system service.
+            This private command is valid for five minutes. It needs no administrator: the connection starts at boot as
+            a systemd user service, or from the account’s crontab.
           </p>
           <CopyField
             label="Install command"

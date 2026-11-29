@@ -1,14 +1,15 @@
-// The Linux host has one durable owner directory. Private session data remains
-// in the execution account's home across disconnection and unenrollment.
+// Each Linux account enrolls on its own: its record and locks live in
+// ~/.outpost/installation, beside its session data, which stays across
+// disconnection and unenrollment. Setup needs no administrator.
 import { existsSync, lstatSync, mkdirSync, realpathSync, renameSync, rmSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { uuidRegex } from '../shared/schemas'
-import { removeSupervisor } from './supervisor'
+import { removeBootStart } from './bootStart'
 import { driverStatus } from './drivers'
 import { installHelpers } from './launch'
 import { readRegistry } from './registry'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { locked, machineExecutable, readJson, state, statePath, syncDirectory, writeJson } from './state'
+import { locked, machineExecutable, readJson, statePath, syncDirectory, writeJson } from './state'
 import { serverOrigin } from '../shared/serverOrigin'
 export type OutboundEnrollment = {
   mode: 'outbound'
@@ -19,32 +20,16 @@ export type OutboundEnrollment = {
 }
 type PendingOutbound = Omit<OutboundEnrollment, 'socket'> & { socket: null }
 type Configuration = OutboundEnrollment | { mode: 'ssh'; socket: string }
-type Owner = { home: string; generation: string }
+type Owner = { generation: string }
 export type Installation = Configuration & Owner
 type Ownership = Installation | (PendingOutbound & Owner)
-declare const OUTPOST_ISOLATED_TEST_HOST: boolean
-export const hostDirectory = () =>
-  process.platform === 'linux' && !(typeof OUTPOST_ISOLATED_TEST_HOST !== 'undefined' && OUTPOST_ISOLATED_TEST_HOST)
-    ? '/var/lib/outpost-machine'
-    : statePath('installation')
+const installationDirectory = () => statePath('installation')
 function directory() {
-  const path = hostDirectory()
-  if (!existsSync(path)) {
-    try {
-      mkdirSync(path, { mode: 0o700 })
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST')
-        throw Error(
-          'Provision /var/lib/outpost-machine for the Outpost execution account first. See the machine installation guide.',
-          { cause: error },
-        )
-    }
-  }
+  const path = installationDirectory()
+  mkdirSync(path, { recursive: true, mode: 0o700 })
   const st = lstatSync(path)
   if (!st.isDirectory() || st.uid !== process.getuid!() || (st.mode & 0o077) !== 0)
-    throw Error(
-      'This host directory belongs to another account or its permissions are unsafe. See Machine setup and removal before changing accounts.',
-    )
+    throw Error(`${path} belongs to another account or others can read it. Make it private to this account (mode 700).`)
   return path
 }
 const file = () => join(directory(), 'machine.json')
@@ -68,13 +53,11 @@ function validConfiguration(config: Configuration | PendingOutbound) {
 }
 
 export function ownership() {
-  if (!existsSync(hostDirectory())) return null
+  if (!existsSync(installationDirectory())) return null
   const current = readJson<Ownership | undefined>(file(), undefined)
   if (current === undefined) return null
   if (!current || !uuidRegex.test(current.generation) || !validConfiguration(current))
     throw Error('Invalid machine installation record.')
-  if (current.home !== realpathSync(state.directory))
-    throw Error('This host already belongs to another Outpost installation.')
   return current
 }
 export function installation(): Installation | null {
@@ -96,7 +79,7 @@ function installExecutable() {
 }
 
 export function writeOwnership<T extends Configuration | PendingOutbound>(configuration: T) {
-  const record = { ...configuration, generation: randomUUID(), home: realpathSync(state.directory) }
+  const record = { ...configuration, generation: randomUUID() }
   writeJson(file(), record)
   syncDirectory(directory())
   return record
@@ -106,7 +89,7 @@ export const runtimeLock = <T>(action: () => Promise<T> | T, timeout = 300) =>
   locked('outbound', action, timeout, directory())
 async function requireUnenrolled(current: Ownership | null) {
   if (current)
-    throw Error('This machine already has an owner. Run outpost-terminal unenroll before enrolling it elsewhere.')
+    throw Error('This account is already enrolled. Run outpost-terminal unenroll before enrolling it elsewhere.')
   await runtimeLock(() => {})
   await nodeLock(() => {}, 300)
 }
@@ -160,7 +143,7 @@ async function revokeOutbound(owner: OutboundEnrollment | PendingOutbound) {
   }
 }
 export async function unenroll(removeExecutable = false) {
-  if (!removeExecutable && !existsSync(hostDirectory())) {
+  if (!removeExecutable && !existsSync(installationDirectory())) {
     console.log('Machine is not enrolled.')
     return
   }
@@ -169,10 +152,10 @@ export async function unenroll(removeExecutable = false) {
     const executable = removeExecutable ? await removableExecutable() : null
     if (previous?.mode === 'outbound' && previous.socket !== null) {
       try {
-        await removeSupervisor()
+        await removeBootStart()
       } catch (error) {
         throw Error(
-          'Could not remove the Outpost boot service. Authorize sudo for this account or ask an administrator to remove the service, then retry.',
+          'Could not remove the outbound connection from this account’s boot start. Check its systemd user service and crontab, then retry.',
           { cause: error },
         )
       }

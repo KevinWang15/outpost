@@ -186,8 +186,8 @@ export default function TargetDialog({
                   placeholder="ubuntu"
                 />
                 <small>
-                  Sessions run as this Linux user. First setup needs the machine ownership directory provisioned for
-                  this account or permission to create it with sudo.
+                  Sessions run as this Linux user. Outpost installs everything in this account and never needs
+                  administrator rights.
                 </small>
               </label>
               {!hosted && (

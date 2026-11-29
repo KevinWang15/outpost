@@ -2,27 +2,13 @@ import type { SoftwareId } from '../model'
 import { harnesses } from '../harnesses'
 import chatAgents from '../chatAgents.json' with { type: 'json' }
 
-const packages = `install_packages() {
-  elevate=''
-  if [ "$(id -u)" != 0 ]; then
-    command -v sudo >/dev/null 2>&1 && sudo -n true || { echo 'Package installation requires passwordless sudo. Install the package as an administrator and retry.' >&2; exit 1; }
-    elevate='sudo -n'
-  fi
-  if command -v apt-get >/dev/null 2>&1; then
-    $elevate apt-get update
-    $elevate env DEBIAN_FRONTEND=noninteractive apt-get install -y "$@"
-  elif command -v dnf >/dev/null 2>&1; then
-    $elevate dnf install -y "$@"
-  elif command -v yum >/dev/null 2>&1; then
-    $elevate yum install -y "$@"
-  elif command -v apk >/dev/null 2>&1; then
-    $elevate apk add --no-cache "$@"
-  elif command -v pacman >/dev/null 2>&1; then
-    $elevate pacman -S --noconfirm --needed "$@"
-  else
-    echo 'No supported package manager found. Install the package as an administrator and retry.' >&2
-    exit 1
-  fi
+// Outpost never uses administrator rights on a machine. A system command it
+// needs and cannot install as the execution account stops setup, naming what an
+// administrator would install.
+const requirements = `require_command() {
+  command -v "$1" >/dev/null 2>&1 && return
+  echo "$1 is missing on this machine. Outpost installs nothing with administrator rights: ask an administrator to install $2, then set up again." >&2
+  exit 1
 }`
 
 export function toolInstaller(id: SoftwareId): string {
@@ -31,9 +17,9 @@ export function toolInstaller(id: SoftwareId): string {
 set -eu
 # Install the official Claude Code ACP adapter ${chatAgents.claude.version} (${chatAgents.claude.license}) for Outpost Chat.
 # Outpost runs it with this machine's own claude, so its bundled copy is removed.
-${packages}
-command -v curl >/dev/null 2>&1 || install_packages curl ca-certificates
-command -v tar >/dev/null 2>&1 || install_packages tar
+${requirements}
+require_command curl curl
+require_command tar tar
 [ "$(uname -s)" = Linux ] || { echo 'The adapter requires Linux.' >&2; exit 1; }
 case "$(uname -m)" in
   x86_64) arch=x64 ;;
@@ -43,7 +29,10 @@ esac
 suffix=''
 if ldd --version 2>&1 | grep -qi musl; then
   suffix=-musl
-  [ -e /usr/lib/libstdc++.so.6 ] || install_packages libstdc++ libgcc
+  [ -e /usr/lib/libstdc++.so.6 ] || {
+    echo 'The adapter needs libstdc++, which is missing on this machine. Outpost installs nothing with administrator rights: ask an administrator to install libstdc++ and libgcc, then set up again.' >&2
+    exit 1
+  }
 fi
 version='${chatAgents.claude.version}'
 asset="claude-agent-acp-linux-$arch$suffix.tar.gz"
@@ -79,20 +68,19 @@ echo '${harness.label} installed. Configure its DeepSeek credentials before open
     return `#!/bin/sh
 set -eu
 # Install ${harness.label} using its official installer, as the execution user.
-${packages}
-command -v curl >/dev/null 2>&1 || install_packages curl ca-certificates
-${harness.installer.shell === 'bash' ? 'command -v bash >/dev/null 2>&1 || install_packages bash\n' : ''}work=$(mktemp -d)
+${requirements}
+require_command curl curl
+${harness.installer.shell === 'bash' ? 'require_command bash Bash\n' : ''}work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 curl -fsSL --connect-timeout 15 --max-time 120 '${harness.installer.url}' -o "$work/install.sh"
 ${harness.installer.shell} "$work/install.sh"
 echo '${harness.label} installer finished.'
 `
   if (id !== 'bash') throw new Error('Unknown software requirement.')
+  // Bash is part of the machine, not something its account can install.
   return `#!/bin/sh
 set -eu
-# Install ${id} using the target's package manager.
-${packages}
-install_packages ${id}
-echo '${id} installation finished.'
+${requirements}
+require_command bash Bash
 `
 }

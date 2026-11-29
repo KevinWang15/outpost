@@ -56,7 +56,6 @@ are tested in `tests/unit/contracts.test.ts`; extend it when you add one.
 
 ```sh
 npm run check             # lint (incl. ruff), typecheck, build, unit and machine tests
-npm run build:terminal -- --fixtures  # isolated machine binary for integration and browser tests
 npm run test:integration  # persistent PTYs; the SSH test also needs Docker
 npx playwright install chromium webkit
 npm run test:ui           # browser tests against a real local backend
@@ -69,7 +68,7 @@ SSH known hosts or provider credentials. Existing browser assertions inspect
 xterm DOM text, so Playwright disables WebGL to exercise the fallback renderer.
 Native GPU behavior and OS integration require checks on the supported systems.
 
-On Linux, build the musl binary with `npm run build:terminal -- x64-musl` and the boot fixture with `docker build -t outpost-openrc-test -f tests/fixtures/OpenRC.Dockerfile tests/fixtures`. Set `OUTPOST_OPENRC_TEST_IMAGE=outpost-openrc-test` when running the integration suite to verify outbound installation, boot-time reconnection and service removal.
+On Linux, build the musl binary with `npm run build:terminal -- x64-musl` and the boot fixtures with `docker build -t outpost-openrc-test -f tests/fixtures/OpenRC.Dockerfile tests/fixtures` and `docker build -t outpost-systemd-test -f tests/fixtures/Systemd.Dockerfile tests/fixtures`. Set `OUTPOST_OPENRC_TEST_IMAGE=outpost-openrc-test` and `OUTPOST_SYSTEMD_TEST_IMAGE=outpost-systemd-test` when running the integration suite to verify outbound setup by an account without administrator rights, boot-time reconnection from its crontab or systemd user service, and their removal. The systemd fixture runs privileged, with host networking and SSH on port 2222.
 
 When implementing v3 connectivity, verify SSH setup and reattachment through a bastion
 with target egress blocked. Exercise outbound enrollment with inbound access blocked,
@@ -103,6 +102,14 @@ publishing a new release.
 
 ## Outpost machine service
 
+Outpost never needs or uses administrator rights on a machine. Everything it installs
+or starts lives in the execution account: files under its home (`~/.outpost`,
+`~/.local/bin`, `~/.config/systemd/user`), its crontab, its systemd user manager. Do not
+add `sudo`, system paths, system services or package-manager installs. When a feature
+needs a system package, check for it and name it for an administrator, and keep working
+without it where possible. The SSH and outbound container tests run as an account
+without administrator rights.
+
 For a self-hosted release, `OUTPOST_TERMINAL_RELEASE_BASE` can point to an HTTPS
 directory containing the four version-matched Linux executables and their `SHA256SUMS`.
 The Outpost instance supplies the matching executable and checksum
@@ -111,8 +118,8 @@ Both methods must verify the checksum and service version before installation.
 For a bundled Apple silicon installer, set `VITE_OUTPOST_MAC_ARM64_INSTALLER` at web
 build time to its public download path.
 
-Build the machine binary with `npm run build:terminal`. Integration and browser tests use
-`npm run build:terminal -- --fixtures` so each simulated machine has its own installation directory. Use
+Build the machine binary with `npm run build:terminal`; integration and browser tests use
+it too, since each simulated machine is its own account with its own `~/.outpost`. Use
 `npm run build:terminal -- arm64-glibc` (or `x64-musl`, `arm64-musl`) for other
 targets. The build pins Bun; the resulting executable embeds its runtime.
 

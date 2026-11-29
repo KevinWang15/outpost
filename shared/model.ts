@@ -110,6 +110,9 @@ export interface DirectorySuggestions {
 
 /** Core components required before a machine can run sessions. */
 export const coreSoftware: readonly SoftwareId[] = ['bash', 'outpost-terminal']
+/** Software that comes with the machine. Outpost never uses administrator rights, so
+ * the execution account cannot install it: an administrator does. */
+export const machineSoftware: readonly SoftwareId[] = ['bash']
 
 /** Every software component Outpost inspects on a machine. */
 export const allSoftware: readonly SoftwareId[] = softwareIds

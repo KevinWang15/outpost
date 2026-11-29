@@ -1,6 +1,6 @@
 import { quote, supportingPath } from '../shell'
 import { harnesses } from '../harnesses'
-import type { ExecutionEnvironment, SoftwareId, SoftwareStatus } from '../model'
+import { machineSoftware, type ExecutionEnvironment, type SoftwareId, type SoftwareStatus } from '../model'
 import { terminalService } from '../terminalService'
 import chatAgents from '../chatAgents.json' with { type: 'json' }
 import type { CommandResult } from './process'
@@ -70,7 +70,9 @@ function status(id: SoftwareId, path: string, code: number, output: string): Sof
           ? 'Not installed in ~/.outpost/bin.'
           : id === 'claude-agent-acp'
             ? 'Needed for Claude Code sessions in chat. Not installed in ~/.outpost/bin.'
-            : 'Not found on the interactive login PATH.',
+            : machineSoftware.includes(id)
+              ? 'Not found on this machine. Ask an administrator to install it.'
+              : 'Not found on the interactive login PATH.',
     }
   const version =
     output

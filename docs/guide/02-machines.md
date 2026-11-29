@@ -16,7 +16,7 @@ Open [Machines](/) and click **Add a machine**:
 | Method | Best when | How it works |
 | --- | --- | --- |
 | **Connect over SSH** | The Outpost server can reach the Linux host over SSH (directly or via a bastion/jump host). | Outpost installs `~/.outpost/bin/outpost-terminal` over SSH and opens SSH connections only when managing or attaching to sessions. |
-| **Run setup on the machine** (Outbound) | The machine is behind NAT or a firewall and cannot accept inbound SSH, but can make outbound HTTPS requests to Outpost. | Run the one-time setup `curl` command on the machine. It installs a systemd or OpenRC service that maintains an authenticated outbound tunnel back to Outpost. |
+| **Run setup on the machine** (Outbound) | The machine is behind NAT or a firewall and cannot accept inbound SSH, but can make outbound HTTPS requests to Outpost. | Run the one-time setup `curl` command on the machine. It connects to Outpost right away and at boot, as a systemd user service or from the account's crontab, with no administrator needed. |
 
 > [!NOTE]
 > In **Local mode**, Outpost automatically seeds your local Linux/WSL host on first run so you can create sessions right away.
@@ -43,7 +43,7 @@ To cleanly move or remove a machine:
 
 1. Run unenrollment as the original Linux execution user:
    ```bash
-   # Releases enrollment and removes the outbound service, keeping your sessions and files
+   # Releases enrollment and stops the outbound connection starting at boot, keeping your sessions and files
    ~/.outpost/bin/outpost-terminal unenroll
 
    # Or stop all sessions first and remove the binary too

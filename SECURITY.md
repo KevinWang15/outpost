@@ -74,7 +74,9 @@ minute per connection, and delivers it at most once.
 
 **Machines.** The machine’s Linux execution account is the trust boundary.
 Session terminal services and chat hosts keep running between connections.
-Their files and Unix sockets are owner-only under `~/.outpost`. An agent’s Outpost tools
+Their files and Unix sockets are owner-only under `~/.outpost`. Outpost never uses
+administrator rights on a machine: it runs no `sudo`, and installs nothing outside the
+account's home, so it can do no more than the account itself. An agent’s Outpost tools
 act only as its own session. Owners choose the tools to provision. Built-in installers and administrator-approved packages run as the execution account. Find a conversation returns bounded metadata and excerpts. The
 cross-machine history index keeps message text and embeddings on the Outpost
 server, in each account's own index; native history files are only read, never

@@ -4,6 +4,7 @@ import { harnesses } from '../../shared/harnesses'
 import {
   coreSoftware,
   harnessSoftware,
+  machineSoftware,
   softwareLabel,
   visibleSoftware,
   type SoftwareId,
@@ -48,7 +49,9 @@ export default function SoftwarePanel({
   const orderedHarnesses = [...availableHarnesses, ...unavailableHarnesses]
   const claudeAdapter = byId.get('claude-agent-acp')
   const running = job?.status === 'running'
-  const needsCoreSetup = coreMissing.length > 0 || (!!error && !report && target.kind !== 'outbound')
+  // Setup installs only what the execution account can; the rest is the machine's.
+  const needsCoreSetup =
+    coreMissing.some(item => !machineSoftware.includes(item.id)) || (!!error && !report && target.kind !== 'outbound')
   const prevJobStatus = useRef(job?.status)
   const notifyInstalled = useEffectEvent(onInstalled)
   useEffect(() => {

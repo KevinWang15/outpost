@@ -151,6 +151,9 @@ export function readJson<T>(path: string, fallback: T, limit = 4 * 1024 * 1024):
 
 // SQLite holds an OS lock on this inode for the transaction's lifetime.
 // Keep one private file per key so concurrent processes always lock the same inode.
+/** Another process holds the lock past the wait. */
+export class LockBusy extends Error {}
+
 export async function locked<T>(
   name: string,
   action: () => T | Promise<T>,
@@ -171,7 +174,7 @@ export async function locked<T>(
         // remain free for holders in this process to complete their actions.
         if ((error as { errcode?: number }).errcode !== 5) throw error
         const remaining = deadline - performance.now()
-        if (remaining <= 0) throw new Error('Outpost is busy on this machine. Try again shortly.', { cause: error })
+        if (remaining <= 0) throw new LockBusy('Outpost is busy on this machine. Try again shortly.', { cause: error })
         await delay(Math.min(remaining, 10))
       }
     }

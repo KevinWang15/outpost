@@ -7,6 +7,7 @@ import { runAttachCommand, runInstallCliCommand, runListCommand, runNewCommand }
 import { command, hook } from './commands'
 import { unenroll, ownership, enrollSsh, authorizeNode } from './installation'
 import { enrollOutbound, runOutbound } from './outbound'
+import { bootStart } from './bootStart'
 import { serveMcp } from './mcp'
 import { serveNode } from './node'
 import { runSshShell, runSshWrap } from './sshBridge'
@@ -76,11 +77,7 @@ const run = async () => {
       const install = args[0] === '--install'
       if (install) args.shift()
       if (args.length === 2 && args[0] === 'ssh') return enrollSsh(args[1], install)
-      if (args[0] === 'outbound' && args.length === (install ? 4 : 3)) {
-        const manager = install ? args[3] : undefined
-        if (manager === undefined || manager === 'systemd' || manager === 'openrc')
-          return enrollOutbound(args[1], args[2], manager)
-      }
+      if (args.length === 3 && args[0] === 'outbound') return enrollOutbound(args[1], args[2], install)
       throw Error(usage)
     }
     case 'uninstall':
@@ -93,8 +90,10 @@ const run = async () => {
       if (!owner) return console.log('Not enrolled')
       if (owner.mode === 'ssh') return console.log(`${machineSetupLabels.ssh} · ${owner.socket}`)
       const target = `${machineSetupLabels.outbound} · ${owner.origin} · ${owner.targetId}`
+      if (owner.socket === null) return console.log(`${target} · Enrollment pending. Retry the enrollment command.`)
+      const boot = await bootStart()
       return console.log(
-        owner.socket === null ? `${target} · Enrollment pending. Retry the enrollment command.` : target,
+        `${target} · ${boot === 'systemd' ? 'starts at boot as the systemd user service outpost-machine' : boot === 'cron' ? 'starts at boot from the crontab' : 'does not start at boot'}`,
       )
     }
     case 'connect':

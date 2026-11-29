@@ -17,10 +17,7 @@ Every enrolled Outpost machine already has the CLI wrapper at `~/.outpost/bin/ou
 ~/.outpost/bin/outpost-terminal install-cli
 ```
 
-By default this installs an executable wrapper to:
-
-- `~/.local/bin/outpost` for regular users
-- `/usr/local/bin/outpost` when run as `root`
+By default this installs an executable wrapper to `~/.local/bin/outpost`, in your own account, as everything Outpost installs on a machine.
 
 You can also choose a custom directory:
 
@@ -150,4 +147,4 @@ ESC ] 7770 ; outpost;open-session;<base64url-json> BEL
 - **Command not found: `outpost`**:
   - Run `~/.outpost/bin/outpost-terminal install-cli` and open a new shell (or add `~/.local/bin` to your `PATH`).
 - **Session created, but not visible in Outpost**:
-  - Confirm you ran `outpost` as the same Linux user that Outpost connects to (check `whoami` vs. your machine's SSH user or systemd `User=`).
+  - Confirm you ran `outpost` as the same Linux user that Outpost connects to (check `whoami` against your machine's SSH user, or the account that ran outbound setup).

@@ -74,8 +74,7 @@ function validLaunch({ env, args, mcpServers }: LaunchSettings) {
   if (Buffer.byteLength(JSON.stringify({ env, args, mcpServers })) > 32 * 1024)
     throw new RegistryError('Environment variables, arguments and MCP servers must fit within 32 KiB.', 400)
   const problem = validateBashArgs(args)
-  if (problem?.missing)
-    throw new RegistryError('Bash is missing on this machine. Open Software on the machine page to install it.')
+  if (problem?.missing) throw new RegistryError('Bash is missing on this machine. Ask an administrator to install it.')
   if (problem?.error !== undefined) throw new RegistryError(`Invalid Bash argument syntax: ${problem.error}`, 400)
 }
 

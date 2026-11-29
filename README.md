@@ -24,7 +24,7 @@ conversation in Chat or either terminal.
 
 | Where | What you need |
 | --- | --- |
-| Machines — where sessions run | Linux (including WSL), Bash and the Outpost machine service. Choose a connection setup below. |
+| Machines — where sessions run | Linux (including WSL) with Bash and `setsid` (util-linux), and any account on it: Outpost installs the machine service and the coding tools in that account and never needs administrator rights. Choose a connection setup below. |
 | Outpost server | Node.js 24+ and OpenSSH, on Linux, WSL or macOS. |
 | Web terminal | Any current browser, including on phones. |
 | Outpost Desktop | macOS (Apple silicon or Intel) or Windows x64. Native GPUI terminal with local shells and managed Outpost sessions. |
@@ -76,7 +76,7 @@ Reconnecting uses the method you chose. [V3 connectivity design](docs/V3.md)
 
 ### Machine setup and removal
 
-On the machine page, **Software** detects which coding tools are installed and marks them as available. Unavailable coding tools can be installed with **Set up**, and **View setup log** shows what Outpost installed. **Set up machine software** retries the checks and installs missing core components. For initial SSH setup the execution account needs to own `/var/lib/outpost-machine` with mode 700 or have permission to create it using noninteractive sudo. Outbound setup also needs permission to install a systemd or OpenRC service. Run `sudo -v` first if your account uses sudo interactively.
+On the machine page, **Software** detects which coding tools are installed and marks them as available. Unavailable coding tools can be installed with **Set up**, and **View setup log** shows what Outpost installed. **Set up machine software** retries the checks and installs missing core components. Setup needs no administrator: the machine service, its enrollment and the coding tools all install in the execution account. Outbound setup starts the connection right away, and at boot as a systemd user service when the account may run services while logged out (`loginctl enable-linger`, which most systems let an account turn on for itself), or else from the account's crontab. Without either, the connection runs until the machine restarts, and setup says so. Outpost never uses administrator rights: when setup needs a system command the account lacks, such as `curl`, it stops and names it for an administrator to install.
 
 For a machine without internet access, set `OUTPOST_TERMINAL_ASSET_DIR` on the Outpost server to a directory containing the matching Linux releases and `SHA256SUMS`. Put approved tool packages under `OUTPOST_TOOL_ASSET_DIR/<arch>-<libc>/`. Supply a `SHA256SUMS` and one `<software-id>.tar.gz` for each missing requirement. Each archive contains an `install.sh` at its root and its offline dependencies. Outpost transfers and verifies these files over SSH and runs the installer as the execution account. With this directory configured, a missing package is reported in the setup log. Without it, missing coding tools use their official installers.
 
@@ -84,10 +84,10 @@ For outbound access to a local instance, set `OUTPOST_MACHINE_ORIGIN` to a machi
 
 Use `~/.outpost/bin/outpost-terminal status` to inspect an active or pending enrollment. Removing a machine or adding it again takes two steps.
 
-1. Run `~/.outpost/bin/outpost-terminal unenroll` as the original Linux execution user. This releases the machine, removes its outbound boot service and keeps coding sessions and files in that account. To remove the executable too, stop the sessions first and use `uninstall` in place of `unenroll`.
+1. Run `~/.outpost/bin/outpost-terminal unenroll` as the original Linux execution user. This releases the machine, stops starting its outbound connection at boot and keeps coding sessions and files in that account. To remove the executable too, stop the sessions first and use `uninstall` in place of `unenroll`.
 2. Choose **Remove machine** in the old workspace. This closes its connections and revokes its outbound credential even when the machine is offline. Remove the old hosted account’s authorized SSH key if you granted it exclusively for Outpost.
 
-Each new workspace entry has its own machine identity, including when you add the same address again. When you change Linux execution users, an administrator must also hand the released ownership directory to the new account. [Linux account handoff](docs/ARCHITECTURE.md#linux-account-handoff)
+Each new workspace entry has its own machine identity, including when you add the same address again. Each Linux account enrolls on its own, so two accounts on one host are two machines, each with its own sessions and files.
 
 ## Edit a session and its conversations
 
@@ -309,9 +309,10 @@ an image-capable agent accepts up to eight draft images of 5 MiB each. Press
 Backspace with an empty input line to remove the last one. In either case,
 type your question and press Enter when you are ready.
 
-On Debian or Ubuntu, install the optional native clipboard dependencies with
-`sudo apt install xvfb xauth xclip python3-gi gir1.2-gtk-3.0` and restart the
-agent session. The virtual display accepts local connections only. When a tool
+Native image paste is optional and needs system packages Outpost does not install:
+on Debian or Ubuntu, an administrator can add `xvfb xauth xclip python3-gi
+gir1.2-gtk-3.0`; then restart the agent session. The virtual display accepts local
+connections only. When a tool
 or machine does not support direct image paste (or an inline chat image exceeds
 5 MiB), pasting an image automatically falls back to saving it on the machine
 and inserting its file path. You can also choose **Paste image as file path**
@@ -646,7 +647,6 @@ protocol and ownership model.
 
 ```sh
 npm run build:terminal   # build the production machine service on Linux
-npm run build:terminal -- --fixtures  # build the isolated machine service for integration and browser tests
 npm run check            # lint, typecheck, build, unit and machine tests
 npm run test:integration # persistent PTYs: this computer and SSH in Docker
 npx playwright install chromium webkit

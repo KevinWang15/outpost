@@ -1,5 +1,4 @@
 use super::Workspace;
-use crate::agent_mark::AgentMark;
 use gpui::{
     components::*,
     icons::{LucideIcon, lucide_icon},
@@ -46,12 +45,6 @@ pub(super) fn text(s: impl Into<SharedString>, size: f32, color: u32) -> Div {
         .text_size(px(size))
         .text_color(rgb(color))
         .child(s.into())
-}
-
-pub(super) fn section(s: &str) -> Div {
-    text(s.to_uppercase(), 12., MUTED)
-        .font_weight(FontWeight::SEMIBOLD)
-        .mt(px(20.))
 }
 
 pub(super) fn card() -> Div {
@@ -132,12 +125,6 @@ pub(super) fn button(
                 .border_color(rgb(if primary { 0xffffff } else { 0x454545 }))
         })
         .on_click(cx.listener(move |s, _, w, cx| action(s, w, cx)))
-}
-
-pub(super) fn agent_label(mark: Option<&'static AgentMark>, title: impl Into<SharedString>) -> Div {
-    row()
-        .children(mark.map(|m| m.icon(16.)))
-        .child(div().min_w_0().truncate().child(title.into()))
 }
 
 pub(super) fn icon(

@@ -78,6 +78,9 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
     })?;
     save(&mut test, "desktop-connect-server.png")?;
 
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_millis() as f64;
     // 2. Connected server & recent sessions on Home screen
     test.update_window(window.into(), |root, w, cx| {
         root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
@@ -85,7 +88,8 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
                 "accounts": [{
                     "origin": server,
                     "account": { "id": "acct-dev", "name": "dev" },
-                    "status": "Signed in as dev · expires in 30 days",
+                    "status": "connected",
+                    "expiresAt": now + 30. * 86_400_000. - 60_000.,
                     "canCreate": true
                 }],
                 "recent": [
@@ -93,19 +97,22 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
                         "id": "sess-billing",
                         "title": "Billing API refactor · Workstation",
                         "server": server,
-                        "tool": "claude"
+                        "tool": "claude",
+                        "lastConnectedAt": now - 4. * 60_000.
                     },
                     {
                         "id": "sess-rate-limit",
                         "title": "API rate limiter · Workstation",
                         "server": server,
-                        "tool": "codex"
+                        "tool": "codex",
+                        "lastConnectedAt": now - 95. * 60_000.
                     },
                     {
                         "id": "sess-release",
                         "title": "Release checklist · GPU Box",
                         "server": server,
-                        "tool": "kimi"
+                        "tool": "kimi",
+                        "lastConnectedAt": now - 1560. * 60_000.
                     }
                 ],
                 "sessions": [

@@ -130,7 +130,7 @@ export const ONBOARDING_STEPS: readonly OnboardingStepMeta[] = [
       {
         filename: 'desktop-connect-server.png',
         label: 'First launch',
-        alt: 'Outpost Desktop on first launch, with an Open local terminal button and a Connect a server field.',
+        alt: 'Outpost Desktop on first launch, with a Local terminal tile and a Connect a server field.',
         caption: 'Outpost Desktop on first launch, before any server is connected.',
         focus: { x: 50, y: 30, zoom: 1.3 },
       },
@@ -147,7 +147,7 @@ export const ONBOARDING_STEPS: readonly OnboardingStepMeta[] = [
         label: 'In the app',
         alt: 'Outpost Desktop with a server address entered under Connect a server, next to a Sign in with browser button.',
         caption: 'The server address under Connect a server, ready for Sign in with browser.',
-        focus: { x: 50, y: 89, zoom: 1.45 },
+        focus: { x: 50, y: 58, zoom: 1.45 },
       },
       {
         filename: 'web-desktop-authorize.png',
@@ -160,8 +160,8 @@ export const ONBOARDING_STEPS: readonly OnboardingStepMeta[] = [
         filename: 'desktop-connected.png',
         label: 'Connected',
         alt: 'Outpost Desktop listing recent sessions and a signed-in server with Machines, New session and Sign out buttons.',
-        caption: 'The server now appears under Logged-in Outpost servers, with your recent sessions above it.',
-        focus: { x: 50, y: 89, zoom: 1.45 },
+        caption: 'The server now appears under Servers, with your recent sessions above it.',
+        focus: { x: 50, y: 81, zoom: 1.45 },
       },
     ],
   },

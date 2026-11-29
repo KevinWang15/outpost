@@ -43,8 +43,8 @@ use std::{
     sync::Arc,
 };
 use ui::{
-    BG, MUTED, TEXT, agent_label, button, card, card_divider, col, confirm, control,
-    control_with_icon, field, format_thousands, home_dir, icon, items, row, section, strval, text,
+    BG, MUTED, TEXT, button, card, card_divider, col, confirm, control, control_with_icon, field,
+    format_thousands, home_dir, icon, items, row, strval, text,
 };
 
 #[derive(Clone, Copy, PartialEq)]

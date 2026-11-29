@@ -16,7 +16,14 @@ import type { SessionFile } from '../shared/sessionFiles'
 import type { Delivery } from './delivery'
 import { ViewStream } from './viewStream'
 
-const chatHeader = /^\[Outpost: Chat ([A-Za-z0-9_-]{1,80})\]\n/
+const chatHeader = /\[Outpost: Chat ([A-Za-z0-9_-]{1,80})\]\n/
+/** A prompt sent from Chat: its key, and what was asked after the header. A tool may
+ * record what was pasted with its own placeholders before the header (Claude Code's
+ * `[Image #N]`); those are dropped with it. */
+const chatPrompt = (text: string) => {
+  const match = chatHeader.exec(text)
+  return match ? { key: match[1], text: text.slice(match.index + match[0].length) } : { key: null, text }
+}
 const textBlock = (text: string) => ({ type: 'text' as const, text })
 const signature = (path: string) => {
   const s = statSync(path, { throwIfNoEntry: false })
@@ -203,7 +210,7 @@ export class TerminalChat extends ViewStream {
       if (queueChanged) {
         this.queueStamp = stamp
         this.receipts = readJson<{ items: Delivery[] }>(queue, { items: [] }, 16 * 1024 * 1024).items.filter(
-          d => d.text.match(chatHeader)?.[1] === d.key,
+          d => chatPrompt(d.text).key === d.key,
         )
       }
       const files = signature(filesDirectory(this.record.id))
@@ -240,11 +247,11 @@ export class TerminalChat extends ViewStream {
       at = m.at || this.started
       if (m.role === 'user') {
         end()
-        const key = m.text.match(chatHeader)?.[1] ?? null
+        const { key, text } = chatPrompt(m.text)
         if (key) seen.add(key)
         const id = key ?? 'terminal-' + m.id
         if (m.turnId) nativeTurns.set(m.turnId, id)
-        start(id, m.text.replace(chatHeader, ''), key)
+        start(id, text, key)
       } else
         add({
           kind: 'update',
@@ -269,7 +276,7 @@ export class TerminalChat extends ViewStream {
         turn: d.key,
         key: d.key,
         origin: { kind: 'user' },
-        prompt: [textBlock(d.text.replace(chatHeader, ''))],
+        prompt: [textBlock(chatPrompt(d.text).text)],
       })
       if (d.state === 'waiting') continue
       add({ kind: 'started', turn: d.key })

@@ -303,9 +303,10 @@ export class TerminalActivity {
     } catch {
       /* Fall back to default format if metadata is not yet present. */
     }
-    // The prompt is the first user message after the mark that begins as it does (its
-    // `[Outpost: …]` header); a tool's own context messages come before it. A transcript
-    // rewritten since holds it from the start.
+    // The prompt is the first user message after the mark that carries its `[Outpost: …]`
+    // header line. Tools record what was pasted in their own way (Claude Code turns an
+    // image path into `[Image #N]` before the text), so the header can be anywhere in it.
+    // A transcript rewritten since holds it from the start.
     const first = prompt.trimStart().split('\n', 1)[0].trimEnd()
     let prompted = false
     let reply: string | null = null
@@ -313,7 +314,7 @@ export class TerminalActivity {
       if (!record) continue
       for (const message of this.harness.historyMessages(record, format)) {
         if (message.kind !== 'message' || !message.text.trim()) continue
-        if (message.role === 'user') prompted ||= message.text.trimStart().startsWith(first)
+        if (message.role === 'user') prompted ||= message.text.includes(first)
         else if (prompted && message.role === 'assistant') reply = message.text.slice(0, limit)
       }
       if (prompted && this.harness.endsTurn?.(record, format)) return { ended: true, reply }

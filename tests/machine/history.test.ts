@@ -267,6 +267,29 @@ test("Claude: a record's text is its message; tool results are tool messages; re
     ['user', 'summary', 'Summary so far', null],
   ])
   assert.deepEqual(read({ type: 'system', subtype: 'turn_duration' }), [])
+  // Context Claude Code adds is nobody's message.
+  assert.deepEqual(
+    read({ type: 'user', isMeta: true, message: { content: [{ type: 'text', text: '[Image: source: /tmp/1.png]' }] } }),
+    [],
+  )
+})
+
+test("Codex: context it adds as a user message is not the user's", () => {
+  const codex = harness('codex')
+  const message = (text: string, provenance: string) => ({
+    type: 'response_item',
+    payload: {
+      type: 'message',
+      role: 'user',
+      content: [{ type: 'input_text', text }],
+      internal_chat_message_metadata_passthrough: { content_item_metadata: [{ provenance: { type: provenance } }] },
+    },
+  })
+  const read = (record: object) =>
+    [...codex.historyMessages(record as Record<string, unknown>, '')].map(m => [m.role, m.text])
+  assert.deepEqual(read(message('<environment_context><cwd>/work</cwd></environment_context>', 'harness')), [])
+  assert.deepEqual(read(message('# AGENTS.md instructions for /work', 'agents_md')), [])
+  assert.deepEqual(read(message('Fix the cache', 'user')), [['user', 'Fix the cache']])
 })
 
 test('Kimi: protocol 1.5 without agent.message.appended reads context messages, assistant text, and tool results', async t => {

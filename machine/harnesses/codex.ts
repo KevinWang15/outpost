@@ -55,6 +55,18 @@ export function toml(value: unknown): string {
   throw new Error('Unsupported Codex configuration value')
 }
 
+/** Context Codex adds as a user message (its environment, AGENTS.md, goals): every part
+ * of it records a provenance other than the user. */
+function injected(payload: Record<string, unknown>) {
+  const metadata = payload.internal_chat_message_metadata_passthrough
+  const parts =
+    isRecord(metadata) && Array.isArray(metadata.content_item_metadata) ? metadata.content_item_metadata : []
+  return (
+    parts.length > 0 &&
+    parts.every(part => isRecord(part) && isRecord(part.provenance) && part.provenance.type !== 'user')
+  )
+}
+
 export class Codex extends Harness {
   readonly id = 'codex' as const
 
@@ -146,7 +158,10 @@ export class Codex extends Harness {
     const payload = record.payload
     const at = timestamp(record.timestamp)
     if (record.type === 'response_item' && isRecord(payload)) {
-      if (payload.type === 'message' && (payload.role === 'user' || payload.role === 'assistant'))
+      if (
+        payload.type === 'message' &&
+        (payload.role === 'assistant' || (payload.role === 'user' && !injected(payload)))
+      )
         yield historyMessage(
           payload.role,
           [...strings(payload.content)].join('\n'),

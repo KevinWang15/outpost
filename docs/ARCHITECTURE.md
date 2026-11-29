@@ -831,8 +831,8 @@ and you have not typed for 3 seconds. The message is pasted (bracketed when the
 program asked for that) under its `[Outpost: …]` header, then Enter follows on
 its own; keys you press meanwhile wait until after it. One message goes in at a
 time. Its reply is the agent's last message in the turn it starts: after the
-point where the transcript ended when it was typed, the first prompt that begins
-with its header is the message, and the turn runs to the record that ends it
+point where the transcript ended when it was typed, the first prompt that carries
+its header is the message, and the turn runs to the record that ends it
 (each adapter's `endsTurn`: Claude Code's turn duration, Codex's completed task,
 Kimi Code's turn end, an Antigravity CLI answer without a tool call). A tool
 reports its turn finished before its transcript may hold the answer, so the reply

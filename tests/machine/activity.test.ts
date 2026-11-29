@@ -458,17 +458,20 @@ test("a message's answer follows its own prompt, not an earlier turn's late end 
   const append = (records: object[]) => appendFileSync(path, records.map(r => JSON.stringify(r) + '\n').join(''))
   const activity = start()
   const prompt = '[Outpost: From @writer]\nCheck the build'
+  // Claude Code records a pasted image path as a placeholder before the text.
+  const recorded = `[Image #1]${prompt}`
   const earlier = turns.claude('An earlier prompt')
   append(earlier.open)
   const mark = activity.mark()
   // The earlier turn's end is written after the message was typed.
   append(earlier.end)
   assert.deepEqual(activity.answer(mark, prompt), { ended: false, reply: null })
-  // Context the tool adds as a user message is not the prompt.
+  // Context the tool adds is not the prompt, and neither is a user message without its header.
   append([{ type: 'user', isMeta: true, message: { role: 'user', content: 'Caveat: local command output follows' } }])
+  append([{ type: 'user', message: { role: 'user', content: 'Not from Outpost' } }])
   append(earlier.end)
   assert.deepEqual(activity.answer(mark, prompt), { ended: false, reply: null })
-  const typed = turns.claude(prompt)
+  const typed = turns.claude(recorded)
   append([...typed.open, ...typed.end])
   assert.deepEqual(activity.answer(mark, prompt), { ended: true, reply: 'The build passes' })
 })

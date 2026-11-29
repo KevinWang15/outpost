@@ -92,9 +92,12 @@ export class Claude extends Harness {
   }
 
   /** A record's text is its message: a prompt or an answer. Tool results come back in
-   * user records and are tool messages. Reasoning and tool calls are steps, not messages. */
+   * user records and are tool messages. Reasoning and tool calls are steps, and what
+   * Claude Code adds as context (`isMeta`: image sources, command caveats, hook output)
+   * is not anyone's message. */
   *historyMessages(record: Record<string, unknown>) {
-    if ((record.type !== 'user' && record.type !== 'assistant') || !isRecord(record.message)) return
+    if ((record.type !== 'user' && record.type !== 'assistant') || !isRecord(record.message) || record.isMeta === true)
+      return
     const { content } = record.message
     const text: string[] = []
     const results: string[] = []

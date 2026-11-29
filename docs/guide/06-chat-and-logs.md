@@ -28,7 +28,7 @@ Attach recurring or one-time **Schedules** to a session from its menu (**Schedul
 
 ## Cross-machine history recall (Outpost MCP)
 
-Outpost automatically exposes a built-in `outpost` MCP server to your coding agents. Agents can search indexed transcripts across all of your machines and tools (Claude Code, Codex, Kimi Code, Antigravity CLI, and DeepSeek Harness) using keyword, semantic, or mixed search and read surrounding turns.
+Outpost automatically exposes a built-in `outpost` MCP server to your coding agents. Agents can search indexed transcripts across all of your machines and tools (Claude Code, Codex, Kimi Code, Antigravity CLI, DeepSeek Harness, and Nex) using keyword, semantic, or mixed search and read surrounding turns.
 
 ## Logs and webhooks
 

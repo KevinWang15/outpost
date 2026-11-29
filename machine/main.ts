@@ -30,7 +30,7 @@ const usage = `Usage: outpost COMMAND
   publish FILE [NAME]  share a file with the user of this session
   open URL             open a link on the user's computer
   signal TYPE JSON     send a signal to the user's terminal
-  agent codex | kimi KIMI | deepseek DSH | antigravity AGY   ACP adapters for chat
+  agent codex | kimi KIMI | deepseek DSH | antigravity AGY | nex NEX   ACP adapters for chat
   --version`
 
 const [role, ...args] = process.argv.slice(2)
@@ -124,6 +124,7 @@ const run = async () => {
       }
       if (args[0] === 'deepseek' && args.length === 2) return (await import('./agents/deepseek')).deepseekAgent(args[1])
       if (args[0] === 'kimi' && args.length === 2) return (await import('./agents/kimi')).kimiAgent(args[1])
+      if (args[0] === 'nex' && args.length === 2) return (await import('./agents/nex')).nexAgent(args[1])
       if (args[0] === 'antigravity' && args.length === 2)
         return (await import('./agents/antigravity')).antigravityAgent(args[1])
       throw new Error(usage)

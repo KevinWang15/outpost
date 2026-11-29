@@ -49,6 +49,7 @@ test(
         ['kimi', 'installed'],
         ['deepseek', 'installed'],
         ['antigravity', 'installed'],
+        ['nex', 'installed'],
         ['claude-agent-acp', 'installed'],
       ],
     )

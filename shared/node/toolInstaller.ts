@@ -55,6 +55,12 @@ mv -f "$HOME/.outpost/bin/.claude-agent-acp.new" "$HOME/.outpost/bin/claude-agen
 echo "Claude Code ACP adapter $version installed."
 `
   const harness = harnesses.find(harness => harness.id === id)
+  if (harness && harness.installer === null)
+    return `#!/bin/sh
+# ${harness.label} has no installer Outpost can run: it is installed on the machine beforehand.
+echo '${harness.label} is not installed for this account, or \`${harness.command}\` is not on its login PATH. Outpost does not install ${harness.label}: install it on this machine, then check software again.' >&2
+exit 1
+`
   if (harness && 'npm' in harness.installer)
     return `#!/bin/sh
 set -eu

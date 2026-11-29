@@ -62,6 +62,8 @@ def store(session_id):
         return antigravity_home() / 'brain' / session_id / '.system_generated' / 'logs' / 'transcript_full.jsonl'
     if variant == 'deepseek':
         return Path(os.environ['DSH_HOME']) / 'sessions' / 'fixture' / session_id / 'session.v4.jsonl'
+    if variant == 'nex':
+        return Path.home() / '.config' / 'nex' / 'sessions' / (session_id + '.jsonl')
     if variant == 'kimi':
         home = Path(os.environ['KIMI_CODE_HOME'])
         return home / 'sessions' / 'fixture' / session_id / 'conversation.jsonl'
@@ -84,6 +86,11 @@ def history(session_id):
                 records.append(('user', match.group(1) if match else content))
             elif record.get('type') == 'PLANNER_RESPONSE' and content:
                 records.append(('assistant', content))
+            continue
+        if variant == 'nex':
+            message = record.get('msg', {})
+            if record.get('type') == 'message' and not message.get('synthetic'):
+                records.append((message.get('role'), message.get('content', '')))
             continue
         if variant == 'deepseek':
             kind = {'user/message': 'user', 'assistant/message': 'assistant'}.get(record.get('type'))
@@ -111,6 +118,12 @@ def append(session_id, kind, text, cwd):
                 'status': 'DONE',
                 'created_at': '2026-11-16T00:00:00Z',
                 'content': wrapped if kind == 'user' else text,
+            }
+        elif variant == 'nex':
+            record = {
+                'type': 'message',
+                'time': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                'msg': {'id': uuid.uuid4().hex[:16], 'role': kind, 'content': text},
             }
         elif variant == 'deepseek':
             message = {'role': kind, 'content': text}
@@ -388,6 +401,8 @@ def handle(message):
         if variant == 'deepseek':
             capabilities.pop('loadSession')
             capabilities['sessionCapabilities']['resume'] = {}
+        if variant == 'nex':
+            capabilities['sessionCapabilities']['resume'] = {}
         if variant == 'antigravity':
             capabilities['_meta'] = {'antigravity': {'systemPrompt': {'append': True}}}
         result = {
@@ -397,11 +412,30 @@ def handle(message):
             'authMethods': [],
         }
     elif method == 'session/new':
-        session_id = ('session_' + uuid.uuid4().hex) if variant == 'kimi' else str(uuid.uuid4())
+        session_id = (
+            ('session_' + uuid.uuid4().hex)
+            if variant == 'kimi'
+            else uuid.uuid4().hex[:8]
+            if variant == 'nex'
+            else str(uuid.uuid4())
+        )
         if variant == 'kimi':
             create_kimi(session_id, params['cwd'])
         if variant == 'antigravity':
             create_antigravity(session_id, params['cwd'])
+        if variant == 'nex':
+            path = store(session_id)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                json.dumps(
+                    {
+                        'type': 'session',
+                        'time': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                        'cwd': params['cwd'],
+                    }
+                )
+                + '\n'
+            )
         if variant == 'deepseek':
             path = store(session_id)
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -419,7 +453,7 @@ def handle(message):
             )
         session = open_session(params, session_id)
         result = {'sessionId': session_id, 'configOptions': config(session)}
-    elif method == ('session/resume' if variant == 'deepseek' else 'session/load'):
+    elif method == ('session/resume' if variant in ('deepseek', 'nex') else 'session/load'):
         records = history(params['sessionId'])
         if records is None and variant == 'kimi':
             records = [] if store(params['sessionId']).parent.exists() else None
@@ -427,8 +461,8 @@ def handle(message):
             send({'jsonrpc': '2.0', 'id': identifier, 'error': {'code': -32002, 'message': 'Session not found'}})
             return
         session = open_session(params, params['sessionId'])
-        # DeepSeek Harness's session/resume, like ACP's, does not replay the conversation.
-        for index, (kind, text) in enumerate([] if variant == 'deepseek' else records):
+        # DeepSeek Harness's and Nex's session/resume, like ACP's, do not replay the conversation.
+        for index, (kind, text) in enumerate([] if variant in ('deepseek', 'nex') else records):
             # Kimi Code replays each prompt joined with the reminders it added to it.
             if variant == 'kimi' and kind == 'user':
                 text += '<system-reminder>\nToday is the fixture date.\n</system-reminder>'

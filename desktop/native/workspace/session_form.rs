@@ -8,6 +8,7 @@ pub(super) const HARNESSES: &[(&str, &str, &str)] = &[
     ("codex", "Codex", "codex"),
     ("kimi", "Kimi Code", "kimi"),
     ("antigravity", "Antigravity CLI", "agy"),
+    ("nex", "Nex", "nex"),
 ];
 
 // Limits of the session settings (shared/schemas.ts); the helper checks every field

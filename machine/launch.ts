@@ -109,8 +109,12 @@ export async function prepare(session: SessionRecord, driver: Driver) {
   installHelpers()
   let conversation = active?.id ?? ''
   if (!conversation && driver === 'terminal' && !argsSelectSession(session.tool, session.config.args)) {
-    conversation = await adapter.create(session.rootDir, environment, executable)
-    await changeRegistry(registry => switchConversation(registry, session.id, conversation))
+    // A tool that names its conversation itself starts without one.
+    const created = await adapter.create(session.rootDir, environment, executable)
+    if (created) {
+      conversation = created
+      await changeRegistry(registry => switchConversation(registry, session.id, created))
+    }
   }
   const launch: Launch = {
     session,
@@ -128,7 +132,12 @@ export async function prepare(session: SessionRecord, driver: Driver) {
 function launchScript(launch: Launch, options: string[]) {
   const { session } = launch
   const adapter = harness(session.tool)
-  const exports = { ...session.config.env, ...session.storage, ...binding(session, 'terminal') }
+  const exports = {
+    ...adapter.terminalEnvironment?.(launch),
+    ...session.config.env,
+    ...session.storage,
+    ...binding(session, 'terminal'),
+  }
   const resumeArgs = launch.conversation ? adapter.resume(session, launch.conversation) : []
   return [
     `cd -- ${quote(session.rootDir)}`,

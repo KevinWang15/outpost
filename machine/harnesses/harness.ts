@@ -87,8 +87,9 @@ export abstract class Harness {
 
   // Conversations ------------------------------------------------------------------
 
-  /** Allocate a conversation the tool will use, without a model request. */
-  abstract create(root: string, environment: Record<string, string>, executable: string): Promise<string>
+  /** Allocate a conversation the tool will use, without a model request; null for a
+   * tool that names its conversation itself when it starts (see `openConversation`). */
+  abstract create(root: string, environment: Record<string, string>, executable: string): Promise<string | null>
   /** Native conversations in this environment's store, without writing anything. */
   abstract discover(environment: Record<string, string>, scan: Scan, cwd?: string): Iterable<NativeConversation>
   /** Conversation text in a native record, for search. */
@@ -102,6 +103,10 @@ export abstract class Harness {
   }
 
   // Hooks --------------------------------------------------------------------------
+
+  /** For a tool with no session-selection hook: the conversation the running tool
+   * process `pid` has open, once it has one. */
+  openConversation?(pid: number, session: SessionRecord): string | null
 
   /** Translate a native session-selection hook into `{ session_id, hook_event_name }`, or null to ignore it. */
   hookPayload(_session: SessionRecord, payload: Record<string, unknown>): Record<string, unknown> | null {
@@ -128,6 +133,8 @@ export abstract class Harness {
   /** Options that add the session's instructions (where the registry says
    * terminals apply them) and select its model. */
   abstract settings(launch: Launch): string[]
+  /** Variables a terminal launch sets for this tool, such as what makes it report its state. */
+  terminalEnvironment?(launch: Launch): Record<string, string>
   /** Options that install conversation-switch hooks. A failure is ignored, never fatal. */
   abstract hooks(launch: Launch): Promise<string[]>
   /** Arguments that open exactly this conversation. */

@@ -297,7 +297,7 @@ export function pickDefaultTool(
   // Prefer the most recently created session's tool if it's still installed.
   const newest = [...existing].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
   if (newest && installed.includes(newest.tool)) return newest.tool
-  // Otherwise prefer the first terminal-capable tool (claude -> codex -> kimi -> antigravity -> deepseek).
+  // Otherwise prefer the first terminal-capable tool, in registry order.
   return installed.find(supportsTerminal) ?? installed[0]
 }
 

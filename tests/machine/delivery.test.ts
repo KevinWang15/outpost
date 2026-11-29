@@ -116,6 +116,8 @@ test('a reply waits for the transcript to record the turn the message started', 
 
 test('one message at a time; an interrupted or failed turn fails its message', async t => {
   const { world, deliveries } = setup(t)
+  // The transcript records no answer to the first message.
+  world.answers.set(0, { ended: false, reply: null })
   deliveries.add('a', 'First')
   deliveries.add('b', 'Second')
   assert.deepEqual(world.typed, ['First'])
@@ -123,6 +125,9 @@ test('one message at a time; an interrupted or failed turn fails its message', a
   deliveries.tick()
   world.state = 'idle'
   deliveries.tick()
+  assert.equal(deliveries.status(['a'])[0].state, 'typed', 'its transcript may still record the answer')
+  world.now += 2000
+  world.timers.shift()!()
   assert.equal(deliveries.status(['a'])[0].error, 'The turn was interrupted.')
   // The next one goes in once the agent is idle again.
   assert.deepEqual(world.typed, ['First', 'Second'])
@@ -131,6 +136,19 @@ test('one message at a time; an interrupted or failed turn fails its message', a
   world.state = 'error'
   deliveries.tick()
   assert.equal(deliveries.status(['b'])[0].state, 'failed')
+})
+
+test('a tool that reports idle when its turn ends (Nex) gets the answer its transcript records', async t => {
+  const { world, deliveries } = setup(t)
+  deliveries.add('a', 'First')
+  world.state = 'working'
+  deliveries.tick()
+  world.state = 'idle'
+  deliveries.tick()
+  assert.deepEqual(
+    deliveries.status(['a']).map(item => [item.state, item.reply]),
+    [['done', 'The reply']],
+  )
 })
 
 test('published files belong to their running turn and its durable receipt', t => {

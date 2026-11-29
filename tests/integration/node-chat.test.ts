@@ -479,6 +479,80 @@ test(
 )
 
 test(
+  "Nex chats name their own conversation, get Outpost's tools, and reopen with Outpost's replay",
+  { timeout: 120_000 },
+  async t => {
+    const { context, sessions, create, open, calls } = await machine(t)
+    const session = await create({ name: 'Nex', tool: 'nex' })
+    // Nex names a session when it starts; nothing is allocated beforehand.
+    assert.equal(session.conversation, null)
+    const chat = await open(session.id)
+    await chat.ready()
+    chat.prompt('n1', 'list sessions')
+    assert.equal((await chat.entry('ended')).entry.stopReason, 'end_turn')
+    assert.deepEqual(
+      calls.map(call => call.tool),
+      ['list_sessions'],
+    )
+    let conversation: string | null = null
+    for (let i = 0; i < 100 && !conversation; i++) {
+      conversation = (await sessions.get(context, session.id)).conversation
+      if (!conversation) await new Promise(resolve => setTimeout(resolve, 100))
+    }
+    assert.match(conversation ?? '', /^[0-9a-f]{8}$/)
+
+    // Nex's own load replays after it answers; Outpost resumes and replays from the session file first.
+    await sessions.terminate(context, session.id)
+    const reopened = await open(session.id)
+    const welcome = await reopened.ready()
+    assert.equal(welcome.info.nativeId, conversation)
+    const replayed = async () => {
+      const all = [
+        ...(welcome.type === 'welcome' ? welcome.journal.entries : []),
+        ...reopened.messages.flatMap(message => (message.type === 'entry' ? [message.entry] : [])),
+      ]
+      if (!all.some(entry => entry.kind === 'history' && entry.phase === 'end')) return null
+      return all.flatMap(entry =>
+        entry.kind === 'update' &&
+        !entry.turn &&
+        (entry.update.sessionUpdate === 'user_message_chunk' || entry.update.sessionUpdate === 'agent_message_chunk') &&
+        entry.update.content.type === 'text'
+          ? [[entry.update.sessionUpdate, entry.update.content.text]]
+          : [],
+      )
+    }
+    for (let i = 0; i < 100 && !(await replayed()); i++) await new Promise(resolve => setTimeout(resolve, 100))
+    assert.deepEqual(await replayed(), [
+      ['user_message_chunk', 'list sessions'],
+      ['agent_message_chunk', chat.reply()],
+    ])
+  },
+)
+
+test('a Nex terminal learns the conversation Nex opens, and resumes it next time', { timeout: 120_000 }, async t => {
+  const { context, sessions, create, project } = await machine(t)
+  const session = await create({ name: 'Nex terminal', tool: 'nex' })
+  const heartbeat = async () => JSON.parse(await readFile(join(project, 'heartbeat.json'), 'utf8'))
+  const first = terminalViewer(await sessions.attach(context, session.id, 80, 24, true))
+  await first.ready()
+  let conversation: string | null = null
+  for (let i = 0; i < 100 && !conversation; i++) {
+    conversation = (await sessions.get(context, session.id)).conversation
+    if (!conversation) await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  assert.equal(conversation, (await heartbeat()).cliSessionId)
+  assert.deepEqual((await heartbeat()).nativeArgs, [])
+  first.close()
+  await sessions.terminate(context, session.id)
+  const second = terminalViewer(await sessions.attach(context, session.id, 80, 24, true))
+  await second.ready()
+  for (let i = 0; i < 100 && (await heartbeat()).nativeArgs.length === 0; i++)
+    await new Promise(resolve => setTimeout(resolve, 100))
+  assert.deepEqual((await heartbeat()).nativeArgs, ['-r', conversation])
+  second.close()
+})
+
+test(
   "Antigravity chats apply instructions, accept HTTP MCP servers, get Outpost's tools, and replay history",
   { timeout: 120_000 },
   async t => {

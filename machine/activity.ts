@@ -264,6 +264,24 @@ export class TerminalActivity {
     await followConversation(this.session.id, 'terminal', native).catch(() => {})
   }
 
+  /** For a tool without hooks: find the conversation the running tool `pid` opens,
+   * checking until it has one or exits. */
+  async watchConversation(pid: number, running: () => boolean) {
+    const open = this.harness.openConversation?.bind(this.harness)
+    if (!open) return
+    for (let attempt = 0; attempt < 600 && running(); attempt++) {
+      const found = open(pid, this.session)
+      if (found && this.harness.validId(found)) {
+        if (found !== this.conversation) {
+          this.conversation = found
+          await followConversation(this.session.id, 'terminal', found).catch(() => {})
+        }
+        return
+      }
+      await new Promise(resolve => setTimeout(resolve, attempt < 40 ? 250 : 1000))
+    }
+  }
+
   private transcript(conversation: string) {
     try {
       return this.harness.transcript(this.session, conversation)

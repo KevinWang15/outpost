@@ -21,7 +21,7 @@ is a separate mechanism, and restoring does not rely on it.
 | The user | Result |
 | --- | --- |
 | Closes the tab, loses the connection, or switches devices | The tool keeps running. Reconnecting shows the same screen. |
-| Starts a new conversation in the tool (`/new`, `/clear`) | The new conversation becomes current. Codex and Antigravity CLI report a new conversation at its first prompt; until then the previous one stays current. |
+| Starts a new conversation in the tool (`/new`, `/clear`) | The new conversation becomes current. Codex and Antigravity CLI report a new conversation at its first prompt; until then the previous one stays current. Nex keeps one session per run (`/clear` clears it), so its conversation stays current. |
 | Resumes any conversation in the tool (`/resume`), including one started outside Outpost or in another session | It becomes current. If another session held it, it moves to this one. |
 | Branches into a copy (`/branch` in Claude Code, `/fork` in Antigravity CLI) | The branch becomes current. |
 | Compacts, by hand or automatically | Nothing changes: the tools keep the same conversation. |
@@ -60,6 +60,13 @@ agent-view service and the sessions it hosts, run in process sessions of their o
 so their hooks are ignored. The rule names no tool and no hook event; harness
 adapters only translate each tool's payload (`hookPayload`).
 
+Nex has no hooks, and names a session itself when it starts. Its terminal launches
+with no conversation, or `-r` with the current one, and the terminal service learns
+the conversation from the session file the running Nex holds open
+(`openConversation`, read from `/proc/<pid>/fd`), within a minute of the start. A
+Nex run keeps one session, so nothing moves after that. Nex removes a session left
+empty, so a conversation whose file is gone starts afresh.
+
 In chat, the chat host starts and loads conversations itself over ACP, so it knows
 each move without hooks; the tools' hooks do nothing there.
 
@@ -75,6 +82,9 @@ settings files.
 
 ## Known gaps
 
+- Nex's own session picker is not followed: a Nex run reports no switch, and Outpost
+  knows only the session the run opened.
+
 - Kimi Code's `/fork` reports the copy as if it were resumed, so the copy is current
   until the next prompt switches back. The copy holds the same history.
 
@@ -83,7 +93,7 @@ settings files.
 - `tests/machine/activity.test.ts`: which hook reports change the conversation, and
   that each change is recorded once.
 - `tests/integration/node-chat.test.ts`: the conversation a chat host starts becomes
-  current and is recorded.
+  current and is recorded; a Nex terminal learns the session Nex opens and resumes it.
 - `tests/integration/conversation-hooks.test.ts`: through the server, the machine
   service and a real terminal service, the tool's own hook moves the session and
   reaches Logs, a background service's hook does not, and the tool starts again on

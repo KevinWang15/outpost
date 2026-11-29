@@ -16,7 +16,7 @@ Outpost runs coding agents on your own Linux machines and keeps every session al
 | Concept | What it is |
 | --- | --- |
 | **Machine** | A Linux host (workstation, VM, server, or WSL) where your repositories and coding tools live. |
-| **Session** | A persistent coding-agent workspace bound to one project directory and one tool (Claude Code, Codex, Kimi Code, Antigravity CLI, or DeepSeek Harness). |
+| **Session** | A persistent coding-agent workspace bound to one project directory and one tool (Claude Code, Codex, Kimi Code, Antigravity CLI, DeepSeek Harness, or Nex). |
 | **Terminal** | A live interactive terminal attached to a session — in **Outpost Desktop** (native macOS/Windows app) or in your browser. |
 | **Chat** | A structured conversation UI over the same sessions, plus multi-agent **Channels** and **Schedules**. |
 | **Machine CLI** | The `outpost` command installed directly on your Linux machines to create, list, and auto-open sessions from any shell. |

@@ -59,7 +59,7 @@ const fixtures = fileURLToPath(new URL('../fixtures/', import.meta.url))
 export function tools(t: TestContext, home: string) {
   const bin = join(home, 'bin')
   mkdirSync(bin, { recursive: true })
-  for (const tool of ['claude', 'codex', 'kimi', 'dsh', 'agy']) {
+  for (const tool of ['claude', 'codex', 'kimi', 'dsh', 'agy', 'nex']) {
     copyFileSync(join(fixtures, 'coding-tool-fixture.py'), join(bin, tool))
     chmodSync(join(bin, tool), 0o700)
   }

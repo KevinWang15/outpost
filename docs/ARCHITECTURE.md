@@ -830,7 +830,11 @@ time. Its reply is the agent's last message in the turn it starts: after the
 point where the transcript ended when it was typed, the first prompt that carries
 its header is the message, and the turn runs to the record that ends it
 (each adapter's `endsTurn`: Claude Code's turn duration, Codex's completed task,
-Kimi Code's turn end, an Antigravity CLI answer without a tool call). A tool
+Kimi Code's turn end, an Antigravity CLI answer without a tool call, a Nex answer
+that calls no tool and does not end with a colon). Nex reports `idle`, not `done`,
+when a turn ends, as an interrupted turn does too: a turn that goes idle is answered
+when its transcript records the end, and interrupted when it does not within 2
+seconds. A tool
 reports its turn finished before its transcript may hold the answer, so the reply
 waits for that record; without one 10 seconds after the report, the message fails
 with a notice rather than pass on a message that may not be the answer. An
@@ -946,6 +950,10 @@ never construct Outpost's server:
   `kimi acp` through `outpost-terminal agent kimi` (`machine/agents/kimi.ts`): a
   reopened conversation replays each prompt joined with the `<system-reminder>`
   blocks Kimi added to it, and the transport removes them from the replay.
+- **Nex:** no per-launch MCP configuration, and a terminal connects MCP servers
+  only when the user turns them on (`/mcp`), so Nex terminals have no Outpost
+  tools. Chat passes Outpost's and the session's servers over ACP, where Nex shows
+  them to the model through its single `MCP` tool.
 - **Antigravity CLI:** one Outpost plugin in `~/.outpost/integrations/antigravity/outpost/`
   registered in `.gemini/config/plugins.json` declares activity hooks and
   Outpost's server for terminal launches (`agy acp` does not load plugin MCP
@@ -1250,6 +1258,19 @@ capability the native server lacks. DeepSeek stores its own context (runtime
 snapshots, model-change notices) as user messages with another `source.kind`;
 history reads and the replay leave them out. The tool transports share one
 stdio relay (`machine/agents/relay.ts`).
+
+The Nex adapter (`machine/harnesses/nex.ts`) reads one JSONL file per session in
+`~/.config/nex/sessions/<id>.jsonl`, so `HOME` is its storage variable. Nex has no
+per-launch instructions, model, MCP configuration or hooks, and names a session
+when it starts: `create` allocates nothing, and the terminal service learns the
+conversation from the session file the running process holds open
+(`openConversation`; see [Conversation tracking](CONVERSATIONS.md)). Its terminal
+launch sets `HC_TERMINAL_ID`, which makes Nex report its state with OSC 7501.
+Nex's own `session/load` replays the conversation after it answers, so
+`outpost-terminal agent nex` (`machine/agents/nex.ts`) opens conversations with
+`session/resume` and replays them from the session file first, applying its clears,
+compactions and undos. Outpost has no installer for Nex: it is installed on the
+machine beforehand, and **Set up** says so.
 
 Native DeepSeek session stores select the highest JSONL generation per session,
 including `.jsonl.zstd`. The adapter's `historyBytes` decodes a file with the

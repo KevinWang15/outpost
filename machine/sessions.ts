@@ -385,7 +385,9 @@ export async function newSessionConversation(id: unknown) {
     const conversation = await adapter.create(record.rootDir, environment, executable)
     const updated = await changeRegistry(registry => {
       const latest = findSession(registry, record.id)
-      switchConversation(registry, latest.id, conversation)
+      // A tool that names its conversation itself gets a new one when it next starts.
+      if (conversation) switchConversation(registry, latest.id, conversation)
+      else latest.conversation = null
       return latest
     })
     return describe(updated, readRegistry())

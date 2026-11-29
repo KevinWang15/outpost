@@ -166,6 +166,7 @@ export async function serveTerminal() {
   term.onData(reply)
   headlessColors(term, reply)
   const child = Bun.spawn(launch.command, { cwd: launch.cwd, env: agentEnv, terminal: pty })
+  if (child.pid) void activity.watchConversation(child.pid, () => !childExited)
 
   // Messages from other sessions, channels and schedules.
   /** While a message goes in, input from viewers waits so it cannot interleave. */

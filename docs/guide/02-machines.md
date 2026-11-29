@@ -27,8 +27,8 @@ Open [Machines](/) and click **Add a machine**:
 
 Select a machine to view its **Software** panel:
 
-- Outpost inspects the machine's login `PATH` and marks each supported coding tool (**Claude Code**, **Codex**, **Kimi Code**, **Antigravity CLI**, **DeepSeek Harness**) as available or missing.
-- Click **Set up** next to any missing tool to install it using its official installer (or offline archives if `OUTPOST_TOOL_ASSET_DIR` is configured on the server).
+- Outpost inspects the machine's login `PATH` and marks each supported coding tool (**Claude Code**, **Codex**, **Kimi Code**, **Antigravity CLI**, **DeepSeek Harness**, **Nex**) as available or missing.
+- Click **Set up** next to any missing tool to install it using its official installer (or offline archives if `OUTPOST_TOOL_ASSET_DIR` is configured on the server). Nex has no installer Outpost runs: install it on the machine first, and **Set up** says so.
 - Open **View setup log** to inspect installation output and diagnostics.
 
 ## Checking status and removing a machine

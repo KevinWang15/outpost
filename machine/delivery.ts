@@ -22,6 +22,8 @@ export interface Delivery extends Omit<TerminalDelivery, 'files'> {
   started: boolean
   /** The tool reported its turn finished; the answer is read from the transcript. */
   finishedAt: number | null
+  /** It reported idle rather than done, which an interrupted turn also does. */
+  idle?: boolean
 }
 
 interface Options {
@@ -47,6 +49,8 @@ const startLimit = 60_000
 /** A tool can report its turn finished before its transcript records the end. The reply
  * is read again until it does; one that is not there this long after the report fails. */
 const answerLimit = 10_000
+/** A turn that went idle without its transcript recording an answer this long after was interrupted. */
+const idleLimit = 2000
 const answerPoll = 250
 const kept = 50
 
@@ -226,11 +230,15 @@ export class Deliveries {
         return
       }
       if (activity.state === 'error') return this.settle(typed, 'failed', activity.detail ?? 'The turn failed.')
-      if (activity.state === 'idle') return this.settle(typed, 'failed', 'The turn was interrupted.')
+      // Some tools (Nex) report idle, not done, when a turn ends. The transcript tells an
+      // answered turn, which records its end, from an interrupted one.
       typed.finishedAt = this.now()
+      typed.idle = activity.state === 'idle'
     }
     const { ended, reply } = this.options.answer(typed.mark, typed.text)
     if (ended) return this.settle(typed, 'done', null, reply)
+    if (typed.idle && this.now() - typed.finishedAt >= idleLimit)
+      return this.settle(typed, 'failed', 'The turn was interrupted.')
     if (this.now() - typed.finishedAt >= answerLimit)
       return this.settle(
         typed,

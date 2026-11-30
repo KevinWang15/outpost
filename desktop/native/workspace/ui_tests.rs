@@ -709,7 +709,15 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         let cell = p.cell_for_test();
         p.bounds_for_test().origin + point(cell.width * 3.5, cell.height * 0.5)
     })?;
-    test.update_window(remote_window.into(), |_, w, cx| {
+    test.update_window(remote_window.into(), |root, w, cx| {
+        // The viewer last measured a smaller window. Opening it forgets that stage,
+        // so the image is placed for the stage as it is now.
+        root.downcast::<Workspace>().unwrap().update(cx, |s, _| {
+            s.files.stage = Some(Bounds::new(point(px(8.), px(68.)), size(px(300.), px(200.))));
+            s.set_preview(None);
+            assert_eq!(s.files.stage, None);
+            s.files.stage = Some(Bounds::new(point(px(8.), px(68.)), size(px(300.), px(200.))));
+        });
         for (down, up) in [(true, false), (false, true)] {
             if down {
                 w.dispatch_event(
@@ -746,6 +754,38 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         );
         assert_eq!(s.files.view.map(|v| v.natural), Some(size(8., 6.)));
         w.draw(cx).clear(cx);
+    })?;
+    // Where the 8 x 6 image is drawn, and the stage's center, in device pixels.
+    let placed = |test: &mut HeadlessAppContext| -> anyhow::Result<(Option<(f32, f32)>, (f32, f32))> {
+        let (bounds, scale) = test.update_window(remote_window.into(), |root, w, cx| {
+            let stage = root.downcast::<Workspace>().unwrap().read(cx).files.stage;
+            (stage.expect("the viewer measured its stage"), w.scale_factor())
+        })?;
+        let shot = test.capture_screenshot(remote_window.into())?;
+        let blue: Vec<(u32, u32)> = shot
+            .enumerate_pixels()
+            .filter(|(_, _, p)| p.0[0] < 20 && (100..160).contains(&p.0[1]) && p.0[2] > 230)
+            .map(|(x, y, _)| (x, y))
+            .collect();
+        let span = |values: Vec<u32>| {
+            let (low, high) = (*values.iter().min().unwrap(), *values.iter().max().unwrap());
+            (low as f32 + high as f32 + 1.) / 2.
+        };
+        let image = (!blue.is_empty()).then(|| {
+            (span(blue.iter().map(|p| p.0).collect()), span(blue.iter().map(|p| p.1).collect()))
+        });
+        let middle = |a: Pixels, b: Pixels| f32::from(a + b) / 2. * scale;
+        Ok((image, (middle(bounds.left(), bounds.right()), middle(bounds.top(), bounds.bottom()))))
+    };
+    let centered = |(x, y): (f32, f32), (cx, cy): (f32, f32)| (x - cx).abs() <= 2. && (y - cy).abs() <= 2.;
+    // Once drawn, the image is at the center of the stage this window lays out.
+    test.run_until_parked();
+    test.update_window(remote_window.into(), |_, w, cx| w.draw(cx).clear(cx))?;
+    let (image, middle) = placed(&mut test)?;
+    let image = image.expect("the image is drawn");
+    assert!(centered(image, middle), "image at {image:?}, stage center {middle:?}");
+    test.update_window(remote_window.into(), |root, w, cx| {
+        let ws = root.downcast::<Workspace>().unwrap();
         ws.update(cx, |s, cx| s.close_viewer(w, cx));
         assert!(ws.read(cx).files.preview_id.is_none());
     })?;

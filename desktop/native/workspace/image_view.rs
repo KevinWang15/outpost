@@ -92,12 +92,16 @@ impl ImageView {
     }
 
     /// Where the image is drawn: its top-left corner relative to the stage's, and its size.
+    /// The offset is kept within what this stage shows, as the stage may have
+    /// changed size since the image was last moved.
     pub fn frame(&self, stage: Size<f32>) -> (Point<f32>, Size<f32>) {
-        let shown = self.shown(stage);
+        let mut view = *self;
+        view.clamp(stage);
+        let shown = view.shown(stage);
         (
             point(
-                (stage.width - shown.width) / 2. + self.offset.x,
-                (stage.height - shown.height) / 2. + self.offset.y,
+                (stage.width - shown.width) / 2. + view.offset.x,
+                (stage.height - shown.height) / 2. + view.offset.y,
             ),
             shown,
         )
@@ -178,6 +182,21 @@ mod tests {
         assert!(close(before.x, after.x) && close(before.y, after.y));
         assert!(view.can_pan(STAGE));
         assert_eq!(view.percent(STAGE), 100);
+    }
+
+    #[test]
+    fn a_zoomed_image_stays_within_a_stage_that_shrank_or_grew() {
+        let mut view = ImageView::new(1600, 1200);
+        view.zoom_to(Some(1.), point(0., 0.), STAGE);
+        view.pan(point(-10_000., -10_000.), STAGE);
+        // Panned to its bottom-right corner on an 800 x 600 stage.
+        assert_eq!(view.frame(STAGE), (point(-800., -600.), size(1600., 1200.)));
+        // On a larger stage the same corner meets the stage's edge rather than
+        // leaving a gap; on one larger than the image, the image is centered.
+        let large = size(1200., 1000.);
+        assert_eq!(view.frame(large), (point(-400., -200.), size(1600., 1200.)));
+        let huge = size(2000., 1600.);
+        assert_eq!(view.frame(huge).0, point(200., 200.));
     }
 
     #[test]

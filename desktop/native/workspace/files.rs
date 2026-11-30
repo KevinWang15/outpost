@@ -570,6 +570,8 @@ fn stage_size(bounds: Bounds<Pixels>) -> Size<f32> {
 impl Workspace {
     /// Show `ready` (an image and its size in pixels), at its fit, or nothing.
     pub(super) fn set_preview(&mut self, ready: Option<(Arc<Image>, (u32, u32))>) {
+        // The window may have resized since the viewer last measured its stage.
+        self.files.stage = None;
         self.files.view = ready
             .as_ref()
             .map(|(_, (w, h))| image_view::ImageView::new(*w, *h));
@@ -653,12 +655,15 @@ impl Workspace {
         cx: &Context<Self>,
     ) -> AnyElement {
         let this = cx.weak_entity();
+        // Pointer math and zoom need the stage's size; when it changes (the viewer
+        // opened, or the window resized), draw again with the new size.
         let probe = canvas(
-            move |bounds, _, cx| {
+            move |bounds, w, cx| {
                 let _ = this.update(cx, |s, cx| {
                     if s.files.stage != Some(bounds) {
                         s.files.stage = Some(bounds);
                         cx.notify();
+                        w.request_animation_frame();
                     }
                 });
             },
@@ -686,8 +691,9 @@ impl Workspace {
                     .h(px(shown.height))
                     .object_fit(ObjectFit::Fill)
             }
-            // Before the stage is measured, the first frame shows the fit.
-            None => picture.size_full().object_fit(ObjectFit::ScaleDown),
+            // The stage is measured on the first frame the viewer shows; the image
+            // appears on the next, placed for the stage as it is now.
+            None => picture.size_full().opacity(0.),
         };
         let grabbable = stage.is_some_and(|stage| view.can_pan(stage));
         div()

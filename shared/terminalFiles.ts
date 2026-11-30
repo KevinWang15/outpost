@@ -1,4 +1,5 @@
-import { imageProblem } from './images'
+import { imageProblem, maxImageBytes } from './images'
+import { inlineImageId } from './inlineImages'
 import { maxSessionFileBytes, sessionFileId, type SessionFile } from './sessionFiles'
 
 // Small chunks leave room for terminal output and bound memory use on the server and machine.
@@ -21,6 +22,28 @@ export function validFileRead(value: unknown): value is FileRead {
     Number.isSafeInteger(request.offset) &&
     request.offset >= 0 &&
     request.offset <= maxSessionFileBytes &&
+    request.offset % terminalFileChunk === 0
+  )
+}
+
+/** A chunk of an image the terminal shows inline (see shared/inlineImages.ts). */
+export interface InlineImageRead {
+  type: 'image-read'
+  id: string
+  image: string
+  offset: number
+}
+
+export function validInlineImageRead(value: unknown): value is InlineImageRead {
+  if (!value || typeof value !== 'object') return false
+  const request = value as InlineImageRead
+  return (
+    request.type === 'image-read' &&
+    typeof request.id === 'string' &&
+    inlineImageId(request.image) &&
+    Number.isSafeInteger(request.offset) &&
+    request.offset >= 0 &&
+    request.offset < maxImageBytes &&
     request.offset % terminalFileChunk === 0
   )
 }

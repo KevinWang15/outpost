@@ -338,6 +338,86 @@ pub(super) fn plan_draw_runs(
 }
 
 impl Pane {
+    /// Draw the image tiles the visible cells carry, over their text. Images not
+    /// loaded yet are requested from the session once.
+    fn paint_inline_images(&mut self, grid_origin: Point<Pixels>, w: &mut Window) {
+        use super::inline_image::{Loaded, TILE_SCHEME, Tile, fit, parse_tile};
+        if !self.inline_images.seen {
+            return;
+        }
+        let offset = self.term.grid().display_offset() as i32;
+        let columns = self.term.columns();
+        let mut runs: Vec<(usize, Tile, usize, usize)> = Vec::new();
+        for row in 0..self.term.screen_lines() {
+            let line = &self.term.grid()[Line(row as i32 - offset)];
+            let mut last: Option<(String, Option<Tile>)> = None;
+            for x in 0..columns {
+                let tile = line[alacritty_terminal::index::Column(x)]
+                    .hyperlink()
+                    .filter(|link| link.uri().starts_with(TILE_SCHEME))
+                    .and_then(|link| {
+                        if last.as_ref().is_none_or(|(uri, _)| uri != link.uri()) {
+                            last = Some((link.uri().to_owned(), parse_tile(link.uri())));
+                        }
+                        last.as_ref().and_then(|(_, tile)| tile.clone())
+                    });
+                let Some(tile) = tile else { continue };
+                match runs.last_mut() {
+                    Some((r, t, _, end)) if *r == row && *t == tile && *end == x => *end = x + 1,
+                    _ => runs.push((row, tile, x, x + 1)),
+                }
+            }
+        }
+        let (cw, ch) = (f32::from(self.cell.width), f32::from(self.cell.height));
+        let mut wanted = Vec::new();
+        for (row, tile, start, end) in runs {
+            match self.inline_images.images.get(&tile.id) {
+                Some(Loaded::Ready {
+                    image,
+                    width,
+                    height,
+                }) => {
+                    let (fw, fh) = fit(
+                        *width,
+                        *height,
+                        tile.cols as f32 * cw,
+                        tile.rows as f32 * ch,
+                    );
+                    let image_bounds = Bounds::new(
+                        grid_origin
+                            + point(
+                                px(tile.left as f32 * cw),
+                                px((row as f32 - tile.row as f32) * ch),
+                            ),
+                        size(px(fw), px(fh)),
+                    );
+                    let cells = Bounds::new(
+                        grid_origin + point(px(start as f32 * cw), px(row as f32 * ch)),
+                        size(px((end - start) as f32 * cw), px(ch)),
+                    );
+                    let _ = w.paint_image(
+                        cells,
+                        image_bounds,
+                        Corners::default(),
+                        image.clone(),
+                        0,
+                        false,
+                    );
+                }
+                Some(_) => {}
+                None => wanted.push(tile.id),
+            }
+        }
+        for id in wanted {
+            if !self.inline_images.images.contains_key(&id) {
+                self.inline_images
+                    .images
+                    .insert(id.clone(), Loaded::Loading);
+                self.command("inlineImage", serde_json::json!({ "id": id }));
+            }
+        }
+    }
+
     pub(crate) fn draw_at(&mut self, grid_origin: Point<Pixels>, w: &mut Window, cx: &mut App) {
         if !self.grid_visible {
             return;
@@ -371,6 +451,7 @@ impl Pane {
         for glyph in glyphs {
             glyph.paint(self, grid_origin, w, cx);
         }
+        self.paint_inline_images(grid_origin, w);
         if cursor_row >= 0 && (cursor_row as usize) < self.term.screen_lines() {
             if cursor_shape != CursorShape::Hidden {
                 let cursor_cells = if cursor.line.0 >= -(self.term.history_size() as i32)

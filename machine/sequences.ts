@@ -1,5 +1,8 @@
 import { StringDecoder } from 'node:string_decoder'
 
+/** Room for an inline image (16 MB, base64) in one control string. */
+const maxControlString = 24 * 1024 * 1024
+
 /** Only commit complete UTF-8/VT sequences. A checkpoint can then never split
  * a parser command. This frames sequences; xterm alone interprets them. */
 export class Sequences {
@@ -11,7 +14,30 @@ export class Sequences {
   feed(bytes: Buffer): string {
     const text = this.decoder.write(bytes)
     let complete = ''
-    for (const char of text) {
+    let index = 0
+    while (index < text.length) {
+      if (this.state === 'string') {
+        // The body of a control string: take everything up to a character that can end it.
+        let end = index
+        while (end < text.length) {
+          const code = text.charCodeAt(end)
+          if (code === 0x1b || code === 0x9c || code === 0x18 || code === 0x1a || (this.osc && code === 0x07)) break
+          end++
+        }
+        const room = maxControlString - this.pending.length
+        if (end - index > room) {
+          // Cancel at the limit; what follows is ordinary output again.
+          index += Math.max(0, room)
+          this.cancel()
+          continue
+        }
+        this.pending += text.slice(index, end)
+        index = end
+        if (index === text.length) break
+      }
+      const point = text.codePointAt(index)!
+      const char = String.fromCodePoint(point)
+      index += char.length
       this.pending += char
       const code = char.charCodeAt(0)
       // ESC ends OSC/DCS even when the following escape is not ST. Parse that
@@ -35,17 +61,19 @@ export class Sequences {
         this.osc = char === '\x9d'
         this.state = 'string'
       }
-      if (this.pending.length > 1024 * 1024) {
-        // Match a terminal's bounded parser: cancel an oversized, unterminated
-        // control string without retaining an unbounded output journal.
-        this.pending = '\x18'
-        this.state = 'text'
-      }
+      if (this.pending.length > maxControlString) this.cancel()
       if (this.state === 'text') {
         complete += this.pending
         this.pending = ''
       }
     }
     return complete
+  }
+
+  /** Match a terminal's bounded parser: cancel an oversized, unterminated
+   * control string without retaining an unbounded output journal. */
+  private cancel() {
+    this.pending = '\x18'
+    this.state = 'text'
   }
 }

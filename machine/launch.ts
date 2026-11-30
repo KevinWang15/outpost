@@ -210,7 +210,15 @@ export async function startTerminal(session: SessionRecord, cols: number, rows: 
   }
   mkdirSync(statePath('terminals'), { recursive: true, mode: 0o700 })
   rmSync(statePath(terminalSocket(session.id)), { force: true })
-  const environment = { ...launch.environment, TERM: 'xterm-256color', COLORTERM: 'truecolor' }
+  // Outpost terminals show iTerm2 inline images: Kimi Code and Pi read PI_IMAGE_PROTOCOL,
+  // omp reads PI_FORCE_IMAGE_PROTOCOL. A session's own setting wins.
+  const environment = {
+    PI_IMAGE_PROTOCOL: 'iterm2',
+    PI_FORCE_IMAGE_PROTOCOL: 'iterm2',
+    ...launch.environment,
+    TERM: 'xterm-256color',
+    COLORTERM: 'truecolor',
+  }
   await daemon(
     'serve',
     {

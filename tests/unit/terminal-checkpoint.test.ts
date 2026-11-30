@@ -127,7 +127,7 @@ test('sequence boundaries survive every UTF-8/CSI/OSC split and discard oversize
     }
   }
   const sequences = new Sequences()
-  const output = sequences.feed(Buffer.from('\x1b]0;' + 'x'.repeat(1024 * 1024 + 10)))
+  const output = sequences.feed(Buffer.from('\x1b]0;' + 'x'.repeat(24 * 1024 * 1024 + 10)))
   assert.ok(output.startsWith('\x18'))
 })
 

@@ -3,6 +3,7 @@ import WebSocketClient from 'ws'
 import { desktopSessionId, type DesktopLaunch, type DesktopSessionReference } from '../../shared/desktopAuth'
 import type { HarnessId } from '../../shared/harnesses'
 import { SessionFileCache } from '../../shared/sessionFileCache'
+import { inlineImageId } from '../../shared/inlineImages'
 import { parseSessionFile, previewImage } from '../../shared/sessionFiles'
 import { browserUrl } from '../../shared/signals'
 import { TerminalActivity } from '../../shared/terminal/activity'
@@ -348,6 +349,24 @@ export class PaneRegistry {
         } catch (error) {
           if (this.panes.get(c.pane) === p && p.files === filesCache)
             this.host.emit('previewFailed', { pane: c.pane, id: file.id, message: errorMessage(error) })
+        }
+        return
+      }
+      case 'inlineImage': {
+        // An image the terminal shows inline; the pane decodes and draws it.
+        if (!inlineImageId(c.id)) throw new Error('Invalid inline image.')
+        const socket = p.socket
+        try {
+          const blob = await socket.readInlineImage(c.id, AbortSignal.timeout(120_000))
+          if (this.panes.get(c.pane) === p && p.socket === socket)
+            this.host.emit('inlineImage', {
+              pane: c.pane,
+              id: c.id,
+              mime: blob.type,
+              data: Buffer.from(await blob.arrayBuffer()).toString('base64'),
+            })
+        } catch {
+          if (this.panes.get(c.pane) === p) this.host.emit('inlineImageFailed', { pane: c.pane, id: c.id })
         }
         return
       }

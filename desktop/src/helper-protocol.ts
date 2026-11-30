@@ -23,6 +23,7 @@ export type PaneCommand =
   | { op: 'image'; pane: number; data: string; mime: string; mode: ImagePasteMode }
   | { op: 'files'; pane: number }
   | { op: 'preview'; pane: number; file: unknown }
+  | { op: 'inlineImage'; pane: number; id: unknown }
   | { op: 'saveFile'; pane: number; file: unknown; path: string }
   | { op: 'deleteFile'; pane: number; file: unknown }
 

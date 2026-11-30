@@ -389,6 +389,7 @@ JSON control messages. The following messages apply to a broker attachment. The 
 | Broker | `acknowledge {id, completionId}` | Mark the displayed native completion as seen; never acknowledge a newer completion |
 | Broker | `draft {active}` | The message box has text; messages from other sessions wait until it is sent or cleared |
 | Broker | `deliver-now` | Type the next waiting message in once the agent is idle |
+| Broker | `image-read {id, image, offset}` | Read a 64 KiB chunk of an inline image the session placed (see [Inline images](#inline-images)) |
 | Client | `hello {resume, session, target}` | Connection accepted |
 | Client | `restore {checkpoint}` | Ordered checkpoint header, hyperlinks, buffer lines and end |
 | Client | `geometry {cols, rows}` | Shared terminal dimensions, applied before subsequent output |
@@ -397,6 +398,7 @@ JSON control messages. The following messages apply to a broker attachment. The 
 | Client | `activity {activity}` | Native turn state using the same `SessionActivity` as the session list; invalid metadata becomes Unknown |
 | Client | `deliveries {waiting}` | Messages from other sessions, channels or schedules waiting to be typed in |
 | Client | `result {id, ok, message?}` | Outcome of `ping` / `send` / `clear` / `paste` / `activate` / `acknowledge` |
+| Client | `result {id, ok, chunk, size, mime}` | A chunk of an inline image, for `image-read {image, offset}` |
 | Client | `signal {type, payload}` | A remote request, e.g. `browser.open` |
 | Client | `closed {reason, message}` | `ended`, `expired`, `outdated`, `unavailable`, `error` |
 
@@ -815,6 +817,35 @@ batches, so output written afterward is retained. `TerminalRenderer` reports
 direct buffer changes after clear, local reset and completed remote checkpoint
 restoration. Search invalidates cached lines and decorations at those barriers
 too, without waiting for a later PTY write or scrolling to a result.
+
+### Inline images
+
+Programs show images with iTerm2's inline image sequence (`OSC 1337 ; File=inline=1…`).
+Terminal launches set `PI_IMAGE_PROTOCOL=iterm2` (Kimi Code and Pi) and
+`PI_FORCE_IMAGE_PROTOCOL=iterm2` (omp), unless the session sets them itself.
+Pi and omp draw images only in their regular (non-fullscreen) mode.
+
+The terminal service turns each image into a placement before its own grid or a
+viewer sees it (`machine/inlineImages.ts`): `OSC 7502 ; ID ; COLUMNS ; ROWS`. It
+sizes the image once, as iTerm2 does (cells, pixels, percent or auto, keeping the
+shape, within the screen), assuming 9×18 pixel cells and reporting that size to
+programs that ask (`CSI 14 t`, `CSI 16 t`). When the image follows a cursor-up into
+rows the program reserved, the image takes those rows. The bytes stay in the
+service (96 MB per session, least recently placed first), keyed by a hash, so a
+program that redraws an image sends nothing new to viewers. Other files and
+formats other than PNG, JPEG, GIF and WebP are dropped.
+
+The machine's grid, the web terminal and Outpost Desktop apply a placement the
+same way (`placeImage` in `shared/terminalCheckpoint.ts`, `place_image` in the
+desktop pane): each covered cell gets an OSC 8 link,
+`outpost-image:ID/ROW/LEFT/COLUMNS/ROWS`, and the cursor ends on the image's last
+row, in its first column. Painting draws the tile each visible cell still carries,
+fitted into the image's cells, above the text. Text written over the image or an
+erase removes those tiles, rows scroll as text does, and checkpoints restore the
+links with the cells, so a returning viewer sees the same images. Viewers fetch
+the bytes with `image-read` requests (`result {chunk, size, mime}`), in the same
+64 KiB chunks as session files; Desktop's helper fetches them for the native
+pane. Link handling ignores the `outpost-image:` scheme.
 
 ### Messages into terminals
 

@@ -2,6 +2,7 @@ import type { ImagePasteMode } from '../../shared/terminalFiles'
 import { Terminal } from '@xterm/xterm'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebglAddon } from '@xterm/addon-webgl'
+import { attachInlineImages } from './inlineImages'
 import { imageProblem } from '../../shared/images'
 import { OPEN_SESSION_OSC, parseOpenSessionOscData } from '../../shared/openSessionSignal'
 import { pagePaths } from '../../shared/pages'
@@ -114,6 +115,8 @@ export class TerminalSession {
       })
       this.own(() => openSessionOsc.dispose())
       this.own(attachTerminalLinks(term, url => options.blockedLink(url)))
+      const inlineImages = attachInlineImages(term, (id, signal) => this.connection.readInlineImage(id, signal))
+      this.own(() => inlineImages.dispose())
       this.own(options.attachSearch(term, options.container))
       this.attachRenderer()
       term.textarea?.setAttribute('aria-label', 'Terminal input')
@@ -124,6 +127,7 @@ export class TerminalSession {
       const state = (next: TerminalState) => {
         if (this.disposed) return
         options.state(next)
+        if (next.kind === 'connected') inlineImages.retry()
         if (next.kind === 'connected' && !touchInput()) this.focus()
       }
       this.connection = new TerminalSocket(options.token, size, rendering, {

@@ -8,7 +8,14 @@ import { FrameDecoder, terminalControl, terminalFrame } from '../../shared/node/
 import { keyIdRegex } from '../../shared/schemas'
 import { signalValidators } from '../../shared/signals'
 import { sessionFileId, maxSessionFiles } from '../../shared/sessionFiles'
-import { terminalFileChunk, validImagePaste, validImageWrite, validFileRead } from '../../shared/terminalFiles'
+import {
+  terminalFileChunk,
+  validImagePaste,
+  validImageWrite,
+  validFileRead,
+  validInlineImageRead,
+} from '../../shared/terminalFiles'
+import { imageMediaTypes } from '../../shared/images'
 import { terminalSize, validScrollback } from '../../shared/terminalService'
 import { terminalFailure } from './failures'
 import type { Stream } from '../machines'
@@ -199,10 +206,15 @@ export class Connection {
         ...(transfer === 'file-list' &&
           Array.isArray(message.files) &&
           message.files.length <= maxSessionFiles && { files: message.files }),
-        ...(transfer === 'file-read' &&
+        ...((transfer === 'file-read' || transfer === 'image-read') &&
         typeof message.chunk === 'string' &&
         message.chunk.length <= 4 * Math.ceil(terminalFileChunk / 3)
           ? { chunk: message.chunk }
+          : {}),
+        ...(transfer === 'image-read' &&
+        Number.isSafeInteger(message.size) &&
+        (imageMediaTypes as readonly unknown[]).includes(message.mime)
+          ? { size: message.size as number, mime: message.mime as string }
           : {}),
         ...(transfer === 'image-paste' && (message.mode === 'attachment' || message.mode === 'path')
           ? { mode: message.mode }
@@ -284,10 +296,12 @@ export class Connection {
       case 'file-remove':
       case 'image-write':
       case 'image-paste':
+      case 'image-read':
       case 'file-read': {
         if (
           !id ||
           (message.type === 'file-read' && !validFileRead(message)) ||
+          (message.type === 'image-read' && !validInlineImageRead(message)) ||
           (message.type === 'image-write' && !validImageWrite(message)) ||
           (message.type === 'image-paste' && !validImagePaste(message)) ||
           (message.type === 'file-remove' && !sessionFileId(message.file))

@@ -1,3 +1,4 @@
+import { parseTileUri, tileUri, type ImageTile, type InlinePlacement } from './inlineImages'
 import { terminalService, terminalSize } from './terminalService'
 import { terminalTheme } from './terminalTheme'
 import type { Attributes, BufferState, CellLine, Checkpoint, CheckpointLink, CheckpointState } from './terminalState'
@@ -19,6 +20,8 @@ function core(terminal: TerminalLike): XtermCore {
     !value._bufferService.buffers.alt?.lines ||
     !value._inputHandler?._curAttrData?.extended ||
     !value._inputHandler._parser ||
+    typeof value._inputHandler.lineFeed !== 'function' ||
+    typeof value._inputHandler._dirtyRowTracker?.markDirty !== 'function' ||
     !value.coreService ||
     !value.optionsService ||
     !value.coreMouseService ||
@@ -26,6 +29,7 @@ function core(terminal: TerminalLike): XtermCore {
     !(value._oscLinkService?._dataByLinkId instanceof Map) ||
     !(value._oscLinkService._entriesWithId instanceof Map) ||
     typeof value._oscLinkService._removeMarkerFromLink !== 'function' ||
+    typeof value._oscLinkService.registerLink !== 'function' ||
     typeof value._bufferService.buffers.normal.getBlankLine !== 'function' ||
     typeof value._bufferService.buffers.normal.clearAllMarkers !== 'function' ||
     typeof value._bufferService.buffers.normal.lines.set !== 'function' ||
@@ -180,6 +184,74 @@ export function checkpoint(
       captured.length = 0
     }
   }
+}
+
+/** xterm's flag for a cell whose extended attributes (underline style, link) apply. */
+const hasExtended = 0x10000000
+
+/** Place an inline image at the cursor, the same way in the machine's grid and in
+ * each viewer: every cell it covers links to its tile, so text written over the
+ * image or an erase removes that part, and its rows scroll and restore with the
+ * cells. The cursor ends on the image's last row, in its first column. */
+export function placeImage(terminal: TerminalLike, placement: InlinePlacement) {
+  const c = core(terminal)
+  const buffer = c._bufferService.buffers.active
+  const input = c._inputHandler
+  const left = Math.min(buffer.x, terminal.cols - 1)
+  const cols = Math.min(placement.cols, terminal.cols - left)
+  for (let row = 0; row < placement.rows; row++) {
+    const line = buffer.lines.get(buffer.ybase + buffer.y)
+    const tile: ImageTile = { id: placement.id, row, left, cols: placement.cols, rows: placement.rows }
+    const link = c._oscLinkService.registerLink({
+      id: `outpost-image-${placement.id}-${row}-${left}`,
+      uri: tileUri(tile),
+    })
+    for (let x = left; x < left + cols; x++) {
+      const extended = line._data[x * 3 + 2] & hasExtended && line._extendedAttrs[x]
+      const attr = extended ? extended.clone() : input._curAttrData.extended.clone()
+      if (!extended) attr.ext = 0
+      attr.urlId = link
+      line._extendedAttrs[x] = attr
+      line._data[x * 3 + 2] |= hasExtended
+    }
+    input._dirtyRowTracker.markDirty(buffer.y)
+    if (row < placement.rows - 1) input.lineFeed()
+  }
+  buffer.x = left
+}
+
+/** Image tiles by link ID, for the images any cell still shows. */
+export function imageLinks(terminal: TerminalLike) {
+  const tiles = new Map<number, ImageTile>()
+  for (const [id, entry] of core(terminal)._oscLinkService._dataByLinkId) {
+    const tile = entry.data.uri.startsWith('outpost-image:') ? parseTileUri(entry.data.uri) : null
+    if (tile) tiles.set(id, tile)
+  }
+  return tiles
+}
+
+/** The image tiles on one row of the viewport, as runs of adjacent cells. */
+export function rowImageTiles(terminal: TerminalLike, row: number, links: Map<number, ImageTile>) {
+  const buffer = core(terminal)._bufferService.buffers.active
+  const line = buffer.lines.get(buffer.ydisp + row)
+  const runs: { tile: ImageTile; start: number; end: number }[] = []
+  if (!line) return runs
+  for (const [key, attr] of Object.entries(line._extendedAttrs)) {
+    const x = Number(key)
+    if (x >= terminal.cols || !(line._data[x * 3 + 2] & hasExtended)) continue
+    const tile = attr && links.get(attr.urlId)
+    if (!tile) continue
+    const last = runs.at(-1)
+    if (last && last.tile === tile && last.end === x) last.end = x + 1
+    else runs.push({ tile, start: x, end: x + 1 })
+  }
+  return runs
+}
+
+/** The browser renderer's cell size in CSS pixels, once it has measured one. */
+export function terminalCellSize(terminal: TerminalLike) {
+  const cell = core(terminal)._renderService?.dimensions.css.cell
+  return cell && cell.width > 0 && cell.height > 0 ? { width: cell.width, height: cell.height } : null
 }
 
 /** Clear the active screen/history while keeping the cursor line. Unlike

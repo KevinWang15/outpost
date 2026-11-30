@@ -43,6 +43,7 @@ Press `Ctrl+Shift+F` (`Cmd+F` on macOS) in Outpost Desktop — or `Ctrl+F` (`Cmd
 ### Native ergonomics
 
 - **Image paste**: Copy a screenshot and paste normally (`Ctrl+V` / `Cmd+V`) — Outpost uploads the image to the remote machine and passes it to the coding agent (or choose **Paste image as file path** from the right-click menu).
+- **Inline images**: Images that Kimi Code, Pi and omp show in their transcript (a pasted screenshot, an image a tool read) appear in the terminal, in Outpost Desktop and the web terminal alike, and come back when you reconnect. Pi and omp show them in their regular mode, not fullscreen.
 - **Newlines**: Press `Shift+Enter` to insert a literal newline in coding tools without submitting the prompt.
 - **Clipboard (OSC 52)**: Copy inside remote tools (including `tmux` or editors) and it lands on your local clipboard.
 - **Auto-open from CLI**: Running `outpost new` or `outpost attach` inside any Outpost Desktop pane (including a local WSL/SSH shell pane!) automatically opens and focuses the target session in a new tab. See [Machine CLI](05-machine-cli.md#auto-open-in-outpost).

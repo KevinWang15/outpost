@@ -409,6 +409,13 @@ impl Pane {
 
     fn hyperlink_at(&self, point: CellPoint) -> Option<String> {
         let cell = &self.term.grid()[point];
+        // An inline image's cells link to its tiles, not to anything to open.
+        if cell
+            .hyperlink()
+            .is_some_and(|link| link.uri().starts_with(super::inline_image::TILE_SCHEME))
+        {
+            return None;
+        }
         let uri = cell.hyperlink().map(|l| l.uri().to_owned()).or_else(|| {
             let line = &self.term.grid()[point.line];
             let col = point.column.0;

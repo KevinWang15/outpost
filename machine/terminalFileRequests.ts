@@ -1,6 +1,13 @@
 import { sessionFileId } from '../shared/sessionFiles'
-import { validFileRead, validImagePaste, type ImagePaste, type ImagePasteMode } from '../shared/terminalFiles'
+import {
+  validFileRead,
+  validImagePaste,
+  validInlineImageRead,
+  type ImagePaste,
+  type ImagePasteMode,
+} from '../shared/terminalFiles'
 import { listFiles, readFileChunk, removeFile } from './files'
+import type { InlineImageStore } from './inlineImages'
 import { TerminalImages, type TerminalImage } from './terminalImages'
 
 export interface TerminalClipboard {
@@ -50,6 +57,7 @@ export class TerminalFileRequests {
       mode: ImagePasteMode,
       signal: AbortSignal,
     ) => ImagePasteMode | void | Promise<ImagePasteMode | void>,
+    private inline?: InlineImageStore,
   ) {}
 
   close() {
@@ -112,6 +120,13 @@ export class TerminalFileRequests {
           )
           .finally(() => this.reads--)
         break
+      case 'image-read': {
+        if (!validInlineImageRead(message) || message.id.length > 80) throw new Error('Invalid inline image request')
+        const part = this.inline?.read(message.image, message.offset)
+        if (part) ok({ chunk: part.chunk.toString('base64'), size: part.size, mime: part.mime })
+        else fail('This image is no longer available.')
+        break
+      }
       default:
         return false
     }

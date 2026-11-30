@@ -584,6 +584,30 @@ export class TerminalSocket {
     return new Blob(parts, { type: file.mediaType })
   }
 
+  /** The bytes of an image the terminal shows inline, by its ID. */
+  readonly readInlineImage = async (image: string, signal: AbortSignal) => {
+    if (!this.connected) throw new Error('The terminal is not connected.')
+    const attachment = this.socket
+    const parts: Uint8Array<ArrayBuffer>[] = []
+    let size = Infinity,
+      mime = ''
+    for (let offset = 0; offset < size; offset += terminalFileChunk) {
+      signal.throwIfAborted()
+      if (!attachment || this.socket !== attachment) throw new Error('The terminal connection changed.')
+      const result = await this.request({ type: 'image-read', id: crypto.randomUUID(), image, offset })
+      if (!result.ok) throw new Error(result.message || 'Could not read the image.')
+      if (typeof result.chunk !== 'string' || !Number.isSafeInteger(result.size) || typeof result.mime !== 'string')
+        throw new Error('The session sent an incomplete image.')
+      if (offset === 0) [size, mime] = [result.size!, result.mime]
+      else if (result.size !== size || result.mime !== mime) throw new Error('The image changed while loading.')
+      const bytes = Uint8Array.from(atob(result.chunk), c => c.charCodeAt(0))
+      if (bytes.length !== Math.min(terminalFileChunk, size - offset))
+        throw new Error('The session sent an incomplete image.')
+      parts.push(bytes)
+    }
+    return new Blob(parts, { type: mime })
+  }
+
   /** Send a draft and wait until it reached the target. */
   async submit(data: string) {
     const result = await this.request({ type: 'send', id: crypto.randomUUID(), data })

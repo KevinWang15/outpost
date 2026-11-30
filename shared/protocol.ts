@@ -2,7 +2,7 @@
 // broker. Binary WebSocket frames carry raw terminal bytes; text frames carry
 // these JSON messages. See docs/ARCHITECTURE.md → "Terminal protocol".
 import type { Scrollback } from './terminalService'
-import type { FileRead, ImagePaste, ImagePasteMode, ImageWrite } from './terminalFiles'
+import type { FileRead, ImagePaste, ImagePasteMode, ImageWrite, InlineImageRead } from './terminalFiles'
 import type { SessionFile } from './sessionFiles'
 import type { SessionActivity } from './activity'
 import type { HarnessId } from './harnesses'
@@ -28,6 +28,7 @@ export const terminalConnectionPolicy = {
 
 export type ClientMessage =
   | FileRead
+  | InlineImageRead
   | ImageWrite
   | ImagePaste
   | { type: 'file-list'; id: string }
@@ -73,6 +74,8 @@ export type ServerMessage =
       ok: boolean
       message?: string
       chunk?: string
+      size?: number
+      mime?: string
       files?: SessionFile[]
       mode?: ImagePasteMode
     }

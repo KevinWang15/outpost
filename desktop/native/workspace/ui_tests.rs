@@ -655,6 +655,54 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
     assert_eq!(open_cmd["sessionId"], "afb2f04a-2cfa-4793-bc2f-64765d2feae7");
     assert_eq!(open_cmd["name"], "ke-wang");
     assert_eq!(open_cmd["hostname"], "TK-KE-WANG");
+    // An inline image placement tags its cells and moves the cursor as the machine
+    // did; painting asks the session for the image, which then decodes for drawing.
+    const IMAGE: &str = "0123456789abcdef0123456789abcdef";
+    test.update_window(remote_window.into(), |root, w, cx| {
+        let ws = root.downcast::<Workspace>().unwrap();
+        ws.update(cx, |s, cx| s.show(Page::Terminal, w, cx));
+        let pane = ws.read(cx).active().unwrap();
+        pane.update(cx, |p, cx| {
+            p.reset(40, 8);
+            p.grid_visible = true;
+            p.feed(b"ab", cx);
+            p.feed(format!("\x1b]7502;{IMAGE};4;3\x07X").as_bytes(), cx);
+            assert_eq!(p.cursor_cell(), (2, 3));
+            let tile = |row: usize| Some(format!("outpost-image:{IMAGE}/{row}/2/4/3"));
+            assert_eq!(p.cell_link(0, 2), tile(0));
+            assert_eq!(p.cell_link(1, 5), tile(1));
+            assert_eq!(p.cell_link(0, 6), None);
+            // The X wrote over the image's last row, first cell.
+            assert_eq!(p.cell_link(2, 2), None);
+            assert_eq!(p.cell_link(2, 3), tile(2));
+        });
+    })?;
+    test.update_window(remote_window.into(), |_, w, cx| w.draw(cx).clear(cx))?;
+    test.run_until_parked();
+    let requested = std::iter::from_fn(|| commands.try_recv().ok())
+        .find(|c| c["op"] == "inlineImage")
+        .expect("painting an image tile must ask the session for its bytes");
+    assert_eq!(requested["id"], IMAGE);
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(8, 6, image::Rgba([0, 128, 255, 255]))
+        .write_to(&mut png, image::ImageFormat::Png)?;
+    test.update_window(remote_window.into(), |root, w, cx| {
+        root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+            let pane = requested["pane"].as_u64().unwrap();
+            s.event(
+                json!({"event":"inlineImage","pane":pane,"id":IMAGE,"mime":"image/png",
+                       "data":base64::engine::general_purpose::STANDARD.encode(png.get_ref())}),
+                w,
+                cx,
+            );
+        })
+    })?;
+    test.run_until_parked();
+    test.update_window(remote_window.into(), |root, w, cx| {
+        let pane = root.downcast::<Workspace>().unwrap().read(cx).active().unwrap();
+        assert!(pane.read(cx).inline_image_ready(IMAGE));
+        w.draw(cx).clear(cx);
+    })?;
     test.update_window(remote_window.into(), |root, w, cx| {
         w.draw(cx).clear(cx);
         root.downcast::<Workspace>()

@@ -64,6 +64,8 @@ export interface XtermCore {
   }
   _inputHandler: {
     _curAttrData: XtermAttributes
+    lineFeed(): void
+    _dirtyRowTracker: { markDirty(row: number): void }
     _parser: { currentState: number; precedingJoinState: number }
     _windowTitle: string
     _iconName: string
@@ -90,11 +92,13 @@ export interface XtermCore {
     _dataByLinkId: Map<number, XtermLink>
     _entriesWithId: Map<string, XtermLink>
     _nextId: number
+    registerLink(data: CheckpointLink[1]): number
     _removeMarkerFromLink(entry: XtermLink, marker: Marker): void
   }
   writeSync(text: string): void
   _themeService?: { restoreColor(): void }
   _handleColorEvent(requests: ColorRequest[]): void
   _charSizeService?: { measure(): void }
+  _renderService?: { dimensions: { css: { cell: { width: number; height: number } } } }
   outpostColors?: CheckpointState['colors']
 }

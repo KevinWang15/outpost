@@ -217,6 +217,11 @@ impl Workspace {
                 }
             }
             "preview" | "fileProgress" | "previewFailed" => self.file_event(n, e, cx),
+            "inlineImage" | "inlineImageFailed" => {
+                if let Some(pane) = self.remote.get(&n).and_then(|id| self.panes.get(id)) {
+                    pane.update(cx, |p, cx| p.inline_image_event(&e, cx));
+                }
+            }
             "filesChanged" => {
                 if let Some(pane) = self.remote.get(&n).and_then(|id| self.panes.get(id)) {
                     pane.read(cx).command("files", json!({}));

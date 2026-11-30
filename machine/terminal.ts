@@ -6,7 +6,15 @@ import { chmodSync, unlinkSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import headless from '@xterm/headless'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
-import { checkpoint, clearTerminal, headlessColors, writeHeadless } from '../shared/terminalCheckpoint'
+import {
+  checkpoint,
+  clearTerminal,
+  headlessColors,
+  imageLinks,
+  placeImage,
+  writeHeadless,
+} from '../shared/terminalCheckpoint'
+import { inlineImageOsc, parsePlacement, referenceCell } from '../shared/inlineImages'
 import {
   terminalService,
   terminalSize,
@@ -31,6 +39,7 @@ import { processStat } from './processes'
 import { harness } from './harnesses'
 import { recordEvent } from './events'
 import { readRegistry, session as findSession } from './registry'
+import { InlineImageRewriter, InlineImageStore } from './inlineImages'
 import { Sequences } from './sequences'
 import { readLaunchConfig, socketAddress, statePath } from './state'
 
@@ -103,6 +112,14 @@ export async function serveTerminal() {
   term.loadAddon(new Unicode11Addon())
   term.unicode.activeVersion = '11'
   const sequences = new Sequences()
+  // Inline images: placements in the grid, bytes kept for viewers to fetch.
+  const inline = new InlineImageStore(() => new Set([...imageLinks(term).values()].map(tile => tile.id)))
+  const inlineImages = new InlineImageRewriter(inline)
+  term.parser.registerOscHandler(inlineImageOsc, data => {
+    const placement = parsePlacement(data)
+    if (placement) placeImage(term, placement)
+    return true
+  })
   // Attaching a smaller viewer or losing a connection must never discard another
   // viewer's retained rows. Only an explicit settings change can reduce retention.
   function changeScrollback() {
@@ -134,8 +151,9 @@ export async function serveTerminal() {
     data(_terminal, data) {
       if (ended) return
       lastOutputAt = performance.now()
-      const complete = sequences.feed(Buffer.from(data))
-      if (!complete) return
+      const fed = sequences.feed(Buffer.from(data))
+      if (!fed) return
+      const complete = inlineImages.rewrite(fed, { cols: term.cols, rows: term.rows })
       // Intercept OSC 7501 in stream order: answer `?` queries before any trailing
       // DA1 probe reaches xterm, apply valid reports, and strip 7501 from viewers.
       const out: string[] = []
@@ -165,6 +183,14 @@ export async function serveTerminal() {
   }
   term.onData(reply)
   headlessColors(term, reply)
+  // Programs size inline images from the cell size; report the one images are sized with.
+  term.parser.registerCsiHandler({ final: 't' }, params => {
+    if (params.length !== 1) return false
+    if (params[0] === 16) reply(`\x1b[6;${referenceCell.height};${referenceCell.width}t`)
+    else if (params[0] === 14) reply(`\x1b[4;${term.rows * referenceCell.height};${term.cols * referenceCell.width}t`)
+    else return false
+    return true
+  })
   const child = Bun.spawn(launch.command, { cwd: launch.cwd, env: agentEnv, terminal: pty })
   if (child.pid) void activity.watchConversation(child.pid, () => !childExited)
 
@@ -336,6 +362,7 @@ export async function serveTerminal() {
             activity.input()
           },
         }),
+      inline,
     )
     socket.once('close', () => files.close())
     socket.setTimeout(10_000, () => socket.destroy())

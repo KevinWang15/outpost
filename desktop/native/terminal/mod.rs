@@ -1,3 +1,4 @@
+mod inline_image;
 mod input;
 mod osc7501;
 mod osc7770;
@@ -161,6 +162,7 @@ pub struct Pane {
     scrollbar: ScrollbarState,
     osc_scanner: Osc7770Scanner,
     osc7501_scanner: Osc7501Scanner,
+    inline_images: inline_image::InlineImages,
     ssh_bridge: SshBridgePane,
     ssh_paste_timeout: Option<Task<()>>,
     last_open_session: Option<(String, Instant)>,
@@ -317,6 +319,7 @@ impl Pane {
             scrollbar: ScrollbarState::default(),
             osc_scanner: Osc7770Scanner::default(),
             osc7501_scanner: Osc7501Scanner::default(),
+            inline_images: Default::default(),
             ssh_bridge: SshBridgePane::default(),
             ssh_paste_timeout: None,
             last_open_session: None,
@@ -525,8 +528,20 @@ impl Pane {
             (None, Vec::new())
         };
         let feed_bytes = filtered_7501.as_deref().unwrap_or(after_7770);
-        if !feed_bytes.is_empty() {
-            self.parser.advance(&mut self.term, feed_bytes);
+        if local {
+            if !feed_bytes.is_empty() {
+                self.parser.advance(&mut self.term, feed_bytes);
+            }
+        } else {
+            // A session's inline images arrive as placements in its output.
+            for segment in self.inline_images.scanner.scan(feed_bytes) {
+                match segment {
+                    inline_image::Segment::Bytes(bytes) => {
+                        self.parser.advance(&mut self.term, &bytes)
+                    }
+                    inline_image::Segment::Place(placement) => self.place_image(&placement),
+                }
+            }
         }
         if self.search.active {
             self.search.dirty = true;
@@ -662,6 +677,11 @@ impl Pane {
         self.scrollbar = ScrollbarState::default();
         self.osc_scanner.reset();
         self.osc7501_scanner.reset();
+        self.inline_images.scanner.reset();
+        self.inline_images.seen = false;
+        self.inline_images
+            .images
+            .retain(|_, image| !matches!(image, inline_image::Loaded::Failed));
         self.ssh_bridge.clear();
         self.ssh_paste_timeout = None;
         self.term = Term::new(
@@ -976,6 +996,101 @@ impl Pane {
         .detach();
     }
 
+    /// Apply a placement as the machine did: link each covered cell to its tile,
+    /// then leave the cursor on the image's last row, in its first column.
+    fn place_image(&mut self, placement: &inline_image::Placement) {
+        use alacritty_terminal::{term::cell::Hyperlink, vte::ansi::Handler};
+        let columns = self.term.columns();
+        let left = self.term.grid().cursor.point.column.0.min(columns - 1);
+        let width = placement.cols.min(columns - left);
+        for row in 0..placement.rows {
+            let line = self.term.grid().cursor.point.line;
+            let uri =
+                inline_image::tile_uri(&placement.id, row, left, placement.cols, placement.rows);
+            let link = Hyperlink::new(
+                Some(format!("outpost-image-{}-{row}-{left}", placement.id)),
+                uri,
+            );
+            for x in left..left + width {
+                self.term.grid_mut()[line][Column(x)].set_hyperlink(Some(link.clone()));
+            }
+            if row + 1 < placement.rows {
+                self.term.linefeed();
+            }
+        }
+        let cursor = &mut self.term.grid_mut().cursor;
+        cursor.point.column = Column(left);
+        cursor.input_needs_wrap = false;
+        self.inline_images.seen = true;
+    }
+
+    /// A session's image arrived, or could not be read.
+    pub fn inline_image_event(&mut self, event: &serde_json::Value, cx: &mut Context<Self>) {
+        let Some(id) = event["id"].as_str().map(str::to_owned) else {
+            return;
+        };
+        if !matches!(
+            self.inline_images.images.get(&id),
+            Some(inline_image::Loaded::Loading)
+        ) {
+            return;
+        }
+        if event["event"] != "inlineImage" {
+            self.inline_images
+                .images
+                .insert(id, inline_image::Loaded::Failed);
+            return;
+        }
+        let mime = event["mime"].as_str().unwrap_or_default().to_owned();
+        let data = event["data"].as_str().unwrap_or_default().to_owned();
+        let work = cx.background_spawn(async move {
+            let bytes = STANDARD.decode(data)?;
+            inline_image::decode(&mime, &bytes)
+        });
+        cx.spawn(async move |pane, cx| {
+            let result = work.await;
+            let _ = pane.update(cx, |p, cx| {
+                if !matches!(
+                    p.inline_images.images.get(&id),
+                    Some(inline_image::Loaded::Loading)
+                ) {
+                    return;
+                }
+                let loaded = match result {
+                    Ok((image, width, height)) => inline_image::Loaded::Ready {
+                        image,
+                        width,
+                        height,
+                    },
+                    Err(_) => inline_image::Loaded::Failed,
+                };
+                p.inline_images.images.insert(id, loaded);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The link on a screen cell, and the cursor, for tests of image placement.
+    #[cfg(feature = "ui-tests")]
+    pub(crate) fn cell_link(&self, line: i32, col: usize) -> Option<String> {
+        self.term.grid()[Line(line)][Column(col)]
+            .hyperlink()
+            .map(|link| link.uri().to_owned())
+    }
+    #[cfg(feature = "ui-tests")]
+    pub(crate) fn cursor_cell(&self) -> (i32, usize) {
+        let point = self.term.grid().cursor.point;
+        (point.line.0, point.column.0)
+    }
+    #[cfg(feature = "ui-tests")]
+    pub(crate) fn inline_image_ready(&self, id: &str) -> bool {
+        matches!(
+            self.inline_images.images.get(id),
+            Some(inline_image::Loaded::Ready { .. })
+        )
+    }
+
     pub fn restore_links(&mut self, cells: &[serde_json::Value]) {
         use alacritty_terminal::term::cell::Hyperlink;
         for tuple in cells {
@@ -991,6 +1106,7 @@ impl Pane {
                 && line < self.term.screen_lines() as i64
                 && col < self.term.columns() as u64
             {
+                self.inline_images.seen |= uri.starts_with(inline_image::TILE_SCHEME);
                 self.term.grid_mut()[Line(line as i32)][Column(col as usize)]
                     .set_hyperlink(Some(Hyperlink::new(Some(id), uri.into())));
             }

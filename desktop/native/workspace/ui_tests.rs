@@ -665,8 +665,10 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         pane.update(cx, |p, cx| {
             p.reset(40, 8);
             p.grid_visible = true;
-            p.feed(b"ab", cx);
-            p.feed(format!("\x1b]7502;{IMAGE};4;3\x07X").as_bytes(), cx);
+            // Inside a synchronized update, as Kimi Code draws: the held output
+            // applies before the image, so it sits where the program moved to.
+            p.feed(b"\x1b[?2026hab", cx);
+            p.feed(format!("\x1b]7502;{IMAGE};4;3\x07X\x1b[?2026l").as_bytes(), cx);
             assert_eq!(p.cursor_cell(), (2, 3));
             let tile = |row: usize| Some(format!("outpost-image:{IMAGE}/{row}/2/4/3"));
             assert_eq!(p.cell_link(0, 2), tile(0));

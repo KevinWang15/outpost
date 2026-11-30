@@ -539,7 +539,14 @@ impl Pane {
                     inline_image::Segment::Bytes(bytes) => {
                         self.parser.advance(&mut self.term, &bytes)
                     }
-                    inline_image::Segment::Place(placement) => self.place_image(&placement),
+                    inline_image::Segment::Place(placement) => {
+                        // A synchronized update holds its output back until it ends;
+                        // apply it first, so the image goes where the program moved to.
+                        if self.parser.sync_bytes_count() > 0 {
+                            self.parser.stop_sync(&mut self.term);
+                        }
+                        self.place_image(&placement)
+                    }
                 }
             }
         }

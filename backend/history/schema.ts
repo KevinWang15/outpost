@@ -10,6 +10,11 @@ import { embeddingDimensions, embeddingIdentity } from './embeddings'
 export type Row = Record<string, string | number | bigint | null | Uint8Array>
 
 export const hash = (text: string) => createHash('sha256').update(text).digest('hex')
+
+/** A conversation's ID in the history index: 16 hex characters (64 bits), short for a
+ * model to pass back, and plenty to tell apart one account's conversations. */
+export const historySessionId = (machine: string, tool: string, home: string, nativeId: string) =>
+  hash(`${machine}\0${tool}\0${home}\0${nativeId}`).slice(0, 16)
 export const normalized = (text: string) => text.normalize('NFKC').toLowerCase()
 export const sourceKey = (machine: string, source: string) => hash(`${machine}\0${source}`)
 
@@ -111,6 +116,11 @@ export function initializeSchema(db: DatabaseSync) {
     throw new Error('History embedding model changed. Rebuild the generated index.')
   db.prepare("INSERT OR IGNORE INTO settings VALUES('embedding_model',?)").run(embeddingIdentity)
   db.prepare("INSERT OR IGNORE INTO settings VALUES('schema',?)").run(schemaVersion)
+  // Session IDs are 16 hex characters; shorten the full hashes an index stored before.
+  if (!db.prepare("SELECT 1 FROM settings WHERE key='short_session_ids'").get()) {
+    db.prepare('UPDATE sources SET session_id=substr(session_id,1,16) WHERE length(session_id)>16').run()
+    db.prepare("INSERT OR IGNORE INTO settings VALUES('short_session_ids','1')").run()
+  }
   // Re-read Kimi wire transcripts once so protocol 1.5 sessions using context.* events are indexed.
   if (!db.prepare("SELECT 1 FROM settings WHERE key='kimi_wire_context'").get()) {
     db.prepare("UPDATE sources SET checkpoint=NULL WHERE tool='kimi'").run()

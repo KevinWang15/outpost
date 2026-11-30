@@ -1156,7 +1156,14 @@ lookup for literal/keyword candidates and sqlite-vec cosine distance for semanti
 candidates, then combines ranks for mixed search. Results retain physical
 machine/tool/session attribution. Short transactions yield during backfill, and
 file checkpoints advance only after their complete batches are durable.
-Account-signed cursors page through bounded context and message reads. Large
+Account-signed cursors page through bounded context and message reads. A cursor
+is the message's ID and a 72-bit HMAC tag (`271901.atrPmlTEMAF8Y`), short for a
+model to copy back. Message IDs are never reused, so a replaced message's cursor
+finds nothing, and each index has its own random key in the tag, so a rebuilt
+index refuses cursors from the one it replaced. History session IDs are 16 hex
+characters. Results and context windows state a conversation's machine, session,
+tool, title and directory once; an occurrence or message repeats them only where
+they differ. Large
 message tails can be read online after verifying their full content hash.
 Each source stays a physical file; lineage links them, never merges them.
 

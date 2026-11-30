@@ -1,6 +1,6 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
 import { historyMessagePage, type HistorySearchInput, type HistorySource } from '../../shared/history'
-import type { Signer } from '../signed'
+import type { HistoryCursors } from './cursors'
 import type { Embed } from './embeddings'
 import { historyNote, normalized, type Row } from './schema'
 
@@ -54,18 +54,18 @@ function buildFilters(input: HistorySearchInput, machineIds: string[]) {
   return { sql: where.join(' AND '), values, narrowed }
 }
 
-const sealCursor = (cursors: Signer, row: Row) => cursors.seal({ id: Number(row.id), generation: row.generation })
+const sealCursor = (cursors: HistoryCursors, row: Row) => cursors.seal(Number(row.id))
 
-function openAnchor(db: DatabaseSync, cursors: Signer, cursor: string, machineIds: string[]): Row {
-  const value = cursors.open(cursor)
-  if (!value || typeof value.id !== 'number' || !Number.isSafeInteger(value.id) || typeof value.generation !== 'string')
-    throw new Error('Invalid history cursor. Use a cursor returned by this account’s search.')
+function openAnchor(db: DatabaseSync, cursors: HistoryCursors, cursor: string, machineIds: string[]): Row {
+  const id = cursors.open(cursor)
+  if (id === null) throw new Error('Invalid history cursor. Use a cursor returned by this account’s search.')
   const row = db
     .prepare(
       'SELECT m.*,s.machine,s.machine_id,s.session_id,s.outpost_session,s.tool,s.native_id,s.title,s.cwd FROM messages m JOIN sources s ON s.id=m.source_id WHERE m.id=?',
     )
-    .get(value.id) as Row | undefined
-  if (!row || row.generation !== value.generation || !machineIds.includes(String(row.machine_id)))
+    .get(id) as Row | undefined
+  // Message IDs are never reused: a replaced message's cursor finds nothing.
+  if (!row || !machineIds.includes(String(row.machine_id)))
     throw new Error('Stale history cursor or machine no longer accessible. Search again.')
   return row
 }
@@ -78,7 +78,7 @@ function compactedAfter(db: DatabaseSync, row: Row) {
   )
 }
 
-function occurrenceOf(db: DatabaseSync, cursors: Signer, row: Row) {
+function occurrenceOf(db: DatabaseSync, cursors: HistoryCursors, row: Row) {
   return {
     cursor: sealCursor(cursors, row),
     machine: JSON.parse(String(row.machine)),
@@ -91,14 +91,26 @@ function occurrenceOf(db: DatabaseSync, cursors: Signer, row: Row) {
     role: row.role,
     kind: row.kind,
     timestamp: row.timestamp,
-    turnId: row.turn_id,
+    ...(row.turn_id ? { turnId: row.turn_id } : {}),
     ...(compactedAfter(db, row)
       ? { beforeCompaction: 'Before a compaction: the agent now has only a summary of this.' }
       : {}),
   }
 }
 
-function alsoIn(cursors: Signer, rows: Row[]) {
+/** Where a message is, which its result's other matches repeat. */
+const placeFields = ['machine', 'sessionId', 'nativeSessionId', 'outpostSessionId', 'tool', 'title', 'cwd'] as const
+
+/** Another matching message of a result: its own cursor and details, and its place
+ * only where it differs from the result's (a timeline, or grouping by message text). */
+type PlaceField = (typeof placeFields)[number]
+function relativeTo<T extends Record<string, unknown>>(result: Record<string, unknown>, occurrence: T) {
+  const own: Record<string, unknown> = { ...occurrence }
+  for (const field of placeFields) if (JSON.stringify(own[field]) === JSON.stringify(result[field])) delete own[field]
+  return own as Omit<T, PlaceField> & Partial<Pick<T, PlaceField>>
+}
+
+function alsoIn(cursors: HistoryCursors, rows: Row[]) {
   return rows.map(row => ({
     sessionId: row.session_id,
     nativeSessionId: row.native_id,
@@ -113,7 +125,7 @@ function sourceRow(db: DatabaseSync, key: string) {
 }
 
 /** Conversations that continue from this message in other directions. */
-function branchesOf(db: DatabaseSync, cursors: Signer, row: Row) {
+function branchesOf(db: DatabaseSync, cursors: HistoryCursors, row: Row) {
   return (
     db
       .prepare(
@@ -135,7 +147,7 @@ function branchesOf(db: DatabaseSync, cursors: Signer, row: Row) {
 }
 
 /** The conversation a source continues, and the message where it forked. */
-function originOf(db: DatabaseSync, cursors: Signer, key: string) {
+function originOf(db: DatabaseSync, cursors: HistoryCursors, key: string) {
   const source = sourceRow(db, key)
   const parent = source?.parent_id ? sourceRow(db, String(source.parent_id)) : undefined
   if (!source || !parent) return null
@@ -155,7 +167,7 @@ function originOf(db: DatabaseSync, cursors: Signer, key: string) {
 
 export async function searchHistory(
   db: DatabaseSync,
-  cursors: Signer,
+  cursors: HistoryCursors,
   embed: Embed,
   coverage: Coverage,
   input: HistorySearchInput,
@@ -307,7 +319,7 @@ export async function searchHistory(
       text: string
       score: number
       similarity?: number
-      occurrences: ReturnType<typeof occurrenceOf>[]
+      occurrences: { row: Row; copies: Row[] }[]
       matchingMessages: number
     }
   >()
@@ -336,13 +348,11 @@ export async function searchHistory(
             ? `outpost:${row.outpost_session}`
             : String(row.session_id)
       const prior = grouped.get(key)
-      const occurrence = {
-        ...occurrenceOf(db, cursors, row),
-        ...(copies.length ? { alsoIn: alsoIn(cursors, copies) } : {}),
-      }
+      const occurrence = { row, copies }
       if (prior) {
         prior.matchingMessages++
-        if (prior.occurrences.length < 3) prior.occurrences.push(occurrence)
+        // One more than shown, as the result itself may be among them.
+        if (prior.occurrences.length < 4) prior.occurrences.push(occurrence)
         if (rank.score > prior.score)
           Object.assign(prior, { row, copies, text: rank.snippet ?? String(row.text), ...rank })
       } else
@@ -364,16 +374,30 @@ export async function searchHistory(
   )
   const offset = input.offset ?? 0,
     limit = input.limit ?? 5
-  const results = ordered.slice(offset, offset + limit).map(item => ({
-    ...occurrenceOf(db, cursors, item.row),
-    ...(item.copies.length ? { alsoIn: alsoIn(cursors, item.copies) } : {}),
-    text: [...item.text].slice(0, 700).join(''),
-    score: item.score,
-    ...(item.similarity !== undefined ? { similarity: item.similarity } : {}),
-    matchingMessages: item.matchingMessages,
-    occurrences: item.occurrences,
-    sourceTruncated: Boolean(item.row.truncated),
-  }))
+  const results = ordered.slice(offset, offset + limit).map(item => {
+    const result = {
+      ...occurrenceOf(db, cursors, item.row),
+      ...(item.copies.length ? { alsoIn: alsoIn(cursors, item.copies) } : {}),
+    }
+    const others = item.occurrences
+      .filter(other => other.row.id !== item.row.id)
+      .slice(0, 3)
+      .map(({ row, copies }) =>
+        relativeTo(result, {
+          ...occurrenceOf(db, cursors, row),
+          ...(copies.length ? { alsoIn: alsoIn(cursors, copies) } : {}),
+        }),
+      )
+    return {
+      ...result,
+      text: [...item.text].slice(0, 700).join(''),
+      score: item.score,
+      ...(item.similarity !== undefined ? { similarity: item.similarity } : {}),
+      matchingMessages: item.matchingMessages,
+      ...(others.length ? { occurrences: others } : {}),
+      sourceTruncated: Boolean(item.row.truncated),
+    }
+  })
   return {
     results,
     nextOffset: offset + limit < ordered.length ? offset + limit : null,
@@ -389,7 +413,7 @@ export async function searchHistory(
 
 export function readContext(
   db: DatabaseSync,
-  cursors: Signer,
+  cursors: HistoryCursors,
   input: { cursor?: string; sessionId?: string; direction?: string; limit?: number; maxChars?: number },
   machineIds: string[],
 ) {
@@ -428,6 +452,9 @@ export function readContext(
   let budget = input.maxChars ?? 12000
   const selected: Row[] = []
   const messages = []
+  // Every message of the window is in the anchor's conversation: say where once.
+  const full = occurrenceOf(db, cursors, anchor)
+  const place = Object.fromEntries(placeFields.flatMap(field => (field in full ? [[field, full[field]]] : [])))
   for (let i = 0; i < window.length; i++) {
     const row = window[i]
     if (budget <= 0) break
@@ -438,7 +465,7 @@ export function readContext(
     selected.push(row)
     const branches = branchesOf(db, cursors, row)
     messages.push({
-      ...occurrenceOf(db, cursors, row),
+      ...relativeTo(place, occurrenceOf(db, cursors, row)),
       ...(row.kind === 'summary'
         ? { compaction: 'The conversation was compacted here: this summary replaced the messages before it.' }
         : {}),
@@ -459,8 +486,7 @@ export function readContext(
     )
   const origin = originOf(db, cursors, String(anchor.source_id))
   return {
-    machine: JSON.parse(String(anchor.machine)),
-    sessionId: anchor.session_id,
+    ...place,
     messages,
     beforeCursor: first && more(first, '<') ? sealCursor(cursors, first) : null,
     afterCursor: last && more(last, '>') ? sealCursor(cursors, last) : null,
@@ -471,7 +497,7 @@ export function readContext(
 
 export function readHistoryMessage(
   db: DatabaseSync,
-  cursors: Signer,
+  cursors: HistoryCursors,
   input: { cursor: string; offset?: number; limit?: number },
   machineIds: string[],
 ) {
@@ -504,7 +530,7 @@ export function readHistoryMessage(
   }
 }
 
-export function readHistorySession(db: DatabaseSync, cursors: Signer, sessionId: string, machineIds: string[]) {
+export function readHistorySession(db: DatabaseSync, cursors: HistoryCursors, sessionId: string, machineIds: string[]) {
   const rows = db
     .prepare(
       `SELECT * FROM sources WHERE session_id=? AND machine_id IN (${machineIds.map(() => '?').join(',') || 'NULL'}) ORDER BY rowid`,

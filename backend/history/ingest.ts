@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { HistoryBatch, HistoryMachine, HistorySource } from '../../shared/history'
-import { hash, normalized, parseCheckpoint, sourceKey, validCheckpoint, validMessage } from './schema'
+import { hash, normalized, parseCheckpoint, sourceKey, validCheckpoint, validMessage, historySessionId } from './schema'
 
 function upsertDocument(db: DatabaseSync, text: string) {
   const digest = hash(text)
@@ -143,7 +143,7 @@ export function ingestBatch(db: DatabaseSync, machine: HistoryMachine, batch: Hi
         : file.reset
           ? null
           : (oldCheckpoint ?? null)
-      const session = hash(`${machine.id}\0${s.tool}\0${s.home}\0${s.nativeId}`)
+      const session = historySessionId(machine.id, s.tool, s.home, s.nativeId)
       db.prepare(
         `INSERT INTO sources(id,machine,machine_id,session_id,tool,native_id,title,cwd,source,checkpoint,outpost_session,forked_from)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET

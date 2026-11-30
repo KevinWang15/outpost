@@ -127,7 +127,10 @@ test('history: keyword/substring search spans machines and tools, preserves attr
     assert.equal((await index.search({ query, mode: 'keyword' }, ids)).results.length, 0)
   const grouped = await index.search({ query: 'cache.ts', mode: 'keyword', groupBy: 'message' }, ids)
   assert.equal(grouped.results.length, 1)
-  assert.deepEqual(new Set(grouped.results[0].occurrences.map(o => o.machine.id)), new Set(ids))
+  // Occurrences are the other matches, naming their place only where it differs.
+  const [one] = grouped.results
+  assert.deepEqual(new Set([one.machine.id, ...one.occurrences!.map(o => (o.machine ?? one.machine).id)]), new Set(ids))
+  assert.ok(one.occurrences!.every(o => o.cursor !== one.cursor && o.machine))
 })
 
 test('history: real SQLite vector search finds meaning without keywords and mixed combines both rankings', async t => {
@@ -331,6 +334,42 @@ test('history: signed cursors cannot cross account indexes even with matching me
   second.ingest(machines[0], batch(source('a'), ['private beta history']))
   const result = (await first.search({ query: 'private', mode: 'keyword' }, ids)).results[0]
   assert.throws(() => second.readMessage({ cursor: result.cursor }, ids), /Invalid history cursor/)
+})
+
+test('history: cursors are short to copy, tolerate stray spaces, and a rebuilt index refuses its old ones', async t => {
+  const index = setup(t)
+  index.ingest(machines[0], batch(source('a'), ['short cursor history']))
+  const { cursor } = (await index.search({ query: 'cursor', mode: 'keyword' }, ids)).results[0]
+  assert.match(cursor, /^\d+\.[A-Za-z0-9_-]{12}$/)
+  assert.ok(cursor.length <= 28, cursor)
+  assert.equal(index.readMessage({ cursor: ` ${cursor}\n` }, ids).page.text, 'short cursor history')
+  // A changed character fails the signature.
+  const [id, tag] = cursor.split('.')
+  const forged = `${id}.${tag[0] === 'A' ? 'B' : 'A'}${tag.slice(1)}`
+  assert.throws(() => index.readMessage({ cursor: forged }, ids), /Invalid history cursor/)
+  // Same account secret, new index: its message IDs start again, so old cursors are refused.
+  const rebuilt = new HistoryIndex(':memory:', 'account-secret', embed)
+  t.after(() => rebuilt.close())
+  rebuilt.ingest(machines[0], batch(source('a'), ['other history in the same place']))
+  assert.throws(() => rebuilt.readMessage({ cursor }, ids), /Invalid history cursor/)
+})
+
+test('history: session IDs are 16 hex characters, and an index with full hashes shortens them once', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'outpost-history-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const path = join(dir, 'history.sqlite')
+  let index = new HistoryIndex(path, 'account-secret', embed)
+  index.ingest(machines[0], batch(source('a'), ['session id history']))
+  const sessionId = String((await index.search({ query: 'session', mode: 'keyword' }, ids)).results[0].sessionId)
+  assert.match(sessionId, /^[0-9a-f]{16}$/)
+  // An index written before: the full 64-character hash, and no record of shortening.
+  index.db.exec(`UPDATE sources SET session_id=session_id||'${'0'.repeat(48)}'`)
+  index.db.exec("DELETE FROM settings WHERE key='short_session_ids'")
+  index.close()
+  index = new HistoryIndex(path, 'account-secret', embed)
+  t.after(() => index.close())
+  assert.equal((await index.search({ query: 'session', mode: 'keyword' }, ids)).results[0].sessionId, sessionId)
+  assert.equal(index.session(sessionId, ids).sessionId, sessionId)
 })
 
 test('history: paging counts Unicode characters and repeated chunks share one embedding', async t => {

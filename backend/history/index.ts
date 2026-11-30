@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { HistoryBatch, HistoryMachine, HistorySearchInput, HistorySource } from '../../shared/history'
-import { Signer } from '../signed'
+import { HistoryCursors } from './cursors'
 import type { Embed } from './embeddings'
 import { catalogSources, ingestBatch } from './ingest'
 import { initializeSchema, openHistoryDb, parseCheckpoint, sourceKey } from './schema'
@@ -9,7 +9,7 @@ import { readContext, readHistoryMessage, readHistorySession, searchHistory, typ
 export class HistoryIndex {
   readonly db: DatabaseSync
   private embedding: Promise<unknown> = Promise.resolve()
-  private readonly cursors: Signer
+  private readonly cursors: HistoryCursors
   private closed = false
 
   constructor(
@@ -17,10 +17,10 @@ export class HistoryIndex {
     secret: string,
     private embed: Embed,
   ) {
-    this.cursors = new Signer(secret, 'history-cursor', 1024)
     this.db = openHistoryDb(path)
     try {
       initializeSchema(this.db)
+      this.cursors = new HistoryCursors(secret, this.db)
     } catch (error) {
       this.db.close()
       throw error

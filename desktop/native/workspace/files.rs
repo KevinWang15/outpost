@@ -359,7 +359,12 @@ impl Workspace {
                     .w_0()
                     .flex()
                     .justify_end()
-                    .child(snapshot_source(&badge, trigger.flex_none())),
+                    // The button floats over the terminal: it takes its own clicks,
+                    // and the program in the terminal must not receive them too.
+                    .child(snapshot_source(
+                        &badge,
+                        div().id(("files-trigger-area", id)).occlude().child(trigger.flex_none()),
+                    )),
             )
             .w(px(365.))
             .p(px(8.))

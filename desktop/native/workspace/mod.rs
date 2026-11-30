@@ -1730,9 +1730,11 @@ impl Render for Workspace {
             .when_some(visible_toast, |e, toast| {
                 e.child(
                     div()
+                        .id("toast")
                         .absolute()
                         .bottom(px(14.))
                         .right(px(14.))
+                        .occlude()
                         .px(px(10.))
                         .py(px(5.))
                         .rounded(px(6.))

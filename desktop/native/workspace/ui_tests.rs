@@ -1288,6 +1288,64 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         "right-click in mouse mode must not send terminal input: {leaked_input:?}"
     );
 
+    // The session files button floats over the terminal: in mouse mode, a click on it
+    // opens the files list, and the program in the terminal gets neither press nor release.
+    let files_button = test.update_window(remote_window.into(), |root, w, cx| {
+        let ws = root.downcast::<Workspace>().unwrap();
+        let pane = ws.read(cx).active().unwrap();
+        pane.update(cx, |p, _| {
+            p.files = json!([{"id":"f1","name":"notes.txt","size":12,"mediaType":"text/plain","createdAt":"2026-11-30T05:04:00.000Z","source":"published"}]);
+        });
+        w.draw(cx).clear(cx);
+        let p = pane.read(cx);
+        let bounds = p.bounds_for_test();
+        point(bounds.right() - px(36.), bounds.top() + px(12.))
+    })?;
+    draw_remote(&mut test);
+    let _ = std::iter::from_fn(|| commands.try_recv().ok()).count();
+    test.update_window(remote_window.into(), |_, w, cx| {
+        w.dispatch_event(
+            PlatformInput::MouseDown(MouseDownEvent {
+                position: files_button,
+                button: MouseButton::Left,
+                modifiers: Default::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+        w.dispatch_event(
+            PlatformInput::MouseUp(MouseUpEvent {
+                position: files_button,
+                button: MouseButton::Left,
+                modifiers: Default::default(),
+                click_count: 1,
+            }),
+            cx,
+        );
+    })?;
+    draw_remote(&mut test);
+    test.update_window(remote_window.into(), |root, _, cx| {
+        let ws = root.downcast::<Workspace>().unwrap().read(cx);
+        assert!(
+            matches!(ws.overlay, Some(OverlayMenu::Files(_))),
+            "the click reached the files button"
+        );
+    })?;
+    let leaked: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok())
+        .filter(|c| c["op"] == "input")
+        .collect();
+    assert!(leaked.is_empty(), "a click on the files button reached the terminal: {leaked:?}");
+    test.update_window(remote_window.into(), |root, w, cx| {
+        root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+            s.show(Page::Terminal, w, cx);
+            if let Some(pane) = s.active() {
+                pane.update(cx, |p, _| p.files = Value::Null);
+            }
+        });
+    })?;
+    draw_remote(&mut test);
+
     // Re-open the context menu, press Down + Enter to invoke Copy, and verify clipboard & focus.
     test.update_window(remote_window.into(), |_, w, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string("stale".into()));

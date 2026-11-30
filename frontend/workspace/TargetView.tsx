@@ -159,13 +159,17 @@ export default function TargetView({
             <h1>{target.name}</h1>
             <p>
               <code>{address(target)}</code>
-              {tools.map(tool => (
-                <span key={tool} className="chip">
-                  <ToolIcon tool={tool} size={11} />
-                  {harnessLabel(tool)}
-                </span>
-              ))}
             </p>
+            {tools.length > 0 && (
+              <div className="page-tools">
+                {tools.map(tool => (
+                  <span key={tool} className="chip">
+                    <ToolIcon tool={tool} size={11} />
+                    {harnessLabel(tool)}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         </div>
         <div className="page-actions">

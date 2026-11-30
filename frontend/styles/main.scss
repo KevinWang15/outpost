@@ -944,35 +944,45 @@ textarea.code,
 .page-header {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
   margin-bottom: 20px;
 }
 .page-title {
   display: flex;
-  align-items: center;
+  // The title takes the row's free space and wraps its chips, so the actions
+  // stay on the right until the row is too narrow for both.
+  flex: 1 1 320px;
+  align-items: flex-start;
   gap: 14px;
   min-width: 0;
+  > div {
+    min-width: 0;
+  }
   h1 {
     font-size: 20px;
     font-weight: 650;
     letter-spacing: -0.3px;
   }
   p {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    margin-top: 4px;
+    margin-top: 2px;
+    color: var(--muted);
     code {
-      margin-right: 4px;
-      color: var(--text);
+      color: var(--muted);
+      font-size: 12px;
     }
   }
 }
+.page-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
 .page-icon {
   display: grid;
+  flex-shrink: 0;
   place-items: center;
   width: 40px;
   height: 40px;
@@ -983,8 +993,10 @@ textarea.code,
 }
 .page-actions {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 8px;
+  margin-left: auto;
 }
 .card {
   margin-bottom: 16px;

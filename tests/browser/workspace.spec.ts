@@ -24,14 +24,17 @@ async function addMachine(page: Page, name: string) {
   await expect(page.getByRole('region', { name: 'Software' })).toContainText('Ready')
 }
 
-async function createSession(page: Page, name: string, directory: string) {
+/** A new directory is created after its confirmation; an existing one needs none. */
+async function createSession(page: Page, name: string, directory: string, existing = false) {
   await page.getByRole('button', { name: 'New session' }).first().click()
   const dialog = page.getByRole('dialog', { name: 'New session' })
   await dialog.getByLabel('Name').fill(name)
   await dialog.getByRole('combobox', { name: 'Project directory' }).fill(directory)
-  await dialog.getByText('Create the directory if it doesn’t exist').click()
   await dialog.getByRole('button', { name: 'Create session' }).click()
+  const confirm = page.getByRole('dialog', { name: 'Create the directory?' })
+  if (!existing) await confirm.getByRole('button', { name: 'Create directory' }).click()
   await expect(page.getByRole('row').filter({ hasText: name })).toBeVisible()
+  await expect(confirm).toBeHidden()
 }
 
 test('remote setup offers SSH with a bastion or one outbound install command without preselecting tools', async ({
@@ -217,7 +220,7 @@ test('add a machine, create a session, and work in the web terminal', async ({ p
 
 test('Chat joins a running CLI and displays both terminal and Chat turns', async ({ page, context }) => {
   await addMachine(page, 'Shared machine')
-  await createSession(page, 'Shared agent', '~/shared-terminal')
+  await createSession(page, 'Shared agent', '~/shared-terminal', true)
   await page.evaluate(() => localStorage.setItem('outpost.connection.terminal', 'web'))
   const row = page.getByRole('row').filter({ hasText: 'Shared agent' })
   const opened = context.waitForEvent('page')
@@ -294,7 +297,7 @@ test('phones get on-screen keys and a message box', async ({ browser }) => {
 
 test('fork suggests a dash-case worktree path and preserves a manual override', async ({ page }) => {
   await addMachine(page, 'Fork box')
-  await createSession(page, 'Fork source', '~/fork-project')
+  await createSession(page, 'Fork source', '~/fork-project', true)
   const source = page.getByRole('row').filter({ hasText: 'Fork source' })
   const root = await source.locator('code').innerText()
   const tool = await source.locator('.chip').innerText()

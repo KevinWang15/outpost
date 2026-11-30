@@ -2858,6 +2858,61 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         Arc::new(gpui::icons::LucideAssetSource::new()),
     );
     prompts.update(init_test);
+    // Creating a session in a directory the machine lacks asks first, then creates
+    // the session again with the directory; Cancel leaves the form as it was.
+    {
+        let (bridge, commands) = Bridge::recording();
+        let mut form = prompts.open_window(move |w, cx| {
+            let mut s = Workspace::new(false, w, cx);
+            s.bridge = Some(bridge);
+            s
+        });
+        let origin = "https://example.com";
+        form.update(|s, w, cx| {
+            s.create_form(origin.into(), "first".into(), w, cx);
+            s.event(
+                json!({"event":"targets","origin":origin,"accountId":"first","targets":[{"id":"machine","name":"dev-box"}]}),
+                w,
+                cx,
+            );
+            s.event(
+                json!({"event":"options","origin":origin,"accountId":"first","target":"machine","tools":["claude"],"missing":[]}),
+                w,
+                cx,
+            );
+            s.form.name.update(cx, |name, cx| name.set_value_silent("New project", cx));
+            s.form.set_directory_silent("~/dev/new-project", cx);
+            s.form.cancel_directory_lookups(false, cx);
+        });
+        let created = |commands: &async_channel::Receiver<Value>| {
+            std::iter::from_fn(|| commands.try_recv().ok()).find(|c| c["op"] == "create")
+        };
+        let missing = json!({"event":"error","window":1,"code":"directory-missing","message":"The directory does not exist on this machine."});
+        for (answer, again) in [("Cancel", false), ("Create directory", true)] {
+            form.update(|s, w, cx| s.submit(w, cx));
+            let first = created(&commands).expect("the form creates the session");
+            assert_eq!(first["form"]["createDirectory"], false);
+            form.update(|s, w, cx| s.event(missing.clone(), w, cx));
+            assert!(prompts.has_pending_prompt(), "a missing directory asks first");
+            form.read(|s, _| assert!(s.message.is_empty(), "the question replaces the error"));
+            prompts.simulate_prompt_answer(answer);
+            prompts.run_until_parked();
+            let retry = created(&commands);
+            assert_eq!(retry.is_some(), again, "{answer}");
+            if let Some(retry) = retry {
+                assert_eq!(retry["form"]["createDirectory"], true);
+                assert_eq!(retry["form"]["rootDir"], "~/dev/new-project");
+            }
+        }
+        // The confirmation applied to that request only.
+        form.update(|s, w, cx| {
+            s.form.busy = false;
+            s.submit(w, cx);
+        });
+        assert_eq!(created(&commands).expect("submitted")["form"]["createDirectory"], false);
+        form.update(|_, w, _| w.remove_window());
+        prompts.run_until_parked();
+    }
     let mut workspace = prompts.open_window(|w, cx| Workspace::new(false, w, cx));
     let (left, right) = workspace.update(|s, w, cx| {
         s.open_local(OpenTarget::NewTab, None, w, cx);

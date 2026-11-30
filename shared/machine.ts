@@ -32,7 +32,14 @@ export interface TerminalDelivery {
 export interface RemoteError {
   message: string
   status: number
+  code?: RemoteErrorCode
 }
+
+/** Reasons a client can act on, carried with a machine's error to the server and its clients. */
+export const remoteErrorCodes = ['directory-missing'] as const
+export type RemoteErrorCode = (typeof remoteErrorCodes)[number]
+export const remoteErrorCode = (value: unknown): value is RemoteErrorCode =>
+  (remoteErrorCodes as readonly unknown[]).includes(value)
 
 export type MachineMessage =
   /** node → server, once, before anything else. */

@@ -67,12 +67,15 @@ export function Confirm({
   action,
   onConfirm,
   onClose,
+  danger = true,
 }: {
   title: string
   description: string
   action: string
   onConfirm: () => Promise<void>
   onClose: () => void
+  /** A destructive action; otherwise the action is the primary button. */
+  danger?: boolean
 }) {
   const [working, setWorking] = useState(false),
     [error, setError] = useState('')
@@ -99,7 +102,11 @@ export function Confirm({
           <button className="button" disabled={working} onClick={onClose}>
             Cancel
           </button>
-          <button className="button danger" disabled={working} onClick={() => void confirm()}>
+          <button
+            className={`button ${danger ? 'danger' : 'primary'}`}
+            disabled={working}
+            onClick={() => void confirm()}
+          >
             {working ? 'Working…' : action}
           </button>
         </>

@@ -3,7 +3,8 @@ import { Download, LoaderCircle } from 'lucide-react'
 import type { ConversationMatch, Session, SessionInput, SoftwareId, Target } from '../../shared/model'
 import { harnessLabel, type HarnessId } from '../../shared/harnesses'
 import { ToolIcon } from '../ui/ToolIcon'
-import { Dialog } from '../ui/Dialog'
+import { Confirm, Dialog } from '../ui/Dialog'
+import type { ApiError } from '../api'
 import DirectoryInput, { type DirectorySource } from './DirectoryInput'
 import LaunchFields from './LaunchFields'
 import { launchDraft, newSessionInput } from '../../shared/sessionSettings'
@@ -63,28 +64,34 @@ export default function SessionDialog({
       ? unavailableTools
       : []
 
+  // A new session's directory is created only once the user confirms it is new.
+  const [missingDirectory, setMissingDirectory] = useState<SessionInput | null>(null)
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy || !available) return
     const data = new FormData(event.currentTarget)
     setBusy(true)
     setError('')
+    let input: SessionInput | null = null
     try {
       if (!tool) throw new Error('Install a coding tool on this machine first.')
-      await onSave(
-        newSessionInput(
-          {
-            tool,
-            name: String(data.get('name')).trim(),
-            rootDir: String(data.get('rootDir')),
-            ...(conversation
-              ? { conversation: conversation.conversation, storage: conversation.storage }
-              : { createDirectory: data.get('createDirectory') === 'on' }),
-          },
-          launch,
-        ),
+      input = newSessionInput(
+        {
+          tool,
+          name: String(data.get('name')).trim(),
+          rootDir: String(data.get('rootDir')),
+          ...(conversation ? { conversation: conversation.conversation, storage: conversation.storage } : {}),
+        },
+        launch,
       )
+      await onSave(input)
     } catch (problem) {
+      if (input && !conversation && (problem as ApiError).code === 'directory-missing') {
+        setMissingDirectory(input)
+        setBusy(false)
+        return
+      }
       setError((problem as Error).message)
       setBusy(false)
     }
@@ -224,13 +231,7 @@ export default function SessionDialog({
                   <input name="rootDir" value={conversation.rootDir} readOnly />
                 </label>
               ) : (
-                <>
-                  <DirectoryInput source={directories} />
-                  <label className="check">
-                    <input type="checkbox" name="createDirectory" />
-                    Create the directory if it doesn’t exist
-                  </label>
-                </>
+                <DirectoryInput source={directories} />
               )}
               <LaunchFields key={copied} tool={tool} value={launch} onChange={setLaunch} />
             </>
@@ -242,6 +243,23 @@ export default function SessionDialog({
           </p>
         )}
       </form>
+      {missingDirectory && (
+        <Confirm
+          title="Create the directory?"
+          description={`${missingDirectory.rootDir} doesn’t exist on ${target?.name ?? 'this machine'}. Create it and start the session there?`}
+          action="Create directory"
+          danger={false}
+          onClose={() => setMissingDirectory(null)}
+          onConfirm={async () => {
+            setBusy(true)
+            try {
+              await onSave({ ...missingDirectory, createDirectory: true })
+            } finally {
+              setBusy(false)
+            }
+          }}
+        />
+      )}
     </Dialog>
   )
 }

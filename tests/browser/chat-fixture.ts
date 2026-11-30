@@ -17,9 +17,12 @@ export async function newSession(page: Page, name: string, directory: string, in
   const dialog = page.getByRole('dialog', { name: 'New session' })
   await dialog.getByLabel('Name').fill(name)
   await dialog.getByRole('combobox', { name: 'Project directory' }).fill(directory)
-  await dialog.getByText('Create the directory if it doesn’t exist').click()
   if (instructions) await dialog.getByLabel('Instructions').fill(instructions)
   await dialog.getByRole('button', { name: 'Create session' }).click()
+  await page
+    .getByRole('dialog', { name: 'Create the directory?' })
+    .getByRole('button', { name: 'Create directory' })
+    .click()
   await expect(dialog).toBeHidden()
   await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible()
 }

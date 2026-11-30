@@ -17,6 +17,8 @@ You can create sessions from three places:
 2. **Outpost Desktop**: Press `Ctrl+Shift+O` (or `Cmd+Shift+O` on macOS) to open the session picker and click **+ New session**.
 3. **Machine CLI**: Run `outpost new` right inside your project directory on the Linux machine. See [Machine CLI](05-machine-cli.md).
 
+In the Web UI and Outpost Desktop, choose the session's directory on the machine. If it doesn't exist yet, Outpost asks whether to create it when you click **Create session**.
+
 ### Launch settings
 
 Every session supports the same configuration:

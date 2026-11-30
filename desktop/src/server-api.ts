@@ -1,8 +1,11 @@
+import { remoteErrorCode, type RemoteErrorCode } from '../../shared/machine'
 /** Native HTTP requests never follow redirects or share browser cookies. */
 export class ServerApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** A reason the app acts on, e.g. `directory-missing`. */
+    readonly code?: RemoteErrorCode,
   ) {
     super(message)
   }
@@ -57,7 +60,8 @@ export async function serverRequest(
       data && typeof data === 'object' && 'message' in data && typeof data.message === 'string'
         ? data.message.slice(0, 1024)
         : `Server returned ${response.status}.`
-    throw new ServerApiError(message, response.status)
+    const code = data && typeof data === 'object' && 'code' in data ? data.code : undefined
+    throw new ServerApiError(message, response.status, remoteErrorCode(code) ? code : undefined)
   }
   return data
 }

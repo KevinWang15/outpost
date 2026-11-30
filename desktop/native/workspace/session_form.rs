@@ -835,6 +835,33 @@ impl Workspace {
 
     /// Save Edit session or create the new session. The helper checks the form with the
     /// web's checks and answers with an `error`, `opened` or `sessionSaved` event.
+    /// The machine has no such directory: ask before creating it, then create the session again.
+    pub(super) fn confirm_directory_creation(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.form.editing.is_some() || self.page != Page::SessionForm {
+            return;
+        }
+        let directory = self.form.directory.read(cx).value(cx).trim().to_owned();
+        let machine = items(&self.form.targets)
+            .iter()
+            .find(|t| t["id"].as_str() == Some(self.form.target.as_str()))
+            .map(|t| strval(t, "name"))
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "this machine".into());
+        self.message.clear();
+        confirm(
+            "Create the directory?",
+            &format!("{directory} doesn't exist on {machine}. Create it and start the session there?"),
+            ["Cancel", "Create directory"],
+            w,
+            cx,
+            |s, _, cx| {
+                s.form.create_directory = true;
+                s.submit_session_form(cx);
+            },
+        );
+        cx.notify();
+    }
+
     pub(super) fn submit_session_form(&mut self, cx: &mut Context<Self>) {
         if !self.form_ready() {
             return;
@@ -856,7 +883,8 @@ impl Workspace {
                 .command("saveSession", json!({ "form": form }));
             self.message = "Saving…".into();
         } else {
-            form["createDirectory"] = json!(self.form.create_directory);
+            // Only a directory the user confirmed is new is created, and only by this request.
+            form["createDirectory"] = json!(std::mem::take(&mut self.form.create_directory));
             self.call(json!({
                 "op": "create",
                 "origin": self.form.origin,
@@ -1180,23 +1208,7 @@ impl Workspace {
                     .p(px(16.))
                     .child(field_label("Working directory"))
                     .child(path_input(&self.form.directory).rounded(px(8.)))
-                    .child(if creating {
-                        row()
-                            .w_full()
-                            .justify_between()
-                            .gap(px(12.))
-                            .child(
-                                checkbox("create-directory-toggle", self.form.create_directory)
-                                    .label("Create directory if it doesn't exist")
-                                    .on_change(cx.listener(|s, checked: &bool, _, cx| {
-                                        s.form.create_directory = *checked;
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(directory_hint)
-                    } else {
-                        row().child(directory_hint)
-                    }),
+                    .child(row().child(directory_hint)),
             );
         if !creating {
             details_card = details_card

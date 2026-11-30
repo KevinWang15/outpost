@@ -61,8 +61,15 @@ test('the workspace edits a session and lists its conversations', async ({ page 
   const create = page.getByRole('dialog', { name: 'New session' })
   await create.getByLabel('Name').fill('Builder')
   await create.getByRole('combobox', { name: 'Project directory' }).fill('~/edit-builder')
-  await create.getByText('Create the directory if it doesn’t exist').click()
   await create.getByRole('button', { name: 'Create session' }).click()
+  // The directory is new: creating it waits for a confirmation, and Cancel keeps the form.
+  const missing = page.getByRole('dialog', { name: 'Create the directory?' })
+  await expect(missing).toContainText('~/edit-builder doesn’t exist on')
+  await missing.getByRole('button', { name: 'Cancel' }).click()
+  await expect(missing).toBeHidden()
+  await expect(create).toBeVisible()
+  await create.getByRole('button', { name: 'Create session' }).click()
+  await missing.getByRole('button', { name: 'Create directory' }).click()
   await expect(create).toBeHidden()
 
   await page.getByRole('button', { name: 'More actions for Builder' }).click()
@@ -107,9 +114,12 @@ test('Edit source edits every setting as JSON, and a new session can copy them',
   const create = page.getByRole('dialog', { name: 'New session' })
   await create.getByLabel('Name').fill('Reviewer')
   await create.getByRole('combobox', { name: 'Project directory' }).fill('~/source-reviewer')
-  await create.getByText('Create the directory if it doesn’t exist').click()
   await create.getByLabel('Instructions').fill('You review pull requests.')
   await create.getByRole('button', { name: 'Create session' }).click()
+  await page
+    .getByRole('dialog', { name: 'Create the directory?' })
+    .getByRole('button', { name: 'Create directory' })
+    .click()
   await expect(create).toBeHidden()
 
   await page.getByRole('button', { name: 'More actions for Reviewer' }).click()
@@ -163,8 +173,11 @@ test('Edit source edits every setting as JSON, and a new session can copy them',
   await expect(copy.getByLabel('Model')).toHaveValue('opus')
   await copy.getByLabel('Name', { exact: true }).fill('Second reviewer')
   await copy.getByRole('combobox', { name: 'Project directory' }).fill('~/source-second')
-  await copy.getByText('Create the directory if it doesn’t exist').click()
   await copy.getByRole('button', { name: 'Create session' }).click()
+  await page
+    .getByRole('dialog', { name: 'Create the directory?' })
+    .getByRole('button', { name: 'Create directory' })
+    .click()
   await expect(copy).toBeHidden()
 
   await page.getByRole('button', { name: 'More actions for Second reviewer' }).click()

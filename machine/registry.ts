@@ -7,6 +7,7 @@ import { sessionRecord } from '../shared/schemas'
 import { recordEvent } from './events'
 import { harness } from './harnesses'
 import { locked, now, readJson, statePath, writeJson } from './state'
+import type { RemoteErrorCode } from '../shared/machine'
 
 export interface Registry {
   version: 4
@@ -20,6 +21,8 @@ export class RegistryError extends Error {
   constructor(
     message: string,
     readonly status = 409,
+    /** What clients may act on, e.g. offer to create a missing directory. */
+    readonly code?: RemoteErrorCode,
   ) {
     super(message)
   }

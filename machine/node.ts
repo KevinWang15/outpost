@@ -47,7 +47,8 @@ import { socketAddress, statePath, terminalSocket } from './state'
 import { installSshHelpers } from './sshBridgeCore'
 
 function remoteError(error: unknown): RemoteError {
-  if (error instanceof RegistryError) return { message: error.message, status: error.status }
+  if (error instanceof RegistryError)
+    return { message: error.message, status: error.status, ...(error.code ? { code: error.code } : {}) }
   return { message: (error as Error)?.message ?? String(error), status: 500 }
 }
 

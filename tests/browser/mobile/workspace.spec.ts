@@ -66,11 +66,15 @@ test('create and connect on a phone, send to the real process, resize, and resum
   const create = page.getByRole('dialog', { name: 'New session', exact: true })
   await create.getByLabel('Name', { exact: true }).fill(`Mobile coding ${suffix}`)
   await create.getByRole('combobox', { name: 'Project directory' }).fill(`~/mobile-${suffix}`)
-  await create.getByText('Create the directory if it doesn’t exist').tap()
   const created = page.waitForResponse(
-    response => response.url().endsWith('/sessions') && response.request().method() === 'POST',
+    response =>
+      response.url().endsWith('/sessions') && response.request().method() === 'POST' && response.status() === 201,
   )
   await create.getByRole('button', { name: 'Create session', exact: true }).tap()
+  await page
+    .getByRole('dialog', { name: 'Create the directory?' })
+    .getByRole('button', { name: 'Create directory' })
+    .tap()
   const session: Session = await (await created).json()
   await writeFile(join(session.rootDir, 'capture-input'), '')
   const row = page.getByRole('row').filter({ hasText: `Mobile coding ${suffix}` })

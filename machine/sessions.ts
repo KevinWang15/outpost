@@ -161,8 +161,9 @@ async function create(input: Creation, creationKey?: string): Promise<Session> {
     if (input.createDirectory) mkdirSync(path, { recursive: true })
     if (!existsSync(path) || !statSync(path).isDirectory())
       throw new RegistryError(
-        'Root directory does not exist. Enable Create directory or choose an existing directory.',
+        'The directory does not exist on this machine. Create it, or choose an existing one.',
         400,
+        'directory-missing',
       )
     const root = realpathSync(path)
     let conversation: string | null = null

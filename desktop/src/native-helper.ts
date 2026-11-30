@@ -16,6 +16,7 @@ import { RecentSessions } from './recent-sessions'
 import { ServerAccounts } from './server-accounts'
 import { ServerTrust } from './server-trust'
 import { shellProfiles } from './shell-profiles'
+import { remoteErrorCode } from '../../shared/machine'
 
 const dir = process.argv[2]
 let closing = false
@@ -26,7 +27,10 @@ const pending = new Set<Promise<unknown>>()
 function run(work: Promise<unknown>, context: object = {}) {
   const task = work.catch(error => {
     if (closing) console.error(errorMessage(error))
-    else emit('error', { ...context, message: errorMessage(error) })
+    else {
+      const code = (error as { code?: unknown } | null)?.code
+      emit('error', { ...context, message: errorMessage(error), ...(remoteErrorCode(code) ? { code } : {}) })
+    }
   })
   pending.add(task)
   void task.finally(() => pending.delete(task))

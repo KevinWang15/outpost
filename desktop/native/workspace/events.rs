@@ -139,6 +139,10 @@ impl Workspace {
                 if e["toast"].as_bool() == Some(true) && !error_message.is_empty() {
                     self.show_toast(None, error_message.clone(), false, cx);
                 }
+                if e["code"] == "directory-missing" && self.page == Page::SessionForm {
+                    self.confirm_directory_creation(w, cx);
+                    return;
+                }
                 self.message = error_message;
                 if self.page == Page::SessionForm {
                     self.sync_machine_select(cx);

@@ -58,6 +58,14 @@ test(
     assert.equal(report.environment.home, home, 'never touches the real home')
 
     const project = join(home, 'project')
+    // A directory the machine lacks is created only on request; clients ask the user first.
+    const missing = await request<{ message: string; code?: string }>(
+      'POST',
+      `/targets/${target.id}/sessions`,
+      { name: 'Build', rootDir: '~/project', tool: 'claude' },
+      400,
+    )
+    assert.equal(missing.code, 'directory-missing')
     const session = await request<Session>(
       'POST',
       `/targets/${target.id}/sessions`,

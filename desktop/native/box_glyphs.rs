@@ -663,9 +663,7 @@ fn paint_arc(
         BorderStyle::Solid,
     );
     w.with_content_mask(
-        Some(ContentMask {
-            bounds: inset_mask_bounds(clip, scale),
-        }),
+        Some(ContentMask::new(inset_mask_bounds(clip, scale))),
         |w| {
             w.paint_quad(paint_quad);
         },

@@ -69,6 +69,15 @@ enum OverlayMenu {
     Tab(Id, Point<Pixels>),
     TabRename(Id),
     Files(Id),
+    RecentFilter,
+}
+
+/// What the home page's Recent sessions list shows: every session, or those of
+/// one server, or of one machine on a server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum RecentFilter {
+    Server(String),
+    Machine { server: String, machine: String },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,6 +177,7 @@ pub struct Workspace {
     startup_cloak: bool,
     startup_hint: bool,
     overlay: Option<OverlayMenu>,
+    recent_filter: Option<RecentFilter>,
     strip_scroll_anim: Option<(std::time::Instant, f32, f32)>,
     hovered_tab: Option<Id>,
     find: FindState,
@@ -362,6 +372,7 @@ impl Workspace {
             startup_cloak,
             startup_hint: false,
             overlay: None,
+            recent_filter: None,
             strip_scroll_anim: None,
             hovered_tab: None,
             find: FindState {

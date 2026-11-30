@@ -6,6 +6,8 @@ import { SerializedJsonStore } from './json-store'
 export interface RecentSessionSummary {
   id: string
   server: string
+  /** The machine the session runs on, as its server names it. */
+  machine?: string
   title: string
   tool: HarnessId
   lastConnectedAt: number
@@ -26,7 +28,7 @@ export class RecentSessions {
       const entries = new Map<string, RecentSession>()
       for (const item of data) {
         if (!item || typeof item !== 'object') continue
-        const { server, accountId, targetId, sessionId, title, tool, lastConnectedAt } = item
+        const { server, accountId, targetId, sessionId, title, machine, tool, lastConnectedAt } = item
         if (
           typeof server !== 'string' ||
           !validDesktopId(accountId) ||
@@ -34,6 +36,7 @@ export class RecentSessions {
           !validDesktopId(sessionId) ||
           typeof title !== 'string' ||
           title.length > 512 ||
+          (machine !== undefined && (typeof machine !== 'string' || machine.length > 256)) ||
           !isHarnessId(tool) ||
           typeof lastConnectedAt !== 'number' ||
           !Number.isFinite(lastConnectedAt) ||
@@ -44,7 +47,17 @@ export class RecentSessions {
           const origin = serverOrigin(server)
           const id = desktopSessionId({ server: origin, accountId, targetId, sessionId })
           if ((entries.get(id)?.lastConnectedAt ?? -1) <= lastConnectedAt)
-            entries.set(id, { id, server: origin, accountId, targetId, sessionId, title, tool, lastConnectedAt })
+            entries.set(id, {
+              id,
+              server: origin,
+              accountId,
+              targetId,
+              sessionId,
+              title,
+              ...(machine ? { machine } : {}),
+              tool,
+              lastConnectedAt,
+            })
         } catch {
           // Ignore invalid origins without granting trust from this file.
         }
@@ -55,9 +68,10 @@ export class RecentSessions {
 
   /** The home view needs labels only; connection references stay in the helper process. */
   list(allowed: (session: RecentSession) => boolean): RecentSessionSummary[] {
-    return this.store.value.filter(allowed).map(({ id, server, title, tool, lastConnectedAt }) => ({
+    return this.store.value.filter(allowed).map(({ id, server, machine, title, tool, lastConnectedAt }) => ({
       id,
       server,
+      ...(machine ? { machine } : {}),
       title,
       tool,
       lastConnectedAt,

@@ -19,6 +19,7 @@ Outpost Desktop combines your **local shell** (PowerShell, CMD, WSL on Windows; 
 - **Split pane chooser**: Every way of splitting opens the same chooser menu as **+**, so you can open any local shell profile or an **Outpost session…** directly into the new split. You can split from the toolbar **Split** button (left-click to split side by side, right-click to split top and bottom), keyboard shortcuts (`Ctrl+Shift+D` / `Cmd+D` side by side, `Ctrl+Alt+D` / `Cmd+Shift+D` top and bottom), the pane **···** menu, a tab right-click menu, or the terminal context menu.
 - **Drag panes**: Drag any pane header or tab to split another pane. A cursor-following preview pill and contextual drop overlay show exactly where the pane will land (left, right, top, bottom, or as a new tab).
 - **Quick switcher**: Press `Ctrl+Shift+P` (`Cmd+P` on macOS) to search and switch between open panes and remote sessions, ordered by most recently used.
+- **Recent sessions**: The home page lists the sessions you opened lately, each with its machine and server in small text. Use **Filter by** to show only one server's or one machine's sessions.
 
 ### Terminal search
 

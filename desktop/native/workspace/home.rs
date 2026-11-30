@@ -192,6 +192,172 @@ fn tile(
 }
 
 /// A quiet action at the end of a section's heading.
+impl Workspace {
+    /// The recent sessions the filter lets through, and the filter in effect: one
+    /// whose server or machine has left the list shows everything again.
+    fn visible_recent<'a>(&self, all: &'a [Value]) -> (Vec<&'a Value>, Option<RecentFilter>) {
+        let filter = self
+            .recent_filter
+            .clone()
+            .filter(|filter| all.iter().any(|item| recent_matches(filter, &recent_place(item))));
+        let shown = all
+            .iter()
+            .filter(|item| filter.as_ref().is_none_or(|f| recent_matches(f, &recent_place(item))))
+            .collect();
+        (shown, filter)
+    }
+
+    /// The rows Recent sessions shows: name, machine and server.
+    #[cfg(feature = "ui-tests")]
+    pub(super) fn recent_rows_for_test(&self) -> Vec<String> {
+        let all = items(&self.accounts["recent"]);
+        self.visible_recent(&all)
+            .0
+            .into_iter()
+            .map(|item| {
+                let raw_title = strval(item, "title");
+                let (server, machine) = recent_place(item);
+                let mut parts = vec![picker::split_session_title(&raw_title).0.to_owned()];
+                parts.extend(machine);
+                parts.push(picker::display_server(&server).to_owned());
+                parts.join(" · ")
+            })
+            .collect()
+    }
+}
+
+/// A recent session's server, and its machine: recorded with it, or from its
+/// title ("name · machine") for sessions remembered before machines were.
+fn recent_place(item: &Value) -> (String, Option<String>) {
+    let raw_title = strval(item, "title");
+    let machine = item["machine"]
+        .as_str()
+        .map(str::to_owned)
+        .or_else(|| picker::split_session_title(&raw_title).1.map(str::to_owned));
+    (strval(item, "server"), machine)
+}
+
+/// Whether a recent session, by its server and machine, passes a filter.
+fn recent_matches(filter: &RecentFilter, (server, machine): &(String, Option<String>)) -> bool {
+    match filter {
+        RecentFilter::Server(only) => server == only,
+        RecentFilter::Machine {
+            server: only,
+            machine: name,
+        } => server == only && machine.as_deref() == Some(name.as_str()),
+    }
+}
+
+impl Workspace {
+    /// "Filter by": all sessions, one server, or one machine.
+    fn recent_filter_menu(
+        &self,
+        all: &[Value],
+        current: Option<&RecentFilter>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let open = self.overlay == Some(OverlayMenu::RecentFilter);
+        let mut servers: Vec<String> = Vec::new();
+        let mut machines: Vec<(String, String)> = Vec::new();
+        for item in all {
+            let (server, machine) = recent_place(item);
+            if let Some(machine) = machine
+                && !machines.contains(&(server.clone(), machine.clone()))
+            {
+                machines.push((server.clone(), machine));
+            }
+            if !servers.contains(&server) {
+                servers.push(server);
+            }
+        }
+        let label = match current {
+            None => "Filter by".to_owned(),
+            Some(RecentFilter::Server(server)) => picker::display_server(server).to_owned(),
+            Some(RecentFilter::Machine { machine, .. }) => machine.clone(),
+        };
+        let choose = |filter: Option<RecentFilter>| {
+            cx.listener(move |s, _: &ClickEvent, _, cx| {
+                s.recent_filter = filter.clone();
+                s.overlay = None;
+                cx.notify();
+            })
+        };
+        let mut entries = vec![MenuEntry::checkbox_item(
+            "All sessions",
+            current.is_none(),
+            choose(None),
+        )];
+        entries.push(MenuEntry::Separator);
+        entries.push(MenuEntry::Label("Servers".into()));
+        for server in &servers {
+            let filter = RecentFilter::Server(server.clone());
+            entries.push(MenuEntry::checkbox_item(
+                picker::display_server(server).to_owned(),
+                current == Some(&filter),
+                choose(Some(filter)),
+            ));
+        }
+        if !machines.is_empty() {
+            entries.push(MenuEntry::Separator);
+            entries.push(MenuEntry::Label("Machines".into()));
+            for (server, machine) in &machines {
+                let filter = RecentFilter::Machine {
+                    server: server.clone(),
+                    machine: machine.clone(),
+                };
+                // A machine's server tells apart machines of the same name.
+                let name = if servers.len() > 1 {
+                    format!("{machine} · {}", picker::display_server(server))
+                } else {
+                    machine.clone()
+                };
+                entries.push(MenuEntry::checkbox_item(
+                    name,
+                    current == Some(&filter),
+                    choose(Some(filter)),
+                ));
+            }
+        }
+        let trigger = div()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |s, _: &MouseDownEvent, _, cx| {
+                    s.overlay = (!open).then_some(OverlayMenu::RecentFilter);
+                    cx.notify();
+                }),
+            )
+            .child(
+                row()
+                    .id("home-recent-filter")
+                    .gap(px(5.))
+                    .px(px(6.))
+                    .py(px(2.))
+                    .rounded(px(5.))
+                    .cursor_pointer()
+                    .text_size(px(12.))
+                    .text_color(rgb(if open || current.is_some() { TEXT } else { FAINT }))
+                    .when(open, |r| r.bg(rgb(ROW_HOVER)))
+                    .hover(|s| s.text_color(rgb(TEXT)).bg(rgb(ROW_HOVER)))
+                    .child(lucide_icon(LucideIcon::ListFilter).size(px(12.)))
+                    .child(label)
+                    .child(lucide_icon(LucideIcon::ChevronDown).size(px(11.))),
+            );
+        dropdown_menu("home-recent-filter-menu", open)
+            .trigger(trigger)
+            .min_width(px(200.))
+            .max_width(px(320.))
+            .max_height(px(360.))
+            .on_close(cx.listener(|s, _, _, cx| {
+                if s.overlay == Some(OverlayMenu::RecentFilter) {
+                    s.overlay = None;
+                    cx.notify();
+                }
+            }))
+            .entries(entries)
+            .into_any_element()
+    }
+}
+
 fn header_link(
     id: &'static str,
     label: &'static str,
@@ -313,21 +479,22 @@ impl Workspace {
     }
 
     fn recent_view(&self, cx: &mut Context<Self>) -> Div {
-        let recent = items(&self.accounts["recent"]);
-        let first_server = recent.first().map(|item| strval(item, "server"));
-        // The server only tells sessions apart when they come from more than one.
-        let several_servers = recent
-            .iter()
-            .any(|item| Some(strval(item, "server")) != first_server);
+        let all = items(&self.accounts["recent"]);
+        let (recent, filter) = self.visible_recent(&all);
         let mut header = row().justify_between().child(heading("Recent sessions"));
-        if !recent.is_empty() {
-            header = header.child(header_link(
-                "home-clear-recent",
-                "Clear",
-                None,
-                cx,
-                |s, _, _| s.call(json!({"op":"forget"})),
-            ));
+        if !all.is_empty() {
+            header = header.child(
+                row()
+                    .gap(px(4.))
+                    .child(self.recent_filter_menu(&all, filter.as_ref(), cx))
+                    .child(header_link(
+                        "home-clear-recent",
+                        "Clear",
+                        None,
+                        cx,
+                        |s, _, _| s.call(json!({"op":"forget"})),
+                    )),
+            );
         }
         let mut list = list_card();
         if recent.is_empty() {
@@ -346,11 +513,18 @@ impl Workspace {
                     )),
             );
         }
-        for (index, item) in recent.iter().enumerate() {
+        for (index, item) in recent.iter().copied().enumerate() {
             let id = strval(item, "id");
             let raw_title = strval(item, "title");
-            let (name, machine) = picker::split_session_title(&raw_title);
-            let server = strval(item, "server");
+            let (name, _) = picker::split_session_title(&raw_title);
+            let (server, machine) = recent_place(item);
+            // Where the session runs, quietly: its machine and its server.
+            let location = machine
+                .iter()
+                .map(String::as_str)
+                .chain([picker::display_server(&server)])
+                .collect::<Vec<_>>()
+                .join(" · ");
             let mark = AgentMark::get(item["tool"].as_str());
             let open = self.open_pane_for_session(item, cx).is_some();
             let when = ago(item["lastConnectedAt"].as_f64().unwrap_or(0.));
@@ -413,23 +587,15 @@ impl Workspace {
                                 .text_color(rgb(STRONG))
                                 .child(name.to_owned()),
                         )
-                        .children(machine.map(|m| {
+                        .child(
                             div()
-                                .flex_none()
+                                .min_w_0()
+                                .truncate()
                                 .text_size(px(12.))
                                 .text_color(rgb(FAINT))
-                                .child(m.to_owned())
-                        })),
+                                .child(location),
+                        ),
                 )
-                .when(several_servers, |r| {
-                    r.child(
-                        div()
-                            .flex_none()
-                            .text_size(px(12.))
-                            .text_color(rgb(FAINT))
-                            .child(picker::display_server(&server).to_owned()),
-                    )
-                })
                 .child(div().flex_none().child(trailing))
                 .child(
                     lucide_icon(LucideIcon::ChevronRight)

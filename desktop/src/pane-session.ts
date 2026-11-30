@@ -40,6 +40,7 @@ export interface PaneHost {
     sessionId: string
     id: string
     title: string
+    machine?: string
     tool: HarnessId
     lastConnectedAt: number
   }): void
@@ -122,6 +123,7 @@ export class PaneRegistry {
             sessionId: launch.sessionId,
             id: state.key,
             title: msg.session.name,
+            machine: msg.target.name,
             tool: msg.session.tool,
             lastConnectedAt: Date.now(),
           })

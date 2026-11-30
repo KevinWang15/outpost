@@ -171,6 +171,90 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             frames.push(frame);
         }
     }
+    {
+        // Each recent session names its machine and server, and "Filter by"
+        // narrows the list to one server or one machine.
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as f64;
+        let recent = json!({"recent":[
+            {"id":"a","title":"billing","machine":"Workstation","server":"https://outpost.example.com","tool":"claude","lastConnectedAt":now - 240_000.},
+            {"id":"b","title":"docs","machine":"GPU Box","server":"https://outpost.example.com","tool":"kimi","lastConnectedAt":now - 5_700_000.},
+            {"id":"c","title":"pets · laptop","server":"http://127.0.0.1:6620","tool":"pi","lastConnectedAt":now - 93_600_000.}
+        ]});
+        let shown = |test: &mut HeadlessAppContext| -> anyhow::Result<Vec<String>> {
+            draw(test);
+            test.update_window(window.into(), |root, _, cx| {
+                let s = root.downcast::<Workspace>().unwrap().read(cx);
+                s.recent_rows_for_test()
+            })
+        };
+        test.update_window(window.into(), |root, _, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.accounts = recent.clone();
+                cx.notify();
+            });
+        })?;
+        assert_eq!(
+            shown(&mut test)?,
+            [
+                "billing · Workstation · outpost.example.com",
+                "docs · GPU Box · outpost.example.com",
+                "pets · laptop · 127.0.0.1:6620"
+            ]
+        );
+        if let Some(dir) = std::env::var_os("OUTPOST_TEST_SCREENSHOTS") {
+            test.update_window(window.into(), |root, _, cx| {
+                root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                    s.overlay = Some(OverlayMenu::RecentFilter);
+                    cx.notify();
+                });
+            })?;
+            draw(&mut test);
+            test.advance_clock(gpui::components::ANIM_FAST);
+            draw(&mut test);
+            let shot = test.capture_screenshot(window.into())?;
+            shot.save(std::path::Path::new(&dir).join("recent-filter.png"))?;
+        }
+        for (filter, expected) in [
+            (
+                Some(RecentFilter::Server("https://outpost.example.com".into())),
+                vec!["billing · Workstation · outpost.example.com", "docs · GPU Box · outpost.example.com"],
+            ),
+            (
+                Some(RecentFilter::Machine {
+                    server: "http://127.0.0.1:6620".into(),
+                    machine: "laptop".into(),
+                }),
+                vec!["pets · laptop · 127.0.0.1:6620"],
+            ),
+            // A machine no longer in the list shows everything again.
+            (
+                Some(RecentFilter::Machine {
+                    server: "http://127.0.0.1:6620".into(),
+                    machine: "gone".into(),
+                }),
+                vec![
+                    "billing · Workstation · outpost.example.com",
+                    "docs · GPU Box · outpost.example.com",
+                    "pets · laptop · 127.0.0.1:6620",
+                ],
+            ),
+        ] {
+            test.update_window(window.into(), |root, _, cx| {
+                root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                    s.overlay = None;
+                    s.recent_filter = filter.clone();
+                    cx.notify();
+                });
+            })?;
+            assert_eq!(shown(&mut test)?, expected, "{filter:?}");
+        }
+        test.update_window(window.into(), |root, _, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, _| s.recent_filter = None);
+        })?;
+    }
     // The file viewer zooms and pans an image with the wheel, a pinch, a drag,
     // a double-click and keys.
     {

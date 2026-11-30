@@ -1337,7 +1337,80 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         .collect();
     assert!(leaked.is_empty(), "a click on the files button reached the terminal: {leaked:?}");
     test.update_window(remote_window.into(), |root, w, cx| {
+        root.downcast::<Workspace>().unwrap().update(cx, |s, cx| s.show(Page::Terminal, w, cx));
+    })?;
+    draw_remote(&mut test);
+    // The button can be dragged out of the way of what the program draws there. A drag
+    // moves it without opening the files or reaching the terminal; it stays inside the
+    // terminal however far the pointer goes; a press without moving still opens it.
+    let (button, area) = test.update_window(remote_window.into(), |root, _, cx| {
+        let pane = root.downcast::<Workspace>().unwrap().read(cx).active().unwrap();
+        let p = pane.read(cx);
+        (p.file_previews.badge.bounds().expect("the button is drawn"), p.grid_bounds())
+    })?;
+    let press = |test: &mut HeadlessAppContext, path: &[Point<Pixels>]| -> anyhow::Result<()> {
+        test.update_window(remote_window.into(), |_, w, cx| {
+            w.dispatch_event(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    position: path[0],
+                    button: MouseButton::Left,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                cx,
+            );
+            for &position in &path[1..] {
+                w.dispatch_event(
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position,
+                        pressed_button: Some(MouseButton::Left),
+                        modifiers: Default::default(),
+                    }),
+                    cx,
+                );
+            }
+            w.dispatch_event(
+                PlatformInput::MouseUp(MouseUpEvent {
+                    position: *path.last().unwrap(),
+                    button: MouseButton::Left,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                }),
+                cx,
+            );
+        })?;
+        test.run_until_parked();
+        test.update_window(remote_window.into(), |_, w, cx| w.draw(cx).clear(cx))?;
+        Ok(())
+    };
+    let start = button.center();
+    press(&mut test, &[start, start + point(px(-40.), px(10.)), start + point(px(-120.), px(60.))])?;
+    let moved = test.update_window(remote_window.into(), |root, _, cx| {
+        let ws = root.downcast::<Workspace>().unwrap().read(cx);
+        assert!(ws.overlay.is_none(), "a drag does not open the files");
+        let pane = ws.active().unwrap();
+        pane.read(cx).file_previews.badge.bounds().unwrap()
+    })?;
+    assert_eq!(moved.origin - button.origin, point(px(-120.), px(60.)));
+    let leaked: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok())
+        .filter(|c| c["op"] == "input")
+        .collect();
+    assert!(leaked.is_empty(), "dragging the files button reached the terminal: {leaked:?}");
+    // Far past the terminal's bottom-left corner: the button stops at its edges.
+    let far = moved.center() + point(px(-5000.), px(5000.));
+    press(&mut test, &[moved.center(), moved.center() + point(px(-10.), px(10.)), far])?;
+    let clamped = test.update_window(remote_window.into(), |root, _, cx| {
+        let pane = root.downcast::<Workspace>().unwrap().read(cx).active().unwrap();
+        pane.read(cx).file_previews.badge.bounds().unwrap()
+    })?;
+    assert_eq!(clamped.left(), area.left());
+    assert_eq!(clamped.bottom(), area.bottom());
+    // A press that does not move opens the files where the button now is.
+    press(&mut test, &[clamped.center()])?;
+    test.update_window(remote_window.into(), |root, w, cx| {
         root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+            assert!(matches!(s.overlay, Some(OverlayMenu::Files(_))));
             s.show(Page::Terminal, w, cx);
             if let Some(pane) = s.active() {
                 pane.update(cx, |p, _| p.files = Value::Null);

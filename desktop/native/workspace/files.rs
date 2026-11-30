@@ -7,7 +7,7 @@ pub(crate) struct FilePreviews {
     entries: HashMap<String, PreviewState>,
     /// The last full image decoded, with its size in pixels.
     most_recent: Option<(String, Arc<Image>, (u32, u32))>,
-    badge: SnapshotSource,
+    pub(crate) badge: SnapshotSource,
 }
 enum PreviewState {
     Loading(u64),
@@ -342,9 +342,13 @@ impl Workspace {
             .size(ComponentSize::Sm)
             .leading_icon(LucideIcon::Files)
             .label(files.len().to_string())
-            .tooltip_text("Session files")
+            .tooltip_text("Session files · drag to move")
             .bg(rgb(0x191919))
-            .on_click(cx.listener(move |s, _, w, cx| {
+            .on_click(cx.listener(move |s, e: &ClickEvent, w, cx| {
+                // A press that dragged the button moved it; it does not open the files.
+                if matches!(e, ClickEvent::Mouse(_)) && std::mem::take(&mut s.files_dragged) {
+                    return;
+                }
                 if s.overlay == Some(OverlayMenu::Files(id)) {
                     s.show(Page::Terminal, w, cx);
                 } else {
@@ -363,7 +367,17 @@ impl Workspace {
                     // and the program in the terminal must not receive them too.
                     .child(snapshot_source(
                         &badge,
-                        div().id(("files-trigger-area", id)).occlude().child(trigger.flex_none()),
+                        div()
+                            .id(("files-trigger-area", id))
+                            .occlude()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                                    s.start_files_drag(id, e.position, cx)
+                                }),
+                            )
+                            .child(trigger.flex_none())
+                            .child(files_drag_tracker(cx)),
                     )),
             )
             .w(px(365.))
@@ -940,6 +954,88 @@ impl Workspace {
                         })),
                 ),
         )
+    }
+}
+
+/// A press on a pane's session files button, which becomes a drag once it moves.
+pub(crate) struct FilesDrag {
+    pane: Id,
+    from: Point<Pixels>,
+    offset: Point<Pixels>,
+    /// Where the button and the terminal were when the press began.
+    button: Bounds<Pixels>,
+    area: Bounds<Pixels>,
+    moved: bool,
+}
+
+/// Movement under this many pixels is still a click.
+const DRAG_THRESHOLD: f32 = 4.;
+
+/// Follows the pointer for a drag of a files button, wherever it goes in the window,
+/// before the terminal sees the events.
+fn files_drag_tracker(cx: &Context<Workspace>) -> impl IntoElement {
+    let this = cx.weak_entity();
+    canvas(
+        |_, _, _| {},
+        move |_, (), w, _| {
+            let moving = this.clone();
+            w.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                if phase != DispatchPhase::Capture {
+                    return;
+                }
+                let _ = moving.update(cx, |s, cx| {
+                    if s.files_drag.is_some() && e.pressed_button == Some(MouseButton::Left) {
+                        s.drag_files(e.position, cx);
+                        cx.stop_propagation();
+                    }
+                });
+            });
+            let releasing = this.clone();
+            w.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+                if phase != DispatchPhase::Capture || e.button != MouseButton::Left {
+                    return;
+                }
+                let _ = releasing.update(cx, |s, _| {
+                    if let Some(drag) = s.files_drag.take() {
+                        s.files_dragged = drag.moved;
+                    }
+                });
+            });
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
+impl Workspace {
+    fn start_files_drag(&mut self, id: Id, from: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(pane) = self.panes.get(&id) else { return };
+        let pane = pane.read(cx);
+        let Some(button) = pane.file_previews.badge.bounds() else { return };
+        self.files_dragged = false;
+        self.files_drag = Some(FilesDrag {
+            pane: id,
+            from,
+            offset: self.files_offsets.get(&id).copied().unwrap_or_default(),
+            button,
+            area: pane.grid_bounds(),
+            moved: false,
+        });
+    }
+
+    /// Move the button with the pointer, keeping it inside its terminal.
+    fn drag_files(&mut self, to: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(drag) = self.files_drag.as_mut() else { return };
+        let delta = to - drag.from;
+        if !drag.moved && f32::from(delta.x).hypot(f32::from(delta.y)) < DRAG_THRESHOLD {
+            return;
+        }
+        drag.moved = true;
+        let (b, a) = (drag.button, drag.area);
+        let dx = delta.x.clamp(a.left() - b.left(), (a.right() - b.right()).max(a.left() - b.left()));
+        let dy = delta.y.clamp(a.top() - b.top(), (a.bottom() - b.bottom()).max(a.top() - b.top()));
+        self.files_offsets.insert(drag.pane, drag.offset + point(dx, dy));
+        cx.notify();
     }
 }
 

@@ -1173,6 +1173,13 @@ fn ring_bell() {
     }
 }
 
+impl Pane {
+    /// Where the terminal grid was last laid out, in the window.
+    pub(crate) fn grid_bounds(&self) -> Bounds<Pixels> {
+        self.bounds
+    }
+}
+
 #[cfg(feature = "ui-tests")]
 impl Pane {
     #[cfg(unix)]

@@ -199,6 +199,12 @@ pub struct Workspace {
     form: SessionForm,
     picker: PickerState,
     files: FilesState,
+    /// How far each pane's session files button was dragged from its corner, for
+    /// as long as the app runs.
+    files_offsets: HashMap<Id, Point<Pixels>>,
+    files_drag: Option<files::FilesDrag>,
+    /// The last press on a files button dragged it, so its click does nothing.
+    files_dragged: bool,
     #[cfg(feature = "ui-tests")]
     status_overlay_bounds: Arc<std::sync::Mutex<HashMap<&'static str, Bounds<Pixels>>>>,
 }
@@ -372,6 +378,9 @@ impl Workspace {
             startup_cloak,
             startup_hint: false,
             overlay: None,
+            files_offsets: HashMap::new(),
+            files_drag: None,
+            files_dragged: false,
             recent_filter: None,
             strip_scroll_anim: None,
             hovered_tab: None,
@@ -1536,11 +1545,14 @@ impl Workspace {
                         )
                     })
                     .children(status)
-                    .children(
-                        badge.map(|badge| {
-                            div().absolute().top(badge_top).right(px(16.)).child(badge)
-                        }),
-                    )
+                    .children(badge.map(|badge| {
+                        let moved = self.files_offsets.get(&id).copied().unwrap_or_default();
+                        div()
+                            .absolute()
+                            .top(badge_top + moved.y)
+                            .right(px(16.) - moved.x)
+                            .child(badge)
+                    }))
                     .children(find_bar);
                 let pane_body = body.child(surface);
                 snapshot_source(&self.watches[&id].1, pane_body).into_any_element()

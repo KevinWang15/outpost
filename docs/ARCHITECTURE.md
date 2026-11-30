@@ -930,6 +930,12 @@ is the launch's environment: `OUTPOST_SESSION_ID`, `OUTPOST_STATE_DIRECTORY` and
 environment, and a tool call can never select a session. A process with no
 binding lists no tools; a partial or invalid binding fails closed.
 
+Times in its tool replies are the machine's wall-clock time with their offset
+(`2026-11-30T13:04:05+08:00`), with the time zone named once at the top, as an
+agent tends to pass times on to the user. Stored and wire times stay UTC, and
+text a conversation or agent wrote is left alone. A history date filter given
+as a day (`2026-11-30`) means that day on the machine's clock.
+
 `machine/mcp.ts` exposes the same tool registry to bound terminal and Chat
 sessions. The machine handles `publish_file` locally, even while disconnected.
 For every server-backed call, the MCP process reads the machine's current

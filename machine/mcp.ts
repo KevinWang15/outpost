@@ -12,6 +12,9 @@ import { harnesses } from '../shared/harnesses'
 import { isStandaloneAgentTool, SSH_BRIDGE_ENABLED } from '../shared/sshBridgeProtocol'
 import { socketAddress, type McpBinding } from './state'
 import { installation } from './installation'
+import { localHistoryDates, withLocalTimes } from './localTimes'
+
+const machineTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
 
 interface Tool {
   definition: { name: string; description: string; inputSchema: object; annotations?: object }
@@ -267,15 +270,19 @@ const tools: Tool[] = [
   },
   ...historyTools.map(definition => ({
     definition,
-    call: (binding: McpBinding, args: Record<string, unknown>) => remote(binding, definition.name, args),
+    call: async (binding: McpBinding, args: Record<string, unknown>) =>
+      withLocalTimes(
+        await remote(binding, definition.name, localHistoryDates(args, machineTimeZone())),
+        machineTimeZone(),
+      ),
   })),
   ...sessionTools.map(definition => ({
     definition,
     async call(binding: McpBinding, args: Record<string, unknown>) {
       // A repeating schedule follows this machine's clock unless told otherwise.
       if (definition.name === 'schedule_task' && args.cron !== undefined && args.time_zone === undefined)
-        args = { ...args, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone }
-      const result = await remote(binding, definition.name, args)
+        args = { ...args, time_zone: machineTimeZone() }
+      const result = withLocalTimes(await remote(binding, definition.name, args), machineTimeZone())
       // A fetched file is stored on this machine; the agent reads it by path.
       const file = definition.name === 'fetch_file' && binding.session && (result as { file?: unknown } | null)?.file
       return file ? { ...(result as object), path: contentPath(binding.session, parseSessionFile(file)) } : result

@@ -38,11 +38,11 @@
         },
         "after": {
           "type": "string",
-          "description": "Inclusive UTC YYYY-MM-DD or ISO timestamp."
+          "description": "Inclusive: a YYYY-MM-DD day on this machine's clock, or an ISO timestamp with its offset."
         },
         "before": {
           "type": "string",
-          "description": "Inclusive UTC YYYY-MM-DD or ISO timestamp."
+          "description": "Inclusive: a YYYY-MM-DD day on this machine's clock, or an ISO timestamp with its offset."
         },
         "limit": {
           "type": "integer",

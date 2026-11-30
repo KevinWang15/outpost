@@ -43,12 +43,20 @@ fn size_label(bytes: u64) -> String {
     }
 }
 fn details(file: &Value) -> String {
-    let timestamp = file["createdAt"].as_str().unwrap_or("");
-    format!(
-        "{}  ·  {} UTC",
-        size_label(file["size"].as_u64().unwrap_or(0)),
-        timestamp.get(..16).unwrap_or(timestamp).replace('T', " ")
-    )
+    let when = local_time(file["createdAt"].as_str().unwrap_or(""));
+    format!("{}  ·  {when}", size_label(file["size"].as_u64().unwrap_or(0)))
+}
+
+/// A stored time (ISO 8601, usually UTC) in this computer's timezone, to the minute.
+pub(crate) fn local_time(timestamp: &str) -> String {
+    match chrono::DateTime::parse_from_rfc3339(timestamp) {
+        Ok(at) => at
+            .with_timezone(&chrono::Local)
+            .format("%Y-%m-%d %H:%M")
+            .to_string(),
+        // Unreadable: show what the server sent rather than nothing.
+        Err(_) => timestamp.get(..16).unwrap_or(timestamp).replace('T', " "),
+    }
 }
 fn action(id: &'static str, glyph: LucideIcon, hint: &'static str) -> Button {
     Button::icon(id, glyph)
@@ -945,3 +953,20 @@ pub(crate) struct PreviewReady {
     pub size: (u32, u32),
 }
 impl gpui::EventEmitter<PreviewReady> for Pane {}
+
+#[cfg(test)]
+mod tests {
+    use super::local_time;
+
+    #[test]
+    fn stored_times_show_in_this_computers_timezone() {
+        // A fixed POSIX zone, eight hours ahead of UTC, needs no timezone database.
+        // SAFETY: no other test in this binary reads or writes TZ.
+        unsafe { std::env::set_var("TZ", "CST-8") };
+        assert_eq!(local_time("2026-11-30T05:04:59.000Z"), "2026-11-30 13:04");
+        assert_eq!(local_time("2026-11-30T20:30:00Z"), "2026-12-01 04:30");
+        // An offset already in the value is respected.
+        assert_eq!(local_time("2026-11-30T05:04:00+01:00"), "2026-11-30 12:04");
+        assert_eq!(local_time("not a time"), "not a time");
+    }
+}

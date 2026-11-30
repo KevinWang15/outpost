@@ -1087,25 +1087,11 @@ impl Workspace {
 
         let tool_section = {
             let mut body = col().gap(px(8.)).p(px(16.));
-            let mut label_row = row().w_full().justify_between().child(
-                row().gap(px(8.)).child(field_label("Coding tool")).when(
-                    !self.form.tool.is_empty() && missing.is_empty(),
-                    |r| {
-                        r.child(
-                            row()
-                                .gap(px(5.))
-                                .px(px(7.))
-                                .py(px(2.))
-                                .rounded(px(999.))
-                                .bg(rgb(0x13261b))
-                                .border_1()
-                                .border_color(rgb(0x1f4731))
-                                .child(div().size(px(6.)).rounded_full().bg(rgb(0x4ade80)))
-                                .child(text("Available", 11., 0x4ade80)),
-                        )
-                    },
-                ),
-            );
+            // A missing tool has its own warning below; an installed one needs no badge.
+            let mut label_row = row()
+                .w_full()
+                .justify_between()
+                .child(field_label("Coding tool"));
             if !self.form.target.is_empty() {
                 let target_id = self.form.target.clone();
                 let url = format!("{}/?target={}", self.form.origin, self.form.target);

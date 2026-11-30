@@ -700,10 +700,54 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         })
     })?;
     test.run_until_parked();
-    test.update_window(remote_window.into(), |root, w, cx| {
+    // A plain click on the image opens it in the image viewer.
+    let on_image = test.update_window(remote_window.into(), |root, w, cx| {
         let pane = root.downcast::<Workspace>().unwrap().read(cx).active().unwrap();
         assert!(pane.read(cx).inline_image_ready(IMAGE));
         w.draw(cx).clear(cx);
+        let p = pane.read(cx);
+        let cell = p.cell_for_test();
+        p.bounds_for_test().origin + point(cell.width * 3.5, cell.height * 0.5)
+    })?;
+    test.update_window(remote_window.into(), |_, w, cx| {
+        for (down, up) in [(true, false), (false, true)] {
+            if down {
+                w.dispatch_event(
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        position: on_image,
+                        button: MouseButton::Left,
+                        modifiers: Default::default(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }),
+                    cx,
+                );
+            }
+            if up {
+                w.dispatch_event(
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        position: on_image,
+                        button: MouseButton::Left,
+                        modifiers: Default::default(),
+                        click_count: 1,
+                    }),
+                    cx,
+                );
+            }
+        }
+    })?;
+    test.run_until_parked();
+    test.update_window(remote_window.into(), |root, w, cx| {
+        let ws = root.downcast::<Workspace>().unwrap();
+        let s = ws.read(cx);
+        assert_eq!(
+            s.files.preview_id.as_deref(),
+            Some(format!("inline-image:{IMAGE}").as_str())
+        );
+        assert_eq!(s.files.view.map(|v| v.natural), Some(size(8., 6.)));
+        w.draw(cx).clear(cx);
+        ws.update(cx, |s, cx| s.close_viewer(w, cx));
+        assert!(ws.read(cx).files.preview_id.is_none());
     })?;
     test.update_window(remote_window.into(), |root, w, cx| {
         w.draw(cx).clear(cx);

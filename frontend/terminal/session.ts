@@ -3,6 +3,7 @@ import { Terminal } from '@xterm/xterm'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { attachInlineImages } from './inlineImages'
+import type { ViewedImage } from '../files/ImageViewer'
 import { imageProblem } from '../../shared/images'
 import { OPEN_SESSION_OSC, parseOpenSessionOscData } from '../../shared/openSessionSignal'
 import { pagePaths } from '../../shared/pages'
@@ -37,6 +38,7 @@ interface SessionOptions {
   modifiersChanged(value: TerminalModifiers): void
   notice(message: string, sticky?: boolean): void
   blockedLink(url: string): void
+  viewImage(image: ViewedImage): void
   filesChanged(): void
   showComposer(): void
   focusRecovery(): boolean
@@ -115,7 +117,11 @@ export class TerminalSession {
       })
       this.own(() => openSessionOsc.dispose())
       this.own(attachTerminalLinks(term, url => options.blockedLink(url)))
-      const inlineImages = attachInlineImages(term, (id, signal) => this.connection.readInlineImage(id, signal))
+      const inlineImages = attachInlineImages(
+        term,
+        (id, signal) => this.connection.readInlineImage(id, signal),
+        image => options.viewImage(image),
+      )
       this.own(() => inlineImages.dispose())
       this.own(options.attachSearch(term, options.container))
       this.attachRenderer()

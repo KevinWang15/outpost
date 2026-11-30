@@ -1,4 +1,5 @@
 mod inline_image;
+pub use inline_image::OpenInlineImage;
 mod input;
 mod osc7501;
 mod osc7770;
@@ -163,12 +164,15 @@ pub struct Pane {
     osc_scanner: Osc7770Scanner,
     osc7501_scanner: Osc7501Scanner,
     inline_images: inline_image::InlineImages,
+    /// A plain press on an inline image: releasing it there opens the viewer.
+    image_press: Option<CellPoint>,
     ssh_bridge: SshBridgePane,
     ssh_paste_timeout: Option<Task<()>>,
     last_open_session: Option<(String, Instant)>,
 }
 
 impl EventEmitter<PaneOpenSession> for Pane {}
+impl EventEmitter<inline_image::OpenInlineImage> for Pane {}
 pub struct PasteError(pub String);
 impl EventEmitter<PasteError> for Pane {}
 pub struct PaneNotice {
@@ -320,6 +324,7 @@ impl Pane {
             osc_scanner: Osc7770Scanner::default(),
             osc7501_scanner: Osc7501Scanner::default(),
             inline_images: Default::default(),
+            image_press: None,
             ssh_bridge: SshBridgePane::default(),
             ssh_paste_timeout: None,
             last_open_session: None,
@@ -1052,7 +1057,7 @@ impl Pane {
         let data = event["data"].as_str().unwrap_or_default().to_owned();
         let work = cx.background_spawn(async move {
             let bytes = STANDARD.decode(data)?;
-            inline_image::decode(&mime, &bytes)
+            inline_image::load(&mime, bytes)
         });
         cx.spawn(async move |pane, cx| {
             let result = work.await;
@@ -1063,14 +1068,7 @@ impl Pane {
                 ) {
                     return;
                 }
-                let loaded = match result {
-                    Ok((image, width, height)) => inline_image::Loaded::Ready {
-                        image,
-                        width,
-                        height,
-                    },
-                    Err(_) => inline_image::Loaded::Failed,
-                };
+                let loaded = result.unwrap_or(inline_image::Loaded::Failed);
                 p.inline_images.images.insert(id, loaded);
                 cx.notify();
             });
@@ -1096,6 +1094,25 @@ impl Pane {
             self.inline_images.images.get(id),
             Some(inline_image::Loaded::Ready { .. })
         )
+    }
+
+    /// The loaded inline image under a cell, as the viewer opens it.
+    fn inline_image_at(&self, point: CellPoint) -> Option<inline_image::OpenInlineImage> {
+        let link = self.term.grid()[point].hyperlink()?;
+        let tile = inline_image::parse_tile(link.uri())?;
+        match self.inline_images.images.get(&tile.id)? {
+            inline_image::Loaded::Ready {
+                original,
+                width,
+                height,
+                ..
+            } => Some(inline_image::OpenInlineImage {
+                id: tile.id,
+                image: original.clone(),
+                size: (*width as u32, *height as u32),
+            }),
+            _ => None,
+        }
     }
 
     pub fn restore_links(&mut self, cells: &[serde_json::Value]) {

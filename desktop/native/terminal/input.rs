@@ -490,6 +490,24 @@ impl Pane {
                 return;
             }
         }
+        // A plain click on an inline image opens it. When the program takes the
+        // mouse, the press opens it; otherwise the release does, so a drag that
+        // starts on an image still selects text.
+        self.image_press = None;
+        let m = e.modifiers;
+        if e.button == MouseButton::Left
+            && e.click_count == 1
+            && !(m.shift || m.alt || m.control || m.platform)
+        {
+            let point = self.point(e.position);
+            if let Some(image) = self.inline_image_at(point) {
+                if self.term.mode().intersects(TermMode::MOUSE_MODE) {
+                    cx.emit(image);
+                    return;
+                }
+                self.image_press = Some(point);
+            }
+        }
         if self.mouse_report(button, e.position, false, e.modifiers, false, false, cx) {
             self.mouse_reported_button = Some(e.button);
             self.dragging = false;
@@ -611,6 +629,9 @@ impl Pane {
             }
         } else if self.term.selection.as_ref().is_some_and(Selection::is_empty) {
             self.term.selection = None;
+            if let Some(image) = self.image_press.take().and_then(|p| self.inline_image_at(p)) {
+                cx.emit(image);
+            }
             cx.notify();
         }
     }

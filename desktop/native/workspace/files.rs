@@ -64,6 +64,20 @@ impl Workspace {
         self.panes[&id].read(cx).command("files", json!({}));
         cx.notify();
     }
+    /// Show an image the terminal shows inline, in the file viewer.
+    pub(super) fn view_inline_image(
+        &mut self,
+        open: &crate::terminal::OpenInlineImage,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.overlay = None;
+        self.files.preview_id = Some(format!("{INLINE_IMAGE}{}", open.id));
+        self.set_preview(Some((open.image.clone(), open.size)));
+        self.message.clear();
+        self.focus.focus(w, cx);
+        cx.notify();
+    }
     fn view_file(&mut self, id: Id, file: &Value, cx: &mut Context<Self>) {
         self.overlay = None;
         self.files.preview_id = Some(strval(file, "id"));
@@ -429,6 +443,9 @@ impl Workspace {
     }
     pub(super) fn file_viewer(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let key = self.files.preview_id.as_deref()?;
+        if is_inline_image(key) {
+            return self.inline_image_viewer(cx);
+        }
         let id = self.tabs.get(self.current)?.active;
         let pane = self.panes.get(&id)?.read(cx);
         let files = items(&pane.files);
@@ -772,6 +789,95 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// The viewer for an image the terminal shows inline: the same stage and zoom
+    /// as session files, with Save as writing its bytes where the user picks.
+    fn inline_image_viewer(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let (image, view) = (self.files.preview.clone()?, self.files.view?);
+        let (width, height) = (view.natural.width as u32, view.natural.height as u32);
+        let extension = match image.format() {
+            ImageFormat::Jpeg => "jpg",
+            ImageFormat::Gif => "gif",
+            ImageFormat::Webp => "webp",
+            _ => "png",
+        };
+        let save = image.clone();
+        let name = format!("terminal-image.{extension}");
+        Some(
+            col()
+                .absolute()
+                .inset_0()
+                .id("inline-image-viewer")
+                .occlude()
+                .bg(rgb(0x101010))
+                .child(
+                    row()
+                        .px(px(14.))
+                        .when(cfg!(target_os = "macos"), |r| r.pl(px(82.)))
+                        .py(px(8.))
+                        .bg(rgb(0x191919))
+                        .child(
+                            col()
+                                .flex_1()
+                                .child(
+                                    text("Image from the terminal", 15., TEXT)
+                                        .truncate()
+                                        .font_weight(FontWeight::SEMIBOLD),
+                                )
+                                .child(text(
+                                    format!(
+                                        "{width} × {height} · {}",
+                                        size_label(image.bytes().len() as u64)
+                                    ),
+                                    12.,
+                                    MUTED,
+                                )),
+                        )
+                        .child(
+                            action("save-inline-image", LucideIcon::Download, "Save as…").on_click(
+                                cx.listener(move |_, _, _, cx| {
+                                    let pick = cx.prompt_for_new_path(&home_dir(), Some(&name));
+                                    let image = save.clone();
+                                    cx.spawn(async move |s, cx| {
+                                        if let Ok(Ok(Some(path))) = pick.await {
+                                            let message = match std::fs::write(&path, image.bytes()) {
+                                                Ok(()) => format!("Saved {}", path.display()),
+                                                Err(error) => format!("Could not save the image: {error}"),
+                                            };
+                                            let _ = s.update(cx, |s, cx| {
+                                                s.show_toast(None, message, false, cx);
+                                            });
+                                        }
+                                    })
+                                    .detach();
+                                }),
+                            ),
+                        )
+                        .child(
+                            action("close-viewer", LucideIcon::X, "Close preview (Esc)")
+                                .on_click(cx.listener(|s, _, w, cx| s.close_viewer(w, cx))),
+                        ),
+                )
+                .child(
+                    col()
+                        .flex_1()
+                        .min_h_0()
+                        .p(px(8.))
+                        .items_center()
+                        .justify_center()
+                        .child(self.image_stage(image, view, cx)),
+                )
+                .child(
+                    row()
+                        .justify_center()
+                        .gap(px(4.))
+                        .py(px(6.))
+                        .children(self.zoom_controls(cx))
+                        .child(text("Esc to close", 12., MUTED)),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// Zoom out, the zoom level (which toggles fit and actual size) and zoom in.
     fn zoom_controls(&self, cx: &Context<Self>) -> Option<Div> {
         let view = self.files.view?;
@@ -816,6 +922,14 @@ impl Workspace {
                 ),
         )
     }
+}
+
+/// The viewer key prefix for an image the terminal shows inline, not a session file.
+const INLINE_IMAGE: &str = "inline-image:";
+
+/// Whether the viewer shows an inline image rather than a session file.
+pub(super) fn is_inline_image(key: &str) -> bool {
+    key.starts_with(INLINE_IMAGE)
 }
 
 pub(crate) struct PreviewReady {

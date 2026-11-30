@@ -28,6 +28,7 @@ import TerminalContextMenu from './TerminalContextMenu'
 import TerminalTextDialog from './TerminalTextDialog'
 import TerminalSearch from './TerminalSearch'
 import TerminalFiles from './TerminalFiles'
+import { ImageViewer, type ShownImage } from '../files/ImageViewer'
 import { useTerminalSearch } from './useTerminalSearch'
 import { touchInput as touch } from '../browser'
 import { useTerminalViewport } from './viewport'
@@ -78,6 +79,13 @@ export default function TerminalView({ token, title, onClose }: Props) {
   const [connection, setConnection] = useState<{ token: string; socket: TerminalSession['connection'] } | null>(null)
   const [filesRevision, setFilesRevision] = useState(0)
   const [blockedLink, setBlockedLink] = useState<string | null>(null)
+  const [viewedImage, setViewedImage] = useState<ShownImage | null>(null)
+  useEffect(
+    () => () => {
+      if (viewedImage) URL.revokeObjectURL(viewedImage.url)
+    },
+    [viewedImage],
+  )
   const [keysShown, setKeysShown] = useState(touch)
   const [composerShown, setComposerShown] = useState(touch)
   const [draft, setDraft] = useState('')
@@ -168,6 +176,7 @@ export default function TerminalView({ token, title, onClose }: Props) {
         modifiersChanged: setModifiers,
         notice: notify,
         blockedLink: setBlockedLink,
+        viewImage: image => setViewedImage({ ...image, url: URL.createObjectURL(image.blob) }),
         filesChanged: () => setFilesRevision(value => value + 1),
         showComposer: () => setComposerShown(true),
         focusRecovery,
@@ -359,6 +368,15 @@ export default function TerminalView({ token, title, onClose }: Props) {
           />
         )}
         {search.visible && state.kind !== 'closed' && <TerminalSearch search={search} />}
+        {viewedImage && (
+          <ImageViewer
+            image={viewedImage}
+            close={() => {
+              setViewedImage(null)
+              if (!touch()) session.current?.terminal.focus()
+            }}
+          />
+        )}
         {/* Notices float over the screen; they must never change PTY geometry. */}
         <div className={`terminal-notices${!toolbarShown ? ' toolbar-hidden' : ''}`}>
           {(status || (!toolbarShown && (state.kind === 'connecting' || state.kind === 'reconnecting'))) && (

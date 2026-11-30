@@ -154,7 +154,7 @@ enum CloseScope {
 }
 
 pub struct Workspace {
-    watches: HashMap<Id, ([Subscription; 6], SnapshotSource)>,
+    watches: HashMap<Id, ([Subscription; 7], SnapshotSource)>,
     drag: DragState,
     active_order: usize,
     handle: AnyWindowHandle,
@@ -620,6 +620,11 @@ impl Workspace {
                 cx.notify();
             }
         });
+        let open_image = cx.subscribe_in(p, w, move |s, p, e: &crate::terminal::OpenInlineImage, w, cx| {
+            if s.active().as_ref() == Some(p) {
+                s.view_inline_image(e, w, cx);
+            }
+        });
         let open_session = cx.subscribe(p, move |s, p, e: &crate::terminal::PaneOpenSession, cx| {
             if !s.panes.contains_key(&id) {
                 return;
@@ -645,7 +650,7 @@ impl Workspace {
         self.watches.insert(
             id,
             (
-                [sub, menu, paste_error, notice, ready, open_session],
+                [sub, menu, paste_error, notice, ready, open_image, open_session],
                 SnapshotSource::new(),
             ),
         );

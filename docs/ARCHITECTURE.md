@@ -847,6 +847,13 @@ the bytes with `image-read` requests (`result {chunk, size, mime}`), in the same
 64 KiB chunks as session files; Desktop's helper fetches them for the native
 pane. Link handling ignores the `outpost-image:` scheme.
 
+A plain left click on an image opens it in the same window-filling viewer as
+session files (`ImageViewer` on the web, the file viewer's stage and zoom on
+Desktop), with Download or Save as. A drag that starts on an image still selects
+text, and Shift or Alt clicks keep forcing a selection. When the program takes
+the mouse, Desktop opens the image on the press, and the press does not reach the
+program.
+
 ### Messages into terminals
 
 A message for a session running in a terminal (from another session, a

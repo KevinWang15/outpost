@@ -238,7 +238,10 @@ impl Workspace {
                             .files
                             .preview_id
                             .as_ref()
-                            .is_some_and(|id| !items(&e["files"]).iter().any(|f| f["id"] == *id))
+                            .is_some_and(|id| {
+                                !files::is_inline_image(id)
+                                    && !items(&e["files"]).iter().any(|f| f["id"] == *id)
+                            })
                     {
                         self.files.preview_id = None;
                         self.set_preview(None);

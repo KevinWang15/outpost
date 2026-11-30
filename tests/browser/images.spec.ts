@@ -155,3 +155,39 @@ test('upload progress leaves the viewport and live typing intact, and a second i
   expect(await page.locator('.xterm-screen').boundingBox()).toEqual(size)
   expect(uploads).toBe(1)
 })
+
+test('an inline image a program shows can be opened in the image viewer', async ({ page }) => {
+  const session = await openSession(page)
+  // 8 cells wide; the fixture reserves 3 rows for it, as Kimi Code does.
+  const picture = readFileSync('public/outpost-256.png')
+  await writeFile(join(session.rootDir, 'inline.png'), picture)
+  await page.locator('.xterm-helper-textarea').focus()
+  await page.keyboard.type('show-image')
+  await page.keyboard.press('Enter')
+  await expect(page.locator('.xterm-rows')).toContainText('AFTER-IMAGE')
+  // The image takes the 3 rows above the line after it. Hovering it once it has
+  // loaded shows that it opens.
+  const row = await page
+    .locator('.xterm-rows > div')
+    .evaluateAll(rows => rows.findIndex(row => row.textContent?.includes('AFTER-IMAGE')))
+  const screen = (await page.locator('.xterm-screen').boundingBox())!
+  const cell = screen.height / (await page.locator('.xterm-rows > div').count())
+  const imageTop = screen.y + (row - 3) * cell
+  await page.mouse.move(screen.x + 20, imageTop + cell / 2)
+  await expect(page.locator('.xterm-screen')).toHaveCSS('cursor', 'zoom-in')
+  await page.mouse.click(screen.x + 20, imageTop + cell / 2)
+  const viewer = page.getByRole('dialog', { name: 'Image viewer' })
+  await expect(viewer).toBeVisible()
+  await expect(viewer).toContainText('Image from the terminal')
+  await expect(viewer).toContainText('256 × 256')
+  const shown = await viewer.locator('img').evaluate(img => (img as HTMLImageElement).naturalWidth)
+  expect(shown).toBe(256)
+  await page.keyboard.press('Escape')
+  await expect(viewer).toBeHidden()
+  // Dragging across the image still selects instead.
+  await page.mouse.move(screen.x + 5, imageTop + cell / 2)
+  await page.mouse.down()
+  await page.mouse.move(screen.x + 200, imageTop + cell * 1.5, { steps: 5 })
+  await page.mouse.up()
+  await expect(viewer).toBeHidden()
+})

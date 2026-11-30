@@ -172,10 +172,20 @@ pub enum Loaded {
     Loading,
     Ready {
         image: Arc<RenderImage>,
+        /// The original bytes, for the image viewer.
+        original: Arc<gpui::Image>,
         width: f32,
         height: f32,
     },
     Failed,
+}
+
+/// A click on an inline image: open it in the image viewer.
+pub struct OpenInlineImage {
+    pub id: String,
+    pub image: Arc<gpui::Image>,
+    /// Width and height in pixels.
+    pub size: (u32, u32),
 }
 
 #[derive(Default)]
@@ -185,6 +195,20 @@ pub struct InlineImages {
     /// Whether this pane has shown an image since it was reset; until then
     /// painting skips looking for tiles.
     pub seen: bool,
+}
+
+/// Decode an image's bytes into the BGRA frame GPUI paints, keeping the
+/// original for the viewer.
+pub fn load(mime: &str, bytes: Vec<u8>) -> anyhow::Result<Loaded> {
+    let (image, width, height) = decode(mime, &bytes)?;
+    let format = gpui::ImageFormat::from_mime_type(mime)
+        .ok_or_else(|| anyhow::anyhow!("Unsupported image type."))?;
+    Ok(Loaded::Ready {
+        image,
+        original: Arc::new(gpui::Image::from_bytes(format, bytes)),
+        width,
+        height,
+    })
 }
 
 /// Decode an image's bytes into the BGRA frame GPUI paints.

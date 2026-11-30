@@ -376,6 +376,7 @@ impl Pane {
                     image,
                     width,
                     height,
+                    ..
                 }) => {
                     let (fw, fh) = fit(
                         *width,

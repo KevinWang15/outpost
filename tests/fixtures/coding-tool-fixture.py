@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """A visible interactive test process, standing in for the selected coding tool."""
 
+import base64
 import hashlib
 import json
 import os
@@ -365,6 +366,10 @@ while True:
         # Do not mistake an uploaded /.outpost/clipboard/... image path for this command.
         if received(b'copy-clipboard'):
             print('\x1b]52;c;T1VUUE9TVF9DTElQQk9BUkRfVEVTVA==\x07', end='', flush=True)
+        if received(b'show-image\r') or received(b'show-image\n'):
+            # An iTerm2 inline image of the picture the test left here, as Kimi Code draws one.
+            data = base64.b64encode(Path('inline.png').read_bytes()).decode()
+            print('\r\n\r\n\x1b[2A\x1b]1337;File=inline=1;width=8:' + data + '\x07\r\nAFTER-IMAGE', flush=True)
         if received(b'ring-bell\r') or received(b'ring-bell\n'):
             print('\x07', end='', flush=True)
         if received(b'OUTPOST_KEYS_END'):

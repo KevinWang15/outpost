@@ -34,7 +34,7 @@ Outpost automatically exposes a built-in `outpost` MCP server to your coding age
 
 Open [Logs and webhooks](/logs) to monitor:
 
-- **Agent status** — when sessions start, work, finish turns, or fail.
-- **Messages** — deliveries across sessions, channels, and schedules.
-- **Sessions & Machines** — lifecycle events, setup runs, and connectivity errors.
-- **Webhooks** — forward selected log events to Slack, Discord, or any custom HTTP endpoint in real time.
+- **Agent status**: when sessions start, work, finish turns, or fail.
+- **Messages**: deliveries across sessions, channels, and schedules.
+- **Sessions & Machines**: lifecycle events, setup runs, and connectivity errors.
+- **Webhooks**: forward selected log events to Slack, Discord, or any custom HTTP endpoint in real time.

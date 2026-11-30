@@ -24,7 +24,7 @@ conversation in Chat or either terminal.
 
 | Where | What you need |
 | --- | --- |
-| Machines — where sessions run | Linux (including WSL) with Bash and `setsid` (util-linux), and any account on it: Outpost installs the machine service and the coding tools in that account and never needs administrator rights. Choose a connection setup below. |
+| Machines (where sessions run) | Linux (including WSL) with Bash and `setsid` (util-linux), and any account on it: Outpost installs the machine service and the coding tools in that account and never needs administrator rights. Choose a connection setup below. |
 | Outpost server | Node.js 24+ and OpenSSH, on Linux, WSL or macOS. |
 | Web terminal | Any current browser, including on phones. |
 | Outpost Desktop | macOS (Apple silicon or Intel) or Windows x64. Native GPUI terminal with local shells and managed Outpost sessions. |

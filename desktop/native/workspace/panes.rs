@@ -72,9 +72,9 @@ pub(super) fn pane_status_label(pane: &Pane) -> String {
         }
         if pane.bell {
             if parts.len() == 1 {
-                return "Bell rang — needs attention".into();
+                return "Bell rang: needs attention".into();
             }
-            parts.push("Bell rang — needs attention".into());
+            parts.push("Bell rang: needs attention".into());
         }
         return parts.join(" · ");
     }
@@ -98,7 +98,7 @@ pub(super) fn pane_status_label(pane: &Pane) -> String {
         parts.push(pane.status.clone());
     }
     if pane.bell {
-        parts.push("Bell rang — needs attention".into());
+        parts.push("Bell rang: needs attention".into());
     }
     parts.join(" · ")
 }

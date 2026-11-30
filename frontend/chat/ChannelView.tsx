@@ -294,9 +294,7 @@ export default function ChannelView({ channelId, onBack }: { channelId: string; 
           <Composer
             draftKey={`channel:${channelId}`}
             placeholder={
-              handles.length
-                ? `Message #${channel.name} — mention @${handles[0]} to ask it`
-                : `Message #${channel.name}`
+              handles.length ? `Message #${channel.name}, mention @${handles[0]} to ask it` : `Message #${channel.name}`
             }
             onUpload={file => client.upload({ channelId }, file)}
             mentions={[

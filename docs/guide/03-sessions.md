@@ -15,28 +15,28 @@ You can create sessions from three places:
 
 1. **Web UI**: Select a machine in [Machines](/) and click **New session**.
 2. **Outpost Desktop**: Press `Ctrl+Shift+O` (or `Cmd+Shift+O` on macOS) to open the session picker and click **+ New session**.
-3. **Machine CLI**: Run `outpost new` right inside your project directory on the Linux machine — see [Machine CLI](05-machine-cli.md).
+3. **Machine CLI**: Run `outpost new` right inside your project directory on the Linux machine. See [Machine CLI](05-machine-cli.md).
 
 ### Launch settings
 
 Every session supports the same configuration:
 
-- **Copy settings from** — pre-fill tool, instructions, model, agent mode, arguments, environment variables, and MCP servers from an existing session on that machine.
-- **Instructions** — extra system/developer instructions appended to the coding tool.
-- **Model & Agent mode** — override the model name (used in terminals and Chat) and agent mode (used in Chat).
-- **Arguments** — extra CLI flags parsed with Bash syntax (e.g., `--verbose`). Flags that hijack conversation selection (like `--resume`) are reserved for Outpost.
-- **Environment variables** — `KEY=VALUE` pairs passed to both terminal and Chat drivers.
-- **MCP servers** — standard `mcpServers` JSON objects (`stdio` command or `http` URL) merged alongside Outpost's built-in `outpost` MCP server.
+- **Copy settings from**: pre-fill tool, instructions, model, agent mode, arguments, environment variables, and MCP servers from an existing session on that machine.
+- **Instructions**: extra system/developer instructions appended to the coding tool.
+- **Model & Agent mode**: override the model name (used in terminals and Chat) and agent mode (used in Chat).
+- **Arguments**: extra CLI flags parsed with Bash syntax (e.g., `--verbose`). Flags that hijack conversation selection (like `--resume`) are reserved for Outpost.
+- **Environment variables**: `KEY=VALUE` pairs passed to both terminal and Chat drivers.
+- **MCP servers**: standard `mcpServers` JSON objects (`stdio` command or `http` URL) merged alongside Outpost's built-in `outpost` MCP server.
 
 ## Editing a session
 
 Open **Edit session** from a session's **…** menu to update any session parameter after creation:
 
 - **Name** and **Message delivery** take effect immediately.
-- **Coding harness** — switch the session to another installed coding tool on the same machine. Remembered conversation IDs from earlier harnesses are preserved on the session.
-- **Project directory** — point the session at a different directory (with live path autocomplete).
-- **Resume conversation ID** — choose a remembered conversation, enter a native ID directly, or click **Start fresh** to clear it so the next start begins a new conversation.
-- **Launch settings & Edit source** — update instructions, model, mode, arguments, environment variables, or MCP servers in the form or as a single JSON document via **Edit source**, with a live **Start command** preview.
+- **Coding harness**: switch the session to another installed coding tool on the same machine. Remembered conversation IDs from earlier harnesses are preserved on the session.
+- **Project directory**: point the session at a different directory (with live path autocomplete).
+- **Resume conversation ID**: choose a remembered conversation, enter a native ID directly, or click **Start fresh** to clear it so the next start begins a new conversation.
+- **Launch settings & Edit source**: update instructions, model, mode, arguments, environment variables, or MCP servers in the form or as a single JSON document via **Edit source**, with a live **Start command** preview.
 
 > [!TIP]
 > When you change a running session's harness, directory, conversation ID, or launch settings, Outpost prompts right after saving to **Close and restart now** or apply the changes **Later** on the next start.
@@ -63,4 +63,4 @@ Each session follows the conversation its coding tool is in: when you start a ne
 
 ## Finding existing conversations
 
-Click **Find a conversation** on any machine page to search transcripts across all installed coding tools — including conversations you started outside Outpost — and link them directly into an Outpost session.
+Click **Find a conversation** on any machine page to search transcripts across all installed coding tools, including conversations you started outside Outpost, and link them directly into an Outpost session.

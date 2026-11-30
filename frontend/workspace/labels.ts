@@ -4,7 +4,7 @@ import { pagePaths } from '../../shared/pages'
 export const shortVersion = (version: string | null) => version?.match(/\d+(?:\.\d+)+[a-z]?/)?.[0] ?? version ?? ''
 
 export function relativeTime(value: string | null) {
-  if (!value) return '—'
+  if (!value) return '-'
   const minutes = Math.floor((Date.now() - new Date(value).getTime()) / 60_000)
   if (minutes < 1) return 'Just now'
   if (minutes < 60) return `${minutes}m ago`

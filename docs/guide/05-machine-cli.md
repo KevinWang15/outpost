@@ -7,7 +7,7 @@ summary: Install and use the `outpost` CLI on Linux machines to create, list, an
 
 # Machine CLI
 
-The **Machine CLI** (`outpost`) is built directly into the `outpost-terminal` executable installed on every Outpost machine. It lets you spin up new sessions from whatever directory you are currently working in — using either an **interactive terminal UI** or **non-interactive flags** — and automatically open them in Outpost Desktop or the Web terminal.
+The **Machine CLI** (`outpost`) is built directly into the `outpost-terminal` executable installed on every Outpost machine. It lets you spin up new sessions from whatever directory you are currently working in, using either an **interactive terminal UI** or **non-interactive flags**, and automatically open them in Outpost Desktop or the Web terminal.
 
 ## Installing the CLI
 
@@ -40,13 +40,13 @@ outpost new
 
 When run in an interactive TTY (without `--yes` or `--json`), `outpost new` opens a full-screen terminal UI with the same fields as **New session** in the Outpost app, pre-filled with sensible defaults:
 
-- **Directory** — pre-filled with your current working directory (`$PWD`), with a live `exists` / `new` badge.
-- **Session name** — pre-filled with a unique basename derived from the directory (and stays synced as you edit the directory until you customize it).
-- **Coding tool** — defaults to your most recently used installed tool (or the first installed terminal-capable tool) and highlights which tools are available on the machine.
-- **Create directory** — automatically checked when the chosen path does not exist yet.
-- **Copy settings from** — optionally pick an existing session on this machine to inherit its tool, instructions, model, mode, arguments, environment, and MCP servers.
-- **Instructions** — optional extra instructions for the agent.
-- **Advanced section** (collapsible) — **Model**, **Agent mode**, **Arguments**, **Environment variables** (`KEY=VALUE`, space/comma/newline separated), and **MCP servers** (inline JSON or `@path/to/mcp.json`).
+- **Directory**: pre-filled with your current working directory (`$PWD`), with a live `exists` / `new` badge.
+- **Session name**: pre-filled with a unique basename derived from the directory (and stays synced as you edit the directory until you customize it).
+- **Coding tool**: defaults to your most recently used installed tool (or the first installed terminal-capable tool) and highlights which tools are available on the machine.
+- **Create directory**: automatically checked when the chosen path does not exist yet.
+- **Copy settings from**: optionally pick an existing session on this machine to inherit its tool, instructions, model, mode, arguments, environment, and MCP servers.
+- **Instructions**: optional extra instructions for the agent.
+- **Advanced section** (collapsible): **Model**, **Agent mode**, **Arguments**, **Environment variables** (`KEY=VALUE`, space/comma/newline separated), and **MCP servers** (inline JSON or `@path/to/mcp.json`).
 
 ### Interactive TUI keyboard shortcuts
 
@@ -127,13 +127,13 @@ When you submit `outpost new` (without `--no-open`) or run `outpost attach <sess
 ESC ] 7770 ; outpost;open-session;<base64url-json> BEL
 ```
 
-- **Inside Outpost Desktop** — works from **both** remote Outpost panes and local shell panes (for example, when you `ssh` into a Linux server or run `wsl` inside a local Outpost tab). Outpost Desktop detects the OSC 7770 sequence, shows a brief toast, matches the session across your signed-in Outpost servers, and opens (or focuses) the session tab automatically.
-- **Inside the Web terminal** — Outpost's browser terminal detects the same sequence and opens the session in a new same-origin browser tab (or offers a direct link if pop-ups are blocked).
-- **Inside `tmux` or GNU `screen`** — the CLI automatically wraps the sequence in DCS passthrough (`\x1bPtmux;...\x1b\\` or `\x1bP...\x1b\\`). In `tmux` 3.3+, make sure passthrough is enabled in `~/.tmux.conf`:
+- **Inside Outpost Desktop**: works from **both** remote Outpost panes and local shell panes (for example, when you `ssh` into a Linux server or run `wsl` inside a local Outpost tab). Outpost Desktop detects the OSC 7770 sequence, shows a brief toast, matches the session across your signed-in Outpost servers, and opens (or focuses) the session tab automatically.
+- **Inside the Web terminal**: Outpost's browser terminal detects the same sequence and opens the session in a new same-origin browser tab (or offers a direct link if pop-ups are blocked).
+- **Inside `tmux` or GNU `screen`**: the CLI automatically wraps the sequence in DCS passthrough (`\x1bPtmux;...\x1b\\` or `\x1bP...\x1b\\`). In `tmux` 3.3+, make sure passthrough is enabled in `~/.tmux.conf`:
   ```tmux
   set -g allow-passthrough on
   ```
-- **Outside Outpost** (such as Terminal.app, Windows Terminal, or iTerm2) — standard terminals silently ignore unknown OSC numbers, and `outpost new` prints the session ID (plus direct Web and App URLs on outbound-enrolled machines).
+- **Outside Outpost** (such as Terminal.app, Windows Terminal, or iTerm2): standard terminals silently ignore unknown OSC numbers, and `outpost new` prints the session ID (plus direct Web and App URLs on outbound-enrolled machines).
 
 > [!TIP]
 > For security, Outpost Desktop only opens sessions belonging to **already signed-in** servers and never initiates a connection or login prompt to an untrusted origin from terminal output.

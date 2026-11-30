@@ -15,7 +15,7 @@ export default function ActivityBadge({
   const { activity } = session
   const { state } = activity
   const label = activityLabel(activity)
-  if (session.status === 'ready') return <span className="muted">—</span>
+  if (session.status === 'ready') return <span className="muted">-</span>
   if (state === 'unknown')
     return (
       <span className="badge unavailable" title={activity.detail ?? undefined}>
@@ -31,7 +31,7 @@ export default function ActivityBadge({
         onClick={() => onCheck(session)}
         title={
           activity.detail
-            ? `${activity.detail} — Click to mark as checked.`
+            ? `${activity.detail.replace(/[.!?]*$/, '.')} Click to mark as checked.`
             : 'The agent finished and is waiting for you. Click to mark as checked.'
         }
         aria-label={`Mark ${session.name} as checked`}

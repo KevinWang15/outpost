@@ -143,7 +143,7 @@ export default function SessionSettingsDialog({
     return (
       <Dialog
         title={`Restart ${restartPrompt.name}?`}
-        description="Your changes have been saved. This session is still running with its previous settings — close and restart it now so the changes take effect?"
+        description="Your changes have been saved. This session is still running with its previous settings. Close and restart it now so the changes take effect?"
         busy={busy}
         onClose={onClose}
         footer={
@@ -269,7 +269,7 @@ export default function SessionSettingsDialog({
                   maxLength={128}
                   spellCheck={false}
                   list={rememberedForTool.length ? datalistId : undefined}
-                  placeholder="Auto — start a fresh conversation"
+                  placeholder="Auto: start a fresh conversation"
                   value={conversation}
                   onChange={event => setConversation(event.target.value)}
                 />

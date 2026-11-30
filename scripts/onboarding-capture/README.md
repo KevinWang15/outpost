@@ -12,9 +12,9 @@ npm run onboarding:capture
 
 Optional flags:
 
-- `npm run onboarding:capture -- --web-only` — regenerate only the Web UI screenshots (`web-*.png`)
-- `npm run onboarding:capture -- --desktop-only` — regenerate only the Outpost Desktop screenshots (`desktop-*.png`)
-- `npm run onboarding:capture -- --no-cache` — rebuild the GUI container image from scratch
+- `npm run onboarding:capture -- --web-only`: regenerate only the Web UI screenshots (`web-*.png`)
+- `npm run onboarding:capture -- --desktop-only`: regenerate only the Outpost Desktop screenshots (`desktop-*.png`)
+- `npm run onboarding:capture -- --no-cache`: rebuild the GUI container image from scratch
 
 ## What gets generated
 

@@ -16,13 +16,13 @@ Outpost Desktop combines your **local shell** (PowerShell, CMD, WSL on Windows; 
 ### Tabs and split panes
 
 - **New tabs (`+`)**: Click **+** in the title bar to pick any configured local shell profile or choose **Outpost session…** to connect or create a remote session. Drag tabs to reorder them or pull a tab out into its own window.
-- **Split pane chooser**: Triggering a split from anywhere — the toolbar **Split** button (left-click to split side by side, right-click to split top and bottom), keyboard shortcuts (`Ctrl+Shift+D` / `Cmd+D` side by side, `Ctrl+Alt+D` / `Cmd+Shift+D` top and bottom), the pane **···** menu, a tab right-click menu, or the terminal context menu — opens the same chooser menu as **+**, so you can open any local shell profile or an **Outpost session…** directly into the new split.
-- **Drag panes**: Drag any pane header or tab to split another pane — a cursor-following preview pill and contextual drop overlay show exactly where the pane will land (left, right, top, bottom, or as a new tab).
+- **Split pane chooser**: Every way of splitting opens the same chooser menu as **+**, so you can open any local shell profile or an **Outpost session…** directly into the new split. You can split from the toolbar **Split** button (left-click to split side by side, right-click to split top and bottom), keyboard shortcuts (`Ctrl+Shift+D` / `Cmd+D` side by side, `Ctrl+Alt+D` / `Cmd+Shift+D` top and bottom), the pane **···** menu, a tab right-click menu, or the terminal context menu.
+- **Drag panes**: Drag any pane header or tab to split another pane. A cursor-following preview pill and contextual drop overlay show exactly where the pane will land (left, right, top, bottom, or as a new tab).
 - **Quick switcher**: Press `Ctrl+Shift+P` (`Cmd+P` on macOS) to search and switch between open panes and remote sessions, ordered by most recently used.
 
 ### Terminal search
 
-Press `Ctrl+Shift+F` (`Cmd+F` on macOS) in Outpost Desktop — or `Ctrl+F` (`Cmd+F`) in the Web terminal — to open the iTerm2-style find bar:
+Press `Ctrl+Shift+F` (`Cmd+F` on macOS) in Outpost Desktop, or `Ctrl+F` (`Cmd+F`) in the Web terminal, to open the iTerm2-style find bar:
 
 - Incremental highlighting across both the visible viewport and full scrollback history.
 - Toggle **Case sensitive** (`Aa`), **Whole word** (`W`), and **Regex** (`.*`).
@@ -42,7 +42,7 @@ Press `Ctrl+Shift+F` (`Cmd+F` on macOS) in Outpost Desktop — or `Ctrl+F` (`Cmd
 
 ### Native ergonomics
 
-- **Image paste**: Copy a screenshot and paste normally (`Ctrl+V` / `Cmd+V`) — Outpost uploads the image to the remote machine and passes it to the coding agent (or choose **Paste image as file path** from the right-click menu).
+- **Image paste**: Copy a screenshot and paste normally (`Ctrl+V` / `Cmd+V`). Outpost uploads the image to the remote machine and passes it to the coding agent (or choose **Paste image as file path** from the right-click menu).
 - **Inline images**: Images that Kimi Code, Pi and omp show in their transcript (a pasted screenshot, an image a tool read) appear in the terminal, in Outpost Desktop and the web terminal alike, and come back when you reconnect. Click an image to open it full size in the image viewer, where you can zoom (Desktop) and save it. Pi and omp show images in their regular mode, not fullscreen.
 - **Newlines**: Press `Shift+Enter` to insert a literal newline in coding tools without submitting the prompt.
 - **Clipboard (OSC 52)**: Copy inside remote tools (including `tmux` or editors) and it lands on your local clipboard.

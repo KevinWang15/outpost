@@ -715,8 +715,8 @@ directly from the PTY stream via the standard OSC 7501 protocol
 (`shared/programStatus.ts`), following Ghostty's specification and limits:
 
 - When a program probes support with `OSC 7501 ; ? ST` (or `BEL`), the terminal
-  service answers immediately in stream order — before any trailing DA1 query
-  reaches `@xterm/headless` — with
+  service answers immediately in stream order, before any trailing DA1 query
+  reaches `@xterm/headless`, with
   `OSC 7501 ; ?:states=idle,working,done,blocked,error:kinds=permission,question,auth`
   using the same terminator.
 - Status reports (`state`, `kind`, `progress`, `id`, `app`, base64 `title` and
@@ -1349,11 +1349,11 @@ The table describes the existing test suites. The connectivity refactor also has
 
 | Layer | Tests |
 | --- | --- |
-| Machine | `tests/machine/` — the machine's modules in a disposable state directory: registry, creation receipts, forks, edits and switching, images, activity from hooks and transcripts, native stores and history reads, DeepSeek decoding, store readers, locks; opt-in real Claude Code, Codex, Kimi Code and Antigravity CLI hooks |
-| Server | `tests/unit/` — tokens, workspace, API validation and network policy, hosted isolation and revocation, the machine connection against a fake node, the broker against a fake terminal stream, contracts |
-| Whole path | `tests/integration/` — local machines over WebSocket; SSH in Docker with the built service in both modes; conversation discovery and history over real machine connections; conversation tracking from terminal hooks; chat through the node |
+| Machine | `tests/machine/`: the machine's modules in a disposable state directory: registry, creation receipts, forks, edits and switching, images, activity from hooks and transcripts, native stores and history reads, DeepSeek decoding, store readers, locks; opt-in real Claude Code, Codex, Kimi Code and Antigravity CLI hooks |
+| Server | `tests/unit/`: tokens, workspace, API validation and network policy, hosted isolation and revocation, the machine connection against a fake node, the broker against a fake terminal stream, contracts |
+| Whole path | `tests/integration/`: local machines over WebSocket; SSH in Docker with the built service in both modes; conversation discovery and history over real machine connections; conversation tracking from terminal hooks; chat through the node |
 | Browser | `tests/browser/` exercises machine setup, sessions, web terminals and the Desktop session handoff against a real backend. It also covers phone layout, WebGL rendering, clipboard copying and GPU context loss. |
-| Mobile browser | `tests/browser/mobile/` via `npm run test:mobile` — Chromium phone and WebKit phone/tablet: touch controls, viewport changes, copy/paste, notifications, and resume; real PTY input and resize coverage |
+| Mobile browser | `tests/browser/mobile/` via `npm run test:mobile`: Chromium phone and WebKit phone/tablet: touch controls, viewport changes, copy/paste, notifications, and resume; real PTY input and resize coverage |
 | Native desktop | `npm run test:desktop` exercises V3 restore, reconnect and layout logic. `npm --prefix desktop run test:ui` exercises GPUI controls, native shell I/O and moving a live pane across windows. |
 | Chat | `tests/unit/chat-*.test.ts` (journal, transcript, mentions, cron and prompts); `tests/integration/node-chat.test.ts` (chat host through the node: conversation timeline, one driver, Outpost tools, files, queue, DeepSeek and Kimi); `tests/integration/chat.test.ts` (hub with real chat hosts: channels, floor passing, session messages, schedules); `tests/browser/chat.spec.ts`. A scripted ACP agent (`tests/fixtures/acp-agent-fixture.py`) stands in for the tools; no model is called |
 | Desktop packaging | Manual `desktop.yml` workflow builds macOS arm64/x64 and Windows x64 installers; OS integration still needs native manual verification |

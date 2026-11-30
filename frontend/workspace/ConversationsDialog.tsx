@@ -86,7 +86,7 @@ export default function ConversationsDialog({
         </p>
       )}
       {!session.conversation && (
-        <p className="hint">No active conversation ID is pinned — the next start will begin a fresh conversation.</p>
+        <p className="hint">No active conversation ID is pinned. The next start will begin a fresh conversation.</p>
       )}
       {session.driver !== null && <p className="hint">{whileRunning}</p>}
       {conversations.length > 0 ? (

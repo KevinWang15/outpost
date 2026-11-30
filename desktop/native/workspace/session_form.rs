@@ -343,7 +343,7 @@ impl SessionForm {
         });
         let conversation = cx.new(|cx| {
             InputState::new(cx)
-                .placeholder("Auto — start a fresh conversation")
+                .placeholder("Auto: start a fresh conversation")
                 .max_length(MAX_CONVERSATION_LEN)
         });
         let instructions = cx.new(|cx| {
@@ -654,7 +654,7 @@ fn tool_option(id: &str, label: &str, cmd: &str, available: bool) -> ComboBoxOpt
     if available {
         opt.group("Available")
     } else {
-        opt.description("Not installed — set up on machine page")
+        opt.description("Not installed. Set it up on the machine page.")
             .group("Not installed")
             .disabled(true)
     }

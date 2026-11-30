@@ -334,7 +334,7 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
                         "  \x1b[32m✓\x1b[0m Updated \x1b[36msrc/middleware/rateLimit.ts\x1b[0m\r\n",
                         "  \x1b[32m✓\x1b[0m Added \x1b[36mtests/rateLimit.test.ts\x1b[0m \x1b[90m(6 passing)\x1b[0m\r\n\r\n",
                         "  All 6 rate-limit tests pass with Redis fallback.\r\n",
-                        "  Ready for review — press \x1b[1mEnter\x1b[0m to continue.\r\n\r\n",
+                        "  Ready for review. Press \x1b[1mEnter\x1b[0m to continue.\r\n\r\n",
                         "  \x1b[38;5;75m❯\x1b[0m "
                     );
                     p.feed(output.as_bytes(), cx);

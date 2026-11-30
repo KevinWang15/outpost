@@ -36,9 +36,9 @@ When the session is running through ACP, both the host and the coding tool run o
 ```text
 browser at /chat
         ⇅  one WebSocket per page: /api/chat (session lists, journals, actions)
-Outpost server — ChatHub: links to chat hosts, channels, deliveries, schedules
+Outpost server: ChatHub, which links to chat hosts, channels, deliveries, schedules
         ⇅  the machine connection, as for terminals: a chat stream through the node
-machine — outpost-terminal chat-serve (one per session, persistent)
+machine: outpost-terminal chat-serve (one per session, persistent)
         ⇅  ACP over stdio
 coding tool's ACP server: claude-agent-acp · codex-acp (bundled) · kimi acp · dsh · agy acp
         ⇅  the tool's own CLI and native store

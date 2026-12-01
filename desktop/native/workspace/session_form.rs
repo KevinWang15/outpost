@@ -1875,7 +1875,7 @@ impl Workspace {
         );
         if !creating {
             let conversation_problem = self.form.field_problem("conversation", cx);
-            let conversation = self.form.conversation_value(cx);
+            let conversation = self.form.conversation.read(cx).value().to_owned();
             let mut actions = row().gap(px(6.));
             let remembered = self.form.remembered();
             if !remembered.is_empty() {

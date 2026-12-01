@@ -542,8 +542,8 @@ impl Workspace {
                                         )
                                         .child(text("lines", 12., 0x888888))
                                         .child(
-                                            button("apply-scrollback", false, cx, |s, _, cx| {
-                                                s.save_history_limit(cx)
+                                            button("apply-scrollback", false, cx, |s, w, cx| {
+                                                s.save_history_limit(w, cx)
                                             })
                                             .py(px(5.))
                                             .px(px(10.))

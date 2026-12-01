@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { CornerDownRight } from 'lucide-react'
 import type { DirectorySuggestions } from '../../shared/model'
+import { FieldMessage } from '../ui/FieldMessage'
 
 export type DirectorySource = (path: string, signal: AbortSignal) => Promise<DirectorySuggestions>
 type Lookup = { source: DirectorySource; path: string; data?: DirectorySuggestions; error?: string }
@@ -9,10 +10,13 @@ export default function DirectoryInput({
   source,
   value,
   onChange,
+  error,
 }: {
   source: DirectorySource
   value?: string
   onChange?: (path: string) => void
+  /** What an error said about the directory, until it is edited. */
+  error?: string
 }) {
   const id = useId()
   const field = useRef<HTMLDivElement>(null)
@@ -119,6 +123,7 @@ export default function DirectoryInput({
     <div
       ref={field}
       className="field directory-field"
+      data-error-field="rootDir"
       onBlur={event => {
         if (!event.currentTarget.contains(event.relatedTarget)) {
           setOpen(false)
@@ -153,6 +158,7 @@ export default function DirectoryInput({
           aria-controls={visible ? `${id}-list` : undefined}
           aria-activedescendant={activeId}
           aria-describedby={`${id}-help`}
+          aria-invalid={error ? true : undefined}
         />
         {visible && (
           <div className="directory-popup">
@@ -198,6 +204,7 @@ export default function DirectoryInput({
           </div>
         )}
       </div>
+      <FieldMessage text={error} />
       <small id={`${id}-help`}>An absolute or ~/ path on the machine. Suggestions are live.</small>
     </div>
   )

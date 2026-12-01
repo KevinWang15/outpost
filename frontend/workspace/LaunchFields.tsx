@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { ChevronRight, Plus, Trash2 } from 'lucide-react'
 import { appliesIn, harnessLabel, supportsTerminal, type HarnessId } from '../../shared/harnesses'
 import { envRow, type LaunchDraft } from '../../shared/sessionSettings'
+import type { ErrorField } from '../../shared/errors'
+import { FieldMessage } from '../ui/FieldMessage'
 
 const where = (drivers: readonly string[]) =>
   drivers.length === 2 ? 'in terminals and in chat' : `in ${drivers[0]} only`
@@ -17,13 +19,17 @@ export default function LaunchFields({
   tool,
   value,
   onChange,
+  errorFor = () => undefined,
 }: {
   tool: HarnessId | undefined
   value: LaunchDraft
   onChange: (value: LaunchDraft) => void
+  /** What an error said about one of these fields, until it is edited. */
+  errorFor?: (field: ErrorField) => string | undefined
 }) {
   const label = tool ? harnessLabel(tool) : 'the coding tool'
   const set = (change: Partial<LaunchDraft>) => onChange({ ...value, ...change })
+  const invalid = (field: ErrorField) => (errorFor(field) ? true : undefined)
   const instructions = tool ? appliesIn(tool, 'instructions') : ['terminal', 'chat']
   const servers = tool ? appliesIn(tool, 'servers') : ['terminal', 'chat']
   const terminal = !tool || supportsTerminal(tool)
@@ -33,7 +39,7 @@ export default function LaunchFields({
   )
   return (
     <>
-      <label className="field">
+      <label className="field" data-error-field="instructions">
         <span className="label">Instructions</span>
         <textarea
           name="instructions"
@@ -42,7 +48,9 @@ export default function LaunchFields({
           value={value.instructions}
           onChange={event => set({ instructions: event.target.value })}
           placeholder="Optional. A role or rules for this session, e.g. “You review pull requests. Be concise.”"
+          aria-invalid={invalid('instructions')}
         />
+        <FieldMessage text={errorFor('instructions')} />
         <small>
           {instructions.length
             ? `Added to ${label}’s own instructions, ${where(instructions)}.`
@@ -56,7 +64,7 @@ export default function LaunchFields({
         </summary>
         <div className="field">
           <div className="field-pair">
-            <label className="field">
+            <label className="field" data-error-field="model">
               <span className="label">Model</span>
               <input
                 name="model"
@@ -65,9 +73,11 @@ export default function LaunchFields({
                 value={value.model}
                 onChange={event => set({ model: event.target.value })}
                 placeholder="Tool default"
+                aria-invalid={invalid('model')}
               />
+              <FieldMessage text={errorFor('model')} />
             </label>
-            <label className="field">
+            <label className="field" data-error-field="mode">
               <span className="label">Agent mode in Chat</span>
               <input
                 name="mode"
@@ -76,7 +86,9 @@ export default function LaunchFields({
                 value={value.mode}
                 onChange={event => set({ mode: event.target.value })}
                 placeholder="Tool default"
+                aria-invalid={invalid('mode')}
               />
+              <FieldMessage text={errorFor('mode')} />
             </label>
           </div>
           <small>
@@ -84,7 +96,7 @@ export default function LaunchFields({
             Chat applies both settings when it opens a conversation.
           </small>
         </div>
-        <label className="field">
+        <label className="field" data-error-field="mcpServers">
           <span className="label">MCP servers</span>
           <textarea
             name="mcpServers"
@@ -94,14 +106,16 @@ export default function LaunchFields({
             value={value.servers}
             onChange={event => set({ servers: event.target.value })}
             placeholder={serversExample}
+            aria-invalid={invalid('mcpServers')}
           />
+          <FieldMessage text={errorFor('mcpServers')} />
           <small>
             A JSON object in the usual mcpServers format: a command with args and env, or "type": "http" with a url and
             headers. Added alongside Outpost’s own server, {where(servers)}.
           </small>
         </label>
         {terminal && (
-          <label className="field">
+          <label className="field" data-error-field="args">
             <span className="label">Arguments</span>
             <textarea
               name="args"
@@ -111,12 +125,15 @@ export default function LaunchFields({
               value={value.args}
               onChange={event => set({ args: event.target.value })}
               placeholder="--verbose"
+              aria-invalid={invalid('args')}
             />
+            <FieldMessage text={errorFor('args')} />
             <small>Appended to the {label} command in terminals. Bash quoting and expansion apply.</small>
           </label>
         )}
-        <div className="field">
+        <div className={errorFor('env') ? 'field invalid' : 'field'} data-error-field="env">
           <span className="label">Environment variables</span>
+          <FieldMessage text={errorFor('env')} />
           {value.env.map((variable, index) => (
             <div className="env-row" key={variable.id}>
               <input

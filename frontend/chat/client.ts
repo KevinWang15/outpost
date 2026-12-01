@@ -21,7 +21,7 @@ import { transcript, type Transcript } from '../../shared/chatTranscript'
 import { parseSessionFile } from '../../shared/sessionFiles'
 import { SessionFiles } from '../files/sessionFiles'
 import { ApiError } from '../api'
-import type { RemoteErrorCode } from '../../shared/machine'
+import { errorDetails, type ErrorDetails } from '../../shared/errors'
 
 interface Conversation {
   journal: ChatJournal | null
@@ -41,8 +41,7 @@ interface ChannelState {
 type Status = 'connecting' | 'live' | 'closed'
 type Request = Extract<ChatClientMessage, { id: string }>
 type ChatRequest = Request extends infer R ? (R extends Request ? Omit<R, 'id'> : never) : never
-interface Result {
-  code?: RemoteErrorCode
+interface Result extends ErrorDetails {
   ok: boolean
   message?: string
   data?: unknown
@@ -243,7 +242,7 @@ export class ChatClient {
   /** Like request, but throws the server's message. */
   async call<T = unknown>(message: ChatRequest): Promise<T> {
     const result = await this.request(message)
-    if (!result.ok) throw new ApiError(result.message ?? 'The request failed.', 0, result.code)
+    if (!result.ok) throw new ApiError(result.message ?? 'The request failed.', 0, result)
     return result.data as T
   }
 
@@ -339,7 +338,7 @@ export class ChatClient {
       case 'result': {
         const resolve = this.pending.get(message.id)
         this.pending.delete(message.id)
-        resolve?.({ ok: message.ok, message: message.message, code: message.code, data: message.data })
+        resolve?.({ ok: message.ok, message: message.message, data: message.data, ...errorDetails(message) })
         break
       }
       case 'closed':

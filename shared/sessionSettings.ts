@@ -5,6 +5,7 @@ import { Value } from 'typebox/value'
 import { harnessIds, harnessLabel, nativeIdHint, validNativeId } from './harnesses'
 import type { LaunchSettings, Session, SessionInput, SessionSettings, SessionUpdate } from './model'
 import { sessionSettings } from './schemas'
+import { errorField, FieldError } from './errors'
 
 /** A form's copy of launch settings: text as typed, environment as rows. */
 export interface LaunchDraft {
@@ -40,13 +41,13 @@ export const launchDraft = (settings?: LaunchSettings): LaunchDraft => ({
 /** The settings a draft holds. Throws when the form cannot express them. */
 export function readDraft(draft: LaunchDraftValues): LaunchSettings {
   const names = draft.env.map(row => row.name)
-  if (new Set(names).size !== names.length) throw new Error('Environment variable names must be unique.')
+  if (new Set(names).size !== names.length) throw new FieldError('Environment variable names must be unique.', 'env')
   let mcpServers: LaunchSettings['mcpServers'] = {}
   if (draft.servers.trim())
     try {
       mcpServers = JSON.parse(draft.servers)
     } catch (error) {
-      throw new Error(`MCP servers are not valid JSON: ${(error as Error).message}`, { cause: error })
+      throw new FieldError(`MCP servers are not valid JSON: ${(error as Error).message}`, 'mcpServers')
     }
   return {
     instructions: draft.instructions.trim() || null,
@@ -72,38 +73,52 @@ const hints: Record<string, string> = {
   mcpServers: 'mcpServers maps names (letters, digits, _ and -; not “outpost”, Outpost’s own) to servers, at most 16',
 }
 
-/** What is wrong with session settings, in words, or null when they are valid. */
-export function settingsProblem(value: unknown): string | null {
+/** What is wrong with session settings, in words and naming the field, or null when
+ * they are valid. */
+export function settingsProblem(value: unknown): FieldError | null {
+  const problem = settingsWords(value)
+  if (!problem) return null
+  const [message, field] = problem
+  return new FieldError(message, errorField(field) ? field : undefined)
+}
+
+function settingsWords(value: unknown): [message: string, field?: string] | null {
   if (Value.Check(sessionSettings, value)) {
     const settings = value as SessionSettings
     if (settings.conversation !== null && !validNativeId(settings.tool, settings.conversation))
-      return `Invalid conversation ID for ${harnessLabel(settings.tool)}: expected ${nativeIdHint(settings.tool)}.`
+      return [
+        `Invalid conversation ID for ${harnessLabel(settings.tool)}: expected ${nativeIdHint(settings.tool)}.`,
+        'conversation',
+      ]
     return null
   }
   // Unions report every branch they tried; skip those summaries.
   const errors = Value.Errors(sessionSettings, value).filter(item => !['anyOf', 'boolean'].includes(item.keyword))
   const error = errors[0]
-  if (!error) return 'These settings are not valid.'
+  if (!error) return ['These settings are not valid.']
   const [field, server] = error.instancePath.split('/').slice(1)
   if (!field) {
     const params = error.params as { additionalProperties?: string[]; requiredProperties?: string[] }
     if (params.additionalProperties)
-      return `Unknown setting ${params.additionalProperties.join(', ')}. The settings are ${Object.keys(hints).join(', ')}.`
-    if (params.requiredProperties) return `Missing setting ${params.requiredProperties.join(', ')}.`
-    return 'The settings must be one JSON object.'
+      return [
+        `Unknown setting ${params.additionalProperties.join(', ')}. The settings are ${Object.keys(hints).join(', ')}.`,
+      ]
+    if (params.requiredProperties) return [`Missing setting ${params.requiredProperties.join(', ')}.`]
+    return ['The settings must be one JSON object.']
   }
   if (field === 'mcpServers' && server) {
     const detail = errors.find(
       item => item.instancePath.startsWith(`/mcpServers/${server}/`) && !['const', 'required'].includes(item.keyword),
     )
-    return (
+    return [
       `MCP server ${server} needs a "command" (with optional "args" and "env"), or "type": "http" with a "url" and optional "headers".` +
-      (detail
-        ? ` Its ${detail.instancePath.split('/').slice(3).join('.')} ${detail.keyword === 'pattern' ? 'is not valid' : detail.message}.`
-        : '')
-    )
+        (detail
+          ? ` Its ${detail.instancePath.split('/').slice(3).join('.')} ${detail.keyword === 'pattern' ? 'is not valid' : detail.message}.`
+          : ''),
+      field,
+    ]
   }
-  return `Invalid ${field}: ${hints[field] ?? error.message}.`
+  return [`Invalid ${field}: ${hints[field] ?? error.message}.`, field]
 }
 
 /** Settings from Edit source, checked. */
@@ -115,7 +130,7 @@ export function parseSource(text: string): SessionSettings {
     throw new Error(`This is not valid JSON: ${(error as Error).message}`, { cause: error })
   }
   const problem = settingsProblem(value)
-  if (problem) throw new Error(problem)
+  if (problem) throw problem
   return value as SessionSettings
 }
 
@@ -136,7 +151,7 @@ export function formSettings(
 ): SessionSettings {
   const settings = { ...fields, ...readDraft(draft) }
   const problem = settingsProblem(settings)
-  if (problem) throw new Error(problem)
+  if (problem) throw problem
   return settings
 }
 
@@ -216,6 +231,6 @@ export function newSessionInput(
     delivery: 'auto',
     ...launch,
   })
-  if (problem) throw new Error(problem)
+  if (problem) throw problem
   return { ...fields, ...launch }
 }

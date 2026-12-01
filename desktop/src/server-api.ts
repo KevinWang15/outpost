@@ -1,13 +1,17 @@
-import { remoteErrorCode, type RemoteErrorCode } from '../../shared/machine'
+import { errorDetails, type ErrorDetails, type ErrorField, type ErrorCode } from '../../shared/errors'
 /** Native HTTP requests never follow redirects or share browser cookies. */
 export class ServerApiError extends Error {
+  /** A reason the app acts on, e.g. `directory-missing`. */
+  readonly code?: ErrorCode
+  /** The form field the error is about. */
+  readonly field?: ErrorField
   constructor(
     message: string,
     readonly status: number,
-    /** A reason the app acts on, e.g. `directory-missing`. */
-    readonly code?: RemoteErrorCode,
+    details: ErrorDetails = {},
   ) {
     super(message)
+    Object.assign(this, errorDetails(details))
   }
 }
 export async function serverRequest(
@@ -60,8 +64,7 @@ export async function serverRequest(
       data && typeof data === 'object' && 'message' in data && typeof data.message === 'string'
         ? data.message.slice(0, 1024)
         : `Server returned ${response.status}.`
-    const code = data && typeof data === 'object' && 'code' in data ? data.code : undefined
-    throw new ServerApiError(message, response.status, remoteErrorCode(code) ? code : undefined)
+    throw new ServerApiError(message, response.status, errorDetails(data))
   }
   return data
 }

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { quote } from '../../shared/shell'
 import { api } from '../api'
 import { CopyField } from '../ui/CopyField'
+import { useShowError } from '../ui/error-context'
 
 type Enrollment = { code: string; expiresAt: string; origin: string }
 
@@ -11,6 +12,7 @@ export default function MachineInstall({ id, onReady }: { id: string; onReady: (
   const [connected, setConnected] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const showError = useShowError()
   const path = '/targets/' + encodeURIComponent(id) + '/enrollment'
   useEffect(() => {
     const controller = new AbortController()
@@ -57,7 +59,7 @@ export default function MachineInstall({ id, onReady }: { id: string; onReady: (
     try {
       setSetup(await api<Enrollment>(path, 'POST'))
     } catch (problem) {
-      setError((problem as Error).message)
+      showError('Could not create the install command', problem)
     } finally {
       setBusy(false)
     }

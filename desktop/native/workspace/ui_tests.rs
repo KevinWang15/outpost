@@ -800,7 +800,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             s.prefs.unlimited_scrollback = false;
             s.history_input
                 .update(cx, |i, cx| i.set_value_silent("42", cx));
-            s.save_history_limit(cx);
+            s.save_history_limit(w, cx);
             assert_eq!(s.prefs.history(), 42);
             assert!(s.prefs.is_custom());
             pane.update(cx, |p, cx| {
@@ -3131,6 +3131,69 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             s.submit(w, cx);
         });
         assert_eq!(created(&commands).expect("submitted")["form"]["createDirectory"], false);
+        // Something the person did failed: an error window says what. The field the error
+        // names is marked, and has the focus once the window closes; editing it clears it.
+        let taken = "A session with this name already exists on this machine. Choose another name.";
+        form.update(|s, w, cx| {
+            s.event(
+                json!({"event":"error","window":1,"op":"create","title":"Could not create the session","field":"name","message":taken}),
+                w,
+                cx,
+            );
+            assert!(s.message.is_empty(), "the window, not the status bar, reports it");
+            assert_eq!(
+                s.error_showing,
+                Some(("Could not create the session".into(), taken.into()))
+            );
+            assert_eq!(s.form.field_problem("name", cx).as_deref(), Some(taken));
+            assert!(!s.form.busy, "the form can be submitted again");
+        });
+        assert!(prompts.has_pending_prompt());
+        prompts.simulate_prompt_answer("OK");
+        prompts.run_until_parked();
+        form.update(|s, w, cx| {
+            assert!(s.error_showing.is_none());
+            assert!(
+                s.form.name.read(cx).focus_handle(cx).is_focused(w),
+                "the named field has the focus"
+            );
+            s.form
+                .name
+                .update(cx, |name, cx| name.set_value_silent("Another project", cx));
+            assert!(s.form.field_problem("name", cx).is_none(), "an edit clears the mark");
+            // One window at a time, and the same error waiting twice shows once.
+            let gone = json!({"event":"error","op":"openSession","title":"Could not open the session","message":"Gone."});
+            s.event(gone.clone(), w, cx);
+            s.event(gone, w, cx);
+            // A launch setting's error opens Launch options to show its field.
+            s.form.launch_open = false;
+            s.event(
+                json!({"event":"error","op":"create","title":"Could not create the session","field":"args","message":"Invalid Bash argument syntax"}),
+                w,
+                cx,
+            );
+            assert!(s.form.launch_open);
+            assert!(s.form.field_problem("args", cx).is_some());
+            assert_eq!(s.errors.len(), 1, "the repeat was dropped");
+            // A failure nobody started has no title: the status bar shows it.
+            s.event(json!({"event":"error","message":"Could not refresh sessions."}), w, cx);
+            assert_eq!(s.message, "Could not refresh sessions.");
+        });
+        form.draw();
+        prompts.simulate_prompt_answer("OK");
+        prompts.run_until_parked();
+        form.read(|s, _| {
+            assert_eq!(
+                s.error_showing.as_ref().map(|e| e.0.as_str()),
+                Some("Could not create the session")
+            )
+        });
+        prompts.simulate_prompt_answer("OK");
+        prompts.run_until_parked();
+        assert!(!prompts.has_pending_prompt());
+        form.update(|s, w, cx| {
+            assert!(s.form.args.read(cx).focus_handle(cx).is_focused(w));
+        });
         form.update(|_, w, _| w.remove_window());
         prompts.run_until_parked();
     }

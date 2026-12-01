@@ -97,7 +97,11 @@ test('the workspace edits a session and lists its conversations', async ({ page 
   // Invalid arguments are refused with Bash's reason, and nothing changes.
   await again.getByLabel('Arguments').fill('"unclosed')
   await again.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(again.getByRole('alert')).toContainText('Invalid Bash argument syntax')
+  const failure = page.getByRole('alertdialog', { name: 'Could not save the session' })
+  await expect(failure).toContainText('Invalid Bash argument syntax')
+  await failure.getByRole('button', { name: 'OK', exact: true }).click()
+  await expect(again.getByLabel('Arguments')).toHaveAttribute('aria-invalid', 'true')
+  await expect(again.getByLabel('Arguments')).toBeFocused()
   await again.getByRole('button', { name: 'Cancel' }).click()
 
   await page.getByRole('button', { name: 'More actions for Release builder' }).click()
@@ -144,10 +148,15 @@ test('Edit source edits every setting as JSON, and a new session can copy them',
   // Mistakes are explained before anything is saved.
   await source.fill(JSON.stringify({ ...shown, extra: true }))
   await settings.getByRole('button', { name: 'Edit as form' }).click()
-  await expect(settings.getByRole('alert')).toContainText('Unknown setting extra')
+  const unreadable = page.getByRole('alertdialog', { name: 'Could not read the settings' })
+  await expect(unreadable).toContainText('Unknown setting extra')
+  await unreadable.getByRole('button', { name: 'OK', exact: true }).click()
+  await expect(source).toBeVisible()
   await source.fill(JSON.stringify({ ...shown, mcpServers: { docs: { url: 'https://example.com/mcp' } } }))
   await settings.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(settings.getByRole('alert')).toContainText('MCP server docs needs a "command"')
+  const unsaved = page.getByRole('alertdialog', { name: 'Could not save the session' })
+  await expect(unsaved).toContainText('MCP server docs needs a "command"')
+  await unsaved.getByRole('button', { name: 'OK', exact: true }).click()
   const edited = {
     ...shown,
     model: 'opus',

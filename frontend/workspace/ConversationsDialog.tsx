@@ -5,6 +5,7 @@ import { harnessLabel } from '../../shared/harnesses'
 import { Dialog } from '../ui/Dialog'
 import { ToolIcon } from '../ui/ToolIcon'
 import { relativeTime } from './labels'
+import { useShowError } from '../ui/error-context'
 
 /** A session's remembered conversations, newest first; choosing an earlier one resumes it at the next start. */
 export default function ConversationsDialog({
@@ -22,7 +23,7 @@ export default function ConversationsDialog({
   onClose: () => void
 }) {
   const [busy, setBusy] = useState<string | null>(null)
-  const [error, setError] = useState('')
+  const showError = useShowError()
   const current = session.conversation
     ? (session.conversations.find(item => item.id === session.conversation && item.tool === session.tool) ?? null)
     : null
@@ -31,26 +32,24 @@ export default function ConversationsDialog({
 
   async function choose(conversation: string, reclaim = false) {
     setBusy(conversation)
-    setError('')
     try {
       await onSwitch(conversation, reclaim ? { reclaim: true } : undefined)
       onClose()
     } catch (problem) {
-      setError((problem as Error).message)
       setBusy(null)
+      showError(reclaim ? 'Could not move the conversation back' : 'Could not switch the conversation', problem)
     }
   }
 
   async function startNew() {
     if (!onNewConversation) return
     setBusy('__new__')
-    setError('')
     try {
       await onNewConversation()
       onClose()
     } catch (problem) {
-      setError((problem as Error).message)
       setBusy(null)
+      showError('Could not start a new conversation', problem)
     }
   }
 
@@ -145,11 +144,6 @@ export default function ConversationsDialog({
         </ul>
       ) : (
         <p className="muted">No remembered conversations yet.</p>
-      )}
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
       )}
     </Dialog>
   )

@@ -19,7 +19,6 @@ import { appleMobile, isMac } from '../browser'
 import { useDesktopEntry } from '../desktop/useDesktopEntry'
 import { CopyField } from '../ui/CopyField'
 import { Link } from '../ui/Link'
-import { useToast } from '../ui/toast-context'
 import { ToolIcon } from '../ui/ToolIcon'
 import {
   DESKTOP_RELEASES_URL,
@@ -30,6 +29,7 @@ import {
 } from './onboardingContent'
 import { ActivityExample, OnboardingMap, type ExampleActivity } from './OnboardingMap'
 import { onboardingHref } from './onboardingState'
+import { useShowError } from '../ui/error-context'
 
 /** Outpost Desktop exists for macOS and Windows; everything else uses the Web terminal. */
 type Platform = 'mac' | 'windows' | 'other'
@@ -187,7 +187,7 @@ function InstallDesktop({ platform }: { platform: Platform }) {
 }
 
 function ConnectDesktop({ onDone }: { onDone: () => void }) {
-  const toast = useToast()
+  const showError = useShowError()
   const openDesktop = useDesktopEntry()
   return (
     <ol className="onboarding-actions">
@@ -203,7 +203,7 @@ function ConnectDesktop({ onDone }: { onDone: () => void }) {
                 openDesktop()
                 onDone()
               } catch (error) {
-                toast(error instanceof Error ? error.message : 'Could not open Outpost Desktop.', 'error')
+                showError('Could not open Outpost Desktop', error)
               }
             }}
           >

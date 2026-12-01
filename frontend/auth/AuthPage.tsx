@@ -4,6 +4,7 @@ import { ArrowRight, CheckCircle2, Eye, EyeOff, Mail, MailCheck } from 'lucide-r
 import type { AuthMessage } from '../../shared/auth'
 import { api, ApiError } from '../api'
 import { useAuth } from './useAuth'
+import { useShowError } from '../ui/error-context'
 
 function AuthLink({ href, children }: { href: string; children: ReactNode }) {
   const { navigate } = useAuth()
@@ -38,11 +39,19 @@ export default function AuthPage({ path }: { path: string }) {
     [confirmation, setConfirmation] = useState('')
   const [showPassword, setShowPassword] = useState(false),
     [busy, setBusy] = useState(false)
-  const [error, setError] = useState(''),
-    [unverified, setUnverified] = useState(false)
+  const showError = useShowError()
+  const [unverified, setUnverified] = useState(false)
   const [message, setMessage] = useState('')
   const [devUrl, setDevUrl] = useState('')
   const [complete, setComplete] = useState(false)
+  // The error window's title when the form fails.
+  const failures = {
+    login: 'Could not sign in',
+    signup: 'Could not create the account',
+    verify: 'Could not verify the email',
+    forgot: 'Could not send the reset email',
+    reset: 'Could not reset the password',
+  }
   const titles = {
     login: 'Welcome back.',
     signup: 'Create your Outpost account.',
@@ -61,7 +70,6 @@ export default function AuthPage({ path }: { path: string }) {
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    setError('')
     setUnverified(false)
     setBusy(true)
     try {
@@ -100,8 +108,8 @@ export default function AuthPage({ path }: { path: string }) {
         setDevUrl(result.devUrl ?? '')
       }
     } catch (problem) {
-      setError((problem as Error).message)
-      setUnverified(problem instanceof ApiError && problem.code === 'EMAIL_NOT_VERIFIED')
+      showError(failures[kind], problem)
+      setUnverified(problem instanceof ApiError && problem.code === 'email-not-verified')
     } finally {
       setBusy(false)
     }
@@ -220,11 +228,6 @@ export default function AuthPage({ path }: { path: string }) {
                   </label>
                 )}
               </>
-            )}
-            {error && (
-              <p className="error" role="alert">
-                {error}
-              </p>
             )}
             {unverified && (
               <p className="auth-recovery">

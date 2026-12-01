@@ -661,10 +661,7 @@ impl Workspace {
     ) {
         match crate::open_workspace_at(false, placement, cx) {
             Ok(h) => self.transfer_to(target, h, Destination::Tab, w, cx),
-            Err(e) => {
-                self.message = e.to_string();
-                cx.notify()
-            }
+            Err(e) => self.show_error("Could not open a new window", e.to_string(), w, cx),
         }
     }
     fn update_ghost(

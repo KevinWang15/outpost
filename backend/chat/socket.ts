@@ -26,7 +26,7 @@ import { compileSchema } from '../validate'
 import type { ChatClient, ChatHub } from './hub'
 import type { LinkEvent } from './links'
 import type { ChatTokens } from './tokens'
-import { remoteErrorCode } from '../../shared/machine'
+import { errorDetails } from '../../shared/errors'
 
 const validMessage = compileSchema(chatClientMessage)
 type CloseReason = Extract<ChatServerMessage, { type: 'closed' }>['reason']
@@ -115,14 +115,7 @@ class Connection implements ChatClient {
         })
     } catch (error) {
       if (id) {
-        const code = (error as { code?: unknown }).code
-        this.send({
-          type: 'result',
-          id,
-          ok: false,
-          message: (error as Error).message,
-          ...(remoteErrorCode(code) ? { code } : {}),
-        })
+        this.send({ type: 'result', id, ok: false, message: (error as Error).message, ...errorDetails(error) })
       }
     }
   }

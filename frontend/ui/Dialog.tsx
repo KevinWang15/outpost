@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { X } from 'lucide-react'
+import { useShowError } from './error-context'
 
 /** Modal dialog. Escape closes it until something in it is edited; after that only
  * its Close and Cancel controls do, so a draft is never lost to a stray key. Dialogs
@@ -15,16 +16,19 @@ export function Dialog({
   busy = false,
   drafts = true,
   className = '',
+  role,
 }: {
   title: ReactNode
   description?: ReactNode
   onClose: () => void
-  children: ReactNode
+  children?: ReactNode
   footer?: ReactNode
   size?: 'small' | 'medium' | 'large'
   busy?: boolean
   drafts?: boolean
   className?: string
+  /** `alertdialog` for the error window. */
+  role?: 'alertdialog'
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const edited = useRef(false)
@@ -36,6 +40,7 @@ export function Dialog({
     <dialog
       ref={ref}
       className={`dialog dialog-${size} ${className}`}
+      role={role}
       closedby="closerequest"
       aria-labelledby={`${id}-title`}
       aria-describedby={description ? `${id}-description` : undefined}
@@ -55,7 +60,7 @@ export function Dialog({
           <X size={18} />
         </button>
       </header>
-      <div className="dialog-body">{children}</div>
+      {children != null && children !== false && <div className="dialog-body">{children}</div>}
       {footer && <footer className="dialog-footer">{footer}</footer>}
     </dialog>
   )
@@ -65,6 +70,7 @@ export function Confirm({
   title,
   description,
   action,
+  failure,
   onConfirm,
   onClose,
   danger = true,
@@ -72,21 +78,23 @@ export function Confirm({
   title: string
   description: string
   action: string
+  /** The error window's title if the action fails, e.g. "Could not delete the session". */
+  failure: string
   onConfirm: () => Promise<void>
   onClose: () => void
   /** A destructive action; otherwise the action is the primary button. */
   danger?: boolean
 }) {
-  const [working, setWorking] = useState(false),
-    [error, setError] = useState('')
+  const showError = useShowError()
+  const [working, setWorking] = useState(false)
   async function confirm() {
     setWorking(true)
-    setError('')
     try {
       await onConfirm()
       onClose()
     } catch (problem) {
-      setError((problem as Error).message)
+      // Stays open, so the person can try again or cancel.
+      showError(failure, problem)
       setWorking(false)
     }
   }
@@ -111,12 +119,6 @@ export function Confirm({
           </button>
         </>
       }
-    >
-      {error ? (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      ) : null}
-    </Dialog>
+    />
   )
 }

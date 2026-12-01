@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import type { SessionFile } from '../../shared/sessionFiles'
 import type { SessionFiles } from './sessionFiles'
+import { useShowError } from '../ui/error-context'
 
 /** Shared list reconciliation and actions for the terminal panel, chat panel and viewer.
  * Pass `clearOnUnmount = true` only when the caller exclusively owns `access`. */
 export function useSessionFiles(access: SessionFiles, connected: boolean, revision = 0, clearOnUnmount = false) {
   const [files, setFiles] = useState<SessionFile[]>([])
-  const [error, setError] = useState('')
+  /** Why the list could not be read; it is read again every 30 seconds. */
   const [loadError, setLoadError] = useState('')
+  const showError = useShowError()
   const [busy, setBusy] = useState<{ id: string; remove: boolean } | null>(null)
   const [refresh, setRefresh] = useState(0)
   const [loaded, setLoaded] = useState(false)
@@ -62,7 +64,6 @@ export function useSessionFiles(access: SessionFiles, connected: boolean, revisi
     const controller = new AbortController()
     transfer.current = controller
     setBusy({ id: file.id, remove })
-    setError('')
     try {
       if (remove) {
         await access.remove(file.id, AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)]))
@@ -73,7 +74,8 @@ export function useSessionFiles(access: SessionFiles, connected: boolean, revisi
         }
       } else await access.download(file)
     } catch (error) {
-      if (!controller.signal.aborted) setError((error as Error).message)
+      if (!controller.signal.aborted)
+        showError(remove ? 'Could not delete the file' : 'Could not download the file', error)
     } finally {
       if (!controller.signal.aborted) setBusy(null)
       if (transfer.current === controller) transfer.current = null
@@ -82,11 +84,10 @@ export function useSessionFiles(access: SessionFiles, connected: boolean, revisi
   return {
     files,
     loaded,
-    error: error || loadError,
+    error: loadError,
     busy,
     act,
     refresh: () => {
-      setError('')
       setRefresh(value => value + 1)
     },
   }

@@ -227,6 +227,10 @@ textarea {
     background: var(--surface-muted);
     color: var(--text);
   }
+  // A field an error named, until it is edited.
+  &[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
 }
 textarea {
   resize: vertical;
@@ -307,6 +311,12 @@ kbd {
   > small {
     color: var(--muted);
     font-size: 12px;
+    &.error {
+      color: var(--danger);
+    }
+  }
+  &.invalid input:not([type='checkbox'], [type='radio']) {
+    border-color: var(--danger);
   }
 }
 .label {
@@ -1379,6 +1389,22 @@ textarea.code,
 }
 
 /* Dialogs and menus */
+.error-dialog {
+  .error-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    > svg {
+      color: var(--danger);
+    }
+  }
+  .dialog-header p {
+    margin-top: 8px;
+    color: var(--ink);
+    font-size: 13.5px;
+    white-space: pre-wrap;
+  }
+}
 .dialog {
   width: min(560px, calc(100vw - 24px));
   max-height: calc(100dvh - 24px);
@@ -1409,6 +1435,11 @@ textarea.code,
   justify-content: space-between;
   gap: 16px;
   padding: 18px 16px 0 22px;
+  // A dialog of only a question or a message has no body.
+  &:has(+ .dialog-footer),
+  &:last-child {
+    padding-bottom: 22px;
+  }
   h2 {
     font-size: 16px;
     font-weight: 650;

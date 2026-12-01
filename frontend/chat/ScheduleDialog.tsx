@@ -6,6 +6,7 @@ import { Dialog } from '../ui/Dialog'
 import { useChat } from './context'
 import { DialogFooter } from './Dialogs'
 import { dateTime } from './format'
+import { useShowError } from '../ui/error-context'
 
 const presets = [
   { id: 'daily', label: 'Every day', cron: (h: number, m: number) => `${m} ${h} * * *` },
@@ -56,7 +57,7 @@ export function ScheduleDialog({
   const [enabled, setEnabled] = useState(existing?.enabled ?? true)
   const [custom, setCustom] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const showError = useShowError()
   const time = cron.match(/^(\d+) (\d+|\*) /)
   const [hour, minute] = [time && time[2] !== '*' ? Number(time[2]) : 9, time ? Number(time[1]) : 0]
   const preset = presets.find(item => item.cron(hour, minute) === cron)?.id ?? 'custom'
@@ -72,7 +73,6 @@ export function ScheduleDialog({
   async function submit(event: React.FormEvent) {
     event.preventDefault()
     setBusy(true)
-    setError('')
     try {
       const ref = parseSessionKey(target)
       if (!ref) throw new Error('Choose a target session.')
@@ -91,8 +91,8 @@ export function ScheduleDialog({
       })
       onClose()
     } catch (problem) {
-      setError((problem as Error).message)
       setBusy(false)
+      showError(existing ? 'Could not save the schedule' : 'Could not create the schedule', problem)
     }
   }
   return (
@@ -120,8 +120,8 @@ export function ScheduleDialog({
                       await client.call({ type: 'schedule-delete', scheduleId: existing.id })
                       onClose()
                     } catch (problem) {
-                      setError((problem as Error).message)
                       setBusy(false)
+                      showError('Could not delete the schedule', problem)
                     }
                   }}
                 >
@@ -134,7 +134,7 @@ export function ScheduleDialog({
                   onClick={() =>
                     void client
                       .call({ type: 'schedule-run', scheduleId: existing.id })
-                      .catch(problem => setError((problem as Error).message))
+                      .catch(problem => showError('Could not run the schedule', problem))
                   }
                 >
                   <Play size={14} /> Run now
@@ -261,7 +261,6 @@ export function ScheduleDialog({
             {existing.lastRun.ok ? 'replied' : existing.lastRun.message}
           </p>
         )}
-        {error && <p className="error">{error}</p>}
       </form>
     </Dialog>
   )

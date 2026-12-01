@@ -7,6 +7,7 @@
 import type { Scrollback } from './terminalService'
 import type { ActivityState } from './activity'
 import type { SessionFile } from './sessionFiles'
+import type { ErrorDetails } from './errors'
 
 export const machineProtocol = 8
 export interface OutboundEnrollmentReply {
@@ -29,17 +30,10 @@ export interface TerminalDelivery {
   files: SessionFile[]
 }
 
-export interface RemoteError {
+export interface RemoteError extends ErrorDetails {
   message: string
   status: number
-  code?: RemoteErrorCode
 }
-
-/** Reasons a client can act on, carried with a machine's error to the server and its clients. */
-export const remoteErrorCodes = ['directory-missing'] as const
-export type RemoteErrorCode = (typeof remoteErrorCodes)[number]
-export const remoteErrorCode = (value: unknown): value is RemoteErrorCode =>
-  (remoteErrorCodes as readonly unknown[]).includes(value)
 
 export type MachineMessage =
   /** node → server, once, before anything else. */

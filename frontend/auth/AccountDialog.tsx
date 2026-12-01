@@ -4,18 +4,18 @@ import { api } from '../api'
 import { Dialog } from '../ui/Dialog'
 import AccountKey from './AccountKey'
 import { useAuth } from './useAuth'
+import { useShowError } from '../ui/error-context'
 
 export default function AccountDialog({ onClose }: { onClose: () => void }) {
   const { user, refresh, navigate } = useAuth()
   const [name, setName] = useState(user!.name)
-  const [error, setError] = useState(''),
-    [message, setMessage] = useState(''),
+  const showError = useShowError()
+  const [message, setMessage] = useState(''),
     [busy, setBusy] = useState(false)
   async function save(event: FormEvent<HTMLFormElement>, password = false) {
     event.preventDefault()
     const form = event.currentTarget
     setBusy(true)
-    setError('')
     setMessage('')
     try {
       if (password) {
@@ -34,7 +34,7 @@ export default function AccountDialog({ onClose }: { onClose: () => void }) {
         setMessage('Profile saved.')
       }
     } catch (problem) {
-      setError((problem as Error).message)
+      showError(password ? 'Could not change the password' : 'Could not save your profile', problem)
     } finally {
       setBusy(false)
     }
@@ -99,11 +99,6 @@ export default function AccountDialog({ onClose }: { onClose: () => void }) {
       {message && (
         <p className="success" role="status">
           {message}
-        </p>
-      )}
-      {error && (
-        <p className="error" role="alert">
-          {error}
         </p>
       )}
     </Dialog>

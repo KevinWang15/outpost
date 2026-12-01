@@ -12,6 +12,7 @@ import { api } from '../api'
 import { useAuth } from '../auth/useAuth'
 import { Dialog } from '../ui/Dialog'
 import AccountKey from '../auth/AccountKey'
+import { useShowError } from '../ui/error-context'
 
 /** Add a target, or rename an existing one. */
 export default function TargetDialog({
@@ -41,13 +42,12 @@ export default function TargetDialog({
       const fields = Object.fromEntries(new FormData(form.current)) as Record<string, string>
       setDraft(previous => ({ ...previous, ...fields }))
     }
-    setError('')
     if (kind === 'local') setKind('ssh')
     setChoosing(true)
   }
 
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const showError = useShowError()
   useEffect(() => {
     if (target) return
     const controller = new AbortController()
@@ -61,7 +61,6 @@ export default function TargetDialog({
     const data = new FormData(event.currentTarget)
     const text = (name: string) => String(data.get(name) ?? '').trim()
     setBusy(true)
-    setError('')
     try {
       if (target) await onSave({ name: text('name') })
       else if (kind !== 'ssh') await onSave({ kind, name: text('name') })
@@ -82,8 +81,8 @@ export default function TargetDialog({
           ...(text('identityFile') ? { identityFile: text('identityFile') } : {}),
         })
     } catch (problem) {
-      setError((problem as Error).message)
       setBusy(false)
+      showError(target ? 'Could not save the machine' : 'Could not add the machine', problem)
     }
   }
 
@@ -235,11 +234,6 @@ export default function TargetDialog({
           {!target && kind === 'outbound' && (
             <p className="hint">
               After adding the machine, copy the install command from its machine page and run it on the machine.
-            </p>
-          )}
-          {error && (
-            <p className="error" role="alert">
-              {error}
             </p>
           )}
         </form>

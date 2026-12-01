@@ -31,6 +31,7 @@ import { presence, presenceLabel } from './format'
 import { ConversationContext, FilesContext, useChat, type ConversationActions } from './context'
 import { Turn } from './Turn'
 import { usePinnedScroll } from './usePinnedScroll'
+import { useShowError } from '../ui/error-context'
 
 const page = 60
 
@@ -42,16 +43,15 @@ function flatOptions(option: acp.SessionConfigOption) {
 /** Mode and model, as the agent offers them. */
 function Settings({ target, info }: { target: SessionRef; info: ChatInfo | null }) {
   const { client } = useChat()
-  const [error, setError] = useState('')
+  const showError = useShowError()
   if (!info || info.state !== 'ready') return null
   const shown = info.config.filter(
     option => option.type === 'select' && ['mode', 'model', 'thought_level'].includes(option.category ?? option.id),
   )
   const options = shown.length ? shown : info.config.filter(option => option.type === 'select').slice(0, 2)
   const set = async (message: Parameters<typeof client.request>[0]) => {
-    setError('')
     const result = await client.request(message)
-    if (!result.ok) setError(result.message ?? 'The change was not applied.')
+    if (!result.ok) showError('Could not change the setting', result.message ?? 'The change was not applied.')
   }
   return (
     <div className="session-settings">
@@ -84,11 +84,6 @@ function Settings({ target, info }: { target: SessionRef; info: ChatInfo | null 
             ))}
           </select>
         </label>
-      )}
-      {error && (
-        <span className="error" title={error}>
-          <CircleAlert size={14} />
-        </span>
       )}
     </div>
   )
@@ -142,7 +137,7 @@ export default function SessionView({ target: selected, onBack }: { target: Sess
   const [panel, setPanel] = useState(false)
   const [viewing, setViewing] = useState<string | null>(null)
   /** A header action that failed, shown until dismissed. */
-  const [actionError, setActionError] = useState('')
+  const showError = useShowError()
 
   const actions: ConversationActions = useMemo(
     () => ({
@@ -222,10 +217,9 @@ export default function SessionView({ target: selected, onBack }: { target: Sess
                   : {
                       disabled: link !== 'live' || running || info?.state !== 'ready',
                       onSelect: () => {
-                        setActionError('')
                         void client
                           .call({ type: 'new-conversation', ...target })
-                          .catch(error => setActionError((error as Error).message))
+                          .catch(error => showError('Could not start a new conversation', error))
                       },
                     },
                 conversations: () => open({ kind: 'conversations', ...target }),
@@ -265,17 +259,6 @@ export default function SessionView({ target: selected, onBack }: { target: Sess
                   sessionTool={session.tool}
                 />
               ))}
-              {actionError && (
-                <div className="status-card error" role="alert">
-                  <CircleAlert size={18} />
-                  <div>
-                    <strong>{actionError}</strong>
-                  </div>
-                  <button className="button small" onClick={() => setActionError('')}>
-                    Dismiss
-                  </button>
-                </div>
-              )}
               {pending && !stopped && (
                 <div className="status-card">
                   <NotebookPen size={18} />
@@ -288,10 +271,9 @@ export default function SessionView({ target: selected, onBack }: { target: Sess
                   <button
                     className="button small"
                     onClick={() => {
-                      setActionError('')
                       client.call({ type: 'stop', ...target }).then(
                         () => client.restart(target),
-                        error => setActionError((error as Error).message),
+                        error => showError('Could not restart the session', error),
                       )
                     }}
                   >
@@ -392,7 +374,9 @@ export default function SessionView({ target: selected, onBack }: { target: Sess
                       className="icon-button"
                       aria-label="Remove queued message"
                       onClick={() =>
-                        void actions.unqueue(turn.id).catch(error => setActionError((error as Error).message))
+                        void actions
+                          .unqueue(turn.id)
+                          .catch(error => showError('Could not remove the queued message', error))
                       }
                     >
                       <Trash2 size={13} />

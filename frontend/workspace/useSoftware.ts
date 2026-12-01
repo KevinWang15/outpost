@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Installation, SoftwareId, SoftwareReport } from '../../shared/model'
 import { api } from '../api'
 import { useAuth } from '../auth/useAuth'
+import { useShowError } from '../ui/error-context'
 import { getCachedSoftware, setCachedSoftware } from './cache'
 
 export function useSoftware(targetId: string, enabled = true) {
@@ -11,7 +12,9 @@ export function useSoftware(targetId: string, enabled = true) {
   const [report, setReport] = useState<SoftwareReport | null>(cached)
   const [job, setJob] = useState<Installation | null>(null)
   const [checking, setChecking] = useState(!cached)
+  /** Why the software report could not be loaded. */
   const [error, setError] = useState('')
+  const showError = useShowError()
   const pending = useRef<AbortController | null>(null)
   const base = '/targets/' + targetId
   const refresh = useCallback(async () => {
@@ -55,12 +58,11 @@ export function useSoftware(targetId: string, enabled = true) {
     return () => clearInterval(timer)
   }, [job?.status, refresh])
   async function setup(software?: readonly SoftwareId[]) {
-    setError('')
     try {
       setJob(await api<Installation>(base + '/installations', 'POST', software?.length ? { software } : {}))
       void refresh()
     } catch (problem) {
-      setError((problem as Error).message)
+      showError('Could not start the setup', problem)
     }
   }
   return { report, checking, error, refresh, setup, job }

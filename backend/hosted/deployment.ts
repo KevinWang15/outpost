@@ -225,7 +225,7 @@ export class HostedDeployment implements Deployment {
         if (!user || !valid || this.store.byId(user.id)?.passwordHash !== user.passwordHash)
           throw new AppError('Invalid email or password.', 401)
         if (!user.emailVerifiedAt)
-          return reply.code(403).send({ message: 'Verify your email before signing in.', code: 'EMAIL_NOT_VERIFIED' })
+          return reply.code(403).send({ message: 'Verify your email before signing in.', code: 'email-not-verified' })
         this.store.revokeSession(request.cookies[COOKIE] ?? '')
         const safe = this.store.profile(user.id)!
         this.cookie(reply, safe)

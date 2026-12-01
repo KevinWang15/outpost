@@ -19,6 +19,7 @@ import ConnectDialog from '../connect/ConnectDialog'
 import { useConnect } from '../connect/useConnect'
 import { Confirm } from '../ui/Dialog'
 import { Menu } from '../ui/Menu'
+import { useShowError } from '../ui/error-context'
 import { useToast } from '../ui/toast-context'
 import ConversationsDialog from './ConversationsDialog'
 import SessionDialog from './SessionDialog'
@@ -56,6 +57,7 @@ export default function TargetView({
   onRemoved: (target: Target) => void
 }) {
   const toast = useToast()
+  const showError = useShowError()
   const [available, setAvailable] = useState(target.kind !== 'outbound')
   const { sessions, error, refreshing, refresh } = useSessions(target.id, available)
   const connectFlow = useConnect(target, refresh)
@@ -116,7 +118,7 @@ export default function TargetView({
   // A conversation found on this machine opens its session; linking one starts in the dialog above.
   const opening = request?.kind === 'open' ? request.sessionId : null
   const openFound = useEffectEvent((session: Session) => open(session))
-  const failed = useEffectEvent((problem: Error) => toast(problem.message, 'error'))
+  const failed = useEffectEvent((problem: Error) => showError('Could not open the session', problem))
   useEffect(() => {
     if (!opening) return
     const controller = new AbortController()
@@ -140,7 +142,7 @@ export default function TargetView({
       })
       await refresh()
     } catch (problem) {
-      toast((problem as Error).message, 'error')
+      showError('Could not mark the session as checked', problem)
     } finally {
       setChecking(current => current.filter(id => id !== session.id))
     }
@@ -226,7 +228,9 @@ export default function TargetView({
               stop: () => setPanel({ kind: 'stop', session }),
               remove: () => setPanel({ kind: 'delete', session }),
             })}
-            onRestart={session => void restart(session).catch(problem => toast((problem as Error).message, 'error'))}
+            onRestart={session =>
+              void restart(session).catch(problem => showError('Could not restart the session', problem))
+            }
             onConversations={session => setPanel({ kind: 'conversations', session })}
             onCheck={session => void check(session)}
           />
@@ -320,6 +324,7 @@ export default function TargetView({
         <Confirm
           title={`Remove ${target.name}?`}
           action="Remove machine"
+          failure="Could not remove the machine"
           onClose={close}
           description="This removes the machine from your workspace. Its sessions and files stay on the machine. If it was enrolled, run ~/.outpost/bin/outpost-terminal unenroll as the original Linux user before adding it again."
           onConfirm={async () => {

@@ -3,6 +3,7 @@ import { CheckCircle2, LoaderCircle, ShieldCheck } from 'lucide-react'
 import { validDesktopProof } from '../../shared/desktopAuth'
 import { api } from '../api'
 import { useAuth } from '../auth/useAuth'
+import { useShowError } from '../ui/error-context'
 
 export default function DesktopAuthorizePage({ requestId }: { requestId: string }) {
   const { user, signOut } = useAuth()
@@ -10,6 +11,7 @@ export default function DesktopAuthorizePage({ requestId }: { requestId: string 
   const [expectedAccount, setExpectedAccount] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const showError = useShowError()
   const [result, setResult] = useState<{ callback: string; allowed: boolean } | null>(null)
   const requestValid = validDesktopProof(requestId)
   const mismatch = expectedAccount !== null && expectedAccount !== (user?.id ?? 'local')
@@ -33,7 +35,6 @@ export default function DesktopAuthorizePage({ requestId }: { requestId: string 
   }, [requestId, requestValid])
   async function decide(allow: boolean) {
     setBusy(true)
-    setError('')
     try {
       const { callback } = await api<{ callback: string }>(`/desktop/authorizations/${requestId}`, 'POST', {
         allow,
@@ -42,7 +43,7 @@ export default function DesktopAuthorizePage({ requestId }: { requestId: string 
       setResult({ callback, allowed: allow })
       window.location.assign(callback)
     } catch (problem) {
-      setError((problem as Error).message)
+      showError(allow ? 'Could not connect Outpost Desktop' : 'Could not cancel the sign-in', problem)
     } finally {
       setBusy(false)
     }
@@ -84,7 +85,7 @@ export default function DesktopAuthorizePage({ requestId }: { requestId: string 
               <button
                 className="button"
                 disabled={busy}
-                onClick={() => void signOut().catch(error => setError(error.message))}
+                onClick={() => void signOut().catch(error => showError('Could not sign out', error))}
               >
                 Use another account
               </button>

@@ -25,6 +25,7 @@ import {
 import { BoundedWriter } from '../shared/node/boundedWriter'
 import { FrameDecoder, terminalControl, terminalFrame } from '../shared/node/terminalFrames'
 import { terminalService } from '../shared/terminalService'
+import { errorDetails } from '../shared/errors'
 import { request } from './drivers'
 import { eventsDirectory, readEvents } from './events'
 import { listFiles, readFile, removeFile, StoredFile } from './files'
@@ -46,8 +47,7 @@ import { socketAddress, statePath, terminalSocket } from './state'
 import { installSshHelpers } from './sshBridgeCore'
 
 function remoteError(error: unknown): RemoteError {
-  if (error instanceof RegistryError)
-    return { message: error.message, status: error.status, ...(error.code ? { code: error.code } : {}) }
+  if (error instanceof RegistryError) return { message: error.message, status: error.status, ...errorDetails(error) }
   return { message: (error as Error)?.message ?? String(error), status: 500 }
 }
 

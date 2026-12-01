@@ -16,7 +16,7 @@ import { RecentSessions } from './recent-sessions'
 import { ServerAccounts } from './server-accounts'
 import { ServerTrust } from './server-trust'
 import { shellProfiles } from './shell-profiles'
-import { remoteErrorCode } from '../../shared/machine'
+import { errorDetails } from '../../shared/errors'
 
 const dir = process.argv[2]
 let closing = false
@@ -28,8 +28,7 @@ function run(work: Promise<unknown>, context: object = {}) {
   const task = work.catch(error => {
     if (closing) console.error(errorMessage(error))
     else {
-      const code = (error as { code?: unknown } | null)?.code
-      emit('error', { ...context, message: errorMessage(error), ...(remoteErrorCode(code) ? { code } : {}) })
+      emit('error', { ...context, message: errorMessage(error), ...errorDetails(error) })
     }
   })
   pending.add(task)
@@ -217,6 +216,54 @@ async function openSessionCommand(c: Extract<HelperCommand, { op: 'openSession' 
   const label = typeof c.name === 'string' && c.name.trim() ? `"${c.name.trim()}"` : sessionId
   const hint = preferredOrigin ? ` (${preferredOrigin})` : c.hostname ? ` on ${c.hostname}` : ''
   throw new Error(`Could not find session ${label}${hint} in your signed-in Outpost servers.`)
+}
+
+/** The title of the error window for a command a person started, such as Create session
+ * or a paste. Commands that run on their own (refresh, terminal input, suggestions while
+ * typing) have none: Desktop shows their errors in its status bar instead of a window. */
+function actionTitle(c: HelperCommand): string | undefined {
+  switch (c.op) {
+    case 'link':
+      return 'Could not open the link'
+    case 'login':
+      return 'Could not sign in'
+    case 'logout':
+      return 'Could not sign out'
+    case 'forget':
+      return 'Could not clear recent sessions'
+    case 'choose':
+    case 'openSession':
+      return 'Could not open the session'
+    case 'prefs':
+      return 'Could not save settings'
+    case 'targets':
+      return 'Could not load machines'
+    case 'options':
+      return 'Could not check the machine'
+    case 'create':
+      return c.form.fork ? 'Could not fork the session' : 'Could not create the session'
+    case 'editSession':
+      return 'Could not load the session settings'
+    case 'saveSession':
+      return 'Could not save the session'
+    case 'restartSession':
+      return 'Could not restart the session'
+    case 'submit':
+    case 'deliver':
+      return 'Could not send the message'
+    case 'image':
+      return 'Could not paste the image'
+    case 'files':
+      return 'Could not list the session files'
+    case 'saveFile':
+      return 'Could not save the file'
+    case 'deleteFile':
+      return 'Could not delete the file'
+    case 'reconnect':
+      return 'Could not reconnect'
+    default:
+      return undefined
+  }
 }
 
 async function handle(c: HelperCommand) {
@@ -408,7 +455,9 @@ async function main() {
       const context: Record<string, unknown> = {}
       if ('window' in c && c.window !== undefined) context.window = c.window
       if ('pane' in c && c.pane !== undefined) context.pane = c.pane
-      if (c.op === 'openSession') context.toast = true
+      context.op = c.op
+      const title = actionTitle(c)
+      if (title) context.title = title
       run(handle(c), context)
     } catch (error) {
       emit('error', { message: errorMessage(error) })

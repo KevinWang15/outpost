@@ -321,8 +321,7 @@ impl Workspace {
             if !e.is_held
                 && let Err(err) = crate::open_workspace(true, cx)
             {
-                self.message = err.to_string();
-                cx.notify();
+                self.show_error("Could not open a new window", err.to_string(), w, cx);
             }
         } else if (if mac { cmd_shift } else { ctrl_shift }) && key == "o" {
             if !e.is_held {

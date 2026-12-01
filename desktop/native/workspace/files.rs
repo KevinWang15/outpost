@@ -867,17 +867,23 @@ impl Workspace {
                         )
                         .child(
                             action("save-inline-image", LucideIcon::Download, "Save as…").on_click(
-                                cx.listener(move |_, _, _, cx| {
+                                cx.listener(move |_, _, w, cx| {
                                     let pick = cx.prompt_for_new_path(&home_dir(), Some(&name));
                                     let image = save.clone();
-                                    cx.spawn(async move |s, cx| {
+                                    cx.spawn_in(w, async move |s, cx| {
                                         if let Ok(Ok(Some(path))) = pick.await {
-                                            let message = match std::fs::write(&path, image.bytes()) {
-                                                Ok(()) => format!("Saved {}", path.display()),
-                                                Err(error) => format!("Could not save the image: {error}"),
-                                            };
-                                            let _ = s.update(cx, |s, cx| {
-                                                s.show_toast(None, message, false, cx);
+                                            let saved = std::fs::write(&path, image.bytes());
+                                            let _ = s.update_in(cx, |s, w, cx| match saved {
+                                                Ok(()) => {
+                                                    let message = format!("Saved {}", path.display());
+                                                    s.show_toast(None, message, false, cx)
+                                                }
+                                                Err(error) => s.show_error(
+                                                    "Could not save the image",
+                                                    error.to_string(),
+                                                    w,
+                                                    cx,
+                                                ),
                                             });
                                         }
                                     })

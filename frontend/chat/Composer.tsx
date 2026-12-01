@@ -14,6 +14,7 @@ import { maxSessionFileBytes } from '../../shared/sessionFiles'
 import { touchInput } from '../browser'
 import { fileSize } from '../files/sessionFiles'
 import { newKey } from './client'
+import { useShowError } from '../ui/error-context'
 
 interface Suggestion {
   value: string
@@ -66,7 +67,7 @@ export default function Composer({
     [],
   )
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const showError = useShowError()
   const [active, setActive] = useState(0)
   const [caret, setCaret] = useState(0)
   const [dismissed, setDismissed] = useState<string | null>(null)
@@ -128,13 +129,14 @@ export default function Composer({
     const valid: File[] = []
     for (const file of list) {
       if (file.size > maxSessionFileBytes) {
-        setError(`${file.name} is larger than ${maxSessionFileBytes / 1024 / 1024} MB.`)
+        showError('Could not attach the file', `${file.name} is larger than ${maxSessionFileBytes / 1024 / 1024} MB.`)
         continue
       }
       valid.push(file)
     }
     const remaining = Math.max(0, chatHost.maxFiles - files.length)
-    if (valid.length > remaining) setError(`Attach at most ${chatHost.maxFiles} files at once.`)
+    if (valid.length > remaining)
+      showError('Could not attach every file', `Attach at most ${chatHost.maxFiles} files at once.`)
     const accepted = valid.slice(0, remaining).map(file => ({
       file,
       url: (imageMediaTypes as readonly string[]).includes(file.type) ? URL.createObjectURL(file) : null,
@@ -153,7 +155,6 @@ export default function Composer({
     const body = text.trim()
     if (!body && !files.length) return
     setBusy(true)
-    setError('')
     const attached = files.map(item => item.file)
     const last = attempt.current
     const same =
@@ -180,7 +181,7 @@ export default function Composer({
       setFiles([])
       drafts.delete(draftKey)
     } catch (problem) {
-      setError((problem as Error).message)
+      showError('Could not send the message', problem)
     } finally {
       setBusy(false)
       input.current?.focus()
@@ -333,17 +334,10 @@ export default function Composer({
           </button>
         </div>
       </div>
-      {error ? (
-        <p className="error composer-error" role="alert">
-          {error}
+      {text.trim() && hint?.(text) && (
+        <p className="composer-hint" role="status">
+          {hint(text)}
         </p>
-      ) : (
-        text.trim() &&
-        hint?.(text) && (
-          <p className="composer-hint" role="status">
-            {hint(text)}
-          </p>
-        )
       )}
     </div>
   )

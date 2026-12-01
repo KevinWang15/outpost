@@ -11,6 +11,7 @@ import {
 } from '../../shared/logs'
 import { api } from '../api'
 import { Dialog } from '../ui/Dialog'
+import { useShowError } from '../ui/error-context'
 
 const levelLabels: Record<LogLevel, string> = {
   info: 'Everything',
@@ -61,7 +62,7 @@ export default function WebhookDialog({
     (webhook?.headers ?? []).map((header, id) => ({ id, name: header.name, saved: true })),
   )
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const showError = useShowError()
   const [test, setTest] = useState<WebhookDelivery | null>(null)
   const [confirming, setConfirming] = useState(false)
 
@@ -82,7 +83,6 @@ export default function WebhookDialog({
       enabled: data.get('enabled') === 'on',
     }
     setBusy(true)
-    setError('')
     try {
       onSaved(
         webhook
@@ -90,8 +90,8 @@ export default function WebhookDialog({
           : await api<Webhook>('/webhooks', 'POST', input),
       )
     } catch (problem) {
-      setError((problem as Error).message)
       setBusy(false)
+      showError(webhook ? 'Could not save the webhook' : 'Could not add the webhook', problem)
     }
   }
 
@@ -99,11 +99,10 @@ export default function WebhookDialog({
     if (!webhook) return
     setBusy(true)
     setTest(null)
-    setError('')
     try {
       setTest(await api<WebhookDelivery>(`/webhooks/${webhook.id}/test`, 'POST'))
     } catch (problem) {
-      setError((problem as Error).message)
+      showError('Could not send the test event', problem)
     }
     setBusy(false)
   }
@@ -115,8 +114,8 @@ export default function WebhookDialog({
       await api(`/webhooks/${webhook.id}`, 'DELETE')
       onDeleted(webhook.id)
     } catch (problem) {
-      setError((problem as Error).message)
       setBusy(false)
+      showError('Could not delete the webhook', problem)
     }
   }
 
@@ -265,11 +264,6 @@ export default function WebhookDialog({
         {test && (
           <p className={test.ok ? 'muted' : 'warning'} role="status">
             Test: {deliveryText(test)}
-          </p>
-        )}
-        {error && (
-          <p className="error" role="alert">
-            {error}
           </p>
         )}
       </form>

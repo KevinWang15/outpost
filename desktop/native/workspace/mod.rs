@@ -40,7 +40,7 @@ use gpui::{
 use serde_json::{Value, json};
 use session_form::SessionForm;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, VecDeque},
     sync::Arc,
 };
 use ui::{
@@ -186,7 +186,12 @@ pub struct Workspace {
     page: Page,
     focus: FocusHandle,
     logo: Arc<Image>,
+    /// A failure nobody started, such as a background refresh: the status bar shows it.
+    /// A failure of something the person did opens an error window ([`Self::show_error`]).
     message: String,
+    /// Error windows waiting their turn, and the one showing; one shows at a time.
+    errors: VecDeque<(String, String)>,
+    error_showing: Option<(String, String)>,
     accounts: Value,
     prefs: Preferences,
     address: Entity<InputState>,
@@ -312,9 +317,9 @@ impl Workspace {
         })
         .detach();
         let history_input = entry("Lines", cx);
-        cx.subscribe(&history_input, |s: &mut Self, _, event: &InputEvent, cx| {
+        cx.subscribe_in(&history_input, w, |s: &mut Self, _, event: &InputEvent, w, cx| {
             if let InputEvent::Submit(_) = event {
-                s.save_history_limit(cx);
+                s.save_history_limit(w, cx);
             }
         })
         .detach();
@@ -405,6 +410,8 @@ impl Workspace {
                 include_bytes!("../../../public/outpost-256.png").to_vec(),
             )),
             message,
+            errors: VecDeque::new(),
+            error_showing: None,
             accounts,
             prefs: hub_prefs.unwrap_or_default(),
             address,
@@ -444,20 +451,19 @@ impl Workspace {
             .update(cx, |input, cx| input.set_value_silent(lines, cx));
     }
 
-    fn save_history_limit(&mut self, cx: &mut Context<Self>) {
+    fn save_history_limit(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let value = self.history_input.read(cx).value().trim().parse::<usize>();
         if let Ok(lines) = value
             && lines <= crate::terminal::MAX_HISTORY
         {
-            self.message.clear();
             self.prefs.scrollback_lines = lines;
             self.settings(cx);
         } else {
-            self.message = format!(
-                "Enter a whole number from 0 to {}.",
-                crate::terminal::MAX_HISTORY
+            let message = format!(
+                "Enter a whole number of lines from 0 to {}.",
+                format_thousands(crate::terminal::MAX_HISTORY)
             );
-            cx.notify();
+            self.show_error("Could not change the scrollback", message, w, cx);
         }
     }
 
@@ -559,6 +565,51 @@ impl Workspace {
         id
     }
 
+    /// Tell the person that something they did failed, in a window of its own: the
+    /// platform's alert dialog where it has one, titled with what failed. Once the last
+    /// window closes, the form field the error named (if any) is focused for fixing.
+    pub(super) fn show_error(
+        &mut self,
+        title: impl Into<String>,
+        message: impl Into<String>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let error = (title.into(), message.into());
+        if self.error_showing.as_ref() == Some(&error) || self.errors.contains(&error) {
+            return;
+        }
+        self.errors.push_back(error);
+        self.next_error(w, cx);
+    }
+
+    fn next_error(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.error_showing.is_some() {
+            return;
+        }
+        let Some((title, message)) = self.errors.pop_front() else {
+            self.reveal_field_error(w, cx);
+            return;
+        };
+        let answer = w.prompt(PromptLevel::Critical, &title, Some(&message), &["OK"], cx);
+        self.error_showing = Some((title, message));
+        cx.spawn_in(w, async move |this, cx| {
+            let _ = answer.await;
+            let _ = this.update_in(cx, |s, w, cx| {
+                s.error_showing = None;
+                s.next_error(w, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Once the error windows are closed, focus the form field the error named.
+    fn reveal_field_error(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.page == Page::SessionForm {
+            self.form.reveal_marked_field(w, cx);
+        }
+    }
+
     fn show_toast(
         &mut self,
         pane: Option<Id>,
@@ -624,9 +675,9 @@ impl Workspace {
             }
             cx.notify()
         });
-        let paste_error = cx.subscribe(p, move |s, _, e: &crate::terminal::PasteError, cx| {
+        let paste_error = cx.subscribe_in(p, w, move |s, _, e: &crate::terminal::PasteError, w, cx| {
             s.clear_pane_sticky_toast(id);
-            s.message = e.0.clone();
+            s.show_error("Could not paste", e.0.clone(), w, cx);
             cx.notify();
         });
         let notice = cx.subscribe(p, move |s, _, e: &crate::terminal::PaneNotice, cx| {
@@ -1057,10 +1108,7 @@ impl Workspace {
                 self.panes.insert(id, pane);
                 self.select(id, w, cx);
             }
-            Err(e) => {
-                self.message = e.to_string();
-                cx.notify();
-            }
+            Err(e) => self.show_error("Could not restart the terminal", e.to_string(), w, cx),
         }
     }
 
@@ -1200,6 +1248,7 @@ impl Workspace {
             .cancel_directory_lookups(self.form.target.is_empty(), cx);
         self.sync_machine_select(cx);
         self.sync_tool_select(cx);
+        self.form.lookup_failed = false;
         self.call(json!({
             "op": "options",
             "origin": self.form.origin,
@@ -1248,7 +1297,7 @@ impl Workspace {
                     }
                 }
             }
-            Page::SessionForm => self.submit_session_form(cx),
+            Page::SessionForm => self.submit_session_form(w, cx),
             Page::Switch | Page::Choose => {
                 let index = self.picker.index;
                 self.activate_picker_item(index, w, cx);
@@ -1779,9 +1828,18 @@ impl Render for Workspace {
             .when(!self.message.is_empty(), |e| {
                 e.child(
                     row()
-                        .bg(rgb(0x242020))
+                        .id("status-error")
+                        .gap(px(8.))
+                        .bg(rgb(0x2a1414))
+                        .border_t_1()
+                        .border_color(rgb(0x5c2626))
                         .px(px(12.))
-                        .child(text(self.message.clone(), 13., TEXT).flex_1())
+                        .child(
+                            lucide_icon(LucideIcon::CircleExclamationPoint)
+                                .size(px(15.))
+                                .text_color(rgb(0xf87171)),
+                        )
+                        .child(text(self.message.clone(), 13., 0xfecaca).flex_1())
                         .child(icon("dismiss-message", LucideIcon::X, cx, |s, _, cx| {
                             s.message.clear();
                             cx.notify()

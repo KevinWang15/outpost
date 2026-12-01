@@ -1,8 +1,11 @@
-import { useId, useState, type FormEvent } from 'react'
+import { useId, useRef, useState, type FormEvent } from 'react'
 import { Braces, ListChecks, RotateCcw, X } from 'lucide-react'
 import type { Session, SessionSettings, SessionUpdate } from '../../shared/model'
 import { harnessIds, harnessLabel, previewStartCommand, supportsTerminal, type HarnessId } from '../../shared/harnesses'
 import { Dialog } from '../ui/Dialog'
+import { useShowError } from '../ui/error-context'
+import { FieldMessage } from '../ui/FieldMessage'
+import { useFormErrors } from '../ui/useFormErrors'
 import { ToolIcon } from '../ui/ToolIcon'
 import DirectoryInput, { type DirectorySource } from './DirectoryInput'
 import LaunchFields from './LaunchFields'
@@ -38,7 +41,9 @@ export default function SessionSettingsDialog({
   onClose: () => void
 }) {
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const form = useRef<HTMLFormElement>(null)
+  const errors = useFormErrors(form)
+  const showError = useShowError()
   const [name, setName] = useState(session.name)
   const [tool, setTool] = useState<HarnessId>(session.tool)
   const [rootDir, setRootDir] = useState(session.rootDir)
@@ -82,7 +87,6 @@ export default function SessionSettingsDialog({
   }
 
   function toggleSource() {
-    setError('')
     try {
       if (source === null) return setSource(JSON.stringify(fromForm(), null, 2))
       const settings = parseSource(source)
@@ -94,15 +98,18 @@ export default function SessionSettingsDialog({
       setLaunch(launchDraft(settings))
       setGeneration(value => value + 1)
       setSource(null)
+      errors.clear()
     } catch (problem) {
-      setError((problem as Error).message)
+      // The source stays as typed; the fields the error names are not on screen.
+      if (source === null) errors.report('Could not show the settings source', problem)
+      else showError('Could not read the settings', problem)
     }
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy) return
-    setError('')
+    errors.clear()
     try {
       const settings = source === null ? formSettings(fields(), launch) : parseSource(source)
       const { update, restart } = settingsChange(session, settings)
@@ -119,20 +126,20 @@ export default function SessionSettingsDialog({
       }
       onClose()
     } catch (problem) {
-      setError((problem as Error).message)
       setBusy(false)
+      if (source === null) errors.report('Could not save the session', problem)
+      else showError('Could not save the session', problem)
     }
   }
 
   async function confirmRestart() {
     if (!restartPrompt || busy) return
     setBusy(true)
-    setError('')
     try {
       await onRestart(restartPrompt)
       onClose()
     } catch (problem) {
-      setError((problem as Error).message)
+      showError('Could not restart the session', problem)
       setBusy(false)
     }
   }
@@ -171,11 +178,6 @@ export default function SessionSettingsDialog({
               {harnessLabel(restartPrompt.tool)} in <code>{restartPrompt.rootDir}</code>
             </small>
           </div>
-          {error && (
-            <p className="error" role="alert">
-              {error}
-            </p>
-          )}
         </div>
       </Dialog>
     )
@@ -203,10 +205,16 @@ export default function SessionSettingsDialog({
         </>
       }
     >
-      <form id="session-settings" className="form" onSubmit={event => void submit(event)}>
+      <form
+        id="session-settings"
+        className="form"
+        ref={form}
+        onInput={errors.onInput}
+        onSubmit={event => void submit(event)}
+      >
         {source === null ? (
           <fieldset className="session-fields" disabled={busy} key={generation}>
-            <label className="field">
+            <label className="field" data-error-field="name">
               <span className="label">Name</span>
               <input
                 name="name"
@@ -215,10 +223,12 @@ export default function SessionSettingsDialog({
                 autoFocus
                 value={name}
                 onChange={event => setName(event.target.value)}
+                aria-invalid={errors.errorFor('name') ? true : undefined}
               />
+              <FieldMessage text={errors.errorFor('name')} />
               <small>Yours to choose; it also sets the session’s @handle in chat.</small>
             </label>
-            <fieldset className="field">
+            <fieldset className="field" data-error-field="tool">
               <legend className="label">Coding harness</legend>
               <div className="toggle-group">
                 {selectableTools.map(value => (
@@ -235,6 +245,7 @@ export default function SessionSettingsDialog({
                   </label>
                 ))}
               </div>
+              <FieldMessage text={errors.errorFor('tool')} />
               {tool !== session.tool && (
                 <small>
                   Switching from {harnessLabel(session.tool)} to {harnessLabel(tool)} preserves earlier{' '}
@@ -243,9 +254,14 @@ export default function SessionSettingsDialog({
               )}
             </fieldset>
             {directories ? (
-              <DirectoryInput source={directories} value={rootDir} onChange={setRootDir} />
+              <DirectoryInput
+                source={directories}
+                value={rootDir}
+                onChange={setRootDir}
+                error={errors.errorFor('rootDir')}
+              />
             ) : (
-              <label className="field">
+              <label className="field" data-error-field="rootDir">
                 <span className="label">Project directory</span>
                 <input
                   name="rootDir"
@@ -254,11 +270,13 @@ export default function SessionSettingsDialog({
                   spellCheck={false}
                   value={rootDir}
                   onChange={event => setRootDir(event.target.value)}
+                  aria-invalid={errors.errorFor('rootDir') ? true : undefined}
                 />
+                <FieldMessage text={errors.errorFor('rootDir')} />
                 <small>An absolute or ~/ path on the machine.</small>
               </label>
             )}
-            <div className="field">
+            <div className="field" data-error-field="conversation">
               <label className="label" htmlFor={`${datalistId}-input`}>
                 Resume conversation ID
               </label>
@@ -272,6 +290,7 @@ export default function SessionSettingsDialog({
                   placeholder="Auto: start a fresh conversation"
                   value={conversation}
                   onChange={event => setConversation(event.target.value)}
+                  aria-invalid={errors.errorFor('conversation') ? true : undefined}
                 />
                 {conversation.trim() && (
                   <button
@@ -285,6 +304,7 @@ export default function SessionSettingsDialog({
                   </button>
                 )}
               </div>
+              <FieldMessage text={errors.errorFor('conversation')} />
               {rememberedForTool.length > 0 && (
                 <datalist id={datalistId}>
                   {rememberedForTool.map(item => (
@@ -314,7 +334,7 @@ export default function SessionSettingsDialog({
                 </span>
               </label>
             )}
-            <LaunchFields tool={tool} value={launch} onChange={setLaunch} />
+            <LaunchFields tool={tool} value={launch} onChange={setLaunch} errorFor={errors.errorFor} />
           </fieldset>
         ) : (
           <label className="field">
@@ -338,11 +358,6 @@ export default function SessionSettingsDialog({
           <p className="hint">
             Changes to harness, directory, conversation ID, or launch settings require closing and restarting the
             running session; you’ll be asked whether to restart right after saving.
-          </p>
-        )}
-        {error && (
-          <p className="error" role="alert">
-            {error}
           </p>
         )}
       </form>

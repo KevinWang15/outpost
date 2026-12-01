@@ -7,6 +7,7 @@ import { Avatar } from './Avatar'
 import { plainRef } from './client'
 import { useChat } from './context'
 import { DialogFooter } from './Dialogs'
+import { useShowError } from '../ui/error-context'
 
 export function ChannelDialog({
   channelId,
@@ -49,12 +50,11 @@ export function ChannelDialog({
     .filter(({ member, detail }) => `${member.name} ${detail}`.toLowerCase().includes(query))
 
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const showError = useShowError()
   const [confirmDelete, setConfirmDelete] = useState(false)
   async function submit(event: React.FormEvent) {
     event.preventDefault()
     setBusy(true)
-    setError('')
     try {
       const channel = !channelId
         ? { name, topic, members: roster.map(([, member]) => plainRef(member)) }
@@ -69,8 +69,8 @@ export function ChannelDialog({
       select({ kind: 'channel', channelId: saved.id })
       onClose()
     } catch (problem) {
-      setError((problem as Error).message)
       setBusy(false)
+      showError(channelId ? 'Could not save the channel' : 'Could not create the channel', problem)
     }
   }
   return (
@@ -100,8 +100,8 @@ export function ChannelDialog({
                     select(null)
                     onClose()
                   } catch (problem) {
-                    setError((problem as Error).message)
                     setBusy(false)
+                    showError('Could not delete the channel', problem)
                   }
                 }}
               >
@@ -190,7 +190,6 @@ export function ChannelDialog({
             </div>
           </fieldset>
         )}
-        {error && <p className="error">{error}</p>}
       </form>
     </Dialog>
   )

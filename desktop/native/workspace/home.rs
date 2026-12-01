@@ -55,6 +55,7 @@ impl Workspace {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(self.form.reveal.page())
             .px(px(32.))
             .child(content)
             .into_any_element()

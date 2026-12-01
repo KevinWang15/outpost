@@ -2,10 +2,11 @@ import { useId, useState } from 'react'
 import { Dialog } from '../ui/Dialog'
 import { useToast } from '../ui/toast-context'
 import { preferredTerminal, setPreferredTerminal, terminalChoices, type TerminalChoice } from './preference'
+import { useShowError } from '../ui/error-context'
 
 export default function ConnectionPreferences({ onClose }: { onClose: () => void }) {
   const [terminal, setTerminal] = useState<TerminalChoice | null>(preferredTerminal)
-  const [error, setError] = useState('')
+  const showError = useShowError()
   const id = useId()
   const toast = useToast()
 
@@ -15,7 +16,7 @@ export default function ConnectionPreferences({ onClose }: { onClose: () => void
       toast(terminal ? 'Connection preference saved' : 'Connection choice cleared. Connect will ask every time.')
       onClose()
     } catch (problem) {
-      setError((problem as Error).message)
+      showError('Could not save the connection preference', problem)
     }
   }
 
@@ -36,11 +37,6 @@ export default function ConnectionPreferences({ onClose }: { onClose: () => void
         </>
       }
     >
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
       <label className="field" htmlFor={id}>
         <span className="label">When I click Connect</span>
         <select

@@ -23,6 +23,7 @@ import {
 } from 'lucide-react'
 import type { ToolView, TurnItem } from '../../shared/chatTranscript'
 import { ConversationContext } from './context'
+import { useShowError } from '../ui/error-context'
 
 const kindIcon: Record<string, typeof Wrench> = {
   read: FileText,
@@ -317,7 +318,7 @@ const answered: Record<string, string> = {
 export function PermissionCard({ item }: { item: Extract<TurnItem, { type: 'permission' }> }) {
   const { answer, readOnly } = useContext(ConversationContext)
   const [busy, setBusy] = useState<string | null>(null)
-  const [error, setError] = useState('')
+  const showError = useShowError()
   const tool = item.toolCall
   const input = tool.rawInput && typeof tool.rawInput === 'object' ? (tool.rawInput as Record<string, unknown>) : null
   const detail = input
@@ -354,10 +355,9 @@ export function PermissionCard({ item }: { item: Extract<TurnItem, { type: 'perm
                 disabled={busy !== null}
                 onClick={() => {
                   setBusy(option.optionId)
-                  setError('')
                   answer(item.id, option.optionId).catch(problem => {
-                    setError((problem as Error).message)
                     setBusy(null)
+                    showError('Could not answer the permission request', problem)
                   })
                 }}
               >
@@ -367,7 +367,6 @@ export function PermissionCard({ item }: { item: Extract<TurnItem, { type: 'perm
             ))}
         </div>
       )}
-      {error && <p className="error">{error}</p>}
     </div>
   )
 }

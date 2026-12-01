@@ -200,7 +200,10 @@ test('a schedule runs once at a chosen time or repeats, and shows when in the si
   await dialog.getByLabel('Date and time').fill('2020-01-01T09:00')
   await expect(dialog).toContainText('That time has passed.')
   await dialog.getByRole('button', { name: 'Save' }).click()
-  await expect(dialog).toContainText('Choose a time in the future.')
+  const failure = page.getByRole('alertdialog', { name: 'Could not save the schedule' })
+  await expect(failure).toContainText('Choose a time in the future.')
+  await failure.getByRole('button', { name: 'OK', exact: true }).click()
+  await expect(failure).toBeHidden()
   await dialog.getByRole('button', { name: 'Cancel' }).click()
 
   await page.getByRole('button', { name: 'New schedule' }).click()

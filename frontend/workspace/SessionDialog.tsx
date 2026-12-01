@@ -1,9 +1,11 @@
-import { useId, useState, type FormEvent, type ReactNode } from 'react'
+import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Download, LoaderCircle } from 'lucide-react'
 import type { ConversationMatch, Session, SessionInput, SoftwareId, Target } from '../../shared/model'
 import { harnessLabel, type HarnessId } from '../../shared/harnesses'
 import { ToolIcon } from '../ui/ToolIcon'
 import { Confirm, Dialog } from '../ui/Dialog'
+import { useFormErrors } from '../ui/useFormErrors'
+import { FieldMessage } from '../ui/FieldMessage'
 import type { ApiError } from '../api'
 import DirectoryInput, { type DirectorySource } from './DirectoryInput'
 import LaunchFields from './LaunchFields'
@@ -66,8 +68,14 @@ export default function SessionDialog({
 }) {
   const [selectedTool, setTool] = useState<HarnessId | undefined>(fork?.session.tool)
   const tool = conversation?.tool ?? (selectedTool && tools.includes(selectedTool) ? selectedTool : tools[0])
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const form = useRef<HTMLFormElement>(null)
+  const errors = useFormErrors(form)
+  const failure = conversation
+    ? 'Could not link the conversation'
+    : fork
+      ? 'Could not fork the session'
+      : 'Could not create the session'
   const [launch, setLaunch] = useState(() => launchDraft(fork?.session.config))
   // A fork's directory follows its branch: the source's own, or a worktree beside it,
   // until the user types one.
@@ -100,7 +108,7 @@ export default function SessionDialog({
     if (busy || !available) return
     const data = new FormData(event.currentTarget)
     setBusy(true)
-    setError('')
+    errors.clear()
     let input: SessionInput | null = null
     try {
       if (!tool) throw new Error('Install a coding tool on this machine first.')
@@ -116,13 +124,9 @@ export default function SessionDialog({
       )
       await onSave(input)
     } catch (problem) {
-      if (input && !conversation && (problem as ApiError).code === 'directory-missing') {
-        setMissingDirectory(input)
-        setBusy(false)
-        return
-      }
-      setError((problem as Error).message)
       setBusy(false)
+      if (input && !conversation && (problem as ApiError).code === 'directory-missing') setMissingDirectory(input)
+      else errors.report(failure, problem)
     }
   }
 
@@ -151,7 +155,7 @@ export default function SessionDialog({
         </>
       }
     >
-      <form id="session-form" className="form" onSubmit={submit}>
+      <form id="session-form" className="form" ref={form} onInput={errors.onInput} onSubmit={submit}>
         <fieldset className="session-fields" disabled={busy}>
           {beforeFields}
           {target && (
@@ -184,7 +188,7 @@ export default function SessionDialog({
                   </small>
                 </div>
               )}
-              <label className="field">
+              <label className="field" data-error-field="name">
                 <span className="label">Name</span>
                 <input
                   name="name"
@@ -193,9 +197,11 @@ export default function SessionDialog({
                   autoFocus
                   placeholder="Refactor billing"
                   defaultValue={fork ? forkName(fork.session.name, fork.taken) : undefined}
+                  aria-invalid={errors.errorFor('name') ? true : undefined}
                 />
+                <FieldMessage text={errors.errorFor('name')} />
               </label>
-              <fieldset className="field">
+              <fieldset className="field" data-error-field="tool">
                 <legend className="label">Coding tool</legend>
                 <div className="toggle-group">
                   {(conversation ? [conversation.tool] : tools).map(value => (
@@ -213,6 +219,7 @@ export default function SessionDialog({
                     </label>
                   ))}
                 </div>
+                <FieldMessage text={errors.errorFor('tool')} />
                 {!available && !installable.length && (
                   <small className="error">
                     Install {conversation ? harnessLabel(conversation.tool) : 'a coding tool'} on this machine first.
@@ -264,19 +271,30 @@ export default function SessionDialog({
                 )}
               </fieldset>
               {conversation ? (
-                <label className="field">
+                <label className="field" data-error-field="rootDir">
                   <span className="label">Project directory</span>
-                  <input name="rootDir" value={conversation.rootDir} readOnly />
+                  <input
+                    name="rootDir"
+                    value={conversation.rootDir}
+                    readOnly
+                    aria-invalid={errors.errorFor('rootDir') ? true : undefined}
+                  />
+                  <FieldMessage text={errors.errorFor('rootDir')} />
                 </label>
               ) : (
                 <>
                   {fork ? (
-                    <DirectoryInput source={directories} value={directory} onChange={setChosenDirectory} />
+                    <DirectoryInput
+                      source={directories}
+                      value={directory}
+                      onChange={setChosenDirectory}
+                      error={errors.errorFor('rootDir')}
+                    />
                   ) : (
-                    <DirectoryInput source={directories} />
+                    <DirectoryInput source={directories} error={errors.errorFor('rootDir')} />
                   )}
                   {fork && (
-                    <div className="field">
+                    <div className="field" data-error-field="branch">
                       <label className="label" htmlFor={branchId}>
                         New Git branch <span className="muted">(optional)</span>
                       </label>
@@ -287,7 +305,9 @@ export default function SessionDialog({
                         placeholder="feature/new-login"
                         value={branch}
                         onChange={event => setBranch(event.target.value)}
+                        aria-invalid={errors.errorFor('branch') ? true : undefined}
                       />
+                      <FieldMessage text={errors.errorFor('branch')} />
                       <small>{forkBranchHint}</small>
                       {chosenDirectory !== null && chosenDirectory !== suggestedDirectory && (
                         <button className="button small" type="button" onClick={() => setChosenDirectory(null)}>
@@ -298,27 +318,28 @@ export default function SessionDialog({
                   )}
                 </>
               )}
-              <LaunchFields key={copied} tool={tool} value={launch} onChange={setLaunch} />
+              <LaunchFields key={copied} tool={tool} value={launch} onChange={setLaunch} errorFor={errors.errorFor} />
             </>
           )}
         </fieldset>
-        {error && (
-          <p className="error" role="alert">
-            {error}
-          </p>
-        )}
       </form>
       {missingDirectory && (
         <Confirm
           title="Create the directory?"
           description={`${missingDirectory.rootDir} doesn’t exist on ${target?.name ?? 'this machine'}. Create it and start the session there?`}
           action="Create directory"
+          failure={failure}
           danger={false}
           onClose={() => setMissingDirectory(null)}
           onConfirm={async () => {
             setBusy(true)
             try {
               await onSave({ ...missingDirectory, createDirectory: true })
+            } catch (problem) {
+              // A field to fix: back to the form, with the field marked.
+              if (!(problem as ApiError).field) throw problem
+              setMissingDirectory(null)
+              errors.report(failure, problem)
             } finally {
               setBusy(false)
             }

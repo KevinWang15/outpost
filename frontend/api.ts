@@ -1,12 +1,16 @@
 import type { InstallationEvent } from '../shared/model'
+import { errorDetails, type ErrorDetails, type ErrorField, type ErrorCode } from '../shared/errors'
 
 export class ApiError extends Error {
+  readonly code?: ErrorCode
+  readonly field?: ErrorField
   constructor(
     message: string,
     readonly status: number,
-    readonly code?: string,
+    details: ErrorDetails = {},
   ) {
     super(message)
+    Object.assign(this, errorDetails(details))
   }
 }
 
@@ -26,7 +30,7 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, signa
   if (!response.ok) {
     const error = await response.json().catch(() => ({ message: response.statusText }))
     unauthorized(path, response.status)
-    throw new ApiError(error.message, response.status, error.code)
+    throw new ApiError(error.message, response.status, errorDetails(error))
   }
   return response.status === 204 ? (undefined as T) : response.json()
 }
@@ -45,7 +49,7 @@ export async function streamInstallation(
   if (!response.ok) {
     const error = await response.json().catch(() => ({ message: response.statusText }))
     unauthorized('/targets', response.status)
-    throw new ApiError(error.message, response.status, error.code)
+    throw new ApiError(error.message, response.status, errorDetails(error))
   }
   if (!response.body) throw new Error('Installation output stream is unavailable')
   const reader = response.body.getReader(),

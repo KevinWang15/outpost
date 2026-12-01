@@ -9,10 +9,10 @@ import {
   nodeMagic,
   type AgentCall,
   type MachineMessage,
-  remoteErrorCode,
   type RemoteError,
   type StreamKind,
 } from '../shared/machine'
+import { errorDetails } from '../shared/errors'
 import { BoundedWriter } from '../shared/node/boundedWriter'
 import { FrameDecoder, terminalControl, terminalFrame } from '../shared/node/terminalFrames'
 import { terminalService } from '../shared/terminalService'
@@ -24,8 +24,7 @@ import type { Transport } from './transport'
 const magic = Buffer.from(nodeMagic, 'latin1')
 
 export class MachineError extends AppError {}
-const remote = (error: RemoteError) =>
-  new MachineError(error.message, error.status, remoteErrorCode(error.code) ? error.code : undefined)
+const remote = (error: RemoteError) => new MachineError(error.message, error.status, errorDetails(error))
 
 const sshUnavailable = 'Could not connect to the machine over SSH. Check the address, SSH key and any jump host.'
 const outboundOffline = 'The outbound machine is offline. Check its Outpost service.'

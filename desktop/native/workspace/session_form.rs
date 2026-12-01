@@ -211,6 +211,86 @@ pub(super) fn worktree_path(root: &str, branch: &str) -> String {
     format!("{}-{suffix}", if root.is_empty() { "/" } else { root })
 }
 
+/// A field an error named, with what it held then: the mark lasts until it changes.
+pub(super) struct FieldError {
+    field: String,
+    message: SharedString,
+    value: Value,
+}
+
+/// The red of a field an error names: its border and the words under it.
+const ERROR_BORDER: u32 = 0xdc4a4a;
+const ERROR_TEXT: u32 = 0xf87171;
+
+/// The words under a field an error names, and a probe that finds it on the page.
+fn field_problem_note(message: SharedString, reveal: &FieldReveal) -> Div {
+    let reveal = reveal.clone();
+    row()
+        .relative()
+        .gap(px(6.))
+        .items_start()
+        .child(
+            lucide_icon(LucideIcon::CircleExclamationPoint)
+                .size(px(13.))
+                .mt(px(1.))
+                .flex_none()
+                .text_color(rgb(ERROR_TEXT)),
+        )
+        .child(text(message, 11.5, ERROR_TEXT).flex_1().min_w_0())
+        .child(
+            canvas(
+                move |bounds, w, _| reveal.scroll_into_view(bounds, w),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        )
+}
+
+/// `element` with the red border of a field an error names.
+fn marked<E: Styled>(element: E, problem: &Option<SharedString>) -> E {
+    if problem.is_some() {
+        element.border_color(rgb(ERROR_BORDER))
+    } else {
+        element
+    }
+}
+
+/// Scrolls the page to a marked field once, after its error window closes.
+#[derive(Clone, Default)]
+pub(super) struct FieldReveal {
+    pending: Rc<Cell<bool>>,
+    page: ScrollHandle,
+}
+
+impl FieldReveal {
+    pub(super) fn page(&self) -> &ScrollHandle {
+        &self.page
+    }
+
+    fn request(&self) {
+        self.pending.set(true);
+    }
+
+    /// `note` is the note under the field: bring the field and its note into view.
+    fn scroll_into_view(&self, note: Bounds<Pixels>, w: &mut Window) {
+        if !self.pending.replace(false) {
+            return;
+        }
+        let view = self.page.bounds();
+        // The field sits above its note; keep both clear of the page edges.
+        let top = note.top() - px(64.);
+        if top >= view.top() && note.bottom() + px(16.) <= view.bottom() {
+            return;
+        }
+        let mut offset = self.page.offset();
+        let max = self.page.max_offset().y;
+        offset.y = (offset.y + view.top() + view.size.height * 0.25 - top).clamp(-max, px(0.));
+        self.page.set_offset(offset);
+        w.refresh();
+    }
+}
+
 /// The session Edit session is changing.
 pub(super) struct Editing {
     /// The pane showing it; the helper finds the session from the pane.
@@ -250,14 +330,19 @@ pub(super) struct SessionForm {
     create_directory: bool,
     conversation: Entity<InputState>,
     delivery_auto: bool,
-    launch_open: bool,
+    pub(super) launch_open: bool,
     instructions: Entity<TextBoxState>,
     model: Entity<InputState>,
     mode: Entity<InputState>,
     servers: Entity<TextBoxState>,
-    args: Entity<InputState>,
+    pub(super) args: Entity<InputState>,
     env_rows: Vec<EnvRow>,
     next_env_id: u64,
+    /// The field the last error named, marked until it is edited.
+    pub(super) field_error: Option<FieldError>,
+    pub(super) reveal: FieldReveal,
+    /// Loading the server's machines, or the machine's coding tools, failed.
+    pub(super) lookup_failed: bool,
     _subscriptions: [Subscription; 6],
 }
 
@@ -404,11 +489,12 @@ impl SessionForm {
                 .query_filter(valid_remote_dir_query)
                 .disabled(true)
         });
-        let dir_sub = cx.subscribe(
+        let dir_sub = cx.subscribe_in(
             &directory,
-            |s: &mut Workspace, _, event: &PathInputEvent, cx| {
+            w,
+            |s: &mut Workspace, _, event: &PathInputEvent, w, cx| {
                 if matches!(event, PathInputEvent::Submit(_)) && s.page == Page::SessionForm {
-                    s.submit_session_form(cx);
+                    s.submit_session_form(w, cx);
                 }
             },
         );
@@ -474,6 +560,9 @@ impl SessionForm {
             args,
             env_rows: Vec::new(),
             next_env_id: 1,
+            field_error: None,
+            reveal: FieldReveal::default(),
+            lookup_failed: false,
             _subscriptions: [name_sub, server_sub, machine_sub, tool_sub, dir_sub, branch_sub],
         }
     }
@@ -527,6 +616,7 @@ impl SessionForm {
 
     /// Empty every field, for a form that starts over.
     fn clear(&mut self, cx: &mut App) {
+        self.field_error = None;
         self.name.update(cx, |n, cx| n.set_value_silent("", cx));
         self.branch.update(cx, |b, cx| b.set_value_silent("", cx));
         self.fork_directory.clear();
@@ -606,6 +696,75 @@ impl SessionForm {
                 "env": env,
             },
         })
+    }
+
+    /// What a field holds, as the helper receives it, to tell when it was edited.
+    fn field_value(&self, field: &str, cx: &App) -> Value {
+        let wire = self.wire(cx);
+        match field {
+            "name" | "tool" | "rootDir" => wire[field].clone(),
+            "mcpServers" => wire["draft"]["servers"].clone(),
+            "instructions" | "model" | "mode" | "args" | "env" => wire["draft"][field].clone(),
+            "branch" => json!(self.branch.read(cx).value()),
+            "conversation" => json!(self.conversation.read(cx).value()),
+            _ => Value::Null,
+        }
+    }
+
+    /// Mark the field an error names (`field` in the helper's `error` event), or clear
+    /// the mark when it names none this form shows.
+    pub(super) fn mark_field(&mut self, field: Option<&str>, message: &str, cx: &App) {
+        self.field_error = field.and_then(|field| {
+            let value = self.field_value(field, cx);
+            (!value.is_null()).then(|| FieldError {
+                field: field.into(),
+                message: message.to_owned().into(),
+                value,
+            })
+        });
+        if self.field_error.as_ref().is_some_and(|e| {
+            matches!(
+                e.field.as_str(),
+                "instructions" | "model" | "mode" | "mcpServers" | "args" | "env"
+            )
+        }) {
+            self.launch_open = true;
+        }
+    }
+
+    /// The error marking `field`, while it still holds what it held then.
+    pub(super) fn field_problem(&self, field: &str, cx: &App) -> Option<SharedString> {
+        let error = self.field_error.as_ref().filter(|e| e.field == field)?;
+        (self.field_value(field, cx) == error.value).then(|| error.message.clone())
+    }
+
+    /// Focus the marked field and scroll the page to it, once its error window closed.
+    pub(super) fn reveal_marked_field(&self, w: &mut Window, cx: &mut App) {
+        let Some(error) = &self.field_error else {
+            return;
+        };
+        if self.field_problem(&error.field, cx).is_none() {
+            return;
+        }
+        let focus = match error.field.as_str() {
+            "name" => Some(self.name.read(cx).focus_handle(cx)),
+            "tool" => Some(self.tool_select.read(cx).focus_handle(cx)),
+            "rootDir" => Some(self.directory.read(cx).focus_handle(cx)),
+            "branch" => Some(self.branch.read(cx).focus_handle(cx)),
+            "conversation" => Some(self.conversation.read(cx).focus_handle(cx)),
+            "instructions" => Some(self.instructions.read(cx).focus_handle(cx)),
+            "model" => Some(self.model.read(cx).focus_handle(cx)),
+            "mode" => Some(self.mode.read(cx).focus_handle(cx)),
+            "mcpServers" => Some(self.servers.read(cx).focus_handle(cx)),
+            "args" => Some(self.args.read(cx).focus_handle(cx)),
+            "env" => self.env_rows.first().map(|r| r.name.read(cx).focus_handle(cx)),
+            _ => None,
+        };
+        if let Some(focus) = focus {
+            focus.focus(w, cx);
+        }
+        self.reveal.request();
+        w.refresh();
     }
 
     fn add_env_row(&mut self, cx: &mut Context<Workspace>) {
@@ -805,7 +964,7 @@ impl Workspace {
     }
 
     pub(super) fn sync_machine_select(&mut self, cx: &mut Context<Self>) {
-        let loading = self.form.targets.is_null() && self.message.is_empty();
+        let loading = self.form.targets.is_null() && !self.form.lookup_failed;
         let target_list = items(&self.form.targets);
         let options: Vec<ComboBoxOption<String>> = target_list
             .iter()
@@ -833,10 +992,9 @@ impl Workspace {
     }
 
     pub(super) fn sync_tool_select(&mut self, cx: &mut Context<Self>) {
-        let checking =
-            !self.form.target.is_empty() && self.form.options.is_null() && self.message.is_empty();
-        let failed =
-            !self.form.target.is_empty() && self.form.options.is_null() && !self.message.is_empty();
+        let pending = !self.form.target.is_empty() && self.form.options.is_null();
+        let checking = pending && !self.form.lookup_failed;
+        let failed = pending && self.form.lookup_failed;
         let mut available_ids: Vec<&str> = items(&self.form.options["tools"])
             .iter()
             .filter_map(Value::as_str)
@@ -918,6 +1076,7 @@ impl Workspace {
         self.sync_server_select(cx);
         self.sync_machine_select(cx);
         self.sync_tool_select(cx);
+        self.form.lookup_failed = false;
         self.call(json!({
             "op": "targets",
             "origin": self.form.origin,
@@ -947,23 +1106,27 @@ impl Workspace {
             ["Cancel", "Create directory"],
             w,
             cx,
-            |s, _, cx| {
+            |s, w, cx| {
                 s.form.create_directory = true;
-                s.submit_session_form(cx);
+                s.submit_session_form(w, cx);
             },
         );
         cx.notify();
     }
 
-    pub(super) fn submit_session_form(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn submit_session_form(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if !self.form_ready() {
             return;
         }
         let mut form = self.form.wire(cx);
         if let Some(editing) = &self.form.editing {
             let Some(pane) = self.panes.get(&editing.pane) else {
-                self.message = "This session's pane is no longer open.".into();
-                cx.notify();
+                self.show_error(
+                    "Could not save the session",
+                    "Its terminal tab was closed. Open the session again to edit it.",
+                    w,
+                    cx,
+                );
                 return;
             };
             form["conversation"] = json!(self.form.conversation.read(cx).value());
@@ -974,7 +1137,6 @@ impl Workspace {
             });
             pane.read(cx)
                 .command("saveSession", json!({ "form": form }));
-            self.message = "Saving…".into();
         } else {
             // Only a directory the user confirmed is new is created, and only by this request.
             form["createDirectory"] = json!(std::mem::take(&mut self.form.create_directory));
@@ -989,7 +1151,6 @@ impl Workspace {
                 "target": self.form.target,
                 "form": form,
             }));
-            self.message = "Creating session…".into();
         }
         self.form.busy = true;
         cx.notify();
@@ -1015,7 +1176,6 @@ impl Workspace {
         self.form.tool.clear();
         self.split_at = None;
         self.show(Page::SessionForm, w, cx);
-        self.message = "Loading session settings…".into();
         self.sync_tool_select(cx);
         pane.read(cx).command("editSession", json!({}));
         cx.notify();
@@ -1046,11 +1206,13 @@ impl Workspace {
         self.sync_server_select(cx);
         self.sync_tool_select(cx);
         // The machine list and its coding tools, as New session checks them.
+        self.form.lookup_failed = false;
         self.call(json!({
             "op": "targets",
             "origin": self.form.origin,
             "accountId": self.form.account_id,
         }));
+        self.form.lookup_failed = false;
         self.call(json!({
             "op": "options",
             "origin": self.form.origin,
@@ -1102,7 +1264,6 @@ impl Workspace {
         });
         self.split_at = None;
         self.show(Page::SessionForm, w, cx);
-        self.message = "Loading session settings…".into();
         self.sync_tool_select(cx);
         pane.read(cx).command("editSession", json!({}));
         cx.notify();
@@ -1129,6 +1290,7 @@ impl Workspace {
         self.form.cancel_directory_lookups(false, cx);
         self.sync_tool_select(cx);
         // The same check New session makes, so uninstalled tools show as such.
+        self.form.lookup_failed = false;
         self.call(json!({
             "op": "options",
             "origin": self.form.origin,
@@ -1350,9 +1512,11 @@ impl Workspace {
                         )),
                 );
             }
+            let problem = self.form.field_problem("tool", cx);
             body = body
                 .child(label_row)
-                .child(styled_select(&self.form.tool_select));
+                .child(marked(styled_select(&self.form.tool_select), &problem))
+                .children(problem.map(|m| field_problem_note(m, &self.form.reveal)));
 
             if !creating {
                 // The session exists: only the tools matter, not whether a new one could start.
@@ -1396,13 +1560,17 @@ impl Workspace {
 
         // Card 2: Session details (Name + live-autocompleting Working directory)
         let directory_hint = text("Live machine suggestions · Tab to complete", 11.5, 0x7e7e7e);
+        let reveal = &self.form.reveal;
+        let name_problem = self.form.field_problem("name", cx);
+        let directory_problem = self.form.field_problem("rootDir", cx);
         let mut details_card = card()
             .child(
                 col()
                     .gap(px(7.))
                     .p(px(16.))
                     .child(field_label("Session name"))
-                    .child(field(&self.form.name)),
+                    .child(marked(field(&self.form.name), &name_problem))
+                    .children(name_problem.map(|m| field_problem_note(m, reveal))),
             )
             .child(card_divider())
             .child(
@@ -1410,10 +1578,15 @@ impl Workspace {
                     .gap(px(8.))
                     .p(px(16.))
                     .child(field_label("Working directory"))
-                    .child(path_input(&self.form.directory).rounded(px(8.)))
+                    .child(marked(
+                        path_input(&self.form.directory).rounded(px(8.)),
+                        &directory_problem,
+                    ))
+                    .children(directory_problem.map(|m| field_problem_note(m, reveal)))
                     .child(row().child(directory_hint)),
             );
         if let Some(Fork::Of { .. }) = &self.form.forking {
+            let branch_problem = self.form.field_problem("branch", cx);
             let current = self.form.directory.read(cx).value(cx).to_owned();
             let chosen = current != self.form.fork_directory;
             details_card = details_card.child(card_divider()).child(
@@ -1421,7 +1594,8 @@ impl Workspace {
                     .gap(px(7.))
                     .p(px(16.))
                     .child(field_label("New Git branch (optional)"))
-                    .child(field(&self.form.branch))
+                    .child(marked(field(&self.form.branch), &branch_problem))
+                    .children(branch_problem.map(|m| field_problem_note(m, reveal)))
                     .child(text(FORK_BRANCH_HINT, 11.5, 0x7e7e7e))
                     .when(chosen, |c| {
                         c.child(row().child(subtle_action(
@@ -1440,6 +1614,7 @@ impl Workspace {
             );
         }
         if !creating {
+            let conversation_problem = self.form.field_problem("conversation", cx);
             details_card = details_card
                 .child(card_divider())
                 .child(
@@ -1447,7 +1622,8 @@ impl Workspace {
                         .gap(px(7.))
                         .p(px(16.))
                         .child(field_label("Resume conversation ID"))
-                        .child(mono_field(&self.form.conversation))
+                        .child(marked(mono_field(&self.form.conversation), &conversation_problem))
+                        .children(conversation_problem.map(|m| field_problem_note(m, reveal)))
                         .child(text(
                             format!("The {tool_name} conversation this session continues. Clear it to start a fresh one."),
                             11.5,
@@ -1530,17 +1706,27 @@ impl Workspace {
 
         let mut launch_card = card().child(launch_header);
         if launch_open {
-            let mut env_section = col().gap(px(8.)).p(px(16.)).child(
-                row()
-                    .w_full()
-                    .justify_between()
-                    .child(field_label("Environment variables"))
-                    .child(text(
-                        format!("{} / {MAX_ENV_VARS}", self.form.env_rows.len()),
-                        11.5,
-                        0x7e7e7e,
-                    )),
-            );
+            let reveal = &self.form.reveal;
+            let problem = |field| self.form.field_problem(field, cx);
+            let (instructions_problem, model_problem, mode_problem) =
+                (problem("instructions"), problem("model"), problem("mode"));
+            let (servers_problem, args_problem, env_problem) =
+                (problem("mcpServers"), problem("args"), problem("env"));
+            let mut env_section = col()
+                .gap(px(8.))
+                .p(px(16.))
+                .child(
+                    row()
+                        .w_full()
+                        .justify_between()
+                        .child(field_label("Environment variables"))
+                        .child(text(
+                            format!("{} / {MAX_ENV_VARS}", self.form.env_rows.len()),
+                            11.5,
+                            0x7e7e7e,
+                        )),
+                )
+                .children(env_problem.map(|m| field_problem_note(m, reveal)));
 
             for env_row in &self.form.env_rows {
                 let row_id = env_row.id;
@@ -1619,7 +1805,8 @@ impl Workspace {
                         .gap(px(7.))
                         .p(px(16.))
                         .child(field_label("Instructions"))
-                        .child(text_area(&self.form.instructions).w_full())
+                        .child(marked(text_area(&self.form.instructions).w_full(), &instructions_problem))
+                        .children(instructions_problem.map(|m| field_problem_note(m, reveal)))
                         .child(text(
                             format!("Added to {tool_name}’s own instructions, where it accepts them."),
                             11.5,
@@ -1641,7 +1828,8 @@ impl Workspace {
                                         .min_w_0()
                                         .gap(px(7.))
                                         .child(field_label("Model"))
-                                        .child(mono_field(&self.form.model)),
+                                        .child(marked(mono_field(&self.form.model), &model_problem))
+                                        .children(model_problem.map(|m| field_problem_note(m, reveal))),
                                 )
                                 .child(
                                     col()
@@ -1649,7 +1837,8 @@ impl Workspace {
                                         .min_w_0()
                                         .gap(px(7.))
                                         .child(field_label("Agent mode in Chat"))
-                                        .child(mono_field(&self.form.mode)),
+                                        .child(marked(mono_field(&self.form.mode), &mode_problem))
+                                        .children(mode_problem.map(|m| field_problem_note(m, reveal))),
                                 ),
                         )
                         .child(text(
@@ -1664,11 +1853,13 @@ impl Workspace {
                         .gap(px(7.))
                         .p(px(16.))
                         .child(field_label("MCP servers"))
-                        .child(
+                        .child(marked(
                             text_area(&self.form.servers)
                                 .w_full()
                                 .font_family(crate::terminal::FAMILY),
-                        )
+                            &servers_problem,
+                        ))
+                        .children(servers_problem.map(|m| field_problem_note(m, reveal)))
                         .child(text(
                             "A JSON object in the usual mcpServers format, added alongside Outpost’s own server.",
                             11.5,
@@ -1681,7 +1872,8 @@ impl Workspace {
                         .gap(px(7.))
                         .p(px(16.))
                         .child(field_label("Program arguments"))
-                        .child(mono_field(&self.form.args))
+                        .child(marked(mono_field(&self.form.args), &args_problem))
+                        .children(args_problem.map(|m| field_problem_note(m, reveal)))
                         .child(text(
                             format!(
                                 "Appended to the {tool_name} command in terminals. Bash quoting and expansion apply."
@@ -1703,13 +1895,17 @@ impl Workspace {
             }),
             Some(e) if !e.loaded => Some("Loading session settings…"),
             Some(_) => None,
-            None if self.form.targets.is_null() && self.message.is_empty() => {
-                Some("Loading machines…")
-            }
+            None if self.form.targets.is_null() => Some(if self.form.lookup_failed {
+                "Could not load machines."
+            } else {
+                "Loading machines…"
+            }),
             None if self.form.target.is_empty() => Some("Select a machine to continue."),
-            None if self.form.options.is_null() && self.message.is_empty() => {
-                Some("Checking installed coding tools…")
-            }
+            None if self.form.options.is_null() => Some(if self.form.lookup_failed {
+                "Could not check this machine. Choose Recheck to try again."
+            } else {
+                "Checking installed coding tools…"
+            }),
             None if !missing.is_empty() => Some("Set up machine software first."),
             None if self.form.tool.is_empty() => {
                 Some("Install a coding tool on this machine first.")
@@ -1731,7 +1927,7 @@ impl Workspace {
                     .primary()
                     .label(submit_label)
                     .disabled(!self.form_ready())
-                    .on_click(cx.listener(|s, _, _, cx| s.submit_session_form(cx))),
+                    .on_click(cx.listener(|s, _, w, cx| s.submit_session_form(w, cx))),
             )
             .when(!creating, |r| {
                 r.child(

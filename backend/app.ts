@@ -38,7 +38,7 @@ import { ActivityLog, logViewerMount } from './logs/activity'
 import { MachineEventLog } from './logs/machines'
 import { logRoutes } from './routes/logs'
 import historyToolDefinitions from '../shared/historyTools.json' with { type: 'json' }
-import { remoteErrorCode } from '../shared/machine'
+import { errorDetails } from '../shared/errors'
 
 interface AppOptions {
   deployment: Deployment
@@ -189,7 +189,7 @@ export async function createApp(options: AppOptions) {
     }
   })
   app.setErrorHandler((error, _request, reply) => {
-    const problem = error as Error & { statusCode?: number; code?: unknown }
+    const problem = error as Error & { statusCode?: number }
     const status = problem.statusCode ?? 500
     if (status >= 500) app.log.error(problem)
     let message = problem.message
@@ -198,7 +198,7 @@ export async function createApp(options: AppOptions) {
         problem instanceof MachineConnectionError
           ? problem.publicMessage
           : 'Something went wrong. Please try again later.'
-    reply.code(status).send({ message, ...(remoteErrorCode(problem.code) ? { code: problem.code } : {}) })
+    reply.code(status).send({ message, ...errorDetails(problem) })
   })
 
   app.get('/health', async () => ({ status: 'ok' }))

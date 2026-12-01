@@ -1291,6 +1291,32 @@ connects to the address it checked.
 - Each account can read its own activity log and configure webhooks for event
   delivery. A hosted server sends webhook events only to public addresses.
 
+## Reporting errors
+
+The web app and Desktop report failures the same way:
+
+- **Something the person started fails**, such as Create session, Save, Delete,
+  a paste or Sign in: an error window opens, titled with what failed ("Could
+  not fork the session") and showing the reason. On the web it is
+  `useShowError()` (`frontend/ui/ErrorDialog.tsx`), a modal above any open
+  dialog. Desktop uses the platform's alert dialog (`Workspace::show_error`).
+  One window shows at a time, and an identical error already waiting is dropped.
+- **The error names a form field**: the field is also marked with a red border
+  and the reason under it. Once the window closes, the page scrolls to the
+  field and focuses it. The mark clears when the field is edited. Errors carry the
+  field from where they are found. The machine's `RegistryError`, the server's
+  `AppError` and the form checks' `FieldError` all set it, and every hop passes
+  it on next to `code` (`errorDetails` in `shared/errors.ts`). The web forms use
+  `useFormErrors`; Desktop's session form uses `mark_field`.
+- **Nobody started it**, as with a background refresh, polling or a dropped
+  connection: no window opens. A page or panel that could not load shows the
+  reason in its place, usually with Retry. Desktop's status bar shows other
+  background failures. The native helper decides which is which. It titles
+  errors from commands a person started (`actionTitle` in
+  `desktop/src/native-helper.ts`), and an error without a title goes to the bar.
+- **Progress and success** never use these places. Progress shows on the
+  button ("Creating…"), and success is a toast.
+
 ## Extending Outpost
 
 **Add a desktop capability.** Implement workspace controls in GPUI. Route session operations through the native helper and the shared terminal protocol.

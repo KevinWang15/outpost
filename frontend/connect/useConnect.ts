@@ -3,14 +3,13 @@ import type { Session, Target } from '../../shared/model'
 import { pagePaths } from '../../shared/pages'
 import { standaloneBrowser } from '../browser'
 import { useDesktopEntry } from '../desktop/useDesktopEntry'
-import { useToast } from '../ui/toast-context'
 import { preferredTerminal, setPreferredTerminal, type TerminalChoice } from './preference'
 import { observeDesktopHandoff } from './desktopHandoff'
+import { useShowError } from '../ui/error-context'
 
 export interface ConnectionState {
   session: Session
   phase: 'choose' | 'desktop-help'
-  error: string
 }
 
 /** The chooser launches a browser page or an OS intent. Each destination owns
@@ -18,7 +17,7 @@ export interface ConnectionState {
 export function useConnect(target: Pick<Target, 'id' | 'name'>, onClose: () => void) {
   const [connection, setConnection] = useState<ConnectionState | null>(null)
   const openDesktop = useDesktopEntry()
-  const toast = useToast()
+  const showError = useShowError()
   const handoff = useRef<(() => void) | null>(null)
   const cancelHandoff = useCallback(() => {
     handoff.current?.()
@@ -55,34 +54,33 @@ export function useConnect(target: Pick<Target, 'id' | 'name'>, onClose: () => v
       // Listen before the synchronous OS handoff so fast app launches cannot
       // leave a stale help dialog behind. Remembered choices remain dialog-free.
       if (showDialog)
-        handoff.current = observeDesktopHandoff(close, () =>
-          setConnection({ session, phase: 'desktop-help', error: '' }),
-        )
+        handoff.current = observeDesktopHandoff(close, () => setConnection({ session, phase: 'desktop-help' }))
       openDesktop({ targetId: target.id, sessionId: session.id })
       if (!showDialog) close()
     } catch (problem) {
       cancelHandoff()
-      setConnection({ session, phase: 'choose', error: (problem as Error).message })
+      setConnection({ session, phase: 'choose' })
+      showError('Could not connect to the session', problem)
     }
   }
   function connect(session: Session) {
     cancelHandoff()
     const terminal = preferredTerminal()
     if (terminal) launch(session, terminal, false)
-    else setConnection({ session, phase: 'choose', error: '' })
+    else setConnection({ session, phase: 'choose' })
   }
   function choose(terminal: TerminalChoice, remember: boolean) {
     if (!connection) return
     try {
       setPreferredTerminal(remember ? terminal : null)
     } catch (error) {
-      toast((error as Error).message, 'error')
+      showError('Could not save the connection preference', error)
     }
     launch(connection.session, terminal)
   }
   function back() {
     cancelHandoff()
-    setConnection(current => (current ? { ...current, phase: 'choose', error: '' } : null))
+    setConnection(current => (current ? { ...current, phase: 'choose' } : null))
   }
   return { connection, connect, choose, back, close }
 }

@@ -74,6 +74,7 @@ export function StopConfirm({
     <Confirm
       title={`Stop ${session.name}?`}
       action="Stop coding tool"
+      failure="Could not stop the coding tool"
       description={`This ends ${harnessLabel(session.tool)} and its processes and disconnects any open terminals.${working(session) ? ' It is working now; stopping interrupts the current turn.' : ''} The conversation is kept, and the session resumes it when it starts again.`}
       onConfirm={onConfirm}
       onClose={onClose}
@@ -94,6 +95,7 @@ export function DeleteConfirm({
     <Confirm
       title={`Delete ${session.name}?`}
       action="Delete session"
+      failure="Could not delete the session"
       description="This removes the session from Outpost. The project directory and the coding tool’s history are kept."
       onConfirm={onConfirm}
       onClose={onClose}

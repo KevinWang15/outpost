@@ -31,11 +31,18 @@ impl Workspace {
                         self.form.busy = false;
                         let editing = self.form.editing.take().is_some();
                         self.show(Page::Home, w, cx);
-                        self.message = if editing {
-                            "Sign in to this server again to edit its session.".into()
+                        let (title, message) = if editing {
+                            (
+                                "Could not edit the session",
+                                "You are signed out of its server. Sign in to it again to edit the session.",
+                            )
                         } else {
-                            "Choose a signed-in account to create a session.".into()
+                            (
+                                "Could not create the session",
+                                "You are signed out of that server. Choose a signed-in account to create a session.",
+                            )
                         };
+                        self.show_error(title, message, w, cx);
                     } else {
                         self.sync_server_select(cx);
                     }
@@ -106,7 +113,10 @@ impl Workspace {
                     cx.open_url(&url)
                 }
             }
-            "fileSaved" => self.message = format!("Saved {}", strval(&e, "path")),
+            "fileSaved" => {
+                let pane = self.remote.get(&n).copied();
+                self.show_toast(pane, format!("Saved {}", strval(&e, "path")), false, cx);
+            }
             "notice" => {
                 let pane_id = self.remote.get(&n).copied();
                 if let Some(id) = pane_id {
@@ -136,17 +146,25 @@ impl Workspace {
                     self.startup_cloak = false;
                     self.startup_hint = false;
                 }
-                if e["toast"].as_bool() == Some(true) && !error_message.is_empty() {
-                    self.show_toast(None, error_message.clone(), false, cx);
-                }
                 if e["code"] == "directory-missing" && self.page == Page::SessionForm {
                     self.confirm_directory_creation(w, cx);
                     return;
                 }
-                self.message = error_message;
                 if self.page == Page::SessionForm {
+                    if matches!(e["op"].as_str(), Some("targets" | "options")) {
+                        self.form.lookup_failed = true;
+                    }
+                    if matches!(e["op"].as_str(), Some("create" | "saveSession")) {
+                        self.form.mark_field(e["field"].as_str(), &error_message, cx);
+                    }
                     self.sync_machine_select(cx);
                     self.sync_tool_select(cx);
+                }
+                // Something the person did failed: say so in a window. Failures nobody
+                // started, such as a background refresh, go to the status bar.
+                match e["title"].as_str().filter(|t| !t.is_empty()) {
+                    Some(title) => self.show_error(title, error_message, w, cx),
+                    None => self.message = error_message,
                 }
             }
             "targets"

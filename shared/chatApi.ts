@@ -15,7 +15,7 @@ import {
   uuidSchema,
 } from './schemas'
 import { fileIdPattern, sessionFileSchema } from './sessionFiles'
-import type { RemoteErrorCode } from './machine'
+import type { ErrorDetails } from './errors'
 
 export const chatProtocol = 5
 export const chatLimits = {
@@ -303,7 +303,7 @@ export type ChatServerMessage =
   | { type: 'delivery'; delivery: Delivery }
   | { type: 'schedule'; schedule: Schedule }
   | { type: 'schedule-removed'; scheduleId: string }
-  | { type: 'result'; id: string; ok: boolean; message?: string; code?: RemoteErrorCode; data?: unknown }
+  | ({ type: 'result'; id: string; ok: boolean; message?: string; data?: unknown } & ErrorDetails)
   | { type: 'closed'; reason: 'outdated' | 'unauthorized' | 'error'; message: string }
 
 export const sessionKey = (ref: SessionRef) => `${ref.targetId}/${ref.sessionId}`

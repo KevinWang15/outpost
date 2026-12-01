@@ -75,18 +75,22 @@ function validLaunch({ env, args, mcpServers }: LaunchSettings) {
     throw new RegistryError('Environment variables, arguments and MCP servers must fit within 32 KiB.', 400)
   const problem = validateBashArgs(args)
   if (problem?.missing) throw new RegistryError('Bash is missing on this machine. Ask an administrator to install it.')
-  if (problem?.error !== undefined) throw new RegistryError(`Invalid Bash argument syntax: ${problem.error}`, 400)
+  if (problem?.error !== undefined)
+    throw new RegistryError(`Invalid Bash argument syntax: ${problem.error}`, 400, { field: 'args' })
 }
 
 function uniqueName(registry: Registry, name: string, except?: string) {
   if (registry.sessions.some(item => item.id !== except && item.name.toLowerCase() === name.toLowerCase()))
-    throw new RegistryError('A session with this name already exists on this machine', 409)
+    throw new RegistryError('A session with this name already exists on this machine. Choose another name.', 409, {
+      field: 'name',
+    })
 }
 
 function createWorktree(source: string, destination: string, branch: string) {
   const git = which('git')
   if (!git) throw new RegistryError('Git is missing on this machine. Install Git before forking a session.')
-  if (existsSync(destination)) throw new RegistryError('The worktree directory already exists. Choose a new directory.')
+  if (existsSync(destination))
+    throw new RegistryError('The worktree directory already exists. Choose a new directory.', 409, { field: 'rootDir' })
   const run = (...args: string[]) => {
     const result = spawnSync(git, ['-C', source, ...args], {
       encoding: 'utf8',
@@ -98,12 +102,14 @@ function createWorktree(source: string, destination: string, branch: string) {
     if (result.status !== 0)
       throw new RegistryError(
         `Could not create Git worktree: ${(result.stderr.trim() || result.stdout.trim()).slice(-4096)}`,
+        409,
+        { field: 'branch' },
       )
     return result.stdout.trim()
   }
   // --branch accepts checkout shorthand such as @{-1}; require a literal name.
   if (run('check-ref-format', '--branch', branch) !== branch)
-    throw new RegistryError('Enter a literal new Git branch name.', 400)
+    throw new RegistryError('Enter a literal new Git branch name.', 400, { field: 'branch' })
   run('worktree', 'add', '-b', branch, '--', destination, 'HEAD')
 }
 
@@ -148,7 +154,8 @@ async function create(input: Creation, creationKey?: string): Promise<Session> {
     uniqueName(before, name)
     validLaunch(input.launch)
     const path = expandHomePath(input.rootDir)
-    if (!isAbsolute(path)) throw new RegistryError('Root directory must be absolute or begin with ~/', 400)
+    if (!isAbsolute(path))
+      throw new RegistryError('Root directory must be absolute or begin with ~/', 400, { field: 'rootDir' })
     const adapter = harness(input.tool)
     const environment = { ...(process.env as Record<string, string>), ...input.launch.env, ...(input.storage ?? {}) }
     const executable = which(adapter.command, environment.PATH)
@@ -163,7 +170,7 @@ async function create(input: Creation, creationKey?: string): Promise<Session> {
       throw new RegistryError(
         'The directory does not exist on this machine. Create it, or choose an existing one.',
         400,
-        'directory-missing',
+        { code: 'directory-missing', field: 'rootDir' },
       )
     const root = realpathSync(path)
     let conversation: string | null = null
@@ -225,7 +232,7 @@ export async function createSession(input: SessionInput, creationKey?: string) {
     const source = findSession(readRegistry(), input.fork.session)
     const branch = input.fork.branch
     if (branch !== undefined && (!branch || branch !== branch.trim() || branch.length > 256))
-      throw new RegistryError('Enter a valid new Git branch name.', 400)
+      throw new RegistryError('Enter a valid new Git branch name.', 400, { field: 'branch' })
     if (branch) worktree = { source: source.rootDir, branch }
   }
   return create(
@@ -249,9 +256,10 @@ export async function updateSession(id: unknown, update: SessionUpdate) {
   let resolvedRootDir: string | undefined
   if (update.rootDir !== undefined) {
     const expanded = expandHomePath(update.rootDir)
-    if (!isAbsolute(expanded)) throw new RegistryError('Root directory must be absolute or begin with ~/', 400)
+    if (!isAbsolute(expanded))
+      throw new RegistryError('Root directory must be absolute or begin with ~/', 400, { field: 'rootDir' })
     if (!existsSync(expanded) || !statSync(expanded).isDirectory())
-      throw new RegistryError('Root directory does not exist.', 400)
+      throw new RegistryError('Root directory does not exist.', 400, { field: 'rootDir' })
     resolvedRootDir = realpathSync(expanded)
   }
   const record = await changeRegistry(registry => {

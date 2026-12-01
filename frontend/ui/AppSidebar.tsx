@@ -19,7 +19,7 @@ import { useDesktopEntry } from '../desktop/useDesktopEntry'
 import type { RouteLocation } from '../router'
 import { Link } from './Link'
 import { Menu } from './Menu'
-import { useToast } from './toast-context'
+import { useShowError } from './error-context'
 
 export type SidebarPage = 'machines' | 'chat' | 'logs' | 'onboarding' | 'guide'
 
@@ -92,7 +92,7 @@ function DeploymentBadge() {
 
 function SidebarFooter({ page }: { page: SidebarPage }) {
   const { mode, user, signOut } = useAuth()
-  const toast = useToast()
+  const showError = useShowError()
   const openDesktop = useDesktopEntry()
   const [account, setAccount] = useState(false),
     [preferences, setPreferences] = useState(false)
@@ -123,7 +123,7 @@ function SidebarFooter({ page }: { page: SidebarPage }) {
           try {
             openDesktop()
           } catch (error) {
-            toast(error instanceof Error ? error.message : 'Could not open Outpost Desktop.', 'error')
+            showError('Could not open Outpost Desktop', error)
           }
         }}
       >
@@ -151,7 +151,7 @@ function SidebarFooter({ page }: { page: SidebarPage }) {
             {
               label: 'Sign out',
               icon: <LogOut size={14} />,
-              onSelect: () => void signOut().catch(problem => toast((problem as Error).message, 'error')),
+              onSelect: () => void signOut().catch(problem => showError('Could not sign out', problem)),
             },
           ]}
         />

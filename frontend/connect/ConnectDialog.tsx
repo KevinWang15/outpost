@@ -9,7 +9,7 @@ import type { ConnectionState } from './useConnect'
 /** Presentation for the shared connection flow; launches stay in click handlers. */
 export default function ConnectDialog({
   target,
-  connection: { session, phase, error },
+  connection: { session, phase },
   onChoose,
   onBack,
   onClose,
@@ -67,11 +67,6 @@ export default function ConnectDialog({
 
   return (
     <Dialog title={`Connect to ${session.name}`} description={`${target.name} · ${session.rootDir}`} onClose={onClose}>
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
       <div className="choices">
         {(
           [

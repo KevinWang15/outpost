@@ -72,7 +72,8 @@ export type HelperCommand =
       origin: string
       accountId: string
       target: string
-      form: SessionForm & { createDirectory: boolean }
+      /** `fork`: a new session from the session in that pane, optionally on a new Git branch. */
+      form: SessionForm & { createDirectory: boolean; fork?: { pane: number; branch: string } }
     }
   /** Edit session: read the pane's session for the form, save the form, restart its coding tool. */
   | { op: 'editSession'; pane: number }

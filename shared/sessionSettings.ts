@@ -167,9 +167,44 @@ export function settingsChange(session: Session, settings: SessionSettings) {
   return Object.keys(update).length > 1 ? { update, restart } : { update: null, restart: false }
 }
 
+/** What the fork forms on the web and in Outpost Desktop say. */
+export const forkDescription =
+  'A new session with the same machine, coding tool, directory and launch settings, and a fresh conversation.'
+export const forkBranchHint =
+  'Leave it empty to work in the same directory. A branch gives the fork its own Git worktree, ' +
+  "from the source directory's current commit; uncommitted changes stay in the source."
+
+/** A fork's suggested name: `name (fork)`, then `name (fork 2)`, … until no session
+ * in `taken` has it, ignoring case as the machine does, within 80 characters. */
+export function forkName(name: string, taken: readonly string[]) {
+  const used = new Set(taken.map(item => item.toLowerCase()))
+  for (let n = 1; ; n++) {
+    const suffix = n === 1 ? ' (fork)' : ` (fork ${n})`
+    const candidate =
+      [...name]
+        .slice(0, 80 - suffix.length)
+        .join('')
+        .trimEnd() + suffix
+    if (!used.has(candidate.toLowerCase())) return candidate
+  }
+}
+
+/** A fork's suggested worktree: the source directory with the branch, in dash case,
+ * after it: `~/app` and `feature/NewLogin` give `~/app-feature-new-login`. */
+export function worktreePath(root: string, branch: string) {
+  const suffix = branch
+    .trim()
+    .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
+    .replace(/([A-Z])([A-Z][a-z])/g, '$1-$2')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '-')
+    .replace(/^-+|-+$/g, '')
+  return suffix ? `${root.replace(/\/+$/, '') || '/'}-${suffix}` : ''
+}
+
 /** A new session's input from a form, checked as an edit is. Throws with what is wrong. */
 export function newSessionInput(
-  fields: Pick<SessionInput, 'name' | 'tool' | 'rootDir' | 'createDirectory' | 'conversation' | 'storage'>,
+  fields: Pick<SessionInput, 'name' | 'tool' | 'rootDir' | 'createDirectory' | 'conversation' | 'storage' | 'fork'>,
   draft: LaunchDraftValues,
 ): SessionInput {
   const launch = readDraft(draft)

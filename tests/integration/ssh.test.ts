@@ -112,9 +112,11 @@ async function lifecycle(
     createDirectory: true,
   })
   const { token } = await call<TerminalTicket>('POST', `/targets/${added.id}/sessions/${session.id}/connect`, {})
-  const fork = await call<Session>('POST', `/targets/${added.id}/sessions/${session.id}/fork`, {
-    branch: `feature/fork-${session.id}`,
+  const fork = await call<Session>('POST', `/targets/${added.id}/sessions`, {
+    name: `Over SSH (fork) ${session.id}`,
     rootDir: `~/work-${session.id}`,
+    tool: session.tool,
+    fork: { session: session.id, branch: `feature/fork-${session.id}` },
   })
   assert.equal(fork.rootDir, `/home/dev/work-${session.id}`)
   assert.equal(fork.tool, session.tool)

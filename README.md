@@ -207,17 +207,19 @@ meaning while `version` is 1.
 
 ## Fork a session
 
-Choose **Fork** in a session’s **…** menu to create a new Git branch and
-worktree on the same machine. A branch such as `feature/new-login` suggests
+Choose **Fork** in a session’s **…** menu, or **Fork Outpost session…** on its
+tab in Outpost Desktop. Both open New session filled in from the source: its
+machine, coding tool, directory and launch settings, named “‹name› (fork)”,
+with a fresh conversation.
+
+Leave **New Git branch** empty to work in the same directory. A branch such as
+`feature/new-login` gives the fork a new Git worktree, suggested at
 `/path/project-feature-new-login`; you can edit the path or restore the
 suggestion. The branch starts at the source directory’s current commit,
-leaving uncommitted changes in the source.
-
-Only after Git succeeds does Outpost create a fresh conversation, using the
-source session’s coding tool, arguments, and environment. The new session is
-named after the branch and starts when you connect. Git must be installed on
-the machine; invalid repositories, existing branches, and existing destination
-paths produce an error without creating a session.
+leaving uncommitted changes in the source. Only after Git succeeds does Outpost
+create the session. Git must be installed on the machine; invalid repositories,
+existing branches, and existing destination paths produce an error without
+creating a session.
 
 ## Connect
 

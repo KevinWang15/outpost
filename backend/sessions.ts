@@ -4,7 +4,6 @@ import type {
   ConversationSearch,
   DirectorySuggestions,
   Session,
-  SessionForkInput,
   SessionInput,
   SessionUpdate,
   Target,
@@ -51,9 +50,6 @@ export class SessionClient {
   create({ machine }: TargetContext, input: SessionInput, creationKey?: string) {
     launchSize(input)
     return machine.call<Session>('sessions.create', { input, creationKey }, { timeoutMs: 120_000 })
-  }
-  fork({ machine }: TargetContext, id: string, input: SessionForkInput) {
-    return machine.call<Session>('sessions.fork', { id, ...input }, { timeoutMs: 120_000 })
   }
   update({ machine }: TargetContext, id: string, update: SessionUpdate) {
     launchSize(update)

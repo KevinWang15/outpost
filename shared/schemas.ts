@@ -128,6 +128,9 @@ export const sessionInput = Type.Object(
     ...Type.Partial(Type.Object(launch)).properties,
     conversation: Type.Optional(Type.String({ maxLength: 128 })),
     storage: Type.Optional(storage),
+    /** Fork: a new session from this one's settings, with a fresh conversation, in the
+     * same directory or, given a branch, in a new Git worktree at `rootDir`. */
+    fork: Type.Optional(Type.Object({ session: uuidSchema, branch: Type.Optional(text(256)) }, strict)),
   },
   { ...strict, dependencies: { storage: ['conversation'] }, allOf: perHarness(true) },
 )
@@ -184,8 +187,6 @@ export const sessionRecord = Type.Object(
   },
   { ...strict, allOf: perHarness(false) },
 )
-
-export const sessionForkInput = Type.Object({ branch: text(256), rootDir }, strict)
 
 export const desktopSessionCreationInput = Type.Object(
   {

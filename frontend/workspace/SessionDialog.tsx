@@ -7,7 +7,14 @@ import { Confirm, Dialog } from '../ui/Dialog'
 import type { ApiError } from '../api'
 import DirectoryInput, { type DirectorySource } from './DirectoryInput'
 import LaunchFields from './LaunchFields'
-import { launchDraft, newSessionInput } from '../../shared/sessionSettings'
+import {
+  forkBranchHint,
+  forkDescription,
+  forkName,
+  launchDraft,
+  newSessionInput,
+  worktreePath,
+} from '../../shared/sessionSettings'
 
 /** An existing session whose settings a new one can start from. */
 export interface SettingsSource {
@@ -16,7 +23,15 @@ export interface SettingsSource {
   session: Pick<Session, 'tool' | 'config'>
 }
 
-/** Create a session, or link an existing conversation found by Find conversations. */
+/** The session a fork starts from, and the names already taken on its machine. */
+export interface ForkSource {
+  session: Pick<Session, 'id' | 'name' | 'tool' | 'rootDir' | 'config'>
+  taken: readonly string[]
+}
+
+/** Create a session, link an existing conversation found by Find conversations, or fork
+ * a session: New session filled in from it, with a fresh conversation and optionally a
+ * new Git branch in its own worktree. Outpost Desktop's form forks the same way. */
 export default function SessionDialog({
   target,
   tools,
@@ -29,6 +44,7 @@ export default function SessionDialog({
   beforeFields,
   description,
   copyFrom = [],
+  fork,
   onSave,
   onClose,
 }: {
@@ -44,14 +60,26 @@ export default function SessionDialog({
   description?: string
   /** Sessions to offer under Copy settings from. */
   copyFrom?: SettingsSource[]
+  fork?: ForkSource
   onSave: (input: SessionInput) => Promise<void>
   onClose: () => void
 }) {
-  const [selectedTool, setTool] = useState<HarnessId>()
+  const [selectedTool, setTool] = useState<HarnessId | undefined>(fork?.session.tool)
   const tool = conversation?.tool ?? (selectedTool && tools.includes(selectedTool) ? selectedTool : tools[0])
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('')
-  const [launch, setLaunch] = useState(() => launchDraft())
+  const [launch, setLaunch] = useState(() => launchDraft(fork?.session.config))
+  // A fork's directory follows its branch: the source's own, or a worktree beside it,
+  // until the user types one.
+  const [branch, setBranch] = useState('')
+  const [chosenDirectory, setChosenDirectory] = useState<string | null>(null)
+  const suggestedDirectory = fork
+    ? branch.trim()
+      ? worktreePath(fork.session.rootDir, branch)
+      : fork.session.rootDir
+    : ''
+  const directory = chosenDirectory ?? suggestedDirectory
+  const branchId = useId()
   const [copied, setCopied] = useState('')
   const copyId = useId()
   const available = target && (conversation ? tools.includes(conversation.tool) : Boolean(tool))
@@ -80,8 +108,9 @@ export default function SessionDialog({
         {
           tool,
           name: String(data.get('name')).trim(),
-          rootDir: String(data.get('rootDir')),
+          rootDir: fork ? directory : String(data.get('rootDir')),
           ...(conversation ? { conversation: conversation.conversation, storage: conversation.storage } : {}),
+          ...(fork ? { fork: { session: fork.session.id, ...(branch.trim() ? { branch: branch.trim() } : {}) } } : {}),
         },
         launch,
       )
@@ -99,15 +128,17 @@ export default function SessionDialog({
 
   return (
     <Dialog
-      title={conversation ? 'Link a conversation' : 'New session'}
+      title={conversation ? 'Link a conversation' : fork ? `Fork ${fork.session.name}` : 'New session'}
       busy={busy}
       onClose={onClose}
       description={
         conversation
           ? `Resume this ${harnessLabel(conversation.tool)} conversation as an Outpost session.`
-          : target
-            ? (description ?? `On ${target.name}. It starts when you first connect.`)
-            : 'Choose where the session runs.'
+          : fork
+            ? forkDescription
+            : target
+              ? (description ?? `On ${target.name}. It starts when you first connect.`)
+              : 'Choose where the session runs.'
       }
       footer={
         <>
@@ -115,7 +146,7 @@ export default function SessionDialog({
             Cancel
           </button>
           <button className="button primary" form="session-form" disabled={busy || !available}>
-            {busy ? 'Creating…' : conversation ? 'Link session' : 'Create session'}
+            {busy ? 'Creating…' : conversation ? 'Link session' : fork ? 'Fork session' : 'Create session'}
           </button>
         </>
       }
@@ -125,7 +156,7 @@ export default function SessionDialog({
           {beforeFields}
           {target && (
             <>
-              {copyFrom.length > 0 && (
+              {copyFrom.length > 0 && !fork && (
                 <div className="field">
                   <label className="label" htmlFor={copyId}>
                     Copy settings from
@@ -155,7 +186,14 @@ export default function SessionDialog({
               )}
               <label className="field">
                 <span className="label">Name</span>
-                <input name="name" required maxLength={80} autoFocus placeholder="Refactor billing" />
+                <input
+                  name="name"
+                  required
+                  maxLength={80}
+                  autoFocus
+                  placeholder="Refactor billing"
+                  defaultValue={fork ? forkName(fork.session.name, fork.taken) : undefined}
+                />
               </label>
               <fieldset className="field">
                 <legend className="label">Coding tool</legend>
@@ -231,7 +269,34 @@ export default function SessionDialog({
                   <input name="rootDir" value={conversation.rootDir} readOnly />
                 </label>
               ) : (
-                <DirectoryInput source={directories} />
+                <>
+                  {fork ? (
+                    <DirectoryInput source={directories} value={directory} onChange={setChosenDirectory} />
+                  ) : (
+                    <DirectoryInput source={directories} />
+                  )}
+                  {fork && (
+                    <div className="field">
+                      <label className="label" htmlFor={branchId}>
+                        New Git branch <span className="muted">(optional)</span>
+                      </label>
+                      <input
+                        id={branchId}
+                        maxLength={256}
+                        spellCheck={false}
+                        placeholder="feature/new-login"
+                        value={branch}
+                        onChange={event => setBranch(event.target.value)}
+                      />
+                      <small>{forkBranchHint}</small>
+                      {chosenDirectory !== null && chosenDirectory !== suggestedDirectory && (
+                        <button className="button small" type="button" onClick={() => setChosenDirectory(null)}>
+                          Use suggested directory
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </>
               )}
               <LaunchFields key={copied} tool={tool} value={launch} onChange={setLaunch} />
             </>

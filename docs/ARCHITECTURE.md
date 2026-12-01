@@ -678,8 +678,11 @@ concurrent deletes and attachment timestamps. Each lock key has a private file i
 An exclusive SQLite transaction holds the lock across processes and async work.
 Closing the connection or exiting the process releases the lock. Its file stays
 in place so every contender uses the same inode.
-Forking uses a snapshot of the source settings, so deleting the source record
-during allocation does not cancel an already-started fork.
+A fork is a creation whose input names its source (`fork: { session, branch? }`):
+the client sends the source's settings as the user left them, the server checks
+the source is a session of the same machine and logs a `forked` event, and the
+machine makes a Git worktree from the source's directory when a branch is given.
+Deleting the source during allocation does not cancel an already-started fork.
 
 Retryable creates carry a request key scoped by the server to its deployment,
 account and machine. The node hashes the creation input and commits a receipt

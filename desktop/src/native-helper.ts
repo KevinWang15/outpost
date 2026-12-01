@@ -313,8 +313,17 @@ async function handle(c: HelperCommand) {
     }
     case 'create': {
       const server = accounts.sessionServer(c.origin, c.accountId)
-      const { draft, ...fields } = c.form
-      const input = newSessionInput(trimmed(fields), draft)
+      const { draft, fork, ...fields } = c.form
+      // A fork names its source by pane; the server takes the session it shows.
+      let source: { session: string; branch?: string } | undefined
+      if (fork) {
+        const ref = panes.session(fork.pane)
+        if (ref.server !== c.origin || ref.accountId !== c.accountId || ref.targetId !== c.target)
+          throw new Error('A fork runs on the same machine as its session.')
+        const branch = fork.branch.trim()
+        source = { session: ref.sessionId, ...(branch ? { branch } : {}) }
+      }
+      const input = newSessionInput({ ...trimmed(fields), ...(source ? { fork: source } : {}) }, draft)
       const key = JSON.stringify([c.origin, c.accountId, c.target, input])
       let request = creations.get(c.window)
       if (request?.key !== key) {
@@ -335,6 +344,12 @@ async function handle(c: HelperCommand) {
       for (const item of session.conversations) if (!item.movedTo) conversations[item.tool] = item.id
       conversations[session.tool] = session.conversation ?? ''
       const { env, ...draft } = launchDraft(session.config)
+      // Names on this machine, for a fork's suggested name. Titles are "name · machine".
+      const taken = catalogue
+        .filter(
+          item => item.server === ref.server && item.accountId === ref.accountId && item.targetId === ref.targetId,
+        )
+        .map(item => item.title.slice(0, Math.max(0, item.title.lastIndexOf(' · '))) || item.title)
       emit('sessionSettings', {
         pane: c.pane,
         origin: ref.server,
@@ -347,6 +362,7 @@ async function handle(c: HelperCommand) {
         delivery: session.delivery,
         draft: { ...draft, env: env.map(({ name, value }) => ({ name, value })) },
         conversations,
+        taken,
       })
       return
     }

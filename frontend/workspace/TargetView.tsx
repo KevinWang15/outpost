@@ -21,7 +21,6 @@ import { Confirm } from '../ui/Dialog'
 import { Menu } from '../ui/Menu'
 import { useToast } from '../ui/toast-context'
 import ConversationsDialog from './ConversationsDialog'
-import ForkDialog from './ForkDialog'
 import SessionDialog from './SessionDialog'
 import { DeleteConfirm, StopConfirm } from './SessionMenu'
 import SessionSettingsDialog from './SessionSettingsDialog'
@@ -234,7 +233,7 @@ export default function TargetView({
         </>
       )}
 
-      {panel?.kind === 'session' && (
+      {(panel?.kind === 'session' || panel?.kind === 'fork') && (
         <SessionDialog
           target={target}
           tools={ready ? tools : []}
@@ -243,7 +242,12 @@ export default function TargetView({
           setupError={software.job?.status === 'failed' ? software.job.error : software.error || null}
           onSetupTool={tool => void software.setup(harnessSoftware(tool))}
           beforeFields={!available && <p className="warning">Reconnect this machine to create a session.</p>}
-          conversation={panel.conversation}
+          conversation={panel.kind === 'session' ? panel.conversation : null}
+          fork={
+            panel.kind === 'fork'
+              ? { session: panel.session, taken: (sessions ?? []).map(session => session.name) }
+              : undefined
+          }
           directories={directories}
           copyFrom={[...(sessions ?? [])].sort(compareSessionsByRecency).map(session => ({
             key: session.id,
@@ -253,19 +257,6 @@ export default function TargetView({
           onClose={close}
           onSave={async (input: SessionInput) => {
             const session = await api<Session>(`/targets/${target.id}/sessions`, 'POST', input)
-            close()
-            toast(`Created ${session.name}`)
-            void refresh()
-          }}
-        />
-      )}
-      {panel?.kind === 'fork' && (
-        <ForkDialog
-          session={panel.session}
-          machine={target.name}
-          onClose={close}
-          onSave={async input => {
-            const session = await api<Session>(`/targets/${target.id}/sessions/${panel.session.id}/fork`, 'POST', input)
             close()
             toast(`Created ${session.name}`)
             void refresh()

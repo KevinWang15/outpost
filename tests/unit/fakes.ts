@@ -1,4 +1,4 @@
-import type { Session, SessionForkInput, SessionInput, SessionUpdate } from '../../shared/model'
+import type { Session, SessionInput, SessionUpdate } from '../../shared/model'
 import { FrameDecoder, terminalControl, terminalFrame } from '../../shared/node/terminalFrames'
 import { AppError } from '../../backend/errors'
 import type { MachineError, Stream } from '../../backend/machines'
@@ -190,16 +190,6 @@ export class FakeSessions implements SessionService {
   }
   async acknowledge(context: TargetContext, id: string) {
     return this.find(context, id)
-  }
-  async fork(context: TargetContext, id: string, input: SessionForkInput) {
-    const source = this.find(context, id)
-    return this.create(context, {
-      name: input.branch,
-      rootDir: input.rootDir,
-      tool: source.tool,
-      env: source.config.env,
-      args: source.config.args,
-    })
   }
   async terminate(context: TargetContext, id: string) {
     return { ...this.find(context, id), status: 'stopped' as const }

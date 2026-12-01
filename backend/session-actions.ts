@@ -1,14 +1,7 @@
 // Session operations and activity logging shared by REST routes, Desktop API, and Chat WS.
 import { createHmac } from 'node:crypto'
 import type { DesktopSession } from '../shared/desktopAuth'
-import {
-  coreSoftware,
-  sessionLastUsedAt,
-  type Session,
-  type SessionForkInput,
-  type SessionInput,
-  type SessionUpdate,
-} from '../shared/model'
+import { coreSoftware, sessionLastUsedAt, type Session, type SessionInput, type SessionUpdate } from '../shared/model'
 import type { ChatHub } from './chat/hub'
 import { AppError } from './errors'
 import type { Services } from './services'
@@ -55,11 +48,27 @@ export async function createSession(
   const { owner, target } = context
   if (!services.active(owner)) throw new AppError('Sign in again to create a session.', 401)
   launchSize(input)
+  // A fork's source is a session of this target, which the machine looks up.
+  const source = input.fork ? await services.sessions.get(context, input.fork.session) : null
   const session = await services.sessions.create(
     context,
     input,
     sessionCreationKey(services, owner.userId, target.id, requestId),
   )
+  if (source) {
+    const branch = input.fork?.branch
+    services.log.record(owner, {
+      kind: 'session',
+      type: 'forked',
+      message: branch
+        ? `${session.name} was forked from ${source.name} onto branch ${branch}`
+        : `${session.name} was forked from ${source.name}`,
+      machine: machine(context),
+      session: named(session),
+      details: { source: source.id, ...(branch ? { branch } : {}), directory: session.rootDir },
+    })
+    return session
+  }
   services.log.record(owner, {
     kind: 'session',
     type: 'created',
@@ -71,21 +80,6 @@ export async function createSession(
     machine: machine(context),
     session: named(session),
     details: { tool: session.tool, directory: session.rootDir, ...(startedBy ? { startedBy } : {}) },
-  })
-  return session
-}
-
-/** A new session on a new Git branch and worktree, with the source's tool and launch settings. */
-export async function forkSession(services: Services, context: TargetContext, id: string, input: SessionForkInput) {
-  const source = await services.sessions.get(context, id)
-  const session = await services.sessions.fork(context, source.id, input)
-  services.log.record(context.owner, {
-    kind: 'session',
-    type: 'forked',
-    message: `${session.name} was forked onto branch ${input.branch}`,
-    machine: machine(context),
-    session: named(session),
-    details: { source: source.id, branch: input.branch, directory: input.rootDir },
   })
   return session
 }

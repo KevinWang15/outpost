@@ -16,7 +16,6 @@ import type { Services } from '../services'
 import {
   createSession,
   deleteSession,
-  forkSession,
   inspectTargetSoftware,
   newSessionConversation,
   switchSession,
@@ -223,12 +222,6 @@ class Connection implements ChatClient {
         )
         await hub.refreshFor(this.owner)
         return { ok: true, data: session }
-      }
-      case 'session-fork': {
-        const context = await this.server.services.resolve(this.owner, ref!.targetId)
-        const session = await forkSession(this.server.services, context, ref!.sessionId, message.input)
-        await hub.refreshFor(this.owner)
-        return { ok: true, data: { targetId: context.target.id, sessionId: session.id } }
       }
       case 'session-delete': {
         const context = await this.server.services.resolve(this.owner, ref!.targetId)

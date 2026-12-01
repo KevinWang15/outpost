@@ -217,37 +217,30 @@ async function create(input: Creation, creationKey?: string): Promise<Session> {
 }
 
 export async function createSession(input: SessionInput, creationKey?: string) {
+  // A fork starts from another session on this machine with its own conversation and,
+  // given a branch, its own Git worktree made from the source's directory.
+  let worktree: Creation['worktree']
+  if (input.fork) {
+    if (input.conversation !== undefined) throw new RegistryError('A fork starts its own conversation.', 400)
+    const source = findSession(readRegistry(), input.fork.session)
+    const branch = input.fork.branch
+    if (branch !== undefined && (!branch || branch !== branch.trim() || branch.length > 256))
+      throw new RegistryError('Enter a valid new Git branch name.', 400)
+    if (branch) worktree = { source: source.rootDir, branch }
+  }
   return create(
     {
       name: input.name,
       rootDir: input.rootDir,
-      createDirectory: input.createDirectory,
+      createDirectory: worktree ? undefined : input.createDirectory,
       tool: input.tool,
       launch: launchOf(input),
       conversation: input.conversation,
       storage: input.storage,
+      ...(worktree ? { worktree } : {}),
     },
     creationKey,
   )
-}
-
-/** A new session in a new Git worktree, with the source's settings and a new conversation. */
-export async function forkSession(id: unknown, branch: unknown, rootDir: unknown) {
-  const source = findSession(readRegistry(), id)
-  if (typeof branch !== 'string' || !branch || branch !== branch.trim() || branch.length > 256)
-    throw new RegistryError('Enter a valid new Git branch name.', 400)
-  if (typeof rootDir !== 'string') throw new RegistryError('Choose a directory for the worktree.', 400)
-  const registry = readRegistry()
-  let name = branch.slice(0, 80)
-  for (let suffix = 2; registry.sessions.some(item => item.name.toLowerCase() === name.toLowerCase()); suffix++)
-    name = `${branch.slice(0, 80 - ` (${suffix})`.length)} (${suffix})`
-  return create({
-    name,
-    rootDir,
-    tool: source.tool,
-    launch: launchOf(source.config),
-    worktree: { source: source.rootDir, branch },
-  })
 }
 
 /** Edit a session. Name and delivery apply at once; harness, directory, conversation

@@ -146,6 +146,71 @@ struct EnvRow {
 
 type DirReply = async_channel::Sender<Result<PathSuggestions, SharedString>>;
 
+/// The session a new one forks: its settings, without its conversation.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Fork {
+    Loading(Id),
+    Of {
+        /// The source pane's number with the helper, which knows its session.
+        remote: u64,
+        name: String,
+        /// The source's directory, which the fork's directory follows with its branch.
+        root: String,
+    },
+}
+
+/// What the fork forms say, the web's words (`forkDescription`, `forkBranchHint`).
+const FORK_DESCRIPTION: &str =
+    "A new session with the same machine, coding tool, directory and launch settings, and a fresh conversation.";
+const FORK_BRANCH_HINT: &str = "Leave it empty to work in the same directory. A branch gives the fork its own Git worktree, from the source directory's current commit; uncommitted changes stay in the source.";
+
+/// A fork's suggested name, as the web suggests it (`forkName` in shared/sessionSettings.ts):
+/// `name (fork)`, then `name (fork 2)`, … until no session in `taken` has it, ignoring case.
+pub(super) fn fork_name(name: &str, taken: &[String]) -> String {
+    let used: Vec<String> = taken.iter().map(|t| t.to_lowercase()).collect();
+    (1..)
+        .map(|n| {
+            let suffix = if n == 1 { " (fork)".to_owned() } else { format!(" (fork {n})") };
+            let base: String = name.chars().take(80 - suffix.chars().count()).collect();
+            format!("{}{suffix}", base.trim_end())
+        })
+        .find(|candidate| !used.contains(&candidate.to_lowercase()))
+        .unwrap()
+}
+
+/// A fork's suggested worktree, as the web suggests it (`worktreePath`): the source
+/// directory with the branch in dash case after it.
+pub(super) fn worktree_path(root: &str, branch: &str) -> String {
+    let chars: Vec<char> = branch.trim().chars().collect();
+    let mut split = String::new();
+    for (i, &c) in chars.iter().enumerate() {
+        if i > 0 && c.is_ascii_uppercase() {
+            let before = chars[i - 1];
+            if before.is_ascii_lowercase()
+                || before.is_ascii_digit()
+                || (before.is_ascii_uppercase() && chars.get(i + 1).is_some_and(|n| n.is_ascii_lowercase()))
+            {
+                split.push('-');
+            }
+        }
+        split.push(c);
+    }
+    let mut suffix = String::new();
+    for c in split.to_lowercase().chars() {
+        if c.is_alphanumeric() {
+            suffix.push(c);
+        } else if !suffix.ends_with('-') {
+            suffix.push('-');
+        }
+    }
+    let suffix = suffix.trim_matches('-');
+    if suffix.is_empty() {
+        return String::new();
+    }
+    let root = root.trim_end_matches('/');
+    format!("{}-{suffix}", if root.is_empty() { "/" } else { root })
+}
+
 /// The session Edit session is changing.
 pub(super) struct Editing {
     /// The pane showing it; the helper finds the session from the pane.
@@ -170,6 +235,12 @@ pub(super) struct SessionForm {
     pub(super) busy: bool,
     /// The session being edited; None while creating one.
     pub(super) editing: Option<Editing>,
+    /// A new session forked from a pane's session: the pane while its settings load,
+    /// then the forked session's name for the form's title.
+    pub(super) forking: Option<Fork>,
+    /// A fork's optional new Git branch, and the directory last suggested for it.
+    branch: Entity<InputState>,
+    fork_directory: String,
     pub(super) name: Entity<InputState>,
     server_select: Entity<ComboBoxState<String>>,
     machine_select: Entity<ComboBoxState<String>>,
@@ -187,12 +258,18 @@ pub(super) struct SessionForm {
     args: Entity<InputState>,
     env_rows: Vec<EnvRow>,
     next_env_id: u64,
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 6],
 }
 
 impl SessionForm {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Workspace>) -> Self {
         let name = cx.new(|cx| InputState::new(cx).placeholder("Refactor billing"));
+        let branch = cx.new(|cx| InputState::new(cx).placeholder("feature/new-login").max_length(256));
+        let branch_sub = cx.subscribe(&branch, |s: &mut Workspace, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change(_)) {
+                s.follow_fork_branch(cx);
+            }
+        });
         let name_sub = cx.subscribe_in(
             &name,
             w,
@@ -377,6 +454,9 @@ impl SessionForm {
             options: Value::Null,
             busy: false,
             editing: None,
+            forking: None,
+            branch,
+            fork_directory: String::new(),
             name,
             server_select,
             machine_select,
@@ -394,7 +474,7 @@ impl SessionForm {
             args,
             env_rows: Vec::new(),
             next_env_id: 1,
-            _subscriptions: [name_sub, server_sub, machine_sub, tool_sub, dir_sub],
+            _subscriptions: [name_sub, server_sub, machine_sub, tool_sub, dir_sub, branch_sub],
         }
     }
 
@@ -448,6 +528,8 @@ impl SessionForm {
     /// Empty every field, for a form that starts over.
     fn clear(&mut self, cx: &mut App) {
         self.name.update(cx, |n, cx| n.set_value_silent("", cx));
+        self.branch.update(cx, |b, cx| b.set_value_silent("", cx));
+        self.fork_directory.clear();
         self.reset_inputs(cx);
     }
 
@@ -590,7 +672,6 @@ impl SessionForm {
         self.tool_select.update(cx, |s, cx| s.open_menu(w, cx));
     }
 
-    #[cfg(feature = "ui-tests")]
     pub(super) fn set_directory_silent(&self, value: &str, cx: &mut App) {
         self.directory
             .update(cx, |d, cx| d.set_value_silent(value, cx));
@@ -609,6 +690,16 @@ impl SessionForm {
             .iter()
             .map(|e| e.path.to_string())
             .collect()
+    }
+
+    #[cfg(feature = "ui-tests")]
+    pub(super) fn directory_value(&self, cx: &App) -> String {
+        self.directory.read(cx).value(cx).to_owned()
+    }
+
+    #[cfg(feature = "ui-tests")]
+    pub(super) fn set_branch_for_test(&self, value: &str, cx: &mut App) {
+        self.branch.update(cx, |b, cx| b.set_value_silent(value, cx));
     }
 
     #[cfg(feature = "ui-tests")]
@@ -812,6 +903,8 @@ impl Workspace {
                 .name
                 .update(cx, |s, cx| s.set_value_silent("", cx));
             self.form.reset_inputs(cx);
+            // Another server: no longer the forked session's settings.
+            self.form.forking = None;
         }
         self.form.origin = origin;
         self.form.account_id = account_id;
@@ -885,6 +978,10 @@ impl Workspace {
         } else {
             // Only a directory the user confirmed is new is created, and only by this request.
             form["createDirectory"] = json!(std::mem::take(&mut self.form.create_directory));
+            if let Some(Fork::Of { remote, .. }) = &self.form.forking {
+                let branch = self.form.branch.read(cx).value().trim().to_owned();
+                form["fork"] = json!({ "pane": remote, "branch": branch });
+            }
             self.call(json!({
                 "op": "create",
                 "origin": self.form.origin,
@@ -898,6 +995,91 @@ impl Workspace {
         cx.notify();
     }
 
+    /// New session, filled in from a pane's session: the same machine, coding tool,
+    /// directory and launch settings, starting a fresh conversation. Its settings
+    /// arrive as `sessionSettings`, as for Edit session.
+    pub(super) fn open_fork_session(&mut self, id: Id, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(pane) = self.panes.get(&id).cloned() else {
+            return;
+        };
+        if pane.read(cx).server.is_none() {
+            return;
+        }
+        self.form.cancel_directory_lookups(true, cx);
+        self.form.clear(cx);
+        self.form.busy = false;
+        self.form.editing = None;
+        self.form.forking = Some(Fork::Loading(id));
+        self.form.targets = Value::Null;
+        self.form.options = Value::Null;
+        self.form.tool.clear();
+        self.split_at = None;
+        self.show(Page::SessionForm, w, cx);
+        self.message = "Loading session settings…".into();
+        self.sync_tool_select(cx);
+        pane.read(cx).command("editSession", json!({}));
+        cx.notify();
+    }
+
+    /// A forked session's settings have arrived: fill in New session from them.
+    fn load_fork(&mut self, remote: u64, e: &Value, cx: &mut Context<Self>) {
+        self.form.load(e, cx);
+        let name = strval(e, "name");
+        let root = strval(e, "rootDir");
+        // Names the machine already has; the fork gets the first free "(fork)" name.
+        let taken: Vec<String> = items(&e["taken"])
+            .iter()
+            .filter_map(|t| t.as_str().map(str::to_owned))
+            .collect();
+        let forked = fork_name(&name, &taken);
+        self.form
+            .name
+            .update(cx, |n, cx| n.set_value_silent(forked, cx));
+        self.form.fork_directory = root.clone();
+        // A fork starts its own conversation; the form never sends one for a new session.
+        self.form
+            .conversation
+            .update(cx, |c, cx| c.set_value_silent("", cx));
+        self.form.forking = Some(Fork::Of { remote, name, root });
+        self.message.clear();
+        self.form.cancel_directory_lookups(false, cx);
+        self.sync_server_select(cx);
+        self.sync_tool_select(cx);
+        // The machine list and its coding tools, as New session checks them.
+        self.call(json!({
+            "op": "targets",
+            "origin": self.form.origin,
+            "accountId": self.form.account_id,
+        }));
+        self.call(json!({
+            "op": "options",
+            "origin": self.form.origin,
+            "accountId": self.form.account_id,
+            "target": self.form.target,
+        }));
+        cx.notify();
+    }
+
+    /// A fork's directory follows its branch, the source's own or a worktree beside it,
+    /// until the user types one.
+    pub(super) fn follow_fork_branch(&mut self, cx: &mut Context<Self>) {
+        let Some(Fork::Of { root, .. }) = &self.form.forking else {
+            return;
+        };
+        let branch = self.form.branch.read(cx).value().to_owned();
+        let suggested = if branch.trim().is_empty() {
+            root.clone()
+        } else {
+            worktree_path(root, &branch)
+        };
+        let current = self.form.directory.read(cx).value(cx).to_owned();
+        if current == self.form.fork_directory {
+            self.form.set_directory_silent(&suggested, cx);
+        }
+        self.form.fork_directory = suggested;
+        cx.notify();
+    }
+
     /// Open Edit session for a pane's session. Its settings arrive as `sessionSettings`.
     pub(super) fn open_edit_session(&mut self, id: Id, w: &mut Window, cx: &mut Context<Self>) {
         let Some(pane) = self.panes.get(&id).cloned() else {
@@ -907,6 +1089,7 @@ impl Workspace {
             return;
         }
         self.form.cancel_directory_lookups(true, cx);
+        self.form.forking = None;
         self.form.clear(cx);
         self.form.busy = false;
         self.form.targets = Value::Null;
@@ -927,6 +1110,12 @@ impl Workspace {
 
     /// The pane's session settings have arrived for Edit session.
     pub(super) fn handle_session_settings(&mut self, id: Id, e: &Value, cx: &mut Context<Self>) {
+        if self.form.forking == Some(Fork::Loading(id)) && self.page == Page::SessionForm {
+            let remote = self.remote.iter().find(|(_, pane)| **pane == id).map(|(n, _)| *n);
+            if let Some(remote) = remote {
+                return self.load_fork(remote, e, cx);
+            }
+        }
         if !self
             .form
             .editing
@@ -1020,11 +1209,14 @@ impl Workspace {
                     .unwrap_or_default(),
                 "The name and message delivery change at once. Everything else applies when the coding tool next starts.",
             ),
-            None => (
-                "MANAGED SESSIONS",
-                "New session".to_owned(),
-                "Choose a machine and coding tool. Sessions keep running on the machine when you close Outpost.",
-            ),
+            None => match &self.form.forking {
+                Some(Fork::Of { name, .. }) => ("FORK SESSION", format!("Fork {name}"), FORK_DESCRIPTION),
+                _ => (
+                    "MANAGED SESSIONS",
+                    "New session".to_owned(),
+                    "Choose a machine and coding tool. Sessions keep running on the machine when you close Outpost.",
+                ),
+            },
         };
         let header = col()
             .gap(px(4.))
@@ -1034,8 +1226,10 @@ impl Workspace {
 
         // Card 1: Destination (Server, Machine, Coding tool — all searchable selects).
         // An edited session stays on its server and machine.
+        // A fork stays on its source's server and machine, as an edited session does.
+        let forking = matches!(self.form.forking, Some(Fork::Of { .. }));
         let mut target_card = card();
-        if servers.len() > 1 && creating {
+        if servers.len() > 1 && creating && !forking {
             target_card = target_card
                 .child(
                     col()
@@ -1072,7 +1266,7 @@ impl Workspace {
                 .w_full()
                 .justify_between()
                 .child(field_label("Machine"));
-            if !self.form.origin.is_empty() && !target_list.is_empty() {
+            if !self.form.origin.is_empty() && !target_list.is_empty() && !forking {
                 let url = format!("{}/?add=1", self.form.origin);
                 label_row = label_row.child(subtle_action(
                     "add-machine-link",
@@ -1108,7 +1302,16 @@ impl Workspace {
                         )),
                 );
             } else {
-                body = body.child(styled_select(&self.form.machine_select));
+                if forking {
+                    let name = target_list
+                        .iter()
+                        .find(|t| t["id"].as_str() == Some(self.form.target.as_str()))
+                        .map(|t| strval(t, "name"))
+                        .unwrap_or_default();
+                    body = body.child(text(name, 13., 0xe0e0e0));
+                } else {
+                    body = body.child(styled_select(&self.form.machine_select));
+                }
             }
             body
         };
@@ -1210,6 +1413,32 @@ impl Workspace {
                     .child(path_input(&self.form.directory).rounded(px(8.)))
                     .child(row().child(directory_hint)),
             );
+        if let Some(Fork::Of { .. }) = &self.form.forking {
+            let current = self.form.directory.read(cx).value(cx).to_owned();
+            let chosen = current != self.form.fork_directory;
+            details_card = details_card.child(card_divider()).child(
+                col()
+                    .gap(px(7.))
+                    .p(px(16.))
+                    .child(field_label("New Git branch (optional)"))
+                    .child(field(&self.form.branch))
+                    .child(text(FORK_BRANCH_HINT, 11.5, 0x7e7e7e))
+                    .when(chosen, |c| {
+                        c.child(row().child(subtle_action(
+                            "use-suggested-directory",
+                            LucideIcon::RotateCcw,
+                            "Use suggested directory",
+                            false,
+                            cx,
+                            |s, _, cx| {
+                                let suggested = s.form.fork_directory.clone();
+                                s.form.set_directory_silent(&suggested, cx);
+                                cx.notify();
+                            },
+                        )))
+                    }),
+            );
+        }
         if !creating {
             details_card = details_card
                 .child(card_divider())
@@ -1489,6 +1718,7 @@ impl Workspace {
         };
         let submit_label = match (creating, self.form.busy) {
             (true, true) => "Creating…",
+            (true, false) if forking => "Fork session",
             (true, false) => "Create and open",
             (false, true) => "Saving…",
             (false, false) => "Save",
@@ -1523,5 +1753,33 @@ impl Workspace {
             .child(details_card)
             .child(launch_card)
             .child(footer)
+    }
+}
+
+#[cfg(test)]
+mod fork_tests {
+    use super::{fork_name, worktree_path};
+
+    // The same cases as tests/unit/fork-settings.test.ts, so both apps suggest alike.
+    #[test]
+    fn a_fork_is_named_after_its_source_numbered_past_names_the_machine_has() {
+        assert_eq!(fork_name("Billing", &[]), "Billing (fork)");
+        assert_eq!(fork_name("Billing", &["billing (FORK)".into()]), "Billing (fork 2)");
+        assert_eq!(
+            fork_name("Billing", &["Billing (fork)".into(), "Billing (fork 2)".into()]),
+            "Billing (fork 3)"
+        );
+        let long = fork_name(&"x".repeat(80), &[]);
+        assert_eq!(long.chars().count(), 80);
+        assert!(long.ends_with("x (fork)"));
+    }
+
+    #[test]
+    fn a_worktree_sits_beside_the_source_directory_named_after_the_branch() {
+        assert_eq!(worktree_path("~/app", "feature/NewLogin_API"), "~/app-feature-new-login-api");
+        assert_eq!(worktree_path("~/app/", "fix/HTTPError"), "~/app-fix-http-error");
+        assert_eq!(worktree_path("/", "main"), "/-main");
+        assert_eq!(worktree_path("~/app", "  "), "");
+        assert_eq!(worktree_path("~/app", "Ünïcode/Zweig"), "~/app-ünïcode-zweig");
     }
 }

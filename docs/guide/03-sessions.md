@@ -48,9 +48,12 @@ Open **Edit session** from a session's **…** menu to update any session parame
 - **Most recently used order**: Sessions across **Machines**, **Chat**, and **Outpost Desktop** are sorted by most recently used so active work stays near the top.
 - **Live agent status (OSC 7501)**: Running sessions report live **Working** (including optional progress and detail text), **Waiting** (blocked on approval or input), and **Turn finished** badges via the OSC 7501 Program Status Protocol. Unread **Turn finished** badges stay latched until you return to the pane or click the badge to mark it checked.
 
-## Forking into a Git worktree
+## Forking a session
 
-Open a session's **…** menu and choose **Fork** to create a brand-new Git worktree on a new branch alongside a new session that inherits the source session's tool and launch settings with a fresh conversation.
+Choose **Fork** in a session's **…** menu on the web, or **Fork Outpost session…** when you right-click its tab in Outpost Desktop. Both open New session filled in from the source: the same machine, coding tool, directory and launch settings, named "‹name› (fork)", with a fresh conversation. You can change any of it before you click **Fork session**.
+
+- **Same directory**: leave **New Git branch** empty, and the fork works in the source's directory.
+- **New Git worktree**: enter a branch, such as `feature/new-login`, and the directory moves to a worktree beside the source (`~/project-feature-new-login`) until you type one yourself; **Use suggested directory** brings the suggestion back. The branch starts at the source directory's current commit, and uncommitted changes stay in the source. Git must be installed, and an invalid repository, an existing branch or an existing directory stops the fork before any session is created.
 
 ## Managing and recovering conversations
 

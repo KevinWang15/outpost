@@ -187,7 +187,7 @@ test('web connections issue scoped tickets and reject terminal-choice payloads',
   assert.ok(web.token)
 })
 
-test('fork validates input, resolves the source on its target, and inherits launch settings', async t => {
+test('a fork is a new session that names its source, which must be on the same machine', async t => {
   const { call } = await setup(t)
   const { body: target } = await call('POST', '/targets', {
     kind: 'ssh',
@@ -204,29 +204,39 @@ test('fork validates input, resolves the source on its target, and inherits laun
     args: '--model "$MODEL"',
   })
   assert.ok(source.id, JSON.stringify(source))
-  const path = `${base}/${source.id}/fork`
-  const input = { branch: 'feature/login', rootDir: '~/project-feature-login' }
+  const input = {
+    name: 'Source (fork)',
+    rootDir: '~/project-feature-login',
+    tool: source.tool,
+    env: source.config.env,
+    args: source.config.args,
+    fork: { session: source.id, branch: 'feature/login' },
+  }
   for (const invalid of [
-    { ...input, branch: '' },
-    { ...input, branch: 'bad\nbranch' },
+    { ...input, fork: { session: source.id, branch: '' } },
+    { ...input, fork: { session: source.id, branch: 'bad\nbranch' } },
+    { ...input, fork: { session: 'not-an-id' } },
+    { ...input, fork: { session: source.id, extra: true } },
     { ...input, rootDir: 'relative' },
-    { ...input, tool: 'codex' },
-    { ...input, conversation: source.conversations[0].id },
   ])
-    assert.equal((await call('POST', path, invalid)).status, 400)
+    assert.equal((await call('POST', base, invalid)).status, 400, JSON.stringify(invalid))
   const { body: other } = await call('POST', '/targets', {
     kind: 'ssh',
     host: 'other.example',
     user: 'dev',
     name: 'Other',
   })
-  assert.equal((await call('POST', `/targets/${other.id}/sessions/${source.id}/fork`, input)).status, 404)
-  const fork = await call('POST', path, input)
+  // The source must be a session of the machine the fork is created on.
+  assert.equal((await call('POST', `/targets/${other.id}/sessions`, input)).status, 404)
+  const fork = await call('POST', base, input)
   assert.equal(fork.status, 201)
+  assert.equal(fork.body.name, 'Source (fork)')
   assert.equal(fork.body.tool, source.tool)
   assert.deepEqual(fork.body.config.env, source.config.env)
   assert.equal(fork.body.config.args, source.config.args)
   assert.notEqual(fork.body.conversations[0].id, source.conversations[0].id)
+  // The old fork endpoint is gone.
+  assert.equal((await call('POST', `${base}/${source.id}/fork`, { branch: 'x', rootDir: '~/x' })).status, 404)
 })
 
 test('the broker sends the machine and session identity and reports SSH attachment failures', async t => {

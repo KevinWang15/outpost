@@ -9,7 +9,6 @@ import {
   conversationSearch,
   directoryQuery,
   keyIdSchema,
-  sessionForkInput,
   sessionInput,
   sessionUpdate,
   targetIdSchema,
@@ -249,8 +248,6 @@ export const chatClientMessage = Type.Union([
   }),
   /** Start a new conversation in the running chat, like /new in a terminal. */
   message('new-conversation', { id, ...session }),
-  /** A new session on a new Git branch and worktree, from this one. */
-  message('session-fork', { id, ...session, input: sessionForkInput }),
   /** Remove a stopped session from Outpost. */
   message('session-delete', { id, ...session }),
   message('channel-save', { id, channel: channelInput }),

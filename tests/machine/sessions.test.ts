@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { argsSelectSession, previewStartCommand } from '../../shared/harnesses'
-import type { SessionInput } from '../../shared/model'
+import type { Session, SessionInput } from '../../shared/model'
 import { driverStatus } from '../../machine/drivers'
 import { contentPath, saveImage, StoredFile } from '../../machine/files'
 import { prepare } from '../../machine/launch'
@@ -14,7 +14,6 @@ import { changeRegistry, readRegistry, switchConversation } from '../../machine/
 import {
   createSession,
   deleteSession,
-  forkSession,
   listSessions,
   newSessionConversation,
   switchSession,
@@ -34,6 +33,18 @@ function setup(t: TestContext) {
     tool: 'claude',
     ...overrides,
   })
+  // A fork as the web and Outpost Desktop send it: the source's settings, its id, and
+  // optionally a branch for a new worktree at rootDir.
+  const forkOf = (source: Session, rootDir: string, branch?: string, name = branch ?? `${source.name} (fork)`) => {
+    const { revision: _revision, ...launch } = source.config
+    return createSession({
+      name,
+      rootDir,
+      tool: source.tool,
+      ...launch,
+      fork: { session: source.id, ...(branch !== undefined ? { branch } : {}) },
+    })
+  }
   const git = (cwd: string, ...args: string[]) => {
     const result = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' })
     assert.equal(result.status, 0, result.stderr)
@@ -46,7 +57,7 @@ function setup(t: TestContext) {
     git(project, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'Initial')
   }
   const registryBytes = () => readFileSync(statePath('registry.json'))
-  return { home, bin, project, input, git, repository, registryBytes }
+  return { home, bin, project, input, git, repository, registryBytes, forkOf }
 }
 
 test('checking status when a driver exits with the probe still unread returns a stopped session', async t => {
@@ -226,7 +237,7 @@ test('listSessions sorts sessions most recently used first', async t => {
 })
 
 test('a fork is a new session in a new worktree, with the source settings and a new conversation', async t => {
-  const { input, home, project, git, repository } = setup(t)
+  const { forkOf, input, home, project, git, repository } = setup(t)
   repository()
   writeFileSync(join(project, 'tracked.txt'), 'uncommitted content')
   for (const tool of ['claude', 'codex', 'kimi', 'antigravity'] as const) {
@@ -242,7 +253,7 @@ test('a fork is a new session in a new worktree, with the source settings and a 
     )
     const branch = `feature/${tool}`
     const destination = join(home, `${tool} fork's worktree`)
-    const fork = await forkSession(source.id, branch, destination)
+    const fork = await forkOf(source, destination, branch)
     assert.equal(fork.rootDir, destination)
     assert.equal(fork.name, branch)
     assert.equal(fork.tool, tool)
@@ -261,11 +272,11 @@ test('a fork is a new session in a new worktree, with the source settings and a 
 })
 
 test('a Git failure creates no session and no worktree', async t => {
-  const { input, home, project, git, repository, registryBytes } = setup(t)
+  const { forkOf, input, home, project, git, repository, registryBytes } = setup(t)
   const source = await createSession(input())
   const original = registryBytes()
   const destination = join(home, 'fork')
-  await assert.rejects(forkSession(source.id, 'feature/new', destination), {
+  await assert.rejects(forkOf(source, destination, 'feature/new'), {
     status: 409,
     message: /not a git repository/,
   })
@@ -273,37 +284,63 @@ test('a Git failure creates no session and no worktree', async t => {
   assert.equal(existsSync(destination), false)
   repository()
   for (const branch of ['main', '--detach', 'invalid..branch', '@{-1}']) {
-    await assert.rejects(forkSession(source.id, branch, destination), Error, branch)
+    await assert.rejects(forkOf(source, destination, branch), Error, branch)
     assert.deepEqual(registryBytes(), original)
     assert.equal(existsSync(destination), false)
   }
   mkdirSync(destination)
   writeFileSync(join(destination, 'keep.txt'), 'keep this')
-  await assert.rejects(forkSession(source.id, 'feature/new', destination), /already exists/)
+  await assert.rejects(forkOf(source, destination, 'feature/new'), /already exists/)
   assert.equal(readFileSync(join(destination, 'keep.txt'), 'utf8'), 'keep this')
   assert.equal(git(project, 'branch', '--format=%(refname:short)'), 'main')
 })
 
-test('a fork keeps literal paths and avoids name collisions', async t => {
-  const { input, home, project, repository } = setup(t)
+test('a fork keeps literal paths, refuses a taken name, and needs its source', async t => {
+  const { forkOf, input, home, project, repository } = setup(t)
   repository()
   const source = await createSession(input({ name: 'feature/fork' }))
   const destination = join(home, 'fork;$(touch injected)')
-  const fork = await forkSession(source.id, source.name, destination)
-  assert.equal(fork.name, 'feature/fork (2)')
+  await assert.rejects(forkOf(source, destination, 'feature/x', source.name), { status: 409 })
+  assert.equal(existsSync(destination), false)
+  const fork = await forkOf(source, destination, 'feature/x', 'Named fork')
+  assert.equal(fork.name, 'Named fork')
   assert.equal(fork.rootDir, destination)
   assert.equal(existsSync(join(project, 'injected')), false)
-  await assert.rejects(forkSession(crypto.randomUUID(), 'x', join(home, 'other')), { status: 404 })
+  await assert.rejects(forkOf({ ...source, id: crypto.randomUUID() }, join(home, 'other'), 'x'), { status: 404 })
+})
+
+test('a fork without a branch shares its source directory and starts its own conversation', async t => {
+  const { forkOf, input, project, registryBytes } = setup(t)
+  const source = await createSession(input({ name: 'Billing', args: '--verbose', env: { MODEL: 'fixture' } }))
+  const fork = await forkOf(source, project)
+  assert.equal(fork.name, 'Billing (fork)')
+  assert.equal(fork.rootDir, source.rootDir)
+  assert.equal(fork.tool, source.tool)
+  assert.deepEqual({ ...fork.config, revision: 1 }, source.config)
+  assert.notEqual(fork.conversation, source.conversation)
+  // No Git needed, and a fork cannot take over a conversation.
+  const before = registryBytes()
+  await assert.rejects(
+    createSession({
+      name: 'Taken',
+      rootDir: project,
+      tool: 'claude',
+      conversation: source.conversation!,
+      fork: { session: source.id },
+    }),
+    { status: 400, message: /own conversation/ },
+  )
+  assert.deepEqual(registryBytes(), before)
 })
 
 test('a fork whose conversation cannot be allocated reports the worktree it made', async t => {
-  const { input, home, bin, git, repository, registryBytes } = setup(t)
+  const { forkOf, input, home, bin, git, repository, registryBytes } = setup(t)
   repository()
   const source = await createSession(input({ tool: 'codex' }))
   const original = registryBytes()
   writeFileSync(join(bin, 'codex'), '#!/bin/sh\nexit 1\n')
   const destination = join(home, 'fork-without-session')
-  await assert.rejects(forkSession(source.id, 'feature/no-cli', destination), {
+  await assert.rejects(forkOf(source, destination, 'feature/no-cli'), {
     status: 409,
     message: new RegExp(`Worktree created at ${destination.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`),
   })

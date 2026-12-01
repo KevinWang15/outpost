@@ -295,46 +295,65 @@ test('phones get on-screen keys and a message box', async ({ browser }) => {
   await context.close()
 })
 
-test('fork suggests a dash-case worktree path and preserves a manual override', async ({ page }) => {
+test('fork is New session filled in: the same directory, or a worktree that follows the branch', async ({ page }) => {
   await addMachine(page, 'Fork box')
   await createSession(page, 'Fork source', '~/fork-project', true)
-  const source = page.getByRole('row').filter({ hasText: 'Fork source' })
+  const source = page.getByRole('row').filter({ has: page.getByText('Fork source', { exact: true }) })
   const root = await source.locator('code').innerText()
   const tool = await source.locator('.chip').innerText()
-  await source.getByRole('button', { name: 'More actions for Fork source' }).click()
-  await page.getByRole('menuitem', { name: 'Fork', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Fork Fork source', exact: true })
-  const branch = dialog.getByLabel('New Git branch')
-  const directory = dialog.getByLabel('Worktree directory')
-  await branch.fill('feature/NewLogin_API')
-  await expect(directory).toHaveValue(`${root}-feature-new-login-api`)
-  await branch.fill('fix/HTTPError')
-  await expect(directory).toHaveValue(`${root}-fix-http-error`)
-  await directory.fill('~/chosen worktree')
-  await branch.fill('feature/manual')
-  await expect(directory).toHaveValue('~/chosen worktree')
-  await dialog.getByRole('button', { name: 'Use suggested path' }).click()
-  await expect(directory).toHaveValue(`${root}-feature-manual`)
-  await directory.fill('~/chosen worktree')
+  const openFork = async (name: string) => {
+    await page.getByRole('button', { name: `More actions for ${name}`, exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Fork', exact: true }).click()
+    return page.getByRole('dialog', { name: `Fork ${name}`, exact: true })
+  }
+
+  // No branch: the same directory, coding tool and settings, under a "(fork)" name.
+  let dialog = await openFork('Fork source')
+  const directory = dialog.getByRole('combobox', { name: 'Project directory' })
+  await expect(dialog.getByLabel('Name')).toHaveValue('Fork source (fork)')
+  await expect(directory).toHaveValue(root)
   await dialog.getByRole('button', { name: 'Fork session', exact: true }).click()
   await expect(dialog).toBeHidden()
-  const fork = page.getByRole('row').filter({ hasText: 'feature/manual' })
+  const sameDirectory = page.getByRole('row').filter({ hasText: 'Fork source (fork)' })
+  await expect(sameDirectory).toHaveCount(1)
+  await expect(sameDirectory.locator('code')).toHaveText(root)
+  await expect(sameDirectory.locator('.chip')).toHaveText(tool)
+
+  // A branch moves the directory to a worktree beside the source, until one is typed.
+  dialog = await openFork('Fork source')
+  await expect(dialog.getByLabel('Name')).toHaveValue('Fork source (fork 2)')
+  const branch = dialog.getByLabel('New Git branch (optional)')
+  const worktree = dialog.getByRole('combobox', { name: 'Project directory' })
+  await branch.fill('feature/NewLogin_API')
+  await expect(worktree).toHaveValue(`${root}-feature-new-login-api`)
+  await branch.fill('fix/HTTPError')
+  await expect(worktree).toHaveValue(`${root}-fix-http-error`)
+  await branch.fill('')
+  await expect(worktree).toHaveValue(root)
+  await worktree.fill('~/chosen worktree')
+  await branch.fill('feature/manual')
+  await expect(worktree).toHaveValue('~/chosen worktree')
+  await dialog.getByRole('button', { name: 'Use suggested directory' }).click()
+  await expect(worktree).toHaveValue(`${root}-feature-manual`)
+  await worktree.fill('~/chosen worktree')
+  await dialog.getByLabel('Name').fill('feature/manual')
+  await dialog.getByRole('button', { name: 'Fork session', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  const fork = page.getByRole('row').filter({ has: page.getByText('feature/manual', { exact: true }) })
   await expect(fork).toContainText('chosen worktree')
   await expect(fork.locator('.chip')).toHaveText(tool)
   await expect(fork).toContainText('Not started')
   await expect(source).toBeVisible()
 
   // Forking from a linked worktree follows the same flow as a main checkout.
-  await fork.getByRole('button', { name: 'More actions for feature/manual' }).click()
-  await page.getByRole('menuitem', { name: 'Fork', exact: true }).click()
-  const next = page.getByRole('dialog', { name: 'Fork feature/manual', exact: true })
-  await next.getByLabel('New Git branch').fill('feature/AutoPath')
-  await expect(next.getByLabel('Worktree directory')).toHaveValue(
+  const next = await openFork('feature/manual')
+  await next.getByLabel('New Git branch (optional)').fill('feature/AutoPath')
+  await expect(next.getByRole('combobox', { name: 'Project directory' })).toHaveValue(
     `${root.replace(/fork-project$/, 'chosen worktree')}-feature-auto-path`,
   )
   await next.getByRole('button', { name: 'Fork session', exact: true }).click()
   await expect(next).toBeHidden()
-  await expect(page.getByRole('row').filter({ hasText: 'feature/AutoPath' })).toContainText(
+  await expect(page.getByRole('row').filter({ hasText: 'feature/manual (fork)' })).toContainText(
     'chosen worktree-feature-auto-path',
   )
 })
@@ -348,14 +367,14 @@ test('a failed worktree creation shows the error and creates no session', async 
   await source.getByRole('button', { name: 'More actions for Not a repository' }).click()
   await page.getByRole('menuitem', { name: 'Fork', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Fork Not a repository', exact: true })
-  await dialog.getByLabel('New Git branch').fill('feature/rejected')
+  await dialog.getByLabel('New Git branch (optional)').fill('feature/rejected')
   const response = page.waitForResponse(
-    response => response.url().endsWith('/fork') && response.request().method() === 'POST',
+    response => response.url().endsWith('/sessions') && response.request().method() === 'POST',
   )
   await dialog.getByRole('button', { name: 'Fork session', exact: true }).click()
   expect((await response).status()).toBe(409)
   await expect(dialog.getByRole('alert')).toContainText('not a git repository')
-  await expect(dialog.getByLabel('New Git branch')).toHaveValue('feature/rejected')
+  await expect(dialog.getByLabel('New Git branch (optional)')).toHaveValue('feature/rejected')
   await expect(dialog.getByRole('button', { name: 'Fork session', exact: true })).toBeEnabled()
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
   await page.getByRole('button', { name: 'Refresh sessions', exact: true }).click()

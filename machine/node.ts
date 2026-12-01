@@ -35,7 +35,6 @@ import {
   acknowledgeSession,
   createSession,
   deleteSession,
-  forkSession,
   getSession,
   listSessions,
   newSessionConversation,
@@ -282,10 +281,6 @@ export async function serveNode(socketName: string) {
       'sessions.get': args => getSession(args.id),
       'sessions.create': async args => {
         const created = await createSession(args.input as never, args.creationKey as string | undefined)
-        return created
-      },
-      'sessions.fork': async args => {
-        const created = await forkSession(args.id, args.branch, args.rootDir)
         return created
       },
       'sessions.update': args => updateSession(args.id, args.update as never),

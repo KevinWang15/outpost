@@ -155,6 +155,22 @@ test('a remembered web terminal shares prompts and replies with the open Chat vi
   expect(popups).toHaveLength(1)
 })
 
+test('Fork in Chat is the same New session, filled in, on the source machine', async ({ page }) => {
+  await addClaudeTarget(page, 'Fork chat box')
+  await page.getByRole('navigation', { name: 'Workspace tools' }).getByRole('link', { name: 'Chat' }).click()
+  await newSession(page, 'Writer', '~/chat-fork-writer', 'Write release notes.')
+  await page.getByRole('button', { name: 'Actions for Writer' }).click()
+  await page.getByRole('menuitem', { name: 'Fork', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Fork Writer', exact: true })
+  await expect(dialog.getByLabel('Name')).toHaveValue('Writer (fork)')
+  await expect(dialog.getByRole('combobox', { name: 'Project directory' })).toHaveValue(/chat-fork-writer$/)
+  await expect(dialog.getByLabel('Machine')).toBeDisabled()
+  await expect(dialog.getByLabel('Instructions')).toHaveValue('Write release notes.')
+  await dialog.getByRole('button', { name: 'Fork session', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page.getByRole('heading', { name: 'Writer (fork)', level: 1 })).toBeVisible()
+})
+
 test('a schedule runs once at a chosen time or repeats, and shows when in the sidebar', async ({ page }) => {
   await addClaudeTarget(page, 'Schedule box')
   await page.getByRole('navigation', { name: 'Workspace tools' }).getByRole('link', { name: 'Chat' }).click()

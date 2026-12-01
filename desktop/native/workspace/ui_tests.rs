@@ -691,6 +691,96 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
     })?;
     test.run_until_parked();
     let _ = focused();
+    // Fork Outpost session: New session filled in from the pane's session, without its
+    // conversation, titled as a fork; it creates a new session, never saves the old one.
+    test.update_window(remote_window.into(), |root, w, cx| {
+        root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+            let id = s.remote[&2];
+            let _ = std::iter::from_fn(|| commands.try_recv().ok()).count();
+            s.open_fork_session(id, w, cx);
+            assert!(s.page == Page::SessionForm);
+            assert!(s.form.editing.is_none());
+            assert!(!s.form_ready(), "nothing to create before the settings arrive");
+            assert_eq!(
+                std::iter::from_fn(|| commands.try_recv().ok())
+                    .find(|c| c["op"] == "editSession")
+                    .unwrap()["pane"],
+                2
+            );
+            s.event(
+                json!({
+                    "event": "sessionSettings", "pane": 2, "origin": origin, "accountId": "first",
+                    "target": "machine", "name": "Billing", "tool": "claude", "rootDir": "/work/billing",
+                    "conversation": "c1", "delivery": "manual",
+                    "draft": {"instructions": "Be brief.", "model": "opus", "mode": "", "servers": "",
+                              "args": "--verbose", "env": [{"name": "API_MODE", "value": "fast"}]},
+                    "conversations": {"claude": "c1"},
+                    "taken": ["Billing", "Billing (fork)"]
+                }),
+                w,
+                cx,
+            );
+            assert!(s.form.editing.is_none(), "a fork is a new session");
+            assert_eq!(s.form.name.read(cx).value(), "Billing (fork 2)", "the first free fork name");
+            assert_eq!(s.form.conversation_value(cx), "");
+            assert!(matches!(
+                &s.form.forking,
+                Some(session_form::Fork::Of { remote: 2, name, root }) if name == "Billing" && root == "/work/billing"
+            ));
+            // The directory follows the branch, to a worktree beside the source and back;
+            // a directory the user types stays.
+            assert_eq!(s.form.directory_value(cx), "/work/billing");
+            s.form.set_branch_for_test("feature/NewLogin", cx);
+            s.follow_fork_branch(cx);
+            assert_eq!(s.form.directory_value(cx), "/work/billing-feature-new-login");
+            s.form.set_branch_for_test("", cx);
+            s.follow_fork_branch(cx);
+            assert_eq!(s.form.directory_value(cx), "/work/billing");
+            s.form.set_directory_silent("/work/chosen", cx);
+            s.form.set_branch_for_test("feature/manual", cx);
+            s.follow_fork_branch(cx);
+            assert_eq!(s.form.directory_value(cx), "/work/chosen");
+            s.form.set_directory_silent("/work/billing-feature-manual", cx);
+            let asked: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+            assert!(asked.iter().any(|c| c["op"] == "targets" && c["accountId"] == "first"));
+            assert!(asked.iter().any(|c| c["op"] == "options" && c["target"] == "machine"));
+            s.event(
+                json!({"event":"targets","origin":origin,"accountId":"first","targets":[{"id":"machine","name":"dev-box"}]}),
+                w,
+                cx,
+            );
+            s.event(
+                json!({"event":"options","origin":origin,"accountId":"first","target":"machine","tools":["codex","claude"],"missing":[]}),
+                w,
+                cx,
+            );
+            assert_eq!(s.form.target, "machine");
+            assert_eq!(s.form.tool, "claude", "the fork keeps the session's coding tool");
+            assert!(s.form_ready());
+            s.form.cancel_directory_lookups(false, cx);
+            s.submit(w, cx);
+            let commands_sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+            assert!(!commands_sent.iter().any(|c| c["op"] == "saveSession"));
+            let created = commands_sent.iter().find(|c| c["op"] == "create").expect("a new session");
+            assert_eq!(created["target"], "machine");
+            assert_eq!(created["form"]["name"], "Billing (fork 2)");
+            assert_eq!(created["form"]["tool"], "claude");
+            assert_eq!(created["form"]["rootDir"], "/work/billing-feature-manual");
+            assert!(created["form"].get("conversation").is_none(), "{created}");
+            assert_eq!(created["form"]["fork"], json!({"pane": 2, "branch": "feature/manual"}));
+            assert_eq!(created["form"]["draft"]["instructions"], "Be brief.");
+            assert_eq!(created["form"]["draft"]["model"], "opus");
+            assert_eq!(created["form"]["draft"]["args"], "--verbose");
+            assert_eq!(created["form"]["draft"]["env"], json!([{"name":"API_MODE","value":"fast"}]));
+            // The next plain New session is not a fork.
+            s.form.busy = false;
+            s.create_form(origin.into(), "first".into(), w, cx);
+            assert!(s.form.forking.is_none());
+            s.dismiss_page(w, cx);
+        });
+    })?;
+    test.run_until_parked();
+    let _ = focused();
     test.update_window(remote_window.into(), |root, w, cx| {
         let ws = root.downcast::<Workspace>().unwrap();
         ws.update(cx, |s, cx| {

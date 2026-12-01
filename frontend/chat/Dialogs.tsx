@@ -10,12 +10,11 @@ import type {
 import { softwareLabel } from '../../shared/model'
 import { harnesses, harnessLabel } from '../../shared/harnesses'
 import { pagePaths } from '../../shared/pages'
-import type { SessionRef } from '../../shared/chatApi'
+import type { ChatSession, SessionRef } from '../../shared/chatApi'
 import type { SessionCreationOptions } from '../../shared/sessionCreation'
 import { Link } from '../ui/Link'
 import ConversationsDialog from '../workspace/ConversationsDialog'
 import FinderDialog from '../workspace/FinderDialog'
-import ForkDialog from '../workspace/ForkDialog'
 import SessionDialog from '../workspace/SessionDialog'
 import { DeleteConfirm, StopConfirm } from '../workspace/SessionMenu'
 import SessionSettingsDialog from '../workspace/SessionSettingsDialog'
@@ -52,10 +51,13 @@ export function DialogFooter({
 export function NewSessionDialog({
   machine,
   conversation = null,
+  fork = null,
   onClose,
 }: {
   machine?: string
   conversation?: ConversationMatch | null
+  /** Fork this session: New session filled in from it, on its machine. */
+  fork?: ChatSession | null
   onClose: () => void
 }) {
   const { client, select } = useChat()
@@ -89,6 +91,14 @@ export function NewSessionDialog({
       target={options ? target : null}
       tools={options && !options.missing.length ? options.tools : []}
       conversation={conversation}
+      fork={
+        fork
+          ? {
+              session: fork,
+              taken: client.sessions.filter(session => session.targetId === fork.targetId).map(session => session.name),
+            }
+          : undefined
+      }
       directories={directories}
       description={target ? `On ${target.name}. It starts in chat.` : undefined}
       copyFrom={client.sessions.map(session => ({
@@ -102,7 +112,7 @@ export function NewSessionDialog({
             <span className="label">Machine</span>
             <select
               value={targetId}
-              disabled={Boolean(conversation)}
+              disabled={Boolean(conversation || fork)}
               onChange={event => setTargetId(event.target.value)}
             >
               {client.targets.map(item => (
@@ -248,22 +258,10 @@ export function DeleteChatDialog({ target: selected, onClose }: { target: Sessio
 }
 
 export function ForkChatDialog({ target: selected, onClose }: { target: SessionRef; onClose: () => void }) {
-  const { client, select } = useChat()
-  const target = plainRef(selected)
-  const session = client.session(target)
+  const { client } = useChat()
+  const session = client.session(plainRef(selected))
   if (!session) return null
-  return (
-    <ForkDialog
-      session={session}
-      machine={session.target}
-      onClose={onClose}
-      onSave={async input => {
-        const created = await client.call<SessionRef>({ type: 'session-fork', ...target, input })
-        select({ kind: 'session', ...created })
-        onClose()
-      }}
-    />
-  )
+  return <NewSessionDialog machine={session.targetId} fork={session} onClose={onClose} />
 }
 
 /** Find a conversation on any machine; one Outpost has opens here, others link as new sessions. */

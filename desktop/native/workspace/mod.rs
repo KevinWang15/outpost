@@ -1183,8 +1183,8 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Coming from Edit session, the form starts over.
-        if self.form.editing.take().is_some() {
+        // Coming from Edit session or a fork, the form starts over.
+        if self.form.editing.take().is_some() || self.form.forking.take().is_some() {
             self.form.origin.clear();
         }
         self.switch_create_server(origin, account_id, cx);

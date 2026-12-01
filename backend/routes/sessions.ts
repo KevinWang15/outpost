@@ -1,21 +1,13 @@
 import type { FastifyInstance } from 'fastify'
 import Type from 'typebox'
-import type { ConversationSearch, SessionForkInput, SessionInput, SessionUpdate } from '../../shared/model'
-import {
-  acknowledgeInput,
-  conversationSearch,
-  directoryQuery,
-  sessionForkInput,
-  sessionInput,
-  sessionUpdate,
-} from '../../shared/schemas'
+import type { ConversationSearch, SessionInput, SessionUpdate } from '../../shared/model'
+import { acknowledgeInput, conversationSearch, directoryQuery, sessionInput, sessionUpdate } from '../../shared/schemas'
 import type { ChatHub } from '../chat/hub'
 import { withRequestSignal } from '../request'
 import type { Services } from '../services'
 import {
   createSession,
   deleteSession,
-  forkSession,
   newSessionConversation,
   switchSession,
   terminalLaunch,
@@ -49,14 +41,6 @@ export function sessionRoutes(app: FastifyInstance, services: Services, hub: Cha
     withRequestSignal(reply, async signal =>
       sessions.get(await services.context(request, request.params.targetId), request.params.sessionId, signal),
     ),
-  )
-  app.post<{ Params: Params; Body: SessionForkInput }>(
-    `${base}/:sessionId/fork`,
-    { schema: { body: sessionForkInput } },
-    async (request, reply) => {
-      const context = await services.context(request, request.params.targetId)
-      return reply.code(201).send(await forkSession(services, context, request.params.sessionId, request.body))
-    },
   )
   // Name and delivery apply at once; harness, directory, conversation and launch settings when the session next starts.
   app.patch<{ Params: Params; Body: SessionUpdate }>(

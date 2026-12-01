@@ -669,6 +669,13 @@ impl Workspace {
                     LucideIcon::Pencil,
                     cx.listener(move |s, _, w, cx| s.open_tab_rename(tab_id, w, cx)),
                 ))
+                .when(self.is_managed(pane_id, cx), |menu| {
+                    menu.entry(MenuEntry::item_with_icon(
+                        "Fork Outpost session…",
+                        LucideIcon::GitFork,
+                        cx.listener(move |s, _, w, cx| s.open_fork_session(pane_id, w, cx)),
+                    ))
+                })
                 .entry({
                     let entry = MenuEntry::item_with_icon(
                         "Reload terminal",

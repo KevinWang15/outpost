@@ -1,13 +1,12 @@
-// Pure Node-compatible core of the experimental interactive SSH bridge.
+// Pure Node-compatible core of the interactive SSH bridge.
 // Kept free of Bun-only APIs so unit tests and `machine/launch.ts` / `machine/node.ts`
 // import it cleanly without pulling Bun PTY/clipboard bindings into Node.
-import { mkdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { delimiter, join, resolve } from 'node:path'
 import { isHarnessId } from '../shared/harnesses'
 import { quote } from '../shared/shell'
 import {
   encodeSshBridgeOsc,
-  SSH_BRIDGE_ENABLED,
   SSH_IMAGE_CHUNK_BYTES,
   type SshDesktopMessage,
   type SshRemoteMessage,
@@ -19,14 +18,12 @@ import { machineExecutable, state, statePath, writeFile } from './state'
 import { pasteTerminalImage, type TerminalClipboard } from './terminalFileRequests'
 import { TerminalImages, type TerminalImage } from './terminalImages'
 
-export { SSH_BRIDGE_ENABLED }
-
 export const sshBridgeEnabled = (env: Record<string, string | undefined> = process.env): boolean =>
-  SSH_BRIDGE_ENABLED && env.OUTPOST_DISABLE_SSH_BRIDGE !== '1'
+  env.OUTPOST_DISABLE_SSH_BRIDGE !== '1'
 
 export const sshBinDir = () => statePath('ssh-bin')
 export const sshInitDir = () => statePath('ssh-init')
-export const sshShellLauncher = () => statePath('bin', 'ssh-shell')
+const sshShellLauncher = () => statePath('bin', 'ssh-shell')
 
 export function writeIfChanged(path: string, content: string, mode = 0o700) {
   try {
@@ -69,14 +66,8 @@ function terminalHarnesses() {
   return allHarnesses().filter(adapter => adapter.terminal)
 }
 
-/** Install (or remove when disabled) `~/.outpost/bin/ssh-shell` and `~/.outpost/ssh-bin/*`. */
+/** Install `~/.outpost/bin/ssh-shell` and `~/.outpost/ssh-bin/*`. */
 export function installSshHelpers() {
-  if (!SSH_BRIDGE_ENABLED) {
-    rmSync(sshShellLauncher(), { force: true })
-    rmSync(sshBinDir(), { recursive: true, force: true })
-    rmSync(sshInitDir(), { recursive: true, force: true })
-    return
-  }
   mkdirSync(state.directory, { recursive: true, mode: 0o700 })
   const executable = machineExecutable()
   writeIfChanged(sshShellLauncher(), `#!/bin/sh\nexec ${quote(executable)} ssh-shell "$@"\n`, 0o700)

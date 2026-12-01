@@ -262,10 +262,13 @@ export function previewStartCommand(
 
   const base = parts.map(formatPreviewArg).join(' ')
   const command = extra ? `${base} ${extra}` : base
+  const attached = 'Outpost adds its MCP server and hooks where the tool supports them.'
   const note = conversation
-    ? 'Automatically resumes this conversation on start and remembers new IDs when you /new or /resume inside the tool. Outpost MCP and hooks are attached automatically.'
+    ? `Resumes this conversation on start and remembers new IDs when you /new or /resume inside the tool. ${attached}`
     : customSelection
-      ? 'Uses your session arguments directly without adding an Outpost resume flag; hooks will remember the active conversation once started.'
-      : 'Allocates a fresh conversation ID automatically on next start and remembers it for future restarts. Outpost MCP and hooks are attached automatically.'
+      ? 'Uses your session arguments directly without adding an Outpost resume flag; Outpost remembers the active conversation once started.'
+      : def.preview.fresh().length
+        ? `Allocates a fresh conversation ID on next start and remembers it for future restarts. ${attached}`
+        : `Starts a new conversation on next start and remembers the ID the tool gives it. ${attached}`
   return { command, note }
 }

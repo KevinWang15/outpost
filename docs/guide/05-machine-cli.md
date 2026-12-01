@@ -41,20 +41,20 @@ outpost new
 When run in an interactive TTY (without `--yes` or `--json`), `outpost new` opens a full-screen terminal UI with the same fields as **New session** in the Outpost app, pre-filled with sensible defaults:
 
 - **Directory**: pre-filled with your current working directory (`$PWD`), with a live `exists` / `new` badge.
-- **Session name**: pre-filled with a unique basename derived from the directory (and stays synced as you edit the directory until you customize it).
+- **Name**: pre-filled with a unique basename derived from the directory (and stays synced as you edit the directory until you customize it).
 - **Coding tool**: defaults to your most recently used installed tool (or the first installed terminal-capable tool) and highlights which tools are available on the machine.
 - **Create directory**: automatically checked when the chosen path does not exist yet.
-- **Copy settings from**: optionally pick an existing session on this machine to inherit its tool, instructions, model, mode, arguments, environment, and MCP servers.
+- **Copy settings**: optionally pick an existing session on this machine to inherit its tool, instructions, model, mode, arguments, environment, and MCP servers.
 - **Instructions**: optional extra instructions for the agent.
-- **Advanced section** (collapsible): **Model**, **Agent mode**, **Arguments**, **Environment variables** (`KEY=VALUE`, space/comma/newline separated), and **MCP servers** (inline JSON or `@path/to/mcp.json`).
+- **Model, mode, args, env & MCP** (collapsible): **Model**, **Chat mode**, **Arguments**, **Environment** (`KEY=VALUE`, space/comma/newline separated), and **MCP JSON** (inline JSON or `@path/to/mcp.json`).
 
 ### Interactive TUI keyboard shortcuts
 
 | Key | Action |
 | --- | --- |
 | `Tab` / `Shift+Tab` or `↑` / `↓` | Move between fields |
-| `←` / `→` | Cycle coding tool or **Copy settings from** selection |
-| `Space` | Toggle **Create directory** or expand/collapse **Advanced** |
+| `←` / `→` | Cycle coding tool or **Copy settings** selection |
+| `Space` | Toggle **Create directory** or expand/collapse **Model, mode, args, env & MCP** |
 | `Ctrl+S` | Submit and create the session from any field |
 | `Enter` | Move to the next field, or submit when on the **Create & open in Outpost** button |
 | `Ctrl+A` / `Ctrl+E` | Jump to start / end of the current text input |
@@ -92,7 +92,7 @@ outpost new -y --json --no-open
 | --- | --- |
 | `[DIR]` or `-d, --dir <PATH>` | Project directory (defaults to current working directory) |
 | `-n, --name <NAME>` | Session name (defaults to unique directory basename) |
-| `-t, --tool <TOOL>` | Coding tool: `claude`, `codex`, `kimi`, `deepseek`, or `antigravity` |
+| `-t, --tool <TOOL>` | Coding tool: `claude`, `codex`, `kimi`, `deepseek`, `antigravity`, `pi`, `omp`, or `nex` |
 | `--create-dir` / `--no-create-dir` | Create the target directory if it does not exist |
 | `--copy-from <SESSION>` | Copy launch settings from an existing session (name or ID prefix) |
 | `-i, --instructions <TEXT>` | Session instructions |

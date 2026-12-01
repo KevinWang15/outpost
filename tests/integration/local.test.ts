@@ -12,7 +12,7 @@ import { LocalDeployment } from '../../backend/deployment'
 import { api, provisionMachine, fixtureHome, removeHome, TerminalClient } from './helpers'
 import { connect as netConnect, createServer, type AddressInfo, type Socket } from 'node:net'
 import { createHash, randomBytes } from 'node:crypto'
-import { parseDesktopLoginCallback } from '../../shared/desktopAuth'
+import { parseDesktopLoginCallback } from '../fixtures/desktop-login'
 import { proxyTestUrl, type ProxyTestResult, type ProxyView } from '../../shared/proxies'
 
 const execute = promisify(execFile)

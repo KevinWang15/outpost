@@ -55,6 +55,6 @@ To add a server in Outpost Desktop, click the Outpost logo, enter its address un
 
 - [Machines & Setup](02-machines.md): connect Linux hosts and manage coding tool installations.
 - [Sessions & Conversations](03-sessions.md): edit session harnesses and directories, configure launch settings, track live status, fork sessions (optionally into Git worktrees), and manage conversations.
-- [Desktop & Web Terminals](04-terminals.md): unified split-pane chooser, search, scrollbar, clipboard, image paste, experimental interactive SSH bridge, and mobile web terminal.
+- [Desktop & Web Terminals](04-terminals.md): unified split-pane chooser, search, scrollbar, clipboard, image paste, interactive SSH bridge, and mobile web terminal.
 - [Machine CLI](05-machine-cli.md): launch sessions from any terminal with an interactive TUI or scriptable flags and automatic tab opening.
 - [Chat, Schedules & Logs](06-chat-and-logs.md): multi-agent channels, scheduled runs, cross-machine history search, and webhooks.

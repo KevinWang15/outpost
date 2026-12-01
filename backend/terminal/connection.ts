@@ -22,7 +22,7 @@ import { terminalSize, validScrollback } from '../../shared/terminalService'
 import { terminalFailure } from './failures'
 import type { Stream } from '../machines'
 
-export interface ConnectionHost {
+interface ConnectionHost {
   forget(connection: Connection): void
   logged(connection: Connection, change: 'opened' | 'closed'): void
   activate(grant: Grant, token: string): boolean

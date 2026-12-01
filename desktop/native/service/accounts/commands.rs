@@ -2,11 +2,15 @@
 //! sign-in, opening sessions, preferences, and the session and proxy forms.
 use super::{
     Accounts,
-    auth::{Entry, SessionChoice, is_harness_id, parse_entry, random_uuid, saved_session, server_origin, valid_uuid},
+    auth::{Entry, SessionChoice, parse_entry, random_uuid, saved_session, server_origin, valid_uuid},
     prefs::{Preferences, scrollback_lines},
     sessions::{Change, EditForm, NewForm},
 };
-use crate::service::{ServiceError, error::Result, types::SessionRef};
+use crate::service::{
+    ServiceError,
+    error::Result,
+    types::{SessionRef, is_harness_id},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;

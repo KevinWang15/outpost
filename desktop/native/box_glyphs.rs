@@ -34,13 +34,6 @@ pub fn snapped_cell_bounds(
     Bounds::from_corners(point(x0, y0), point(x1, y1))
 }
 
-/// Returns `true` if `ch` is rendered geometrically by [`paint`].
-#[cfg(test)]
-fn is_supported(ch: char) -> bool {
-    matches!(ch, '\u{2580}'..='\u{259F}')
-        || (matches!(ch, '\u{2500}'..='\u{257F}') && !matches!(ch, '\u{2571}'..='\u{2573}'))
-}
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct RectPiece {
     bounds: Bounds<Pixels>,
@@ -793,7 +786,6 @@ mod tests {
     fn supports_all_block_elements_and_non_diagonal_box_drawing() {
         for cp in 0x2580..=0x259F {
             let ch = char::from_u32(cp).unwrap();
-            assert!(is_supported(ch), "block element U+{cp:04X} must be supported");
             let pieces = block_element_pieces(
                 ch,
                 Bounds::new(point(px(0.), px(0.)), size(px(8.), px(16.))),
@@ -804,10 +796,7 @@ mod tests {
         for cp in 0x2500..=0x257F {
             let ch = char::from_u32(cp).unwrap();
             let diagonal = matches!(cp, 0x2571..=0x2573);
-            assert_eq!(is_supported(ch), !diagonal, "box char U+{cp:04X}");
-            if !diagonal {
-                assert!(box_spec(ch).is_some(), "missing box_spec for U+{cp:04X}");
-            }
+            assert_eq!(box_spec(ch).is_some(), !diagonal, "box_spec for U+{cp:04X}");
         }
     }
 

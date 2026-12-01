@@ -8,11 +8,11 @@ import { fileURLToPath } from 'node:url'
 
 const desktop = fileURLToPath(new URL('../', import.meta.url))
 const root = dirname(desktop.replace(/\/$/, ''))
-const { version } = JSON.parse(await readFile(join(desktop, 'package.json'), 'utf8'))
 const profile = process.argv.includes('--debug') ? 'debug' : 'release'
 const cargo = JSON.parse(
   execFileSync('cargo', ['metadata', '--no-deps', '--format-version', '1'], { cwd: desktop, encoding: 'utf8' }),
 )
+const { version } = cargo.packages.find(pkg => pkg.name === 'outpost-desktop')
 const bin = join(cargo.target_directory, profile, process.platform === 'win32' ? 'outpost.exe' : 'outpost')
 const output = join(desktop, 'release')
 const staging = await mkdtemp(join(tmpdir(), 'outpost-package-'))
@@ -25,6 +25,8 @@ const copy = async (src, dest) => {
 async function resources(dir) {
   await copy(join(root, 'THIRD_PARTY_NOTICES.md'), join(dir, 'licenses', 'Outpost notices.md'))
   await copy(join(root, 'LICENSE'), join(dir, 'licenses', 'Outpost.txt'))
+  // Desktop's checkpoint serializer is ported from @xterm/addon-serialize.
+  await copy(join(desktop, 'packaging', 'licenses', 'xterm.txt'), join(dir, 'licenses', 'xterm.txt'))
   await rustNotices(desktop, join(dir, 'licenses', 'rust'))
 }
 try {

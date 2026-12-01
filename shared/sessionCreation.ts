@@ -2,7 +2,7 @@ import { harnessIds, type HarnessId } from './harnesses'
 import { coreSoftware, type SoftwareId, type SoftwareStatus } from './model'
 import type { ProxyChoice } from './proxies'
 
-export interface SessionCreationOptions {
+interface SessionCreationOptions {
   /** Coding harnesses detected as installed on the machine. */
   tools: HarnessId[]
   /** Core machine requirements that are missing or broken. */

@@ -55,5 +55,8 @@ bundled web UI. It depends on Express, `ws` and `cors` (MIT Licenses).
   Model weights are cached separately from conversation data.
 
 The desktop workspace uses the KevinWang15 GPUI fork and Alacritty's terminal
-library (Apache-2.0), and portable-pty (MIT). Desktop packages include a
-`licenses` directory with its Rust dependency notices.
+library (Apache-2.0), and portable-pty (MIT). Its checkpoint serializer
+(`desktop/native/service/panes/serialize.rs`) is ported from xterm.js's
+`@xterm/addon-serialize` (MIT); the license is in
+`desktop/packaging/licenses/xterm.txt`. Desktop packages include a `licenses`
+directory with that license and the Rust dependency notices.

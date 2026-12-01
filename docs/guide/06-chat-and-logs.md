@@ -20,15 +20,15 @@ Open [Chat](/chat) from the sidebar to converse with any session in a clean turn
 
 ## Schedules
 
-Attach recurring or one-time **Schedules** to a session from its menu (**Schedule**):
+Attach recurring or one-time **Schedules** to a session from its menu (**Schedule a task**):
 
 - Prompts are delivered automatically on the configured cadence, or once at the chosen time.
 - Agents can schedule messages to their own session with the Outpost MCP tool `schedule_task`, for example to check on a build later. These appear in the same list, marked as set up by the session, and you can change or delete them.
-- For terminal sessions, message delivery respects the session's **Delivery** setting (`auto` waits for the agent to finish its current turn before typing, or `manual` queues messages until you deliver them).
+- For terminal sessions, message delivery follows the session's **Type messages from other sessions into the terminal** checkbox. When it is on, messages are typed in when the agent is idle and you are not typing. When it is off, they wait until you choose **Deliver now**.
 
 ## Cross-machine history recall (Outpost MCP)
 
-Outpost automatically exposes a built-in `outpost` MCP server to your coding agents. Agents can search indexed transcripts across all of your machines and tools (Claude Code, Codex, Kimi Code, Antigravity CLI, DeepSeek Harness, Pi, omp, and Nex) using keyword, semantic, or mixed search and read surrounding turns.
+Outpost automatically exposes a built-in `outpost` MCP server to your coding agents, except Nex in a terminal. Agents can search indexed transcripts across all of your machines and tools (Claude Code, Codex, Kimi Code, Antigravity CLI, DeepSeek Harness, Pi, omp, and Nex) using keyword, semantic, or mixed search and read surrounding turns.
 
 ## Logs and webhooks
 
@@ -37,4 +37,4 @@ Open [Logs and webhooks](/logs) to monitor:
 - **Agent status**: when sessions start, work, finish turns, or fail.
 - **Messages**: deliveries across sessions, channels, and schedules.
 - **Sessions & Machines**: lifecycle events, setup runs, and connectivity errors.
-- **Webhooks**: forward selected log events to Slack, Discord, or any custom HTTP endpoint in real time.
+- **Webhooks**: forward selected log events to any HTTP endpoint in real time, as a POST with Outpost's own JSON body. Services that expect their own format, such as Slack or Discord, need a relay in between.

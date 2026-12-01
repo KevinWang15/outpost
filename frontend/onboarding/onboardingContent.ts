@@ -11,7 +11,7 @@ export type OnboardingStepId =
   | 'connect-and-work'
   | 'every-server'
 
-export interface OnboardingTerm {
+interface OnboardingTerm {
   id: string
   term: string
   detail: string
@@ -19,7 +19,7 @@ export interface OnboardingTerm {
 
 /** Where a screenshot's subject sits, so the inline view can crop to it.
  * `x` and `y` are the percentages of the image that stay fixed while it is enlarged `zoom` times. */
-export interface OnboardingFocus {
+interface OnboardingFocus {
   x: number
   y: number
   zoom: number
@@ -35,7 +35,7 @@ export interface OnboardingScreenshot {
   focus?: OnboardingFocus
 }
 
-export interface OnboardingStepMeta {
+interface OnboardingStepMeta {
   id: OnboardingStepId
   navLabel: string
   title: string
@@ -279,8 +279,4 @@ export const ONBOARDING_STEPS: readonly OnboardingStepMeta[] = [
       },
     ],
   },
-]
-
-export const ALL_ONBOARDING_SCREENSHOT_FILES: readonly string[] = [
-  ...new Set(ONBOARDING_STEPS.flatMap(step => step.screenshots.map(shot => shot.filename))),
 ]

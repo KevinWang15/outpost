@@ -7,7 +7,7 @@ import test from 'node:test'
 import { createApp } from '../../backend/app'
 import { LocalDeployment } from '../../backend/deployment'
 import { HostedDeployment } from '../../backend/hosted/deployment'
-import { parseDesktopLoginCallback } from '../../shared/desktopAuth'
+import { parseDesktopLoginCallback } from '../fixtures/desktop-login'
 import { FakeSessions, fakeSoftware } from './fakes'
 
 for (const mode of ['local', 'hosted'] as const) {

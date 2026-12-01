@@ -12,12 +12,8 @@ rsync -a --delete \
   --exclude '.git' \
   --exclude 'node_modules' \
   --exclude 'dist' \
-  --exclude 'desktop/node_modules' \
   --exclude 'desktop/target' \
-  --exclude 'desktop/dist' \
   --exclude 'desktop/release' \
-  --exclude 'machine/test-dist' \
-  --exclude 'machine/dist' \
   /repo/ /work/
 
 cd /work
@@ -26,7 +22,7 @@ cd /work
 sed -i 's/\r$//' tests/fixtures/*.py
 
 # Reuse persistent Docker cache volumes for fast repeat captures.
-mkdir -p /cache/cargo /cache/target /cache/machine_test_dist /tmp/xdg-runtime
+mkdir -p /cache/cargo /cache/target /cache/machine_dist /tmp/xdg-runtime
 chmod 700 /tmp/xdg-runtime
 export XDG_RUNTIME_DIR=/tmp/xdg-runtime
 export CARGO_HOME=/cache/cargo
@@ -48,14 +44,14 @@ if [[ "$MODE" == "all" || "$MODE" == "web" ]]; then
     printf '%s' "$LOCK_HASH" > /work/node_modules/.lock-hash
   fi
 
-  echo "==> Preparing fixture outpost-terminal binary..."
-  ln -sfn /cache/machine_test_dist /work/machine/test-dist
-  ARCH="$(node -p 'process.arch')"
-  FIXTURE_BIN="/work/machine/test-dist/outpost-terminal-linux-${ARCH}-glibc"
+  echo "==> Preparing the outpost-terminal binary..."
   MACHINE_HASH="$(find machine shared scripts/build-terminal.mjs scripts/vendor-agents.mjs -type f | sort | xargs sha256sum | sha256sum | awk '{print $1}')"
-  if [[ ! -x "$FIXTURE_BIN" || ! -f /cache/machine_test_dist/.machine-hash || "$(cat /cache/machine_test_dist/.machine-hash)" != "$MACHINE_HASH" ]]; then
-    npm exec --yes --package=bun@1.4.3 -- node scripts/build-terminal.mjs --fixtures
-    printf '%s' "$MACHINE_HASH" > /cache/machine_test_dist/.machine-hash
+  ln -sfn /cache/machine_dist /work/machine/dist
+  ARCH="$(node -p 'process.arch')"
+  MACHINE_BIN="/work/machine/dist/outpost-terminal-linux-${ARCH}-glibc"
+  if [[ ! -x "$MACHINE_BIN" || ! -f /cache/machine_dist/.machine-hash || "$(cat /cache/machine_dist/.machine-hash)" != "$MACHINE_HASH" ]]; then
+    npm run build:terminal
+    printf '%s' "$MACHINE_HASH" > /cache/machine_dist/.machine-hash
   fi
 
   echo "==> Capturing Web UI onboarding screenshots inside Xvfb..."

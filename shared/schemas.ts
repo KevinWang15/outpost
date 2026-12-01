@@ -6,11 +6,11 @@ import { proxyId } from './proxies'
 import { harnesses, harnessIds } from './harnesses'
 
 const strict = { additionalProperties: false } as const
-export const uuidPattern = '^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+const uuidPattern = '^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
 export const uuidRegex = new RegExp(uuidPattern)
 export const uuidRegexCaseInsensitive = new RegExp(uuidPattern, 'i')
 export const uuidSchema = Type.String({ pattern: uuidPattern })
-export const keyIdPattern = '^[A-Za-z0-9_-]{1,80}$'
+const keyIdPattern = '^[A-Za-z0-9_-]{1,80}$'
 export const keyIdRegex = new RegExp(keyIdPattern)
 export const keyIdSchema = Type.String({ pattern: keyIdPattern })
 export const targetIdSchema = Type.String({ minLength: 1, maxLength: 80, pattern: '^[^\\u0000-\\u001f\\u007f]+$' })

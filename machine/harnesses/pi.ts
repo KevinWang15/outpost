@@ -89,7 +89,7 @@ export function piExtension() {
 }
 
 /** A server as the `mcpServers` entry Pi and omp read. */
-export const mcpEntry = (server: McpServer) =>
+const mcpEntry = (server: McpServer) =>
   'url' in server
     ? { type: 'http', url: server.url, headers: server.headers }
     : { type: 'stdio', command: server.command, args: server.args, env: server.env }

@@ -1,11 +1,8 @@
-//! Experimental interactive SSH bridge for local Outpost Desktop terminals.
+//! Interactive SSH bridge for local Outpost Desktop terminals.
 //!
-//! When `ENABLED` is `true` (and `OUTPOST_DISABLE_SSH_BRIDGE` is unset), local terminals
-//! override `ssh` so interactive logins transparently bootstrap `~/.outpost/bin/ssh-shell`
-//! on remote machines that have Outpost machine service installed (and fall back cleanly to
-//! `$SHELL -l` on all other hosts).
-//!
-//! Flip `ENABLED = false` to disable the entire Desktop side of the experiment cleanly.
+//! Unless `OUTPOST_DISABLE_SSH_BRIDGE=1` is set, local terminals override `ssh` so
+//! interactive logins bootstrap `~/.outpost/bin/ssh-shell` on remote machines that have
+//! the Outpost machine service installed, and fall back to `$SHELL -l` on all other hosts.
 
 mod paste;
 mod protocol;
@@ -16,11 +13,8 @@ pub use protocol::{MAX_SSH_BRIDGE_PAYLOAD_BYTES, SshRemoteMessage, parse_ssh_bri
 use portable_pty::CommandBuilder;
 use std::{fs, path::Path};
 
-/// Master feature switch for the Desktop-side experimental SSH bridge.
-pub const ENABLED: bool = true;
-
 pub fn is_enabled() -> bool {
-    ENABLED && std::env::var("OUTPOST_DISABLE_SSH_BRIDGE").as_deref() != Ok("1")
+    std::env::var("OUTPOST_DISABLE_SSH_BRIDGE").as_deref() != Ok("1")
 }
 
 /// Remote POSIX bootstrap command passed on interactive `ssh` logins.
@@ -453,19 +447,13 @@ pub fn build_local_command(shell: &str, args: &[String], dir: &Path) -> CommandB
     command
 }
 
-/// Expose remote bootstrap string for unit tests so all shells stay in sync.
-#[cfg(test)]
-pub(crate) fn remote_bootstrap() -> &'static str {
-    REMOTE_BOOTSTRAP
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn all_shell_hooks_embed_the_same_remote_bootstrap() {
-        let bootstrap = remote_bootstrap();
+        let bootstrap = REMOTE_BOOTSTRAP;
         assert!(render_hook(POSIX_SSH_HOOK).contains(bootstrap));
         assert!(render_hook(FISH_HOOK).contains(bootstrap));
         assert!(render_hook(PWSH_INIT).contains(bootstrap));
@@ -488,118 +476,6 @@ mod tests {
         ] {
             let text = fs::read_to_string(dir.path().join(rel)).unwrap();
             assert!(!text.contains('\r'), "{rel} must use LF line endings");
-        }
-    }
-
-    #[cfg(windows)]
-    #[test]
-    #[ignore]
-    fn live_windows_shells_start_cleanly_with_ssh_hook() {
-        use crate::pty::{Local, Output};
-        use std::time::{Duration, Instant};
-
-        fn run_pty(shell: &str, args: &[&str], probe: &[u8], expected: &str) {
-            let owned: Vec<String> = args.iter().map(|s| (*s).into()).collect();
-            let (pty, rx) =
-                Local::open(shell, &owned, &std::env::temp_dir(), 120, 30).expect("open local pty");
-            std::thread::sleep(Duration::from_millis(800));
-            pty.send(probe.to_vec()).unwrap();
-            let deadline = Instant::now() + Duration::from_secs(6);
-            let mut buf = Vec::new();
-            while Instant::now() < deadline {
-                if let Ok(out) = rx.try_recv() {
-                    match out {
-                        Output::Bytes(b) => {
-                            if b.windows(4).any(|w| w == b"\x1b[6n") {
-                                let _ = pty.send(b"\x1b[1;1R".to_vec());
-                            }
-                            buf.extend_from_slice(&b);
-                            let text = String::from_utf8_lossy(&buf);
-                            if text.contains(expected) {
-                                return;
-                            }
-                        }
-                        Output::Closed(reason) => {
-                            panic!(
-                                "PTY for {shell} exited early ({reason}); output:\n{:?}",
-                                String::from_utf8_lossy(&buf)
-                            );
-                        }
-                    }
-                } else {
-                    std::thread::sleep(Duration::from_millis(50));
-                }
-            }
-            panic!(
-                "Did not find {expected:?} in {shell} output (len={}):\n{:?}",
-                buf.len(),
-                String::from_utf8_lossy(&buf)
-            );
-        }
-
-        run_pty(
-            "C:\\Windows\\System32\\wsl.exe",
-            &["--cd", "~"],
-            b"type ssh; exit\r",
-            "ssh is a function",
-        );
-        run_pty(
-            "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-            &["-NoLogo"],
-            b"(Get-Command ssh).CommandType; exit\r",
-            "Function",
-        );
-
-        // Verify large multi-chunk PUA UTF-8 input frames (matching a full 4-chunk image window)
-        // pass byte-for-byte through Windows ConPTY -> WSL without truncation or corruption.
-        {
-            let chunk_body = "A".repeat(29_000);
-            let frame = format!("\u{E077}outpost;ssh;{chunk_body}\u{E078}");
-            let total_frames = 4usize;
-            let total_bytes = frame.len() * total_frames;
-            let script = format!(
-                "import sys,tty,termios; fd=0; old=termios.tcgetattr(fd); tty.setraw(fd); print('READY', flush=True); buf=bytearray();\nwhile len(buf)<{total_bytes}:\n d=sys.stdin.buffer.read({total_bytes}-len(buf))\n if not d: break\n buf.extend(d)\ntermios.tcsetattr(fd, termios.TCSADRAIN, old); exp=('\\ue077outpost;ssh;' + 'A'*29000 + '\\ue078').encode('utf-8')*{total_frames}; print('EXACT:' + str(bytes(buf)==exp) + ':' + str(len(buf)), flush=True)"
-            );
-            let (pty, rx) = Local::open(
-                "C:\\Windows\\System32\\wsl.exe",
-                &["-e".into(), "python3".into(), "-c".into(), script],
-                &std::env::temp_dir(),
-                120,
-                30,
-            )
-            .expect("open wsl probe");
-            let deadline = Instant::now() + Duration::from_secs(10);
-            let mut buf = Vec::new();
-            let mut sent = false;
-            while Instant::now() < deadline {
-                if let Ok(out) = rx.try_recv() {
-                    match out {
-                        Output::Bytes(b) => {
-                            if b.windows(4).any(|w| w == b"\x1b[6n") {
-                                let _ = pty.send(b"\x1b[1;1R".to_vec());
-                            }
-                            buf.extend_from_slice(&b);
-                            let s = String::from_utf8_lossy(&buf);
-                            if !sent && s.contains("READY") {
-                                sent = true;
-                                for _ in 0..total_frames {
-                                    pty.send(frame.as_bytes().to_vec()).unwrap();
-                                }
-                            }
-                            if s.contains(&format!("EXACT:True:{total_bytes}")) {
-                                return;
-                            }
-                        }
-                        Output::Closed(_) => break,
-                    }
-                } else {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-            }
-            panic!(
-                "ConPTY did not forward {total_bytes} bytes of PUA frames verbatim: {:?}",
-                String::from_utf8_lossy(&buf)
-            );
         }
     }
 }

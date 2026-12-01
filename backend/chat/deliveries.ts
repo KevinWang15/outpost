@@ -8,7 +8,7 @@ import { AppError } from '../errors'
 import { broadcast, findSession, linkKey, notStopped, now, promptKey, type Account, type HubRuntime } from './context'
 import type { ChatLink } from './links'
 
-export interface DeliveryCallbacks {
+interface DeliveryCallbacks {
   deliverChannel(account: Account, delivery: Delivery): Promise<void>
   channelNotice(
     account: Account,

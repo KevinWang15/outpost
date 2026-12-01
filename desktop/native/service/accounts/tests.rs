@@ -1,4 +1,4 @@
-//! The accounts against fake Outpost servers (desktop/tests/session.test.ts):
+//! The accounts against fake Outpost servers:
 //! browser sign-in and trust, saved logins, opening sessions, Recent sessions,
 //! preferences, and the session and proxy forms. Panes are a double that opens and
 //! closes them as the real ones announce it.

@@ -68,7 +68,7 @@ impl ProxyManager {
         }
     }
 
-    /// Whether a helper event is about the machine this page shows.
+    /// Whether a service event is about the machine this page shows.
     fn shows(&self, e: &Value) -> bool {
         e["origin"] == self.origin.as_str()
             && e["accountId"] == self.account_id.as_str()

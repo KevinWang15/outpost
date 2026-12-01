@@ -136,7 +136,7 @@ show the chooser, storage write failures are reported without blocking connectio
 and launch errors return to the chooser. This never stores credentials or skips
 authentication or desktop trust confirmation.
 
-1. The UI chooses `web` or `desktop` (`shared/terminals.ts`). Web opens
+1. The UI chooses `web` or `desktop` (`frontend/connect/preference.ts`). Web opens
    `/terminal?target=…&session=…`; that authenticated page requests a signed,
    single-use launch ticket valid for five minutes.
 2. Every website entry uses `outpost://server?origin=…`. The public download
@@ -155,8 +155,8 @@ authentication or desktop trust confirmation.
    Grants remain bound to their issuing login and one session; revoking that
    login closes its live connections. Resume tokens stay in memory, never in
    OS links or page URLs. Proxies must not log WebSocket query strings.
-5. `desktopSessionId` defines routing identity as server, account, machine and
-   session, independently of login lifetime. Reopening activates the existing
+5. A session's routing key (`SessionRef::key` in `desktop/native/service/types.rs`)
+   is its server, account, machine and session, independently of login lifetime. Reopening activates the existing
    pane across windows. A connected pane consumes a fresh launch with `activate`
    on its existing socket; a renewed app login reloads the same pane with its
    new grant. The broker always checks the full grant, including login identity.
@@ -168,7 +168,7 @@ authentication or desktop trust confirmation.
 | Choice | Entry | Authorization | Native integration |
 | --- | --- | --- | --- |
 | Web terminal | `TerminalPage`, `/terminal` | Browser login requests a grant | Browser permissions and clipboard APIs |
-| Outpost Desktop | GPUI workspace | The account helper requests a session grant | Native clipboard, file dialogs and PTYs |
+| Outpost Desktop | GPUI workspace | Desktop's session service requests a session grant | Native clipboard, file dialogs and PTYs |
 
 The native connection stores the reusable grant from `hello` and reconnects
 without reopening the shell.
@@ -253,24 +253,26 @@ references. The service wraps a paste in bracketed-paste delimiters only when
 the application requested that mode. Image bytes never enter this FIFO.
 Drafts are confirmed only after the terminal service accepts their bytes into its PTY write queue; no queued
 input is replayed across reconnects.
-The browser and broker each cap queued transport input at 2 MiB. The machine
+Both clients cap queued transport input at 2 MiB. Until the terminal is ready,
+the broker holds at most 64 KiB of input in 256 messages. The machine
 connection's `BoundedWriter` stops writing when the underlying stream applies
 backpressure, resumes on drain, and drops the connection after 30 seconds
-without drain.
+without drain on the server, 120 seconds on the machine.
 Overflow closes the attachment with an explicit error and discards queued input.
 Binary input, composer drafts and text pastes share the 1 MiB/s input
 budget. These are transport bounds;
 Bun's PTY write API accepts bytes into its own internal queue and does not expose
 its buffered byte count.
 
-Clipboard, drop and picker gestures use the same `TerminalSocket.pasteImage`
-operation in both clients. A viewer uploads up to 16 MiB in acknowledged
+Clipboard, drop and picker gestures use the same image requests in both clients
+(`TerminalSocket.pasteImage` on the web, `desktop/native/service/panes/files.rs`
+in Desktop). A viewer uploads up to 16 MiB in acknowledged
 `image-write` chunks. The machine checks the type, size, offset and transfer
 ID and bounds outstanding memory. A complete upload stays private to its viewer
 for up to 30 seconds. An `image-paste` request consumes that transfer once,
 on the same connection. Disconnect cancels an uncommitted paste.
 
-In a native Codex, Claude Code or Kimi session, the worker starts an authenticated
+In a native Codex, Claude Code, Kimi, Pi or omp session, the worker starts an authenticated
 Xvfb display with TCP disabled. A GTK selection owner offers the image on that
 display and the worker sends Ctrl+V to the agent. Success requires a request for
 pixels. Listing clipboard formats alone does not acknowledge delivery. The owner
@@ -292,7 +294,8 @@ Local Desktop panes use normal text paste and forward the application's own
 clipboard key.
 
 Files dropped on an Outpost session, in Outpost Desktop or the web terminal, can
-be uploaded to its machine; both run the same batch (`shared/terminal/uploads.ts`). `TerminalSocket.uploadFile` sends `file-write` chunks in order, up to
+be uploaded to its machine. The web runs the batch in `shared/terminal/uploads.ts`
+and Desktop in `desktop/native/service/panes/files.rs`. Each sends `file-write` chunks in order, up to
 four awaiting an answer, and the machine writes each to disk as it arrives
 (`machine/terminalUploads.ts`) through the session file store, up to 512 MiB.
 `file-commit` stores the file as a session file (`source: uploaded`) and answers
@@ -304,20 +307,22 @@ cancelled removes the files it already stored.
 Published files travel in the other direction with `file-list` and offset-based
 `file-read` requests scoped to the attached session.
 
-`TerminalSocket` owns recovery for both web and desktop remote terminals. Every
-15 seconds after readiness or a successful health check, it sends an authenticated
+`TerminalSocket` owns recovery for web remote terminals, and Desktop's panes
+follow the same rules in `desktop/native/service/panes/socket.rs`. Every
+15 seconds after readiness or a successful health check, the client sends an authenticated
 `ping` through the broker and machine connection to the terminal service. The service replies
 without writing bytes to the coding process. A missing reply after 30 seconds
 replaces the attachment, including when an idle socket still claims to be OPEN.
 Returning to a visible page, browser focus, `pageshow`, or `online` checks it
-immediately with a shorter 5-second deadline. The browser adapter forwards system
-resume and screen-unlock events to **all** remote tabs, including hidden tabs and
-minimized windows. Local shell PTYs are left running. An in-flight probe is shared
+immediately with a shorter 5-second deadline. In Desktop, a window that becomes
+active checks every remote tab in it, including hidden tabs. Tabs in background
+windows keep only the regular 15-second probe. Local shell PTYs are left
+running. An in-flight probe is shared
 across these events; wake can shorten its deadline but never extend it.
 
 Transient transport failures retry indefinitely with jittered exponential backoff,
 capped at 30 seconds. The backoff resets after 30 seconds connected and a successful
-service probe. An OS offline hint pauses background retries, without tearing down
+service probe. In the browser, an OS offline hint pauses background retries, without tearing down
 a working connection (loopback/LAN may still work). Returning online or to the
 terminal skips the backoff. Wake replaces stale handshakes while preserving ones
 still receiving data. Fresh attachments otherwise have a 60-second server and
@@ -409,7 +414,7 @@ JSON control messages. The following messages apply to a broker attachment. The 
 | Client | `deliveries {waiting}` | Messages from other sessions, channels or schedules waiting to be typed in |
 | Client | `result {id, ok, message?}` | Outcome of `ping` / `send` / `clear` / `paste` / `activate` / `acknowledge` |
 | Client | `result {id, ok, chunk, size, mime}` | A chunk of an inline image, for `image-read {image, offset}` |
-| Client | `signal {type, payload}` | A remote request, e.g. `browser.open` |
+| Client | `signal {signal: {type, payload}}` | A remote request, e.g. `browser.open` |
 | Client | `closed {reason, message}` | `ended`, `expired`, `outdated`, `unavailable`, `error` |
 
 The server pauses the transport when more than 256 KiB is unacknowledged and
@@ -426,7 +431,7 @@ Input congestion and WebSocket policy violations require explicit reconnection;
 the client does not repeatedly retry rejected input.
 An explicit Reconnect is available after the user repairs an unavailable machine.
 
-The coding process owns session lifetime. The Linux helper observes
+The coding process owns session lifetime. The terminal service observes
 `Subprocess.exited`; the reusable Bun PTY's `exit` callback only reports stream
 closure and does not report each child exit. On child exit, pending output drains
 until 50 ms of quiet, with a one-second ceiling so background descendants cannot
@@ -437,7 +442,9 @@ The broker handles `exit` immediately, independent of stream cleanup.
 Reconnect starts the coding tool again in the session's current conversation; it
 never automatically restarts a tool that deliberately exited.
 
-**Current contracts.** Both clients send `protocolVersion` from `shared/protocol.ts`.
+**Current contracts.** Both clients send the protocol version: the web's
+`protocolVersion` from `shared/protocol.ts`, and Desktop's matching
+`PROTOCOL_VERSION` in `desktop/native/service/panes/protocol.rs`.
 A mismatch returns `outdated` before redeeming the launch ticket and asks the
 client to update. Connection grants authorize an owner/login,
 machine and session independently of the selected UI.
@@ -582,13 +589,15 @@ down every session. The service never needs Node or Bun installed separately on
 the machine. Its socket is owner-only (mode 0600, in the owner-only state
 directory): the machine's user account is the trust boundary. Besides viewers,
 it answers one-shot requests on the same socket: `status`, `stop`,
-`acknowledge`, hook events, `files` hints and signals.
+`acknowledge`, `hook` events, message deliveries (`deliver`, `undeliver`,
+`deliveries`), `file` notices of a published file, and `signal`s.
 
 The normal buffer retains the session’s negotiated scrollback in memory. There is no raw output journal,
 copy mode, prefix key, status bar or keyboard negotiation shim. The service
 interprets terminal state and delivers live output to attached renderers. Complete
 UTF-8 and VT sequences are framed before entering xterm so checkpoints never
-split a control sequence. Unterminated control strings are bounded to 1 MiB.
+split a control sequence. Unterminated control strings are bounded to 24 MiB,
+room for a 16 MB inline image in base64.
 
 `shared/terminalState.ts` defines the checkpoint wire types without importing
 xterm internals. `shared/terminalCheckpoint.ts` is the single versioned adapter
@@ -704,8 +713,9 @@ recreating the session. Operations without a retry key allocate no receipt.
 These small receipts contain hashes and IDs, not a second copy of session settings.
 
 The node creates a new branch from the source directory’s `HEAD` with
-`git worktree add -b`, then allocates a fresh harness conversation and saves
-its session. It inherits the source tool and launch settings. Git receives
+`git worktree add -b`, then allocates a conversation where the tool takes one
+and saves its session. Codex, omp and Nex name their own conversations, so a
+fork of theirs has none until the tool reports one. The fork inherits the source tool and launch settings. Git receives
 the branch and path as argument values; its failures stop before conversation
 allocation or registration. If harness allocation fails after Git succeeds, the
 error identifies the created worktree so it can be reused or removed manually.
@@ -775,7 +785,7 @@ before fresh metadata waits for a current observation. Stale completions are not
 automatically acknowledged. Later completions require a new interaction.
 
 The app and list share all states. Unknown has a diagnostic; `null` means no
-observation yet. The clients render terminal bells independently of agent state. Local shell tabs have no coding-agent badge.
+observation yet. The clients render terminal bells independently of agent state. Desktop's local shell tabs show the state a program reports with OSC 7501, but no coding-tool mark.
 
 Tests in `tests/unit/program-status.test.ts` and `tests/machine/activity.test.ts`
 verify Ghostty's OSC 7501 validation vectors, stream framing/ordering, root vs
@@ -811,8 +821,8 @@ Browser search handles Cmd+F/Ctrl+F, toolbar and context-menu actions locally. T
 ### Clear screen
 
 **Clear screen** uses Cmd+K on macOS and Ctrl+Shift+K on Windows/Linux. It is
-available in the shared terminal context menu and the desktop Edit menu; the
-Outpost home tab and Settings list the shortcut. Plain Ctrl+K remains application
+available in the web and Desktop terminal context menus and the Desktop Edit
+menu; Desktop's **Terminal settings** page lists the shortcut. Plain Ctrl+K remains application
 input. The operation is available while connected, and sends no keystrokes or
 shell commands. It does not restart the coding process or change terminal size.
 
@@ -844,7 +854,8 @@ sizes the image once, as iTerm2 does (cells, pixels, percent or auto, keeping th
 shape, within the screen), assuming 9×18 pixel cells and reporting that size to
 programs that ask (`CSI 14 t`, `CSI 16 t`). When the image follows a cursor-up into
 rows the program reserved, the image takes those rows. The bytes stay in the
-service (96 MB per session, least recently placed first), keyed by a hash, so a
+service (96 MB per session; images no screen shows go first, then the least
+recently placed), keyed by a hash, so a
 program that redraws an image sends nothing new to viewers. Other files and
 formats other than PNG, JPEG, GIF and WebP are dropped.
 
@@ -857,7 +868,7 @@ fitted into the image's cells, above the text. Text written over the image or an
 erase removes those tiles, rows scroll as text does, and checkpoints restore the
 links with the cells, so a returning viewer sees the same images. Viewers fetch
 the bytes with `image-read` requests (`result {chunk, size, mime}`), in the same
-64 KiB chunks as session files; Desktop's helper fetches them for the native
+64 KiB chunks as session files; Desktop's session service fetches them for the native
 pane. Link handling ignores the `outpost-image:` scheme.
 
 A plain left click on an image opens it in the same window-filling viewer as
@@ -881,7 +892,8 @@ time. Its reply is the agent's last message in the turn it starts: after the
 point where the transcript ended when it was typed, the first prompt that carries
 its header is the message, and the turn runs to the record that ends it
 (each adapter's `endsTurn`: Claude Code's turn duration, Codex's completed task,
-Kimi Code's turn end, an Antigravity CLI answer without a tool call, a Nex answer
+Kimi Code's turn end, an Antigravity CLI answer without a tool call, a Pi or omp
+answer that calls no tool and stopped for good, a Nex answer
 that calls no tool and does not end with a colon). Nex reports `idle`, not `done`,
 when a turn ends, as an interrupted turn does too: a turn that goes idle is answered
 when its transcript records the end, and interrupted when it does not within 2
@@ -910,7 +922,7 @@ service, which forwards it to its most recently attached viewer and waits up to
 12 seconds for that viewer's answer. The broker validates the signal
 (`browser.open` accepts only `http(s)` URLs without credentials) and passes it
 to the client, which opens the link on your computer. Delivery is at most once.
-With no attached terminal, the helper fails with a clear message.
+With no attached terminal, `outpost-terminal open` fails with a clear message.
 
 ### Session files
 
@@ -947,8 +959,9 @@ and the Success page. A failure reports the listener's reason when a tunnel
 failed, else curl's. The web's machine page and Outpost Desktop's
 **Manage proxies** (from the session form) use the same machine operations,
 through `/api/targets/:t/proxies` and `/api/desktop/targets/:t/proxies`
-(`backend/proxy-actions.ts`); the Desktop helper turns its form into the web's
-input and words each proxy with `shared/proxies.ts`.
+(`backend/proxy-actions.ts`); for Desktop the server turns the form into the
+web's input and words each proxy with `shared/proxies.ts` (`backend/desktop-forms.ts`,
+`backend/routes/desktop.ts`).
 
 A session names one proxy by ID in its launch configuration, or none (the
 default). When it starts, the process that runs the coding tool, the terminal
@@ -985,7 +998,10 @@ session's servers come from its configuration's `mcpServers`, in the common
 is the launch's environment: `OUTPOST_SESSION_ID`, `OUTPOST_STATE_DIRECTORY` and
 `OUTPOST_DRIVER`. The launcher sets it, also in the coding tool's own
 environment, and a tool call can never select a session. A process with no
-binding lists no tools; a partial or invalid binding fails closed.
+binding lists no tools; a partial or invalid binding fails closed. A coding tool
+the SSH bridge starts on an enrolled machine has a binding with no session
+(`OUTPOST_DRIVER=ssh`) and lists only the history tools, `list_machines` and
+`list_sessions`.
 
 Times in its tool replies are the machine's wall-clock time with their offset
 (`2026-11-30T13:04:05+08:00`), with the time zone named once at the top, as an
@@ -1024,7 +1040,8 @@ messages to its own session: once, after a delay or at a time, or repeating on
 a cron in a time zone (the machine's unless given). They are ordinary Chat
 schedules marked as set up by the session. A session can have 10, a repeating
 one runs at most every 10 minutes, and an agent can cancel only its own.
-Messages and posts share a limit of 20 per minute per session, and a thread
+Messages, posts, session starts and schedules share a limit of 20 per minute
+per session, and a thread
 between sessions allows 6 messages. `outpost publish FILE` publishes from
 any shell in a managed session.
 
@@ -1145,9 +1162,9 @@ The machine's versioned cell checkpoints arrive in xterm's cell layout.
 `panes/checkpoint.rs` decodes them and `panes/serialize.rs` writes each buffer as
 the escape sequences that redraw it (as `@xterm/addon-serialize` does), with the
 palette, margins, cursor and input modes, and hyperlinks as metadata. A
-conformance test replays recorded checkpoints and checks the native screens
-against the restore the former Node helper made of them
-(`desktop/tests/fixtures/restore/`). Live bytes go directly to
+conformance test (`panes/conformance.rs`) replays checkpoints recorded with
+xterm.js and checks the native screens against the restore xterm.js made of
+them (`desktop/tests/fixtures/restore/`, frozen). Live bytes go directly to
 Alacritty. The native client acknowledges output after applying it. Local PTY
 programs receive terminal replies locally. Managed programs receive replies
 from the terminal service on the machine.
@@ -1163,26 +1180,28 @@ the affected terminals and keeps any sessions on their machines running.
 
 Desktop records every window's tabs as they change (`workspace/last_session.rs`):
 their order, names, splits and active pane, and what each pane shows, a local
-shell's executable and arguments or an Outpost session's `desktopSessionId`. The
+shell's executable and arguments or an Outpost session's routing key. The
 record is `open-tabs.json` in the profile directory. At the next start it
 becomes `last-session.json`, which **Reopen all tabs from last session** in the
-title bar's menu consumes. The helper's `reopen` command attaches each session
+title bar's menu consumes. The session service's `reopen` command attaches each session
 for a slot its tab reserved. A tab is added once its sessions attached, after the
 tabs before it; sessions that failed or stopped answering are reported together
 in one error window.
 
 New session and Edit session share one GPUI form (`workspace/session_form.rs`).
-It sends the form's fields to the helper, which checks and converts them with
-the web dialogs' code in `shared/sessionSettings.ts`. Edit session saves only
+The session service sends the form's fields to the server, which checks and
+converts them with the web dialogs' code in `shared/sessionSettings.ts`
+(`backend/desktop-forms.ts`). Edit session saves only
 the fields that changed against the revision it loaded, and asks to restart a
-running session when a changed setting applies at the next start. The helper
+running session when a changed setting applies at the next start. The server
 also words what the form shows as the web does: the Start command
-(`previewStartCommand`, answered by request number so a late answer is dropped),
-the Edit source document and reading it back (`parseSource`), and the restart
-prompt's next start command. The helper
-uses `/api/desktop/targets/:t/sessions` and `/api/desktop/targets/:t/sessions/:s`
-(`GET`, `PATCH`, `POST …/terminate`), which run the web's session actions and
-record the same activity entries.
+(`POST /api/desktop/session-form/start-command`, `previewStartCommand`, answered
+by request number so a late answer is dropped), the Edit source document and
+reading it back (`POST …/session-form/source` and `…/session-form/read`,
+`parseSource`), and the restart prompt's next start command. Sessions use
+`/api/desktop/targets/:t/sessions` (`GET`, `POST`) and
+`/api/desktop/targets/:t/sessions/:s` (`GET …/form`, `PATCH`, `POST …/terminate`),
+which run the web's session actions and record the same activity entries.
 
 The UI preserves the black title bar, shell tabs, splits and server launcher.
 On Windows, the tab strip supplies the native caption hit targets for dragging,
@@ -1202,12 +1221,12 @@ In v3 the server delivers channel mentions, session messages and schedules over 
 The built-in Outpost MCP registers `search_history`, `read_context`,
 `read_message`, `get_session` and `refresh_index` alongside `publish_file`.
 `shared/historyTools.json` is the single tool/schema definition used by the
-server and the MCP server. In v3, history indexing and machine activity collection can use either connection method. Fresh reads need a reachable machine. Unmanaged CLI launches expose no Outpost tools.
+server and the MCP server. In v3, history indexing and machine activity collection can use either connection method. Fresh reads need a reachable machine. Unmanaged CLI launches expose no Outpost tools, except those the SSH bridge starts, which get the history tools, `list_machines` and `list_sessions`.
 
 `backend/history/` owns an account-private SQLite index, local multilingual
 embeddings and background backfill. It reads each machine through its machine
 connection (`history.catalog`, `history.read`, `history.message`), and agents'
-history tool calls arrive on the same connections. `Deployment.historyOwners()`
+history tool calls arrive on the same connections. `Deployment.backgroundOwners()`
 supplies verified owners without history code branching on deployment mode.
 Calls enumerate the owner's current workspace each time, so removed machines and
 other accounts cannot be read through cached results or cursors. Offline
@@ -1216,7 +1235,8 @@ shared; conversation indexes are not.
 
 History reads use the harness adapters' native-store readers on the machine
 (`machine/history.ts`). Catalog pages include normal/archived Codex rollouts,
-Claude transcripts and subagents, Kimi agents and DeepSeek generations. Byte
+Claude transcripts and subagents, Kimi agents, DeepSeek generations, Antigravity
+CLI transcripts, and Pi, omp and Nex session files. Byte
 checkpoints, prefix/tail fingerprints and generations distinguish append from
 common rewrite/truncation cases; incomplete final records wait for a later
 append. Native configuration records are not indexed as conversation messages.
@@ -1286,16 +1306,19 @@ current conversation.
 | Activity | `~/.outpost/activity/<session>.json` |
 | Messages waiting for a terminal | `~/.outpost/deliveries/<session>.json` |
 | Event log (activity changes, conversation changes, driver starts and exits) | `~/.outpost/events/events.ndjson`, rotated once at 4 MiB to `events.1.ndjson` |
-| Image file-path pastes (explicit and fallback) | `~/.outpost/clipboard/<session>/` (newest 20) |
+| Image file-path pastes (explicit and fallback) | `~/.outpost/clipboard/<session>/`, and `~/.outpost/clipboard/ssh/` for the SSH bridge (newest 20 each) |
 | Session files | `~/.outpost/files/<session>/<file-id>/` (`metadata.json`, `content/<name>`) |
 | Proxies for sessions' coding tools | `~/.outpost/proxies.json` |
 | Kimi Code plugin | `~/.outpost/integrations/kimi/` |
 | Antigravity CLI plugin | `~/.outpost/integrations/antigravity/` |
+| Pi extension | `~/.outpost/integrations/pi/outpost.js` |
+| omp plugin for each session | `~/.outpost/integrations/omp/<session>/` |
+| SSH bridge command shims and shell startup files | `~/.outpost/ssh-bin/`, `~/.outpost/ssh-init/` |
 | Claude Code chat adapter | `~/.outpost/agents/claude-agent-acp-<version>/`, linked from `~/.outpost/bin/` |
 | Outpost machine service and helpers | `~/.outpost/bin/` |
 
 A session record holds its name, tool, directory, pinned native store, its
-configuration (instructions, model, mode, MCP servers, arguments,
+message delivery (`auto` or `manual`), its configuration (instructions, model, mode, MCP servers, arguments,
 environment and proxy, with a revision that changes only when one of them does)
 and its conversation timeline; the last conversation is current, and one that
 another session resumed names where it moved. Every registry write holds the
@@ -1365,6 +1388,8 @@ connects to the address it checked.
 - The Linux execution account owns Outpost's private files and sockets.
   Processes running as that account can use them. Agent tool calls use the
   caller's bound session ID and travel through the current machine enrollment.
+  A call from a tool the SSH bridge started carries no session and may use only
+  the history tools, `list_machines` and `list_sessions`.
   Outpost checks the caller before serving the request.
 - Images are limited to 16 MB, signals to 32 KiB and 120 per minute per
   connection, clipboard text to 1 MiB.
@@ -1378,7 +1403,7 @@ The web app and Desktop report failures the same way:
 - **Something the person started fails**, such as Create session, Save, Delete,
   a paste or Sign in: an error window opens, titled with what failed ("Could
   not fork the session") and showing the reason. On the web it is
-  `useShowError()` (`frontend/ui/ErrorDialog.tsx`), a modal above any open
+  `useShowError()` (`frontend/ui/error-context.ts`), a modal above any open
   dialog. Desktop uses the platform's alert dialog (`Workspace::show_error`).
   One window shows at a time, and an identical error already waiting is dropped.
 - **The error names a form field**: the field is also marked with a red border
@@ -1462,7 +1487,9 @@ and Chat sessions. Supply instructions if the agent needs them. Server-backed
 tools use the machine's enrolled node and the caller's session binding.
 
 **Add a signal type.** Define a validator in `shared/signals.ts`, allow it in
-the broker, and handle it in the shared client, delegating native actions through the bridge.
+the broker, and handle it in both clients: the web in `frontend/terminal/session.ts`,
+and Desktop in `desktop/native/service/panes/mod.rs` (`on_signal`), with its
+Rust validator in `panes/protocol.rs`.
 
 ## Verification
 
@@ -1475,7 +1502,7 @@ The table describes the existing test suites. The connectivity refactor also has
 | Whole path | `tests/integration/`: local machines over WebSocket; SSH in Docker with the built service in both modes; conversation allocation and history over real machine connections; conversation tracking from terminal hooks; chat through the node |
 | Browser | `tests/browser/` exercises machine setup, sessions, web terminals and the Desktop session handoff against a real backend. It also covers phone layout, WebGL rendering, clipboard copying and GPU context loss. |
 | Mobile browser | `tests/browser/mobile/` via `npm run test:mobile`: Chromium phone and WebKit phone/tablet: touch controls, viewport changes, copy/paste, notifications, and resume; real PTY input and resize coverage |
-| Native desktop | `npm run test:desktop` exercises V3 restore, reconnect and layout logic. `npm --prefix desktop run test:ui` exercises GPUI controls, native shell I/O and moving a live pane across windows. |
+| Native desktop | `npm run test:desktop` exercises the session service (accounts, panes, restore conformance), reconnect and layout logic. `npm --prefix desktop run test:ui` exercises GPUI controls, native shell I/O and moving a live pane across windows. |
 | Chat | `tests/unit/chat-*.test.ts` (journal, transcript, mentions, cron and prompts); `tests/integration/node-chat.test.ts` (chat host through the node: conversation timeline, one driver, Outpost tools, files, queue, DeepSeek and Kimi); `tests/integration/chat.test.ts` (hub with real chat hosts: channels, floor passing, session messages, schedules); `tests/browser/chat.spec.ts`. A scripted ACP agent (`tests/fixtures/acp-agent-fixture.py`) stands in for the tools; no model is called |
 | Desktop packaging | Manual `desktop.yml` workflow builds macOS arm64/x64 and Windows x64 installers; OS integration still needs native manual verification |
 

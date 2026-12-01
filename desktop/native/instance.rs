@@ -75,9 +75,7 @@ pub fn claim(
         port: listener.local_addr()?.port(),
         cookie: URL_SAFE_NO_PAD.encode(random),
     };
-    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
-    serde_json::to_writer(&mut temp, &addr)?;
-    temp.persist(&descriptor)
+    crate::service::store::write_file(&descriptor, &serde_json::to_vec(&addr)?)
         .context("Publish desktop instance")?;
     for link in links {
         let _ = tx.try_send(link);

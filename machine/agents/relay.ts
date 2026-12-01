@@ -9,7 +9,7 @@ export type Message = Record<string, unknown> & { id?: unknown; method?: unknown
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-export interface Adjust {
+interface Adjust {
   /** A message from the chat host, changed in place before the tool reads it. */
   toAgent?(message: Message): void
   /** A message from the tool. Return the messages the chat host receives instead (none drops it). */

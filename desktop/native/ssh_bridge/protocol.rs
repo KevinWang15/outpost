@@ -1,4 +1,4 @@
-//! Wire protocol for the experimental interactive SSH bridge.
+//! Wire protocol for the interactive SSH bridge.
 //! Mirrors `shared/sshBridgeProtocol.ts`:
 //!   - Remote -> Desktop (PTY output): `ESC ] 7770 ; outpost ; ssh ; <base64url-json> (BEL | ST)`
 //!   - Desktop -> Remote (PTY input):  `\u{E077}outpost;ssh;<base64url-json>\u{E078}`
@@ -97,13 +97,6 @@ fn valid_id(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-fn valid_tool(value: &str) -> bool {
-    matches!(
-        value,
-        "claude" | "codex" | "kimi" | "deepseek" | "antigravity" | "pi" | "omp" | "nex"
-    )
-}
-
 pub fn parse_ssh_bridge_payload(data: &str) -> Option<SshRemoteMessage> {
     if data.len() > MAX_SSH_BRIDGE_PAYLOAD_BYTES {
         return None;
@@ -120,7 +113,7 @@ pub fn parse_ssh_bridge_payload(data: &str) -> Option<SshRemoteMessage> {
     match wire.t.as_str() {
         "ready" => {
             let session = wire.session.filter(|s| valid_id(s))?;
-            let tool = wire.tool.filter(|t| valid_tool(t))?;
+            let tool = wire.tool.filter(|t| crate::service::types::is_harness_id(t))?;
             let clipboard = wire.clipboard?;
             Some(SshRemoteMessage::Ready {
                 session,

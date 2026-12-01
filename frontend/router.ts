@@ -18,7 +18,7 @@ type Listener = (event: NavigationEvent) => void
 const listeners = new Set<Listener>()
 let popstateInstalled = false
 
-export function readLocation(): RouteLocation {
+function readLocation(): RouteLocation {
   if (typeof window === 'undefined') return { pathname: '/', search: '', hash: '' }
   return {
     pathname: window.location.pathname,

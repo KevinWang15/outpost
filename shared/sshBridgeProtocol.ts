@@ -1,4 +1,4 @@
-// Experimental interactive SSH bridge protocol (shared/sshBridgeProtocol.ts).
+// Interactive SSH bridge protocol.
 //
 // Two clean, single-format framings matching what PTYs pass verbatim in each direction:
 //   - Remote -> Desktop (PTY output): `ESC ] 7770 ; outpost ; ssh ; <base64url-json> BEL`
@@ -8,34 +8,29 @@
 //     swallows OSC sequences on input, whereas PUA UTF-8 passes byte-for-byte through
 //     Windows ConPTY, WSL, macOS, and Linux PTYs with zero Escape-key latency).
 //
-// Turn off the whole machine-side experiment in one place by flipping `SSH_BRIDGE_ENABLED = false`
-// (and `desktop/native/ssh_bridge/mod.rs::ENABLED = false` on the Desktop side).
+// The machine writes remote messages and reads Desktop messages; Desktop's side lives in
+// `desktop/native/ssh_bridge/protocol.rs`.
 import historyTools from './historyTools.json' with { type: 'json' }
-import { isHarnessId, type HarnessId } from './harnesses'
+import type { HarnessId } from './harnesses'
 import { imageExtensions, maxImageBytes, type ImageMediaType } from './images'
 import type { ImagePasteMode } from './terminalFiles'
 
 const isImageMediaType = (value: unknown): value is ImageMediaType =>
   typeof value === 'string' && Object.prototype.hasOwnProperty.call(imageExtensions, value)
 
-/** Master feature switch for the machine-side experimental SSH bridge. */
-export const SSH_BRIDGE_ENABLED = true
-
-export const SSH_BRIDGE_OSC = 7770
-export const SSH_BRIDGE_PREFIX = 'outpost;ssh;'
-export const SSH_BRIDGE_INPUT_START = '\uE077'
-export const SSH_BRIDGE_INPUT_END = '\uE078'
+const SSH_BRIDGE_OSC = 7770
+const SSH_BRIDGE_PREFIX = 'outpost;ssh;'
+const SSH_BRIDGE_INPUT_START = '\uE077'
+const SSH_BRIDGE_INPUT_END = '\uE078'
 /** Chunk payload size in raw bytes (16 KiB -> ~21.8 KiB base64 per frame). */
 export const SSH_IMAGE_CHUNK_BYTES = 16 * 1024
-/** Max in-flight image chunks in the sliding window (4 * 16 KiB = 64 KiB). */
-export const SSH_IMAGE_WINDOW_CHUNKS = 4
 /** Max UTF-8 bytes of one SSH bridge payload (after `7770;` or `\uE077`). */
-export const MAX_SSH_BRIDGE_PAYLOAD_BYTES = 32 * 1024
+const MAX_SSH_BRIDGE_PAYLOAD_BYTES = 32 * 1024
 
 const idPattern = /^[A-Za-z0-9_-]{1,64}$/
 
 /** Outpost MCP tools allowed in standalone SSH mode (no registered Outpost session UUID). */
-export const standaloneAgentToolNames = new Set<string>([
+const standaloneAgentToolNames = new Set<string>([
   ...historyTools.map(tool => tool.name),
   'list_machines',
   'list_sessions',
@@ -66,8 +61,6 @@ export type SshDesktopMessage =
     }
   | { v: 1; t: 'img.data'; id: string; offset: number; data: string }
   | { v: 1; t: 'img.cancel'; id: string }
-
-export type SshBridgeMessage = SshRemoteMessage | SshDesktopMessage
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true })
@@ -100,12 +93,6 @@ export function encodeSshBridgeOsc(message: SshRemoteMessage, terminator: 'bel' 
   return `\x1b]${SSH_BRIDGE_OSC};${SSH_BRIDGE_PREFIX}${encoded}${end}`
 }
 
-/** Encode a Desktop -> Remote input frame using ConPTY-safe PUA UTF-8 delimiters. */
-export function encodeSshBridgeInput(message: SshDesktopMessage): string {
-  const encoded = toBase64Url(JSON.stringify(message))
-  return `${SSH_BRIDGE_INPUT_START}${SSH_BRIDGE_PREFIX}${encoded}${SSH_BRIDGE_INPUT_END}`
-}
-
 function validId(value: unknown): value is string {
   return typeof value === 'string' && idPattern.test(value)
 }
@@ -114,7 +101,8 @@ function validNonNegInt(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
-export function parseSshBridgePayload(data: string): SshBridgeMessage | null {
+/** Parse one Desktop -> Remote payload (`outpost;ssh;<base64url-json>`). */
+export function parseSshDesktopPayload(data: string): SshDesktopMessage | null {
   if (data.length > MAX_SSH_BRIDGE_PAYLOAD_BYTES || !data.startsWith(SSH_BRIDGE_PREFIX)) return null
   const decoded = fromBase64Url(data.slice(SSH_BRIDGE_PREFIX.length))
   if (!decoded) return null
@@ -129,14 +117,6 @@ export function parseSshBridgePayload(data: string): SshBridgeMessage | null {
   if (raw.v !== 1 || typeof raw.t !== 'string') return null
 
   switch (raw.t) {
-    case 'ready':
-      if (!validId(raw.session) || !isHarnessId(raw.tool) || typeof raw.clipboard !== 'boolean') return null
-      return { v: 1, t: 'ready', session: raw.session, tool: raw.tool, clipboard: raw.clipboard }
-    case 'bye':
-      if (!validId(raw.session)) return null
-      return { v: 1, t: 'bye', session: raw.session }
-    case 'shell':
-      return { v: 1, t: 'shell' }
     case 'img.begin':
       if (
         !validId(raw.session) ||
@@ -157,13 +137,6 @@ export function parseSshBridgePayload(data: string): SshBridgeMessage | null {
         size: raw.size,
         mode: raw.mode,
       }
-    case 'img.ack':
-      if (!validId(raw.id) || !validNonNegInt(raw.next) || raw.next > maxImageBytes) return null
-      if (raw.chunkSize !== undefined) {
-        if (!validNonNegInt(raw.chunkSize) || raw.chunkSize < 512 || raw.chunkSize > SSH_IMAGE_CHUNK_BYTES) return null
-        return { v: 1, t: 'img.ack', id: raw.id, next: raw.next, chunkSize: raw.chunkSize }
-      }
-      return { v: 1, t: 'img.ack', id: raw.id, next: raw.next }
     case 'img.data':
       if (
         !validId(raw.id) ||
@@ -175,26 +148,12 @@ export function parseSshBridgePayload(data: string): SshBridgeMessage | null {
       )
         return null
       return { v: 1, t: 'img.data', id: raw.id, offset: raw.offset, data: raw.data }
-    case 'img.done':
-      if (!validId(raw.id) || typeof raw.ok !== 'boolean') return null
-      if (raw.ok) {
-        if (raw.mode !== 'attachment' && raw.mode !== 'path') return null
-        return { v: 1, t: 'img.done', id: raw.id, ok: true, mode: raw.mode }
-      }
-      if (typeof raw.message !== 'string' || raw.message.length > 512) return null
-      return { v: 1, t: 'img.done', id: raw.id, ok: false, message: raw.message }
     case 'img.cancel':
       if (!validId(raw.id)) return null
       return { v: 1, t: 'img.cancel', id: raw.id }
     default:
       return null
   }
-}
-
-export function parseSshDesktopPayload(data: string): SshDesktopMessage | null {
-  const parsed = parseSshBridgePayload(data)
-  if (!parsed) return null
-  return parsed.t === 'img.begin' || parsed.t === 'img.data' || parsed.t === 'img.cancel' ? parsed : null
 }
 
 const INPUT_HEADER = encoder.encode(`${SSH_BRIDGE_INPUT_START}${SSH_BRIDGE_PREFIX}`)

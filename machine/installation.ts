@@ -21,7 +21,7 @@ export type OutboundEnrollment = {
 type PendingOutbound = Omit<OutboundEnrollment, 'socket'> & { socket: null }
 type Configuration = OutboundEnrollment | { mode: 'ssh'; socket: string }
 type Owner = { generation: string }
-export type Installation = Configuration & Owner
+type Installation = Configuration & Owner
 type Ownership = Installation | (PendingOutbound & Owner)
 const installationDirectory = () => statePath('installation')
 function directory() {

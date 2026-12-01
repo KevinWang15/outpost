@@ -92,7 +92,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             .save(PathBuf::from(&dir).join("scrollback-settings.png"))?;
         test.update_window(window.into(), |root, w, cx| {
             root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
-                let origin = "https://outpost.ke.wang";
+                let origin = "https://outpost.example.org";
                 s.accounts = json!({
                     "accounts": [{
                         "origin": origin,
@@ -486,7 +486,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             s.form.set_args_silent("--verbose --model opus", cx);
             s.form.push_env("API_MODE", "fast", cx);
             s.form.push_env("API_MODE", "dup", cx);
-            // The helper checks the form with the web's checks and answers with an error.
+            // The server checks the form with the web's checks and the service answers with an error.
             s.submit(w, cx);
             let rejected = commands.try_recv().unwrap();
             assert_eq!(rejected["op"], "create");
@@ -813,7 +813,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
                 // Live OSC 7770 open-session request triggers an openSession command over the bridge.
                 p.restoring = false;
                 p.feed(
-                    b"\x1b]7770;outpost;open-session;eyJ2IjoxLCJzZXNzaW9uSWQiOiJhZmIyZjA0YS0yY2ZhLTQ3OTMtYmMyZi02NDc2NWQyZmVhZTciLCJuYW1lIjoia2Utd2FuZyIsInRvb2wiOiJhbnRpZ3Jhdml0eSIsImhvc3RuYW1lIjoiVEstS0UtV0FORyJ9\x07",
+                    b"\x1b]7770;outpost;open-session;eyJ2IjoxLCJzZXNzaW9uSWQiOiJhZmIyZjA0YS0yY2ZhLTQ3OTMtYmMyZi02NDc2NWQyZmVhZTciLCJuYW1lIjoiYnVpbGQiLCJ0b29sIjoiYW50aWdyYXZpdHkiLCJob3N0bmFtZSI6IldPUktTVEFUSU9OIn0\x07",
                     cx,
                 );
             });
@@ -827,8 +827,8 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         .find(|c| c["op"] == "openSession")
         .expect("OSC 7770 must emit openSession command");
     assert_eq!(open_cmd["sessionId"], "afb2f04a-2cfa-4793-bc2f-64765d2feae7");
-    assert_eq!(open_cmd["name"], "ke-wang");
-    assert_eq!(open_cmd["hostname"], "TK-KE-WANG");
+    assert_eq!(open_cmd["name"], "build");
+    assert_eq!(open_cmd["hostname"], "WORKSTATION");
     // An inline image placement tags its cells and moves the cursor as the machine
     // did; painting asks the session for the image, which then decodes for drawing.
     const IMAGE: &str = "0123456789abcdef0123456789abcdef";
@@ -1679,25 +1679,25 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
                 ("gpui-enhancement", None)
             );
             assert_eq!(
-                picker::split_session_title("test · Main 114"),
-                ("test", Some("Main 114"))
+                picker::split_session_title("test · Build box"),
+                ("test", Some("Build box"))
             );
             assert_eq!(
-                picker::display_server("https://outpost.zoco.cc/"),
-                "outpost.zoco.cc"
+                picker::display_server("https://outpost.example.net/"),
+                "outpost.example.net"
             );
             fg.update(cx, |p, _| {
                 p.title = "test".into();
-                p.server = Some("https://outpost.zoco.cc".into());
+                p.server = Some("https://outpost.example.net".into());
                 p.session_key = Some("sess-open".into());
             });
             s.accounts = json!({
                 "accounts": [
-                    {"origin": "https://outpost.zoco.cc", "account": {"id": "a1"}, "canCreate": true},
+                    {"origin": "https://outpost.example.net", "account": {"id": "a1"}, "canCreate": true},
                     {"origin": "http://localhost:6620", "account": {"id": "a2"}, "canCreate": true}
                 ],
                 "sessions": [
-                    {"id": "sess-open", "title": "test · Main 114", "server": "https://outpost.zoco.cc", "detail": "claude · /work · running", "tool": "claude"},
+                    {"id": "sess-open", "title": "test · Build box", "server": "https://outpost.example.net", "detail": "claude · /work · running", "tool": "claude"},
                     {"id": "sess-other", "title": "gpui-enhancement · gpui-enhancement", "server": "http://localhost:6620", "detail": "antigravity · /repo · running", "tool": "antigravity"}
                 ]
             });
@@ -1709,7 +1709,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             assert!(matches!(
                 &choose_items[0],
                 picker::PickerItem::RemoteSession { id, open_pane, name, machine, .. }
-                    if id == "sess-open" && open_pane.is_some() && name == "test" && machine.as_deref() == Some("Main 114")
+                    if id == "sess-open" && open_pane.is_some() && name == "test" && machine.as_deref() == Some("Build box")
             ));
             assert!(matches!(
                 &choose_items[1],
@@ -1917,7 +1917,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             assert!(matches!(switch_items[1], picker::PickerItem::OpenPane(id) if id == p1));
             s.open_create_session(w, cx);
             assert!(s.page == Page::SessionForm);
-            assert_eq!(s.form.origin, "https://outpost.zoco.cc");
+            assert_eq!(s.form.origin, "https://outpost.example.net");
             s.show(Page::Terminal, w, cx);
         });
         // Verify iTerm2-style overlay scrollbar: hover reveal, track jump, off-lane thumb drag,
@@ -2059,8 +2059,8 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
     test.update_window(remote_window.into(), |_, w, _| w.remove_window())?;
     test.run_until_parked();
 
-    // Verify startup cloak prevents Page::Home from flashing while waiting for helper prefs,
-    // and lifts cleanly on either "prefs" or a helper startup "error".
+    // Verify startup cloak prevents Page::Home from flashing while waiting for the service's
+    // prefs, and lifts cleanly on either "prefs" or a service startup "error".
     {
         let saved_prefs = test.update(|cx| cx.global::<crate::hub::Hub>().prefs.clone());
         let (cloak_bridge, _) = Bridge::recording();
@@ -2154,7 +2154,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             assert!(ws.read(cx).startup_cloak);
             ws.update(cx, |s, cx| {
                 s.event(
-                    json!({"event":"error","message":"helper crashed"}),
+                    json!({"event":"error","message":"Could not read settings"}),
                     w,
                     cx,
                 )
@@ -2162,7 +2162,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             assert!(!ws.read(cx).startup_cloak);
             assert!(ws.read(cx).page == Page::Terminal);
             assert_eq!(ws.read(cx).tabs.len(), 1);
-            assert_eq!(ws.read(cx).message, "helper crashed");
+            assert_eq!(ws.read(cx).message, "Could not read settings");
         })?;
         test.update_window(err_win.into(), |_, w, _| w.remove_window())?;
         test.update(|cx| {

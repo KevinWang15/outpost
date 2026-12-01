@@ -30,7 +30,7 @@ function describeChanges(update: SessionUpdate) {
 }
 
 // The machine commits this identity with the session, across retries and routes.
-export function sessionCreationKey(services: Services, userId: string, targetId: string, requestId?: string) {
+function sessionCreationKey(services: Services, userId: string, targetId: string, requestId?: string) {
   return requestId
     ? createHmac('sha256', services.deployment.secret)
         .update(JSON.stringify([userId, targetId, requestId]))

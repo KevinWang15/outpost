@@ -2,14 +2,27 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  extractProgramStatus,
   formatProgramStatusReply,
   formatProgramStatusReport,
   parseProgramStatus,
   processProgramStatus,
   programStatusLimits,
   programStatusQueryReply,
+  type ProgramStatusReport,
 } from '../../shared/programStatus'
+
+/** Filtered output, query replies and valid reports of one chunk. */
+function extractProgramStatus(text: string) {
+  const outputs: string[] = []
+  const replies: string[] = []
+  const reports: ProgramStatusReport[] = []
+  processProgramStatus(text, {
+    output: chunk => outputs.push(chunk),
+    reply: seq => replies.push(seq),
+    report: report => reports.push(report),
+  })
+  return { output: outputs.join(''), replies, reports }
+}
 
 test('OSC 7501: query and query reply', () => {
   assert.deepEqual(parseProgramStatus('?', 'st'), { kind: 'query', terminator: 'st' })

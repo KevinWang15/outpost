@@ -113,6 +113,9 @@ same settings as one JSON document, for editing or pasting in bulk:
 ```json
 {
   "name": "Docs writer",
+  "tool": "claude",
+  "rootDir": "~/docs",
+  "conversation": "550e8400-e29b-41d4-a716-446655440000",
   "delivery": "auto",
   "instructions": "You write and review the user documentation.",
   "model": "opus",
@@ -256,7 +259,8 @@ themselves.
 
 Both the web terminal and Outpost Desktop keep retrying through long outages,
 with pauses between attempts. Returning online or waking a laptop checks the
-connection immediately; Desktop also checks remote tabs in background windows.
+connection immediately. When a Desktop window becomes active, it checks the
+remote panes in all of its tabs.
 Recovery restores the running session, its saved screen/history and current size,
 and keeps unsent message drafts. It never automatically resends input or image
 pastes. If delivery was interrupted, check the terminal before sending again.
@@ -313,8 +317,8 @@ Attach images directly in the terminal: paste from the clipboard, drop an image
 onto the terminal and choose **Attach the image**, or use the image button (also
 available in the context menu).
 Outpost sends PNG, JPEG, GIF and WebP images up to 16 MiB over the active
-connection. In a native Codex, Claude Code or Kimi session, the tool reads the
-image from its own private Linux clipboard. In a session started in Chat,
+connection. In a native Codex, Claude Code, Kimi, Pi or omp session, the tool
+reads the image from its own private Linux clipboard. In a session started in Chat,
 an image-capable agent accepts up to eight draft images of 5 MiB each. Press
 Backspace with an empty input line to remove the last one. In either case,
 type your question and press Enter when you are ready.
@@ -330,11 +334,12 @@ in terminal actions to always insert a file path.
 
 In a **local terminal** on macOS, ⌘V pastes text and Ctrl+V goes to the foreground
 program. A local coding tool can read the same system clipboard as other Mac
-apps. On Windows, Ctrl+Shift+V pastes text and Ctrl+V goes to the program.
+apps. On Windows, Ctrl+V and Ctrl+Shift+V paste text. When the clipboard holds
+only an image, Ctrl+V goes to the program instead.
 
 Press **Cmd+F** on macOS or **Ctrl+F** on Windows/Linux to find text in the
-current terminal. The search box floats at the top-right without resizing the
-terminal. Matches are highlighted with a result count; **Enter** goes to the
+current terminal (**Ctrl+Shift+F** in Outpost Desktop on Windows). The search
+box floats at the top-right without resizing the terminal. Matches are highlighted with a result count; **Enter** goes to the
 next match, **Shift+Enter** to the previous one, and **Esc** closes search and
 returns focus to the terminal. **Aa** toggles case sensitivity. Search is also
 available from the terminal toolbar and right-click menu, and **Edit → Find in
@@ -352,7 +357,7 @@ application, hold **Shift** while dragging on Windows/Linux or **Option** on
 macOS. You can also use **Copy** from the context menu or your usual copy shortcut.
 
 The browser terminal keeps **10,000 rows of scrollback**. In Outpost Desktop,
-open **Terminal Settings → Scrollback** to enter a line count or choose **Unlimited**.
+open **Terminal settings → Scrollback history** to enter a line count or choose **Unlimited**.
 The default is 10,000. Changes apply to open panes and new panes. Unlimited keeps
 normal-screen output in memory as it arrives, so memory use grows with the session.
 A running machine terminal also retains output while Desktop is disconnected.
@@ -391,7 +396,7 @@ you return to it.
 
 ### Session files
 
-Managed Codex, Claude Code, Kimi Code, DeepSeek Harness, Antigravity CLI, Pi, omp and Nex sessions receive an **Outpost MCP** tool named `publish_file`.
+Managed Codex, Claude Code, Kimi Code, DeepSeek Harness, Antigravity CLI, Pi, omp and Nex sessions receive an **Outpost MCP** tool named `publish_file` (Nex only in Chat).
 Ask the agent to publish a generated image or document to your Outpost session;
 the tool takes an absolute `path` and an optional download `name`. Any managed
 coding tool can also publish from its shell:
@@ -418,25 +423,27 @@ while you are away. Opening or reconnecting the terminal loads the file list, an
 a file fetches its contents. The same list holds files you attach in chat.
 Removing a file leaves the original alone. Deleting the managed session also
 deletes its files. Limits
-are **32 MiB per file** (**512 MiB** for files uploaded by dropping them on an
-Outpost Desktop terminal), **100 files**, and **2 GiB total per session**.
+are **32 MiB per file** (**512 MiB** for files uploaded by dropping them on a
+web or Outpost Desktop terminal), **100 files**, and **2 GiB total per session**.
 PNG, JPEG, GIF and WebP have previews; other formats are available to download.
 Local shell tabs do not have this session file list.
 
 Outpost's MCP server is part of Outpost machine service, and every managed agent gets
-it, in a terminal or in chat. Codex and Claude receive launch-specific MCP
-configuration, and chat passes the same server over ACP. Kimi and Antigravity
-use their native Outpost plugins, which also report activity. Their MCP servers
-inherit the current process's session binding; ordinary Kimi or `agy` launches
-outside Outpost expose no Outpost tools. No manual MCP setup is required, and
-existing user MCP servers remain configured.
+it in chat and, except Nex, in a terminal. Codex, Claude Code, Pi and omp receive
+launch-specific MCP configuration, and chat passes the same server over ACP. A
+Nex terminal gets no MCP servers, since Nex connects them only when you turn
+them on (`/mcp`). Kimi and Antigravity use their native Outpost plugins, which
+also report activity. Their MCP servers inherit the current process's session
+binding, so Kimi or `agy` started outside Outpost and its SSH bridge exposes no
+Outpost tools. No manual MCP setup is required, and existing user MCP servers
+remain configured.
 
 Update the server and desktop app together for native file downloads.
 
 ### Cross-machine history MCP
 
 Managed Claude Code, Codex, Kimi Code, DeepSeek Harness, Antigravity CLI, Pi, omp and Nex sessions receive five history tools in
-the same **Outpost MCP** as `publish_file`, with no additional registration:
+the same **Outpost MCP** as `publish_file` (Nex only in Chat), with no additional registration:
 
 | Tool | Purpose |
 | --- | --- |
@@ -522,11 +529,11 @@ to open or create a managed session. When you’re signed out, choose
 **Connect to an Outpost server…** to sign in. Use the Outpost logo to connect a server, sign in through your browser,
 reopen recent sessions, or create a session on a machine. Choose **Machines ↗** next to a signed-in server to open its machine workspace in the system browser.
 
-Use the split button to place a shell beside the focused terminal. Right-click
-it to split top and bottom. Each split pane has its own header. Drag its grip
-or title onto the edge of another pane, onto the tab strip, or outside the
-window. Dragging a tab moves all its panes together. Escape cancels a drag.
-The terminal process, output and message draft follow the pane.
+Use the split button to place a local shell or an Outpost session beside the
+focused terminal, from the same choices as **+**. Right-click it to split top
+and bottom. Each split pane has its own header. Drag its grip or title onto the
+edge of another pane, onto the tab strip, or outside the window. Dragging a tab
+moves all its panes together. Escape cancels a drag. The terminal process, output and message draft follow the pane.
 
 Double-click a pane title or click its zoom button to zoom and restore it. Drag
 a divider to resize, or double-click it to restore equal sizes. Use the pane’s
@@ -540,7 +547,7 @@ their order with their splits. Outpost sessions attach again; local shells start
 again in their profile.
 
 Right-click a tab or the terminal to open terminal actions. You can search
-scrollback, change its limit in **Terminal Settings**, compose a multiline message, clear the screen, copy a selection or
+scrollback, change its limit in **Terminal settings**, compose a multiline message, clear the screen, copy a selection or
 paste text. Managed panes can attach clipboard images, list session files, preview raster
 images and save files through a native file dialog. In the preview, the mouse wheel, a
 pinch or + and − zoom where you point, a drag moves a zoomed image, a double-click or the
@@ -555,7 +562,7 @@ ends its shell. A managed session continues running on its machine.
 | Split side by side | ⌘D | Ctrl+Shift+D |
 | Split top and bottom | ⌘Shift+D | Ctrl+Alt+D |
 | Focus another pane | ⌘Option+Right | Ctrl+Alt+Right |
-| Zoom or restore focused pane | ⌘Shift+Enter | Ctrl+Shift+Enter |
+| Zoom or restore focused pane | ⌘Shift+Enter | Ctrl+Alt+Enter |
 | Find in scrollback | ⌘F | Ctrl+Shift+F |
 | Copy selection or paste | ⌘C or ⌘V | Ctrl+Shift+C or Ctrl+Shift+V |
 | Close focused terminal | ⌘W | Ctrl+Shift+W |
@@ -606,9 +613,9 @@ Its Outpost MCP has the same tools as every session's, from file publishing to
 history search and messaging other sessions. User profile and home configuration remain intact.
 
 DeepSeek uses its ACP agent in both views. Outpost supplies the interactive terminal transcript. DeepSeek's ACP interface
-does not apply custom session instructions or replay imported native messages;
-Outpost retains messages from its own Chat journal, and earlier native messages
-remain accessible through history MCP. See the [official ACP contract](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/acp/acp/README.md).
+does not apply custom session instructions or replay a conversation it resumes,
+so when Chat reopens one, Outpost replays its latest native messages (up to 300)
+from DeepSeek's history. Older messages remain accessible through history MCP. See the [official ACP contract](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/acp/acp/README.md).
 
 ## Run a hosted service
 

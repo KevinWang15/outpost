@@ -59,6 +59,11 @@ agent-view service and the sessions it hosts, run in process sessions of their o
 so their hooks are ignored. The rule names no tool and no hook event; harness
 adapters only translate each tool's payload (`hookPayload`).
 
+A new Codex session starts plain `codex`, which names its conversation and saves it
+with the first prompt. The session has no conversation until then, and its hook
+reports the new one at that prompt. Restarted before its first prompt, the session
+starts afresh, as there is nothing to resume.
+
 Nex has no hooks, and names a session itself when it starts. Its terminal launches
 with no conversation, or `-r` with the current one, and the terminal service learns
 the conversation from the session file the running Nex holds open
@@ -77,7 +82,9 @@ are logged by the server instead.
 
 A program the agent runs, such as a nested `claude -p`, does not run Outpost's hook.
 The hook is configured on the command line Outpost launches, not in the tool's
-settings files.
+settings files. Kimi Code and Antigravity CLI are the exception: Outpost registers a
+plugin carrying its hook in their own settings. A nested `kimi` or `agy` runs that
+hook too, and the process-session check above decides whether its report counts.
 
 ## Known gaps
 
@@ -104,3 +111,5 @@ Changes to this behaviour should also be checked by hand with the installed tool
 `/new` or `/clear`, `/resume`, `/branch`, `/fork`, Claude Code's agent view, and a
 restart. On 28 November 2026 this was done with Claude Code 2.1.325, Codex 0.172.0,
 Kimi Code 2.7.2 and Antigravity CLI 1.5.19, and each matched the table above.
+That check predates new Codex sessions starting plain `codex`; the integration
+tests cover that start with a fixture, not the installed tool.

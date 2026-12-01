@@ -50,7 +50,7 @@ run('docker', [
   '-v',
   'outpost-onboarding-node:/work/node_modules',
   '-v',
-  'outpost-onboarding-machine:/cache/machine_test_dist',
+  'outpost-onboarding-machine:/cache/machine_dist',
   imageTag,
   'bash',
   '-c',

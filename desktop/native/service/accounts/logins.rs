@@ -20,7 +20,7 @@ pub struct SavedLogin {
 }
 
 impl SavedLogin {
-    /// `validDesktopCredential`, for a token response or a saved login.
+    /// A well-formed login and app token, for a token response or a saved login.
     pub fn valid(&self) -> bool {
         valid_login(&self.account, self.expires_at) && valid_app_token(&self.token)
     }

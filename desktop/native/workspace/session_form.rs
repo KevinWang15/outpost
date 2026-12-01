@@ -13,8 +13,8 @@ pub(super) const HARNESSES: &[(&str, &str, &str)] = &[
     ("nex", "Nex", "nex"),
 ];
 
-// Limits of the session settings (shared/schemas.ts); the helper checks every field
-// with the web's own checks (shared/sessionSettings.ts) before anything is sent.
+// Limits of the session settings (shared/schemas.ts); the Outpost server checks every
+// field with the web's own checks (shared/sessionSettings.ts).
 const MAX_ENV_VARS: usize = 32;
 const MAX_ARGS_LEN: usize = 8192;
 const MAX_ENV_KEY_LEN: usize = 128;
@@ -1225,8 +1225,6 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Save Edit session or create the new session. The helper checks the form with the
-    /// web's checks and answers with an `error`, `opened` or `sessionSaved` event.
     /// The machine has no such directory: ask before creating it, then create the session again.
     pub(super) fn confirm_directory_creation(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.form.editing.is_some() || self.page != Page::SessionForm {
@@ -1254,6 +1252,9 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Save Edit session or create the new session. The Outpost server checks the form
+    /// with the web's checks, and the service answers with an `error`, `opened` or
+    /// `sessionSaved` event.
     pub(super) fn submit_session_form(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if !self.form_ready() {
             return;
@@ -1527,8 +1528,8 @@ impl Workspace {
         }
     }
 
-    /// Edit source, and back to the form. The helper words the document and reads it,
-    /// as the web does; a document it cannot read stays open as typed.
+    /// Edit source, and back to the form. The Outpost server words the document and
+    /// reads it, as the web does; a document it cannot read stays open as typed.
     pub(super) fn toggle_source(&mut self, cx: &mut Context<Self>) {
         let Some(pane) = self
             .form

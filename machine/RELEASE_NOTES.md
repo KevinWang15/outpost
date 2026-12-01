@@ -3,8 +3,8 @@
 Linux builds are available for x64 and arm64 with glibc or musl. Machine nodes and native terminal workers use protocol 11. ACP chat hosts use protocol 3.
 
 - Machines store proxies for their sessions' coding tools: HTTP CONNECT, optionally over TLS, or SOCKS5. A session set to one gets `HTTPS_PROXY` and related variables for a CONNECT listener on `127.0.0.1` that its terminal service or chat host opens for its lifetime. Tunnels pass bytes through unread.
-- Terminal viewers can upload files to their session, written to disk as they arrive, up to 512 MiB each. Outpost Desktop offers it when files are dropped on an Outpost session.
-- Managed native image paste uses an isolated clipboard. Codex, Claude Code and Kimi can attach screenshots on headless Linux machines with Xvfb and Python GTK 3 installed.
+- Terminal viewers can upload files to their session, written to disk as they arrive, up to 512 MiB each. Outpost Desktop and the web terminal offer it when files are dropped on an Outpost session.
+- Managed native image paste uses an isolated clipboard. Codex, Claude Code, Kimi, Pi and omp can attach screenshots on headless Linux machines with Xvfb and Python GTK 3 installed.
 - ACP terminal viewers can add or remove images in their own draft and send them with Enter. Paste image as file path is available explicitly.
 
 - Native terminal workers accept a scrollback line limit or unlimited history from Outpost Desktop. The default is 10,000 lines. Each viewer restores the amount it requests. Opening a viewer with a smaller limit preserves the history available to other viewers.
@@ -14,5 +14,6 @@ Linux builds are available for x64 and arm64 with glibc or musl. Machine nodes a
 - **Run setup on the machine** enrolls a supervised outbound connection with a single-use code. The same node handles terminal attachments, files, ACP, Chat, schedules and history.
 - If an outbound enrollment is interrupted, rerunning setup with the same server and machine completes the original claim. Status shows a pending enrollment until setup finishes.
 - Terminal and Chat sessions expose the same Outpost MCP tools for file transfer and agent communication.
-- Each Linux host has one enrollment. Use `outpost-terminal status` to inspect it and `outpost-terminal unenroll` to release it. Closing an attachment leaves the session running on its machine.
+- Each Linux account has one enrollment, kept in its `~/.outpost`. Use `outpost-terminal status` to inspect it and `outpost-terminal unenroll` to release it. Closing an attachment leaves the session running on its machine.
 - Session status stays available when a coding tool exits during a status check.
+- Codex names its own conversations. A new Codex session gets its conversation ID with its first prompt.

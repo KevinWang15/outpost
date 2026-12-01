@@ -3,13 +3,13 @@ import { errorField, type ErrorField } from '../../shared/errors'
 import { errorText, useShowError } from './error-context'
 
 /** The field an error named, and what it said. */
-export interface MarkedField {
+interface MarkedField {
   field: ErrorField
   message: string
 }
 
 /** Puts the field into view, opening a collapsed section around it, and focuses it. */
-export function focusField(root: HTMLElement | null, field: ErrorField) {
+function focusField(root: HTMLElement | null, field: ErrorField) {
   const holder = root?.querySelector<HTMLElement>(`[data-error-field="${field}"]`)
   if (!holder) return
   for (let details = holder.closest('details'); details; details = details.parentElement?.closest('details') ?? null)

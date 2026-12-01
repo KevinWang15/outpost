@@ -2,12 +2,7 @@ import assert from 'node:assert/strict'
 import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import {
-  ALL_ONBOARDING_SCREENSHOT_FILES,
-  ONBOARDING_SHORTCUTS,
-  ONBOARDING_STEPS,
-  ONBOARDING_TERMS,
-} from '../../frontend/onboarding/onboardingContent'
+import { ONBOARDING_SHORTCUTS, ONBOARDING_STEPS, ONBOARDING_TERMS } from '../../frontend/onboarding/onboardingContent'
 import {
   isOnboardingDismissed,
   nextOnboardingStep,
@@ -37,9 +32,9 @@ test('onboarding steps cover core concepts, native terminal install/connect, mac
   assert.ok(termIds.includes('machine-cli'))
   assert.ok(termIds.includes('server'))
 
-  // Ensure experimental Chat is never mentioned anywhere in onboarding copy, terms, or captions.
+  // Onboarding covers terminals only: Chat is never mentioned in its copy, terms or captions.
   const allCopy = JSON.stringify({ ONBOARDING_TERMS, ONBOARDING_STEPS, ONBOARDING_SHORTCUTS })
-  assert.doesNotMatch(allCopy, /\bchat\b/i, 'onboarding content must not mention experimental Chat')
+  assert.doesNotMatch(allCopy, /\bchat\b/i, 'onboarding content must not mention Chat')
 })
 
 test('every onboarding step has a screenshot with a tab label, alt text and a caption', () => {
@@ -94,8 +89,9 @@ test('the guide resumes at the first step that is not done', () => {
 
 test('every screenshot referenced by onboarding exists and is non-empty under docs/onboarding/', () => {
   const dir = join(process.cwd(), 'docs', 'onboarding')
-  assert.ok(ALL_ONBOARDING_SCREENSHOT_FILES.length >= 8)
-  for (const filename of ALL_ONBOARDING_SCREENSHOT_FILES) {
+  const files = new Set(ONBOARDING_STEPS.flatMap(step => step.screenshots.map(shot => shot.filename)))
+  assert.ok(files.size >= 8)
+  for (const filename of files) {
     const filePath = join(dir, filename)
     assert.ok(existsSync(filePath), `missing onboarding screenshot: docs/onboarding/${filename}`)
     assert.ok(statSync(filePath).size > 5_000, `onboarding screenshot looks empty: docs/onboarding/${filename}`)

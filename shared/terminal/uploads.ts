@@ -3,7 +3,7 @@ import { shellWord } from '../shell'
 import type { TerminalSocket } from './socket'
 
 /** A file dropped on an Outpost session, as either app reads it. */
-export interface UploadSource {
+interface UploadSource {
   name: string
   size: number
   /** Its contents, read only when its turn comes. */

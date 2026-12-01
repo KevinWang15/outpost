@@ -2,10 +2,10 @@ import assert from 'node:assert/strict'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import type { SshTarget } from '../../shared/model'
+import type { Target } from '../../shared/model'
 import { sshArgs, transportFor } from '../../backend/transport'
 
-const target: SshTarget = {
+const target: Extract<Target, { kind: 'ssh' }> = {
   id: 't',
   name: 'dev',
   createdAt: '',

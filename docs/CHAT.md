@@ -40,7 +40,7 @@ Outpost server: ChatHub, which links to chat hosts, channels, deliveries, schedu
         ⇅  the machine connection, as for terminals: a chat stream through the node
 machine: outpost-terminal chat-serve (one per session, persistent)
         ⇅  ACP over stdio
-coding tool's ACP server: claude-agent-acp · codex-acp (bundled) · kimi acp · dsh · agy acp
+coding tool's ACP server: claude-agent-acp · codex-acp (bundled) · kimi acp · dsh · agy acp · Pi bridge · omp acp · nex acp
         ⇅  the tool's own CLI and native store
 ```
 
@@ -53,7 +53,7 @@ coding tool's ACP server: claude-agent-acp · codex-acp (bundled) · kimi acp ·
 | Harness adapters | `chat`, `chatResumable`, `chatServers` in `machine/harnesses/` | How each tool serves ACP |
 | Server | `backend/chat/` | Links, hub (routing), store, socket, tokens |
 | Web app | `frontend/chat/` | The browser chat UI |
-| Desktop | `desktop/native/workspace.rs` | Opens the server’s Machines workspace in the system browser, with Chat in the sidebar |
+| Desktop | `desktop/native/workspace/home.rs` | Opens the server’s Machines workspace in the system browser, with Chat in the sidebar |
 
 ## Coding tools over ACP
 
@@ -76,11 +76,13 @@ dependencies are Apache-2.0/MIT/BSD JavaScript using only Node built-ins.
 
 Session instructions (part of the session's configuration) are sent as ACP
 `systemPrompt` in `append` mode. Claude Code, Codex and Antigravity CLI advertise
-it, and so does Outpost's Pi bridge (as `--append-system-prompt`); Kimi, omp and
-Nex do not, and the chat says so. The session's MCP servers follow Outpost's in
-`mcpServers`; servers by URL only when the agent advertises
-`mcpCapabilities.http`, and otherwise the chat names the ones it left out. After
-`session/new` or `session/load` (and for **New conversation**), the host selects
+it, and so does Outpost's Pi bridge (as `--append-system-prompt`); Kimi,
+DeepSeek, omp and Nex do not, and the chat says so. The session's MCP servers
+follow Outpost's in `mcpServers` (for Kimi, Outpost's plugin supplies Outpost's
+server, so `mcpServers` carries only the session's); servers by URL only when
+the agent advertises `mcpCapabilities.http`, and otherwise the chat names the
+ones it left out. After `session/new` or `session/load` (and for **New
+conversation**), the host selects
 the session's model and mode: the agent's `model` or `mode` select option whose
 value, or name ignoring case, matches, falling back to ACP modes for the mode. A
 choice the agent does not offer is reported as a warning in the chat. Like other
@@ -118,15 +120,17 @@ is the same turn), `cancel`, `unqueue`, `permission`, `config`, `mode`, `new`,
 `seen`, `note`, `ping`; one-shot `status`, `seen`, `stop` and `file` without
 hello.
 
-**Journal.** Entries are `queued`, `started`, `ended`, `update` (an ACP
-`SessionUpdate`), `permission`/`resolved`, `history` markers and `notice`. The
+**Journal.** Entries are `queued`, `unqueued`, `started`, `ended`, `update` (an
+ACP `SessionUpdate`), `permission`/`resolved`, `history` markers, `notice` and
+`file`. The
 host assigns sequence numbers; a viewer applies the same entries in order with
 the same `ChatJournal`, so streamed text chunks and tool reports coalesce
 identically on both ends. A gap means resubscribe. The journal keeps 20,000
 entries or 16 MiB of UTF-8 JSON, so a snapshot always fits one 32 MiB
 frame, dropping the oldest like terminal scrollback; the native
 store still has the whole conversation. Tool reports and other agent data are
-bounded per field; image bytes are not journaled (only their metadata).
+bounded per field; image bytes in prompts are not journaled (only their
+metadata), and an image the agent replies with is kept up to 5 MiB.
 Latest-value state (mode, config, commands, usage, title, activity) is `ChatInfo`,
 replaced rather than journaled.
 
@@ -164,10 +168,11 @@ messages stay in the transcript. A successful machine inventory also cleans up
 sessions deleted outside the server. An unavailable machine keeps its members.
 
 **Session messages.** Outpost's MCP server (`machine/mcp.ts`) serves
-`list_sessions`, `message_session`, `read_session`, `start_session`, `post_to_channel` and the
-schedule tools to every session, in
-Chat or in a terminal (see "Outpost MCP" in ARCHITECTURE.md). The MCP process
-reads the machine's current enrollment and sends the caller's session ID and
+`list_machines`, `list_sessions`, `message_session`, `read_session`,
+`start_session`, `post_to_channel`, `fetch_file`, the schedule tools and the
+history tools to every session, in Chat or in a terminal (a Nex terminal gets
+none; see "Outpost MCP" in ARCHITECTURE.md). The MCP process reads the
+machine's current enrollment and sends the caller's session ID and
 request through its node to the server's Chat hub. The
 recipient works in its own chat, or in its terminal, where the message is typed
 in when the agent is idle (see "Messages into terminals" in ARCHITECTURE.md);
@@ -268,6 +273,7 @@ Uploads are buffered (at most two at a time per account) before they are stored.
   link text); the Files panel still lists the files.
 - A file attached to a message is stored when the message is sent. If sending
   then fails and the draft is dropped, the file stays in the session's files
-  until removed. Session-to-session messages (`message_session`) carry no files.
+  until removed. Session-to-session messages (`message_session`) carry no files;
+  a session copies another session's file with `fetch_file`.
 - ACP v1 has no client-driven steering; a message sent while a turn runs waits
   in the queue.

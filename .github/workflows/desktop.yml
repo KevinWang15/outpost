@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish a prerelease after both platforms build
+        description: Publish a prerelease after every platform builds
         type: boolean
         default: false
 
@@ -39,11 +39,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-          cache: npm
-          cache-dependency-path: package-lock.json
-      - run: npm ci
-        env:
-          ONNXRUNTIME_NODE_INSTALL: skip
       - uses: dtolnay/rust-toolchain@stable
       - run: npm --prefix desktop run typecheck
       - run: npm run test:desktop
@@ -82,9 +77,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(node -p "require('./desktop/package.json').version")
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' desktop/Cargo.toml | head -n 1)
           tag="desktop-v$version"
-          # Releases are immutable: bump desktop/package.json before publishing again.
+          # Releases are immutable: bump the version in desktop/Cargo.toml before publishing again.
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release $tag already exists; bump the desktop version."
             exit 1

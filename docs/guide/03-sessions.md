@@ -35,7 +35,7 @@ Every session supports the same configuration:
 
 Open **Edit session** from a session's **…** menu to update any session parameter after creation:
 
-- **Name** and **Message delivery** take effect immediately.
+- **Name** and **Type messages from other sessions into the terminal** take effect immediately.
 - **Coding tool**: switch the session to another installed coding tool on the same machine. Remembered conversation IDs from earlier tools are preserved on the session.
 - **Project directory**: point the session at a different directory (with live path autocomplete).
 - **Resume conversation ID**: choose a remembered conversation, enter a native ID directly, or click **Start fresh** to clear it so the next start begins a new conversation.
@@ -47,7 +47,7 @@ Open **Edit session** from a session's **…** menu to update any session parame
 ## Session order and live status
 
 - **Most recently used order**: Sessions across **Machines**, **Chat**, and **Outpost Desktop** are sorted by most recently used so active work stays near the top.
-- **Live agent status (OSC 7501)**: Running sessions report live **Working** (including optional progress and detail text), **Waiting** (blocked on approval or input), and **Turn finished** badges via the OSC 7501 Program Status Protocol. Unread **Turn finished** badges stay latched until you return to the pane or click the badge to mark it checked.
+- **Live agent status (OSC 7501)**: Running sessions report live **Working** (including optional progress and detail text), **Waiting for you** (blocked on approval or input), and **Needs you** (turn finished) badges via the OSC 7501 Program Status Protocol. Unread **Needs you** badges stay latched until you return to the pane or click the badge to mark it checked.
 
 ## Forking a session
 
@@ -62,7 +62,7 @@ Each session follows the conversation its coding tool is in: when you start a ne
 
 - **Resume** an earlier conversation in that session.
 - **Move back** a conversation that was resumed in another stopped session.
-- **New conversation** to allocate a brand-new conversation on a stopped session (useful when you want a clean slate or when a session's previous conversation moved elsewhere).
+- **New conversation** on a stopped session, so its next start begins a new conversation (useful when you want a clean slate or when a session's previous conversation moved elsewhere).
 
 > [!NOTE]
 > A conversation can belong to at most one active session at a time. If you delete a session that held a moved conversation, Outpost automatically restores ownership to its previous session.

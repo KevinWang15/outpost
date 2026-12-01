@@ -16,7 +16,6 @@ export const machineSetupLabels = {
   outbound: 'Run setup on the machine',
 } as const satisfies Record<Target['kind'], string>
 
-export type SshTarget = Extract<Target, { kind: 'ssh' }>
 export type SessionInput = Static<typeof schemas.sessionInput>
 export type SoftwareId = (typeof softwareIds)[number]
 export type InstallationInput = Static<typeof schemas.installationInput>

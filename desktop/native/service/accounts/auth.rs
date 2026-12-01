@@ -1,11 +1,12 @@
 //! What Outpost Desktop accepts from links, servers and its own files about sign-in
-//! and sessions (shared/desktopAuth.ts, shared/serverOrigin.ts, desktop/src/launch.ts):
+//! and sessions (the server's side is shared/desktopAuth.ts and shared/serverOrigin.ts):
 //! server addresses, app links, logins, session lists and terminal launches, each
 //! checked before the app uses it.
 use crate::service::{
     ServiceError,
     error::Result,
-    types::{DesktopLaunch, SessionRef},
+    panes::valid_terminal_token,
+    types::{DesktopLaunch, SessionRef, is_harness_id},
 };
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -14,15 +15,8 @@ use std::time::Duration;
 /// How long a browser sign-in waits for approval (`desktopAuthorizationLifetime`).
 pub const AUTHORIZATION_LIFETIME: Duration = Duration::from_secs(10 * 60);
 
-/// The coding tools a session can run (`harnessIds`).
-pub const HARNESS_IDS: &[&str] = &["claude", "codex", "kimi", "deepseek", "antigravity", "pi", "omp", "nex"];
-
 /// The largest integer JavaScript represents exactly (`Number.MAX_SAFE_INTEGER`).
 pub const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
-
-pub fn is_harness_id(value: &str) -> bool {
-    HARNESS_IDS.contains(&value)
-}
 
 /// A string's length as JavaScript counts it, the unit Outpost's limits use.
 pub fn js_length(value: &str) -> usize {
@@ -38,7 +32,7 @@ fn id_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'
 }
 
-/// An account, machine or session id (`validDesktopId`).
+/// An account, machine or session id.
 pub fn valid_id(value: &str) -> bool {
     (1..=128).contains(&value.len()) && value.bytes().all(id_byte)
 }
@@ -115,8 +109,8 @@ impl Entry {
     }
 }
 
-/// An app link from a website (`parseDesktopEntry`). A session link names its
-/// account; a download link only its server.
+/// An app link from a website (`desktopEntryUrl` writes them). A session link names
+/// its account; a download link only its server.
 pub fn parse_entry(value: &str) -> Result<Entry> {
     let invalid = || ServiceError::new("Invalid Outpost app link.");
     if value.len() > 4096 {
@@ -154,7 +148,7 @@ pub fn parse_entry(value: &str) -> Result<Entry> {
 }
 
 /// The `outpost://login/<state>/<code>` link a browser approval opens
-/// (`parseDesktopLoginCallback`). The code is `denied` when the person refused.
+/// (`desktopLoginCallback`). The code is `denied` when the person refused.
 pub fn parse_login_callback(value: &str) -> Result<(String, String)> {
     let invalid = || ServiceError::new("Invalid Outpost sign-in callback.");
     let rest = value.strip_prefix("outpost://login/").ok_or_else(invalid)?;
@@ -189,7 +183,7 @@ impl Login {
     }
 }
 
-/// `validDesktopLogin`: a well-formed account and an expiry time.
+/// A well-formed account and an expiry time.
 pub fn valid_login(account: &Account, expires_at: i64) -> bool {
     valid_id(&account.id)
         && text(&account.name, 512)
@@ -216,7 +210,7 @@ pub struct ListedSession {
 }
 
 impl ListedSession {
-    /// `validDesktopSession`: display metadata for a session on `target_id`.
+    /// Display metadata for a session on `target_id`.
     pub fn valid(&self, target_id: &str) -> bool {
         valid_id(&self.session_id)
             && self.target_id == target_id
@@ -245,7 +239,7 @@ impl ListedSession {
     }
 }
 
-/// A session a person can open (`DesktopSessionChoice`), keyed by `SessionRef::key`.
+/// A session a person can open, keyed by `SessionRef::key`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionChoice {
@@ -269,14 +263,6 @@ struct LaunchResponse {
     login_id: String,
     token: String,
     title: String,
-}
-
-/// A terminal token: two base64url parts joined by a dot, at most 8 KiB.
-fn valid_terminal_token(token: &str) -> bool {
-    token.len() <= 8192
-        && token
-            .split_once('.')
-            .is_some_and(|(a, b)| [a, b].iter().all(|part| !part.is_empty() && part.bytes().all(id_byte)))
 }
 
 /// A server's grant to attach a session's terminal, checked before the terminal gets

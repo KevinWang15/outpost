@@ -4,7 +4,7 @@ import type { AnchorHTMLAttributes, FocusEvent, MouseEvent } from 'react'
 import { isPlainLeftClick, navigate } from '../router'
 import { prefetchRoute } from '../routes'
 
-export interface LinkProps extends AnchorHTMLAttributes<HTMLAnchorElement> {
+interface LinkProps extends AnchorHTMLAttributes<HTMLAnchorElement> {
   href: string
   replace?: boolean
   prefetch?: boolean

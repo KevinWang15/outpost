@@ -30,6 +30,9 @@ Optional flags:
 | `desktop-create-session.png` | Outpost Desktop (GPUI) | Creating an AI session directly inside Outpost Desktop |
 | `desktop-session-picker.png` | Outpost Desktop (GPUI) | Outpost sessions picker (`Ctrl+Shift+O` / `Cmd+Shift+O`) |
 | `desktop-split-workspace.png` | Outpost Desktop (GPUI) | Multi-tab, split-pane AI coding workspace with live status badges |
+| `desktop-two-servers.png` | Outpost Desktop (GPUI) | Recent sessions from two signed-in Outpost servers on Home |
+| `desktop-two-servers-split.png` | Outpost Desktop (GPUI) | Sessions from two servers side by side in split panes |
+| `desktop-two-servers-picker.png` | Outpost Desktop (GPUI) | Outpost sessions picker searching both servers |
 
 ## How the guide frames them
 

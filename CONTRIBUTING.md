@@ -82,7 +82,6 @@ Run these commands from the repository root.
 
 ```sh
 ONNXRUNTIME_NODE_INSTALL=skip npm ci
-npm --prefix desktop ci
 npm --prefix desktop run dev
 ```
 
@@ -93,12 +92,11 @@ to a second window. Set `OUTPOST_DESKTOP_DATA_DIR` to use a separate profile.
 Set `OUTPOST_TEST_SCREENSHOTS` to an existing directory to save UI test frames.
 
 `npm --prefix desktop run package` builds an installer for the host platform
-and architecture in `desktop/release`. Use an official Node distribution so its
-runtime and license can be packaged together. macOS uses the system packaging
+and architecture in `desktop/release`. macOS uses the system packaging
 tools. Windows uses NSIS (`MAKENSIS` may point to its executable).
 The desktop workflow builds Apple silicon, Intel Mac and Windows x64 on
-separate runners. Bump the desktop package and Cargo versions together before
-publishing a new release.
+separate runners. Bump the version in `desktop/Cargo.toml` before publishing a
+new release; the installers and the release tag take it from there.
 
 ## Outpost machine service
 

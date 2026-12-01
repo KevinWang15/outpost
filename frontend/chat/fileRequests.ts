@@ -1,6 +1,6 @@
 import { maxSessionFileBytes, maxSessionFiles, parseSessionFile, type SessionFile } from '../../shared/sessionFiles'
 
-export interface SessionFileAuthorization {
+interface SessionFileAuthorization {
   token: string
   base: string
 }

@@ -16,14 +16,9 @@ import { createInterface } from 'node:readline'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
-  encodeSshBridgeInput,
   encodeSshBridgeOsc,
   isStandaloneAgentTool,
-  parseSshBridgePayload,
   parseSshDesktopPayload,
-  SSH_BRIDGE_ENABLED,
-  SSH_BRIDGE_INPUT_END,
-  SSH_BRIDGE_INPUT_START,
   SSH_IMAGE_CHUNK_BYTES,
   SshBridgeInputScanner,
   type SshDesktopMessage,
@@ -46,8 +41,11 @@ const samplePng = Buffer.from(
   'hex',
 )
 
-test('SSH bridge master switch is on by default and standalone MCP allowlist excludes session-only tools', () => {
-  assert.equal(SSH_BRIDGE_ENABLED, true)
+/** Encode a Desktop -> Remote input frame as Desktop's `encode_ssh_bridge_input` does. */
+const encodeDesktopFrame = (message: SshDesktopMessage) =>
+  `\uE077outpost;ssh;${Buffer.from(JSON.stringify(message), 'utf8').toString('base64url')}\uE078`
+
+test('standalone MCP allowlist excludes session-only tools', () => {
   assert.equal(isStandaloneAgentTool('search_history'), true)
   assert.equal(isStandaloneAgentTool('read_context'), true)
   assert.equal(isStandaloneAgentTool('read_message'), true)
@@ -61,7 +59,7 @@ test('SSH bridge master switch is on by default and standalone MCP allowlist exc
   assert.equal(isStandaloneAgentTool('fetch_file'), false)
 })
 
-test('SSH bridge protocol round-trips remote OSC 7770 and desktop PUA frames and rejects invalid frames', () => {
+test('SSH bridge protocol encodes remote OSC 7770 frames, parses desktop PUA frames and rejects invalid frames', () => {
   const remoteCases: SshRemoteMessage[] = [
     { v: 1, t: 'ready', session: 'nonce_1', tool: 'claude', clipboard: true },
     { v: 1, t: 'bye', session: 'nonce_1' },
@@ -74,9 +72,9 @@ test('SSH bridge protocol round-trips remote OSC 7770 and desktop PUA frames and
     const osc = encodeSshBridgeOsc(msg, 'st')
     assert.ok(osc.startsWith('\x1b]7770;outpost;ssh;'))
     assert.ok(osc.endsWith('\x1b\\'))
-    const body = osc.slice('\x1b]7770;'.length, -2)
-    assert.deepEqual(parseSshBridgePayload(body), msg)
-    assert.equal(parseSshDesktopPayload(body), null)
+    const body = osc.slice('\x1b]7770;outpost;ssh;'.length, -2)
+    assert.deepEqual(JSON.parse(Buffer.from(body, 'base64url').toString('utf8')), msg)
+    assert.equal(parseSshDesktopPayload(osc.slice('\x1b]7770;'.length, -2)), null)
   }
 
   const desktopCases: SshDesktopMessage[] = [
@@ -85,30 +83,37 @@ test('SSH bridge protocol round-trips remote OSC 7770 and desktop PUA frames and
     { v: 1, t: 'img.cancel', id: 'img-1' },
   ]
   for (const msg of desktopCases) {
-    const frame = encodeSshBridgeInput(msg)
-    assert.ok(frame.startsWith(`${SSH_BRIDGE_INPUT_START}outpost;ssh;`))
-    assert.ok(frame.endsWith(SSH_BRIDGE_INPUT_END))
-    const body = frame.slice(SSH_BRIDGE_INPUT_START.length, -SSH_BRIDGE_INPUT_END.length)
+    const body = encodeDesktopFrame(msg).slice(1, -1)
     assert.deepEqual(parseSshDesktopPayload(body), msg)
   }
 
-  // Malformed version, tool, mime, id, and oversized chunk size are rejected.
+  // Malformed version, mime, id, size and oversized chunks are rejected.
   const bad = (obj: unknown) => `outpost;ssh;${Buffer.from(JSON.stringify(obj), 'utf8').toString('base64url')}`
-  assert.equal(parseSshBridgePayload(bad({ v: 2, t: 'shell' })), null)
-  assert.equal(parseSshBridgePayload(bad({ v: 1, t: 'ready', session: 'ok', tool: 'vim', clipboard: true })), null)
+  assert.equal(parseSshDesktopPayload(bad({ v: 2, t: 'img.cancel', id: '1' })), null)
   assert.equal(
-    parseSshBridgePayload(
+    parseSshDesktopPayload(
       bad({ v: 1, t: 'img.begin', session: 's', id: '1', mime: 'text/plain', size: 10, mode: 'attachment' }),
     ),
     null,
   )
-  assert.equal(parseSshBridgePayload(bad({ v: 1, t: 'img.ack', id: 'bad id', next: 0 })), null)
-  assert.equal(parseSshBridgePayload(bad({ v: 1, t: 'img.ack', id: '1', next: 0, chunkSize: 999999 })), null)
+  assert.equal(
+    parseSshDesktopPayload(
+      bad({ v: 1, t: 'img.begin', session: 's', id: '1', mime: 'image/png', size: 0, mode: 'attachment' }),
+    ),
+    null,
+  )
+  assert.equal(parseSshDesktopPayload(bad({ v: 1, t: 'img.cancel', id: 'bad id' })), null)
+  assert.equal(
+    parseSshDesktopPayload(
+      bad({ v: 1, t: 'img.data', id: '1', offset: 0, data: 'A'.repeat(SSH_IMAGE_CHUNK_BYTES * 2) }),
+    ),
+    null,
+  )
 })
 
 test('SshBridgeInputScanner splits chunked PUA frames cleanly and passes through ESC/UTF-8 with zero delay', () => {
   const scanner = new SshBridgeInputScanner()
-  const frame = encodeSshBridgeInput({
+  const frame = encodeDesktopFrame({
     v: 1,
     t: 'img.begin',
     session: 's1',

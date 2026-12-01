@@ -1,11 +1,11 @@
 /** Reasons a client can act on, carried with an error from the machine or server to
  * its clients: offer to create a missing directory, or to resend a verification email. */
-export const errorCodes = ['directory-missing', 'email-not-verified'] as const
+const errorCodes = ['directory-missing', 'email-not-verified'] as const
 export type ErrorCode = (typeof errorCodes)[number]
-export const errorCode = (value: unknown): value is ErrorCode => (errorCodes as readonly unknown[]).includes(value)
+const errorCode = (value: unknown): value is ErrorCode => (errorCodes as readonly unknown[]).includes(value)
 
 /** The session form fields an error can name, so a client marks the one to fix. */
-export const errorFields = [
+const errorFields = [
   'name',
   'tool',
   'rootDir',

@@ -19,14 +19,14 @@ import {
 } from '../../shared/sessionSettings'
 
 /** An existing session whose settings a new one can start from. */
-export interface SettingsSource {
+interface SettingsSource {
   key: string
   label: string
   session: Pick<Session, 'tool' | 'config'>
 }
 
 /** The session a fork starts from, and the names already taken on its machine. */
-export interface ForkSource {
+interface ForkSource {
   session: Pick<Session, 'id' | 'name' | 'tool' | 'rootDir' | 'config'>
   taken: readonly string[]
 }

@@ -13,7 +13,7 @@ const unit = 'outpost-machine.service'
 /** Marks the crontab line Outpost owns. */
 const marker = '# outpost-machine'
 
-export type BootStart = 'systemd' | 'cron'
+type BootStart = 'systemd' | 'cron'
 
 const home = () => dirname(state.directory)
 const unitDirectory = () => join(process.env.XDG_CONFIG_HOME || join(home(), '.config'), 'systemd', 'user')

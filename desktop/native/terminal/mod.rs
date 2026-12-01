@@ -393,7 +393,7 @@ impl Pane {
             return;
         }
         // Reset transient pane state to match a freshly opened remote pane,
-        // and resync measured size + focus before the helper mints a fresh launch.
+        // and resync measured size + focus before the service mints a fresh launch.
         self.connection = ConnectionState::Connecting;
         self.restoring = true;
         self.status = "Connecting…".into();

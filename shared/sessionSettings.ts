@@ -26,7 +26,7 @@ interface EnvRow {
   value: string
 }
 /** A draft as a form outside the web holds it: the same, without row identities. */
-export type LaunchDraftValues = Omit<LaunchDraft, 'env'> & { env: readonly Pick<EnvRow, 'name' | 'value'>[] }
+type LaunchDraftValues = Omit<LaunchDraft, 'env'> & { env: readonly Pick<EnvRow, 'name' | 'value'>[] }
 
 let nextRow = 0
 export const envRow = (name = '', value = ''): EnvRow => ({ id: nextRow++, name, value })
@@ -80,7 +80,7 @@ const hints: Record<string, string> = {
 
 /** What is wrong with session settings, in words and naming the field, or null when
  * they are valid. */
-export function settingsProblem(value: unknown): FieldError | null {
+function settingsProblem(value: unknown): FieldError | null {
   const problem = settingsWords(value)
   if (!problem) return null
   const [message, field] = problem

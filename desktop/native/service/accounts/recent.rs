@@ -2,13 +2,13 @@
 //! last, kept in the profile. The home view gets their labels; the references that
 //! open them stay in the service.
 use super::{
-    auth::{is_harness_id, js_length, present, server_origin, valid_id},
+    auth::{js_length, present, server_origin, valid_id},
     json_store::JsonStore,
 };
 use crate::service::{
     ServiceError,
     error::Result,
-    types::{RecentEntry, SessionRef},
+    types::{RecentEntry, SessionRef, is_harness_id},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};

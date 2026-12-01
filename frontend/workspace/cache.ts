@@ -3,7 +3,7 @@
 import type { LogView, Webhook } from '../../shared/logs'
 import type { Session, SoftwareReport, Target } from '../../shared/model'
 
-export interface LogsCacheEntry {
+interface LogsCacheEntry {
   view: LogView
   webhooks: Webhook[]
 }

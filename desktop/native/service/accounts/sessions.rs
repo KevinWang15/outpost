@@ -5,11 +5,15 @@
 use super::{
     Accounts,
     api::{self, Call},
-    auth::{HARNESS_IDS, ListedSession, MAX_SAFE_INTEGER, SessionChoice, is_harness_id, parse, text, valid_id},
+    auth::{ListedSession, MAX_SAFE_INTEGER, SessionChoice, parse, text, valid_id},
     catalogue::{Target, parse_targets},
     logins::SavedLogin,
 };
-use crate::service::{ServiceError, error::Result};
+use crate::service::{
+    ServiceError,
+    error::Result,
+    types::{HARNESS_IDS, is_harness_id},
+};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

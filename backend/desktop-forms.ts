@@ -43,7 +43,7 @@ const formFields = {
   draft,
 }
 /** Edit session's form as typed. */
-export const editForm = Type.Object(formFields, strict)
+const editForm = Type.Object(formFields, strict)
 export type EditForm = Static<typeof editForm>
 
 export const createForm = Type.Object(
@@ -127,7 +127,7 @@ const editFields = (form: EditForm) => ({
 })
 
 /** Settings as the form shows them: its fields and launch draft. */
-export function formOf(settings: SessionSettings) {
+function formOf(settings: SessionSettings) {
   const { env, ...rest } = launchDraft(settings)
   return {
     name: settings.name,

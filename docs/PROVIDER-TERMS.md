@@ -8,14 +8,29 @@ providers' terms. It was last checked against the terms in December 2026.
 
 - **The official binary, unmodified.** Outpost starts the tool you installed
   (`claude`, `codex`, `agy` and the others) as its publisher ships it. It never
-  patches, wraps or injects code into it.
+  modifies the tool's binary or injects code into it. When you run `ssh` from a
+  Desktop terminal to a machine with Outpost, the SSH bridge puts small
+  `claude`, `codex` and other command shims on that shell's `PATH`. Each shim
+  starts the installed tool. On an enrolled machine it also adds Outpost's MCP
+  server to Claude Code, Codex, Kimi Code and Antigravity CLI through their own
+  options and plugin settings.
 - **Only supported interfaces.** Terminals use each tool's documented flags,
-  hooks, plugins and MCP configuration. Chat uses the Agent Client Protocol
-  (ACP), through the tool's own ACP mode or its official adapter.
+  hooks, plugins, extensions and MCP configuration. Chat uses the Agent Client
+  Protocol (ACP). Claude Code and Codex run through their official ACP
+  adapters, and omp through its own ACP mode. Kimi Code, DeepSeek Harness,
+  Antigravity CLI and Nex run their own ACP modes behind a small Outpost relay
+  that adjusts some messages. For Antigravity CLI it maps the session's
+  instructions and MCP server capabilities onto `agy acp`'s own `_meta`
+  fields. Pi has no ACP mode, so Outpost's own bridge drives Pi through
+  `pi --mode rpc`.
+- **Other tool commands.** Outpost runs `codex app-server` to list the hooks
+  Codex would run, so Codex trusts exactly Outpost's own hook and no others. It
+  asks the ACP modes of Antigravity CLI (`agy acp`), Kimi Code and DeepSeek
+  Harness to create a new session's conversation ID.
 - **Your own sign-in, untouched.** Each tool signs in with its own flow and keeps
   its own credentials. Outpost never reads, copies, stores or forwards them, and
   never calls a provider's API itself.
-- **No interception.** Outpost never redirects, proxies or decrypts a tool's
+- **No interception.** Outpost never terminates a tool's TLS or reads its
   traffic. A session proxy ([Proxies](../README.md#proxies)) is a CONNECT
   tunnel that passes bytes through unread, so each tool's TLS runs end to end to
   its provider.
@@ -30,7 +45,7 @@ providers' terms. It was last checked against the terms in December 2026.
 | --- | --- | --- |
 | Anthropic | `claude`, with its flags, hooks and MCP configuration | `claude-agent-acp`, the ACP adapter built on the Claude Agent SDK, running the machine's own `claude` |
 | OpenAI | `codex` | `codex-acp`, which drives Codex's documented `codex app-server` |
-| Google | `agy` | `agy acp`, Antigravity CLI's own ACP mode |
+| Google | `agy` | `agy acp`, Antigravity CLI's own ACP mode, behind Outpost's relay |
 
 - **Anthropic** permits signing in to the unmodified Claude Code binary with your
   own subscription. Its legal page also says products built on the Agent SDK

@@ -1,18 +1,18 @@
 // Markdown-backed User Guide parser, catalog, breadcrumbs, search index, and link/image resolver.
 
-export interface GuideHeading {
+interface GuideHeading {
   level: 2 | 3 | 4
   text: string
   id: string
   searchText?: string
 }
 
-export interface GuideBreadcrumb {
+interface GuideBreadcrumb {
   title: string
   slug?: string
 }
 
-export interface GuidePageDoc {
+interface GuidePageDoc {
   slug: string
   title: string
   navTitle: string
@@ -25,7 +25,7 @@ export interface GuidePageDoc {
   sourcePath: string
 }
 
-export interface GuideSection {
+interface GuideSection {
   title: string
   pages: GuidePageDoc[]
 }
@@ -49,14 +49,14 @@ export interface GuidePaletteHit {
   matchedTerm: string | null
 }
 
-export interface GuideCatalog {
+interface GuideCatalog {
   pages: GuidePageDoc[]
   sections: GuideSection[]
   bySlug: Map<string, GuidePageDoc>
   searchItems: GuideSearchItem[]
 }
 
-export type ResolvedGuideLink =
+type ResolvedGuideLink =
   | { kind: 'guide'; slug: string; hash?: string }
   | { kind: 'anchor'; hash: string }
   | { kind: 'app'; href: string }

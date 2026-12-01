@@ -40,8 +40,7 @@ dist-ssr
 /machine/vendor/*
 !/machine/vendor/*.d.ts
 
-# Generated desktop packages and native icon containers
+# Generated desktop packages and builds
 /desktop/release/
-/desktop/resources/
 /desktop/target/
 

@@ -334,7 +334,7 @@ function renderBlocks(source: string, ctx: RenderContext): ReactNode[] {
   return out
 }
 
-export interface MarkdownProps {
+interface MarkdownProps {
   text: string
   className?: string
   mentions?: readonly string[]

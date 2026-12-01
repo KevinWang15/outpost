@@ -7,14 +7,17 @@ Outpost Desktop connects to sessions on your machines and opens local shells alo
 - Windows uses a single title bar with native minimize, maximize, restore and close controls. The installed application and shortcuts use the Outpost icon. The Windows package includes its C runtime.
 - Local shells and managed terminals open at their pane's measured size, including in split panes.
 - Managed terminals attach screenshots to the current draft. Local shells use the system clipboard shortcut of the foreground program. On macOS, ⌘V pastes text and Ctrl+V reaches the program.
-- Terminal Settings offers a line limit or unlimited scrollback for local shells and machine terminals. Running machine terminals keep recording while Desktop is disconnected.
+- Terminal settings offers a line limit or unlimited scrollback for local shells and machine terminals. Running machine terminals keep recording while Desktop is disconnected.
 - Switching accounts on the same server closes the previous account’s panes and clears its recent sessions. Renewing the same login keeps its panes open.
 - The new-session form shows which tools a machine still needs and when a server account needs to sign in again.
 - Open the installed app from the download page, your workspace or a session with the same server link. A session opens in its existing pane even after you renew your app login.
 - An open terminal can share an agent with Chat. Sessions started in Chat open an interactive transcript with prompts and approvals, including DeepSeek Harness on enrolled machines.
-- **Sessions:** **Connect → Outpost Desktop** on the website, or the app's
-  session finder, opens a session in a tab or split. Closing a tab disconnects;
-  the session keeps running on its machine.
+- **Sessions:** **Connect → Outpost Desktop** on the website, or **Outpost
+  sessions** in the app, opens a session in a tab or split. Closing a tab
+  disconnects; the session keeps running on its machine.
+- **Edit session…** and **Fork Outpost session…** are in every Outpost session's tab menu, terminal right-click menu and pane actions menu.
+- **Manage proxies** beside the session form's **Proxy** field adds, edits and removes the proxies of the form's machine.
+- Drop files on an Outpost session to paste their paths on this computer, or to upload them to the session's machine and paste their paths there.
 - Drag a tab to move its entire layout, or drag a pane header to move one terminal. Drop at a pane edge to split, on a tab strip to insert, or outside the workspace to open a window. Drag its tab to dock it again. Dragging empty title-bar space moves the window. Escape cancels the drag.
 - Click **+** in the title bar to choose a local shell or an Outpost session. You can connect a server from the same menu. ⌘T on macOS and Ctrl+Shift+T on Windows open the default local shell directly.
 - **Machines:** choose **Machines ↗** next to a signed-in server to manage its machines in your browser. Chat is available in that workspace’s sidebar.

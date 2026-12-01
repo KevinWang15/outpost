@@ -17,12 +17,13 @@ pub async fn write_json<T: Serialize + ?Sized>(path: &Path, value: &T) -> std::i
     let path = path.to_owned();
     let mut text = serde_json::to_vec_pretty(value).map_err(std::io::Error::other)?;
     text.push(b'\n');
-    tokio::task::spawn_blocking(move || write_atomically(&path, &text))
+    tokio::task::spawn_blocking(move || write_file(&path, &text))
         .await
         .map_err(std::io::Error::other)?
 }
 
-fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+/// Replace the file whole with `bytes`, owner-only.
+pub fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let dir = path.parent().ok_or_else(|| std::io::Error::other("A file needs a directory."))?;
     create_private_dir(dir)?;

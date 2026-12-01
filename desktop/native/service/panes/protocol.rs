@@ -63,7 +63,8 @@ pub fn utf16_len(text: &str) -> usize {
     text.chars().map(char::len_utf16).sum()
 }
 
-/// A terminal launch or resume token (`validTerminalToken`).
+/// A terminal launch or resume token: two base64url parts joined by a dot, at most 8 KiB
+/// (`validTerminalToken`).
 pub fn valid_terminal_token(token: &str) -> bool {
     let word = |part: &str| {
         !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
@@ -384,7 +385,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn requests_and_words_are_formed_as_the_helper_formed_them() {
+    fn requests_and_shell_words_are_well_formed() {
         let id = uuid();
         assert_eq!(id.len(), 36);
         assert_eq!(&id[14..15], "4");

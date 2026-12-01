@@ -29,13 +29,13 @@ Outpost Desktop combines your **local shell** (PowerShell, CMD, WSL on Windows; 
 Press `Ctrl+Shift+F` (`Cmd+F` on macOS) in Outpost Desktop, or `Ctrl+F` (`Cmd+F`) in the Web terminal, to open the iTerm2-style find bar:
 
 - Incremental highlighting across both the visible viewport and full scrollback history.
-- Toggle **Case sensitive** (`Aa`), **Whole word** (`W`), and **Regex** (`.*`).
+- Toggle **Match case**. Outpost Desktop also has **Match whole word** and **Use regular expression**.
 - Step through matches with `Enter` / `Shift+Enter` or the previous/next buttons; press `Esc` to close and return focus to the terminal.
 
 ### Scrollbar and scrollback
 
 - An iTerm2-style overlay capsule scrollbar appears when scrolling or hovering near the right edge of a pane and auto-hides when idle.
-- Drag the thumb for smooth scrubbing through deep scrollback histories (configurable in **Settings**, including **Unlimited scrollback**).
+- Drag the thumb for smooth scrubbing through deep scrollback histories (configurable under **Scrollback history** in **Terminal settings**, including **Unlimited**).
 - Keyboard scrollback shortcuts let you jump by page, line, or straight to the top/bottom of history.
 
 ### Status indicators, bells, and reconnect
@@ -53,18 +53,18 @@ Press `Ctrl+Shift+F` (`Cmd+F` on macOS) in Outpost Desktop, or `Ctrl+F` (`Cmd+F`
 - **Clipboard (OSC 52)**: Copy inside remote tools (including `tmux` or editors) and it lands on your local clipboard.
 - **Auto-open from CLI**: Running `outpost new` or `outpost attach` inside any Outpost Desktop pane (including a local WSL/SSH shell pane!) automatically opens and focuses the target session in a new tab. See [Machine CLI](05-machine-cli.md#auto-open-in-outpost).
 
-### Interactive SSH bridge (Experimental)
+### Interactive SSH bridge
 
 When you run interactive `ssh` from an **Outpost Desktop local shell** (PowerShell, Command Prompt, WSL, zsh, or bash) to a Linux machine that has the Outpost machine service installed, Outpost transparently upgrades that SSH session (connections to hosts without Outpost pass through unchanged).
 
-Running `claude`, `codex`, `kimi`, or `agy` inside that SSH session automatically gains Outpost Desktop conveniences without creating a managed session first:
+Running `claude`, `codex`, `kimi`, `agy`, `pi`, `omp` or `nex` inside that SSH session automatically gains Outpost Desktop conveniences without creating a managed session first:
 
 - **Image paste over SSH**: Paste screenshots with `Ctrl+V` / `Cmd+V` (or **Paste image as file path** from the right-click menu) directly into the remote agent.
 - **Live status badges**: Tab and pane headers display live working, waiting, and turn-finished indicators via OSC 7501.
-- **Outpost MCP**: On enrolled machines, the wrapped agent receives Outpost's built-in history search and machine/session read tools automatically.
+- **Outpost MCP**: On enrolled machines, Claude Code, Codex, Kimi Code and Antigravity CLI receive Outpost's built-in history search and machine/session read tools automatically.
 
 > [!NOTE]
-> The interactive SSH bridge is experimental. Set `OUTPOST_DISABLE_SSH_BRIDGE=1` in your shell environment to opt out at any time.
+> To turn the SSH bridge off, set `OUTPOST_DISABLE_SSH_BRIDGE=1` in your shell environment.
 
 ### Keyboard shortcuts
 

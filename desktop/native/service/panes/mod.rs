@@ -19,6 +19,8 @@ mod socket;
 #[cfg(test)]
 mod tests;
 
+pub use protocol::valid_terminal_token;
+
 use super::{
     Outbox, ServiceError,
     types::{BoxFuture, DesktopLaunch, PaneHost, RecentEntry, Scrollback, SessionRef},

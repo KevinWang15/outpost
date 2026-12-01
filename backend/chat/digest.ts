@@ -11,7 +11,7 @@ const toolChars = 120
 const start = (text: string, limit: number) => (text.length > limit ? `${text.slice(0, limit)}…` : text)
 const end = (text: string, limit: number) => (text.length > limit ? `…${text.slice(-limit)}` : text)
 
-export interface TurnDigest {
+interface TurnDigest {
   /** `history`: replayed from the coding tool's own transcript. */
   status: TurnView['status']
   from: string

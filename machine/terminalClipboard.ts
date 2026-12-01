@@ -5,8 +5,6 @@ import program from './clipboard.py' with { type: 'text' }
 import { clipboardOsc52 } from './clipboardOsc52'
 import type { TerminalImage } from './terminalImages'
 
-export { clipboardOsc52 }
-
 /** One authenticated, local-only display per agent. Its owner exits on stdin EOF,
  * including if the worker dies. The remote workstation's clipboard is never opened. */
 export async function openTerminalClipboard(env: Record<string, string>, onCopy?: (osc52: Buffer) => void) {

@@ -1,4 +1,4 @@
-//! Panes against a fake Outpost server's terminal WebSocket (desktop/tests/session.test.ts):
+//! Panes against a fake Outpost server's terminal WebSocket:
 //! terminal restore, input and resizes, focus and completion observation, recovery
 //! after a dropped connection, opening a session again, previews and saves,
 //! clipboard images, uploads, and reconnecting with a fresh launch.

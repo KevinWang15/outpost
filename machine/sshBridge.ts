@@ -1,4 +1,4 @@
-// Bun runtime entrypoint for the experimental interactive SSH bridge (`ssh-shell` and `ssh-wrap`).
+// Bun runtime entrypoint for the interactive SSH bridge (`ssh-shell` and `ssh-wrap`).
 // Pure Node-compatible logic lives in `machine/sshBridgeCore.ts`.
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'

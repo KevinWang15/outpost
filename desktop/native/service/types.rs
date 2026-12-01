@@ -6,6 +6,13 @@ use std::{future::Future, pin::Pin};
 
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
 
+/// The coding tools a session can run (`harnessIds` in shared/harnesses.ts).
+pub const HARNESS_IDS: &[&str] = &["claude", "codex", "kimi", "deepseek", "antigravity", "pi", "omp", "nex"];
+
+pub fn is_harness_id(value: &str) -> bool {
+    HARNESS_IDS.contains(&value)
+}
+
 /// An Outpost session on a server account (`DesktopSessionReference`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -17,7 +24,7 @@ pub struct SessionRef {
 }
 
 impl SessionRef {
-    /// Its stable routing key, independent of the login (`desktopSessionId`):
+    /// Its stable routing key, independent of the login:
     /// `["server","account","target","session"]` as JSON.
     pub fn key(&self) -> String {
         serde_json::to_string(&[&self.server, &self.account_id, &self.target_id, &self.session_id])
@@ -89,7 +96,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_session_key_is_the_helper_s() {
+    fn a_session_key_is_its_server_account_machine_and_session() {
         let session = SessionRef {
             server: "https://a".into(),
             account_id: "b".into(),

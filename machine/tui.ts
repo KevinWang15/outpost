@@ -20,7 +20,7 @@ export interface NewSessionDraft {
   copyFromId: string | null
 }
 
-export interface NewSessionTuiOptions {
+interface NewSessionTuiOptions {
   initial: NewSessionDraft
   initialCwd: string
   installedTools: HarnessId[]

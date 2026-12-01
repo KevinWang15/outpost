@@ -1,7 +1,7 @@
 //! A session's files and transfers: listing, previewing, saving and removing its
 //! files (shared/sessionFileCache.ts and the file requests of socket.ts), reading
 //! inline images, pasting clipboard images, and uploading files dropped on a pane
-//! (shared/terminal/uploads.ts, desktop/src/pane-upload.ts).
+//! (shared/terminal/uploads.ts).
 use super::{
     Answer, Guard, Link, Work,
     protocol::{

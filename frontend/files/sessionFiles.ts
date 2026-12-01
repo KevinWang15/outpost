@@ -1,7 +1,7 @@
 import { SessionFileCache } from '../../shared/sessionFileCache'
 import type { SessionFile } from '../../shared/sessionFiles'
 
-export interface SessionFileSource {
+interface SessionFileSource {
   readFile(file: SessionFile, signal: AbortSignal): Promise<Blob>
   listFiles(signal: AbortSignal): Promise<SessionFile[]>
   removeFile(id: string, signal: AbortSignal): Promise<void>

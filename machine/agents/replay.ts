@@ -10,7 +10,7 @@ const replayBytes = 512 * 1024
 
 type Spoken = { role: 'user' | 'assistant' | 'tool'; text: string }
 
-export function replay(sessionId: string, messages: Iterable<Spoken>): Message[] {
+function replay(sessionId: string, messages: Iterable<Spoken>): Message[] {
   const all = [...messages]
     .filter(message => message.role !== 'tool')
     .map(message => ({ role: message.role, text: message.text.slice(0, chatHost.maxText) }))

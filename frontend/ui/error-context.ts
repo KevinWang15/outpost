@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 
-export interface ShowErrorOptions {
+interface ShowErrorOptions {
   /** Runs once the window has closed, e.g. to focus the field the error is about. */
   onClose?: () => void
 }

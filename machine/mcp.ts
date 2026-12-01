@@ -9,7 +9,7 @@ import { filesChanged } from './commands'
 import { parseSessionFile } from '../shared/sessionFiles'
 import { contentPath, publish } from './files'
 import { harnesses } from '../shared/harnesses'
-import { isStandaloneAgentTool, SSH_BRIDGE_ENABLED } from '../shared/sshBridgeProtocol'
+import { isStandaloneAgentTool } from '../shared/sshBridgeProtocol'
 import { socketAddress, type McpBinding } from './state'
 import { installation } from './installation'
 import { localHistoryDates, withLocalTimes } from './localTimes'
@@ -305,7 +305,7 @@ const standaloneInstructions =
   'Use list_machines and list_sessions to inspect enrolled machines and Outpost sessions.'
 
 export async function serveMcp(bound: McpBinding | null) {
-  const standaloneActive = Boolean(bound && !bound.session && SSH_BRIDGE_ENABLED)
+  const standaloneActive = Boolean(bound && !bound.session)
   const available = !bound ? [] : bound.session ? tools : standaloneActive ? standaloneTools : []
   const serverInstructions = !bound
     ? 'No Outpost session is attached. No tools are available.'

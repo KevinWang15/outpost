@@ -356,20 +356,3 @@ export function processProgramStatus(text: string, handlers: ProgramStatusHandle
 
   if (flushFrom < text.length) handlers.output(text.slice(flushFrom))
 }
-
-/** Convenience pure extractor returning filtered output, query replies, and valid reports. */
-export function extractProgramStatus(text: string): {
-  output: string
-  replies: string[]
-  reports: ProgramStatusReport[]
-} {
-  const outputs: string[] = []
-  const replies: string[] = []
-  const reports: ProgramStatusReport[] = []
-  processProgramStatus(text, {
-    output: chunk => outputs.push(chunk),
-    reply: seq => replies.push(seq),
-    report: report => reports.push(report),
-  })
-  return { output: outputs.join(''), replies, reports }
-}

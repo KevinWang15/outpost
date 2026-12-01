@@ -1,6 +1,6 @@
 import { randomBytes, createHash } from 'node:crypto'
 import type { APIRequestContext } from '@playwright/test'
-import { parseDesktopLoginCallback } from '../../shared/desktopAuth'
+import { parseDesktopLoginCallback } from '../fixtures/desktop-login'
 import type { DesktopLaunch } from '../../shared/desktopAuth'
 import type { WebSocketRoute } from '@playwright/test'
 import headless from '@xterm/headless'

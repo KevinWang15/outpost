@@ -1,7 +1,7 @@
-//! A restored checkpoint makes the same native screen as the former Node helper
-//! made of it. The fixtures in desktop/tests/fixtures/restore hold checkpoints of
-//! sample terminals, taken with the real shared/terminalCheckpoint writer, and the
-//! events the former Node helper sent for them (desktop/tests/fixtures/restore/generate.ts).
+//! A restored checkpoint makes the same native screen as Desktop's former Node
+//! process made of it. The frozen fixtures in desktop/tests/fixtures/restore hold
+//! checkpoints of sample terminals, taken with the real shared/terminalCheckpoint
+//! writer, and the events that Node process sent for them through xterm.js.
 //! Both event lists go to a native terminal as a pane applies them, and the
 //! terminals must then match: both buffers, attributes, cursors, modes, margins,
 //! tab stops and colors.
@@ -188,31 +188,31 @@ fn probe(cols: usize, rows: usize) -> Vec<u8> {
     probe.into_bytes()
 }
 
-fn same_screens(name: &str, helper: &mut Screen, port: &mut Screen) {
-    assert_eq!(helper.snapshot(), port.snapshot(), "{name}: the restored screens differ");
-    let (cols, rows) = (helper.term.columns(), helper.term.screen_lines());
-    helper.feed(&probe(cols, rows));
-    port.feed(&probe(cols, rows));
-    assert_eq!(helper.snapshot(), port.snapshot(), "{name}: the restored terminals behave differently");
+fn same_screens(name: &str, xterm: &mut Screen, native: &mut Screen) {
+    assert_eq!(xterm.snapshot(), native.snapshot(), "{name}: the restored screens differ");
+    let (cols, rows) = (xterm.term.columns(), xterm.term.screen_lines());
+    xterm.feed(&probe(cols, rows));
+    native.feed(&probe(cols, rows));
+    assert_eq!(xterm.snapshot(), native.snapshot(), "{name}: the restored terminals behave differently");
 }
 
 #[test]
-fn restored_screens_match_the_former_helper() {
+fn restored_screens_match_xterm_js() {
     for fixture in fixtures() {
         let ours = restore(&fixture);
-        let (mut helper, mut port) = (Screen::new(&fixture.events), Screen::new(&ours));
-        let alternate = helper.term.mode().contains(TermMode::ALT_SCREEN);
-        same_screens(&fixture.name, &mut helper, &mut port);
+        let (mut xterm, mut native) = (Screen::new(&fixture.events), Screen::new(&ours));
+        let alternate = xterm.term.mode().contains(TermMode::ALT_SCREEN);
+        same_screens(&fixture.name, &mut xterm, &mut native);
         if alternate {
-            helper.term.swap_alt();
-            port.term.swap_alt();
-            same_screens(&format!("{} (normal buffer)", fixture.name), &mut helper, &mut port);
+            xterm.term.swap_alt();
+            native.term.swap_alt();
+            same_screens(&format!("{} (normal buffer)", fixture.name), &mut xterm, &mut native);
         }
     }
 }
 
 #[test]
-fn restore_events_match_the_former_helper_byte_for_byte() {
+fn restore_events_match_xterm_js_byte_for_byte() {
     let without_seq = |events: &[Value]| -> Vec<Value> {
         events
             .iter()

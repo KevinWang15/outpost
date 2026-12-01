@@ -19,7 +19,7 @@ import { runNewSessionTui, type FieldId, type NewSessionDraft } from './tui'
 const envNamePattern = /^[A-Za-z_][A-Za-z0-9_]*$/
 const mcpNamePattern = /^[A-Za-z0-9_-]{1,64}$/
 
-export interface ParsedNewArgs {
+interface ParsedNewArgs {
   help: boolean
   yes: boolean
   open: boolean
@@ -37,7 +37,7 @@ export interface ParsedNewArgs {
   mcpText?: string
 }
 
-export const newUsage = `Usage: outpost new [DIR] [OPTIONS]
+const newUsage = `Usage: outpost new [DIR] [OPTIONS]
 
 Create an Outpost session on this machine and open it in Outpost.
 Without --yes (in a TTY), launches an interactive terminal UI pre-filled with
@@ -152,7 +152,7 @@ export function parseMcpText(raw: string, baseDir: string): NonNullable<SessionI
   return parsed as NonNullable<SessionInput['mcpServers']>
 }
 
-export function resolvePathInput(raw: string, initialCwd: string): string {
+function resolvePathInput(raw: string, initialCwd: string): string {
   const trimmed = raw.trim()
   if (!trimmed) return initialCwd
   const expanded = expandHomePath(trimmed)
@@ -276,7 +276,7 @@ export function uniqueDefaultName(dir: string, existingNames: Iterable<string>):
   return `${cleanBase}-${Date.now()}`.slice(0, 80)
 }
 
-export function detectInstalledTools(pathEnv = process.env.PATH ?? ''): {
+function detectInstalledTools(pathEnv = process.env.PATH ?? ''): {
   installed: HarnessId[]
   missing: HarnessId[]
 } {
@@ -319,18 +319,16 @@ function writeTerminalOsc(sequence: string, allowStdout = true): boolean {
     return true
   }
   // Prefer /dev/tty so the escape sequence reaches the enclosing terminal even when stdout is piped.
-  if (process.platform !== 'win32') {
+  try {
+    const fd = openSync('/dev/tty', 'w')
     try {
-      const fd = openSync('/dev/tty', 'w')
-      try {
-        writeSync(fd, sequence)
-        return true
-      } finally {
-        closeSync(fd)
-      }
-    } catch {
-      /* Not attached to a controlling TTY; fall back to stdout if TTY. */
+      writeSync(fd, sequence)
+      return true
+    } finally {
+      closeSync(fd)
     }
+  } catch {
+    /* Not attached to a controlling TTY; fall back to stdout if TTY. */
   }
   if (allowStdout && process.stdout.isTTY) {
     process.stdout.write(sequence)

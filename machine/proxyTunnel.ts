@@ -61,7 +61,7 @@ function reader(socket: Socket) {
 }
 
 /** `host:port` or `[v6]:port`, as CONNECT names a target. */
-export function parseTarget(authority: string) {
+function parseTarget(authority: string) {
   const match = /^(?:\[([0-9a-fA-F:.]+)\]|([A-Za-z0-9._-]+)):(\d{1,5})$/.exec(authority)
   const port = Number(match?.[3])
   if (!match || port < 1 || port > 65535) return null
@@ -96,7 +96,7 @@ function opened(socket: Socket, event: 'connect' | 'secureConnect', signal: Abor
 
 /** A tunnel to `target` through `proxy`, ready to carry the tool's own bytes, and any
  * bytes the target already sent. */
-export async function openTunnel(proxy: Proxy, target: string, signal: AbortSignal) {
+async function openTunnel(proxy: Proxy, target: string, signal: AbortSignal) {
   const destination = parseTarget(target)
   if (!destination) throw new Error(`${target} is not a host and port`)
   let socket: Socket

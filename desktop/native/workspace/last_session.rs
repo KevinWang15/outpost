@@ -72,7 +72,7 @@ pub(crate) fn start(cx: &mut App) {
             let (target, bytes) = (path(OPEN_TABS), record.to_string());
             let saved = cx
                 .background_executor()
-                .spawn(async move { write(&target, bytes.as_bytes()) })
+                .spawn(async move { crate::service::store::write_file(&target, bytes.as_bytes()) })
                 .await;
             if saved.is_ok() {
                 written = Some(record);
@@ -80,15 +80,6 @@ pub(crate) fn start(cx: &mut App) {
         }
     })
     .detach();
-}
-
-fn write(target: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    let dir = target.parent().unwrap_or(std::path::Path::new("."));
-    std::fs::create_dir_all(dir)?;
-    let mut file = tempfile::NamedTempFile::new_in(dir)?;
-    file.write_all(bytes)?;
-    file.persist(target).map(|_| ()).map_err(|e| e.error)
 }
 
 /// Every open window's tabs, or None while no window is open.

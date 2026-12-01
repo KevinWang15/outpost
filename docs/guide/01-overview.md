@@ -29,11 +29,27 @@ Outpost runs coding agents on your own Linux machines and keeps every session al
 1. **Add a machine** in [Machines](/): connect over SSH (using your OpenSSH config) or enroll an outbound machine behind NAT. See [Machines & Setup](02-machines.md).
 2. **Start a session** from the web UI, Outpost Desktop, or directly from a shell on the machine with `outpost new`. See [Sessions & Conversations](03-sessions.md) and [Machine CLI](05-machine-cli.md).
 3. **Connect** using **Outpost Desktop** for tabs, split panes, local shells, and native search, or open the **Web terminal** from any browser or phone. See [Desktop & Web Terminals](04-terminals.md).
+4. **Add your other servers** to Outpost Desktop, so the sessions on all of them open in one window. See [One terminal, every server](#one-terminal-every-server).
 
-## Local mode vs. Hosted mode
+## One terminal, every server
 
-- **Local mode** runs on your own machine (or WSL) with no account login, uses your existing OpenSSH config and keys, and accepts connections only on localhost.
-- **Hosted mode** supports user accounts, per-user SSH keys, outbound enrolled machines behind firewalls, and mobile/remote access over HTTPS.
+Outpost Desktop signs in to as many Outpost servers as you like. Each server reaches its own machines, and Desktop puts all their sessions in one window: the same tabs, split panes, sessions picker and recent sessions.
+
+```text
+                Outpost Desktop on your work computer
+                 │                                │
+   Local Outpost server               Hosted Outpost server
+   127.0.0.1:3000, local mode         outpost.example.com, public HTTPS
+                 │ your SSH                       ▲ the machine dials out
+   build-01, gpu-02                   Home workstation
+   inside the company network         behind your home router
+```
+
+- **At work, local mode.** Run an Outpost server on your work computer. It needs no account, uses your own OpenSSH config and keys, and accepts connections only from that computer. It reaches every machine your computer can, including internal hosts behind the firewall or the VPN. Nothing is opened to the internet. Start one with `npm start` in an Outpost checkout; the README's **Run the local tool** has the details.
+- **Everywhere else, hosted mode.** A hosted server has a public HTTPS address, user accounts and per-user SSH keys. A machine behind any router joins it by dialing out (**Run setup on the machine**), so you can reach it from anywhere, even from a computer behind another router. From your desk at work, your home workstation can work on an open-source project. The README's **Run a hosted service** explains how to host one.
+- **Work stays at work.** Each server knows only its own machines, and servers never talk to each other. Desktop connects to each server directly and keeps them apart, so your work sessions run through the local server alone. No data from them goes to the public Outpost server. The Outpost MCP tools your agents use stay within their server too: history search, Chat and messages to other sessions only see that server's machines.
+
+To add a server in Outpost Desktop, click the Outpost logo, enter its address under **Add a server** and choose **Sign in with browser**. A local server's address is `http://127.0.0.1:3000`.
 
 ## Where to go next
 

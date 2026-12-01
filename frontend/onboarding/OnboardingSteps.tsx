@@ -28,6 +28,8 @@ import {
   type OnboardingStepId,
 } from './onboardingContent'
 import { ActivityExample, OnboardingMap, type ExampleActivity } from './OnboardingMap'
+import { OnboardingServers } from './OnboardingServers'
+import { guideHref } from '../guide/guide'
 import { onboardingHref } from './onboardingState'
 import { useShowError } from '../ui/error-context'
 
@@ -227,8 +229,9 @@ function ConnectDesktop({ onDone }: { onDone: () => void }) {
       <li>
         <h3>Check the app</h3>
         <p>
-          This server appears under <strong>Logged-in Outpost servers</strong>, with shortcuts to its machines and
-          sessions. You can sign out there at any time.
+          This server appears under <strong>Servers</strong>, with shortcuts to its machines and sessions. You can sign
+          out there at any time. Other servers join the same way, next to it; see{' '}
+          <Link href={onboardingHref('every-server')}>One app, every server</Link>.
         </p>
       </li>
     </ol>
@@ -410,6 +413,67 @@ function ConnectAndWork({ platform }: { platform: Platform }) {
   )
 }
 
+function EveryServer() {
+  return (
+    <>
+      <section className="onboarding-section" aria-labelledby="onboarding-routes-heading">
+        <h2 id="onboarding-routes-heading">Two servers, one window</h2>
+        <OnboardingServers />
+        <dl className="onboarding-definitions">
+          <div>
+            <dt>At work</dt>
+            <dd>
+              Run an Outpost server in local mode on your work computer. It reaches every machine your computer can,
+              internal hosts behind the firewall or the VPN included, through your own SSH setup. Nothing is opened to
+              the internet.
+            </dd>
+          </div>
+          <div>
+            <dt>Everywhere else</dt>
+            <dd>
+              A hosted Outpost server has a public address. A machine behind any router joins it by dialing out, with{' '}
+              <strong>Run setup on the machine</strong>, and you reach it from anywhere, even from behind another
+              router. From your desk at work, you can have your home workstation work on an open-source project.
+            </dd>
+          </div>
+        </dl>
+      </section>
+      <section className="onboarding-section" aria-labelledby="onboarding-data-heading">
+        <h2 id="onboarding-data-heading">Work stays at work</h2>
+        <p>
+          Each server knows only its own machines, and servers never talk to each other. Outpost Desktop connects to
+          each one directly and keeps them apart, so your work sessions run through the local server alone. No data from
+          them goes to the public Outpost server. The Outpost tools your agents use stay within their server too:
+          history search and messages to other sessions only see that server&apos;s machines.
+        </p>
+      </section>
+      <section className="onboarding-section" aria-labelledby="onboarding-add-server-heading">
+        <h2 id="onboarding-add-server-heading">Add another server</h2>
+        <ol className="onboarding-actions">
+          <li>
+            <h3>Have its address</h3>
+            <p>
+              A hosted server&apos;s address is its public URL. A local server, started on your own computer, is at{' '}
+              <code>http://127.0.0.1:3000</code>.
+            </p>
+          </li>
+          <li>
+            <h3>Sign in from the app</h3>
+            <p>
+              In Outpost Desktop, click the Outpost logo, enter the address under <strong>Add a server</strong> and
+              choose <strong>Sign in with browser</strong>. Its sessions join the ones you have.
+            </p>
+          </li>
+        </ol>
+        <p className="onboarding-aside">
+          The <Link href={guideHref('overview', 'one-terminal-every-server')}>user guide</Link> explains how to run each
+          kind of server.
+        </p>
+      </section>
+    </>
+  )
+}
+
 export function OnboardingStepBody({
   step,
   machines,
@@ -435,5 +499,7 @@ export function OnboardingStepBody({
       return <StartSession machines={machines} platform={platform} onDone={onDone} />
     case 'connect-and-work':
       return <ConnectAndWork platform={platform} />
+    case 'every-server':
+      return <EveryServer />
   }
 }

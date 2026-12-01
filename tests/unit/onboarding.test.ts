@@ -17,7 +17,7 @@ import {
 } from '../../frontend/onboarding/onboardingState'
 
 test('onboarding steps cover core concepts, native terminal install/connect, machines, and AI sessions without mentioning Chat', () => {
-  assert.equal(ONBOARDING_STEPS.length, 6)
+  assert.equal(ONBOARDING_STEPS.length, 7)
   const ids = ONBOARDING_STEPS.map(step => step.id)
   assert.deepEqual(ids, [
     'welcome',
@@ -26,6 +26,7 @@ test('onboarding steps cover core concepts, native terminal install/connect, mac
     'add-machine',
     'start-session',
     'connect-and-work',
+    'every-server',
   ])
 
   const termIds = ONBOARDING_TERMS.map(t => t.id)
@@ -34,6 +35,7 @@ test('onboarding steps cover core concepts, native terminal install/connect, mac
   assert.ok(termIds.includes('desktop'))
   assert.ok(termIds.includes('web-terminal'))
   assert.ok(termIds.includes('machine-cli'))
+  assert.ok(termIds.includes('server'))
 
   // Ensure experimental Chat is never mentioned anywhere in onboarding copy, terms, or captions.
   const allCopy = JSON.stringify({ ONBOARDING_TERMS, ONBOARDING_STEPS, ONBOARDING_SHORTCUTS })

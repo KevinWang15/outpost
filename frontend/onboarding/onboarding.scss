@@ -202,6 +202,62 @@
   }
 }
 
+/* One app, every server: two routes from the same Desktop window, side by side when there is room. */
+.onboarding-routes {
+  display: grid;
+  gap: 12px;
+}
+
+@container onboarding (width >= 560px) {
+  .onboarding-routes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.onboarding-route {
+  display: grid;
+  align-content: start;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  .onboarding-map-node {
+    min-width: 0;
+  }
+}
+
+.onboarding-route-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+}
+
+/* The wire between two hops, labelled with how they connect. */
+.onboarding-route-link {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.onboarding-route-wire {
+  flex: none;
+  width: 0;
+  height: 22px;
+  margin-left: 21px;
+  border-left: 1px solid var(--hover-border);
+}
+
 /* How it fits together. One column by default, three across once the guide is wide enough. */
 .onboarding-map {
   /* Wires are measured in device pixels. OnboardingMap.tsx supplies the size of one and how many

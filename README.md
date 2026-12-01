@@ -12,7 +12,8 @@ conversation in Chat or either terminal.
 - **Feels native.** Paste screenshots with your normal paste shortcut and the agent receives the image. Shift+Enter inserts a newline. Text the agent copies lands on your clipboard. Links it opens open in your browser.
 - **Managed sessions outlive connections.** Close the tab or lose Wi-Fi; the agent keeps working. Reconnect from any computer or your phone, to the same process.
 - **Local terminals, too.** Outpost Desktop opens your local shell alongside managed sessions, with shared tabs, splits and clipboard controls. Local tabs work offline and end when closed.
-- **Local tool or hosted service.** Run it on your own computer with your SSH config, or host it for a team with accounts and per-user SSH keys.
+- **Local tool or hosted service, or both.** Run it on your own computer with your SSH config, or host it for a team with accounts and per-user SSH keys.
+- **One terminal, every server.** Outpost Desktop signs in to several Outpost servers at once and opens all their sessions in one window. A local server at work reaches the machines behind the company firewall; a hosted one reaches your home workstation behind its router. Work sessions never pass through the public server.
 - **Know what needs you.** Each session shows whether the agent is working, idle, or finished a turn you haven't seen.
 - **Find any conversation.** Search the coding tools' history on all your machines, including conversations started outside Outpost, and resume them as sessions.
 - **See what happened.** Logs records when agents start, work, finish or fail, every message passed between sessions, channels and schedules, and errors, and sends what you choose to your own webhooks.

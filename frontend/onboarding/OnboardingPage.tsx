@@ -1,4 +1,5 @@
-// The getting started guide: six steps from "what is Outpost" to working in a session.
+// The getting started guide: seven steps from "what is Outpost" to working in a session, and
+// then across several servers.
 // Each step is a URL (?step=), so Back, Forward and links between steps all work.
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Check } from 'lucide-react'

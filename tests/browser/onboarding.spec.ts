@@ -30,7 +30,12 @@ test('the guide moves through its steps, remembers progress and follows browser 
   await expect(stepHeading(page, 'Add a machine')).toBeVisible()
   await expect(progress(page)).toHaveAttribute('aria-valuenow', '1')
 
-  await page.goto('/onboarding?step=connect-and-work')
+  // The last step: one Outpost Desktop window across a local server and a hosted one.
+  await page.goto('/onboarding?step=every-server')
+  await expect(stepHeading(page, 'One app, every server')).toBeVisible()
+  await expect(page.getByText('Local Outpost server', { exact: true })).toBeVisible()
+  await expect(page.getByText('Hosted Outpost server', { exact: true })).toBeVisible()
+  await expect(page.getByText('No data from them goes to the public Outpost server.', { exact: false })).toBeVisible()
   await page.getByRole('button', { name: 'Finish and open Machines' }).click()
   await expect(page).toHaveURL(/\/$/)
   await expect(page.getByRole('heading', { name: 'Run your coding agents on your own machines' })).toBeVisible()
@@ -100,7 +105,7 @@ test('the guide reflects connected machines and Machines offers to resume it', a
   await expect(page.getByText('Sessions need a machine to run on.')).toHaveCount(0)
 
   await page.goto('/')
-  await expect(banner).toContainText('1 of 6 steps done')
+  await expect(banner).toContainText('1 of 7 steps done')
   await expect(banner.getByRole('link', { name: 'Continue' })).toHaveAttribute('href', '/onboarding?step=welcome')
   await banner.getByRole('button', { name: 'Dismiss getting started' }).click()
   await expect(banner).toHaveCount(0)

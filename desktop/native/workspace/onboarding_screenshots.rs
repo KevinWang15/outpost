@@ -353,5 +353,138 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
     })?;
     save(&mut test, "desktop-session-picker.png")?;
 
+    // 6. One app, every server: a local server for work and a hosted one for home.
+    let local = "http://127.0.0.1:3000";
+    let session = |id: &str, name: &str, machine: &str, origin: &str, tool: &str, dir: &str| {
+        json!({
+            "id": id,
+            "title": format!("{name} · {machine}"),
+            "server": origin,
+            "detail": format!("{tool} · {dir} · running"),
+            "tool": tool,
+        })
+    };
+    let recent = |id: &str, name: &str, machine: &str, origin: &str, tool: &str, minutes: f64| {
+        json!({
+            "id": id,
+            "title": format!("{name} · {machine}"),
+            "machine": machine,
+            "server": origin,
+            "tool": tool,
+            "lastConnectedAt": now - minutes * 60_000.,
+        })
+    };
+    test.update_window(window.into(), |root, w, cx| {
+        root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+            s.accounts = json!({
+                "accounts": [
+                    {
+                        "origin": local,
+                        "account": { "id": "local", "name": "Local workspace" },
+                        "status": "connected",
+                        "expiresAt": now + 30. * 86_400_000. - 60_000.,
+                        "canCreate": true
+                    },
+                    {
+                        "origin": server,
+                        "account": { "id": "acct-dev", "name": "dev" },
+                        "status": "connected",
+                        "expiresAt": now + 30. * 86_400_000. - 60_000.,
+                        "canCreate": true
+                    }
+                ],
+                "recent": [
+                    recent("w-payments", "Payments migration", "build-01", local, "claude", 3.),
+                    recent("h-docs", "Open-source docs", "Home workstation", server, "codex", 21.),
+                    recent("w-indexer", "Search indexer", "gpu-02", local, "kimi", 130.),
+                    recent("h-router", "Router cleanup", "Home workstation", server, "antigravity", 1500.)
+                ],
+                "sessions": [
+                    session("w-payments", "Payments migration", "build-01", local, "claude", "~/src/payments"),
+                    session("w-indexer", "Search indexer", "gpu-02", local, "kimi", "~/src/search"),
+                    session("w-release", "Release checklist", "build-01", local, "codex", "~/src/release"),
+                    session("h-docs", "Open-source docs", "Home workstation", server, "codex", "~/oss/docs"),
+                    session("h-router", "Router cleanup", "Home workstation", server, "antigravity", "~/oss/router")
+                ],
+                "signIns": []
+            });
+            // The window now shows one session from each server, side by side.
+            for id in s.panes.keys().copied().collect::<Vec<_>>() {
+                s.remove_pane(id);
+            }
+            s.show(Page::Terminal, w, cx);
+            let open = |s: &mut Workspace, n: u64, title: &str, origin: &str, tool: &str, key: &str, w: &mut Window, cx: &mut Context<Workspace>| {
+                s.event(
+                    json!({"event": "opened", "pane": n, "title": title, "server": origin, "tool": tool, "sessionKey": key}),
+                    w,
+                    cx,
+                );
+                s.event(json!({"event": "connection", "pane": n, "state": { "kind": "connected" }}), w, cx);
+                *s.remote.get(&n).expect("opened pane")
+            };
+            let work = open(s, 11, "Payments migration · build-01", local, "claude", "w-payments", w, cx);
+            s.split_at = Some((work, Axis::Across));
+            let home = open(s, 12, "Open-source docs · Home workstation", server, "codex", "h-docs", w, cx);
+            s.event(
+                json!({"event": "activity", "pane": 11, "activity": { "state": "working", "detail": "Running the migration tests" }}),
+                w,
+                cx,
+            );
+            for (id, output) in [
+                (
+                    work,
+                    concat!(
+                        "\x1b[?25l\r\n",
+                        "  \x1b[1;38;5;209mClaude Code\x1b[0m \x1b[90mv2.1 · ~/src/payments\x1b[0m\r\n",
+                        "  \x1b[90m──────────────────────────────────────────────────\x1b[0m\r\n\r\n",
+                        "  \x1b[1;37m> Move ledger writes to the new payments schema\x1b[0m\r\n\r\n",
+                        "  \x1b[32m●\x1b[0m \x1b[1mRead\x1b[0m \x1b[36mmigrations/0042_ledger.sql\x1b[0m\r\n",
+                        "  \x1b[32m●\x1b[0m \x1b[1mEdit\x1b[0m \x1b[36msrc/ledger/writer.ts\x1b[0m \x1b[32m+51\x1b[0m \x1b[31m-19\x1b[0m\r\n",
+                        "  \x1b[34m●\x1b[0m \x1b[1mBash\x1b[0m \x1b[90mmake test-migrations\x1b[0m\r\n",
+                        "    \x1b[32m✔\x1b[0m ledger rows keep their order \x1b[90m(41ms)\x1b[0m\r\n",
+                        "    \x1b[36m⠋\x1b[0m Running against the staging snapshot…"
+                    ),
+                ),
+                (
+                    home,
+                    concat!(
+                        "\r\n",
+                        "  \x1b[1;38;5;75mOpenAI Codex\x1b[0m \x1b[90m· ~/oss/docs\x1b[0m\r\n",
+                        "  \x1b[90m──────────────────────────────────────────────────\x1b[0m\r\n\r\n",
+                        "  \x1b[1;37m> Rewrite the getting started guide\x1b[0m\r\n\r\n",
+                        "  \x1b[32m✓\x1b[0m Updated \x1b[36mdocs/getting-started.md\x1b[0m\r\n",
+                        "  \x1b[32m✓\x1b[0m Checked every link \x1b[90m(38 links)\x1b[0m\r\n\r\n",
+                        "  Ready for review. Press \x1b[1mEnter\x1b[0m to continue.\r\n\r\n",
+                        "  \x1b[38;5;75m❯\x1b[0m "
+                    ),
+                ),
+            ] {
+                if let Some(p) = s.panes.get(&id) {
+                    p.update(cx, |p, cx| {
+                        p.reset(64, 34);
+                        p.grid_visible = true;
+                        p.feed(output.as_bytes(), cx);
+                    });
+                }
+            }
+            cx.notify();
+        });
+    })?;
+    save(&mut test, "desktop-two-servers-split.png")?;
+    test.update_window(window.into(), |root, w, cx| {
+        root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+            s.show(Page::Home, w, cx);
+            cx.notify();
+        });
+    })?;
+    save(&mut test, "desktop-two-servers.png")?;
+    test.update_window(window.into(), |root, w, cx| {
+        root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+            s.show(Page::Choose, w, cx);
+            cx.notify();
+        });
+    })?;
+    save(&mut test, "desktop-two-servers-picker.png")?;
+
     Ok(())
 }

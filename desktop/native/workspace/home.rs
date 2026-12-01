@@ -744,9 +744,9 @@ impl Workspace {
     fn connect_view(&self, signed_in: bool, cx: &mut Context<Self>) -> Div {
         let mut card = list_card().p(px(16.)).gap(px(12.)).child(text(
             if signed_in {
-                "Enter another server's address. You approve the app in your browser, and the sign-in lasts 30 days."
+                "Enter another server's address, such as your work's local server or your own hosted one. Its sessions open next to these. You approve the app in your browser, and the sign-in lasts 30 days."
             } else {
-                "Enter your Outpost server's address. You approve the app in your browser, and the sign-in lasts 30 days."
+                "Enter your Outpost server's address. You can add more servers later and use all their sessions in one window. You approve the app in your browser, and the sign-in lasts 30 days."
             },
             12.5,
             MUTED,

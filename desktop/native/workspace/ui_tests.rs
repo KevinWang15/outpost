@@ -3197,6 +3197,108 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         form.update(|_, w, _| w.remove_window());
         prompts.run_until_parked();
     }
+    // Reopen all tabs from last session: the record keeps each tab's place, name and
+    // splits and what each pane shows; reopening rebuilds the tabs in their order, each
+    // once its Outpost sessions attached, and reports the sessions it could not reopen.
+    {
+        let billing = r#"["https://example.com","account","machine","billing"]"#;
+        let gone = r#"["https://example.com","account","machine","gone"]"#;
+        let (bridge, _) = Bridge::recording();
+        let mut first = prompts.open_window(move |w, cx| {
+            let mut s = Workspace::new(false, w, cx);
+            s.bridge = Some(bridge);
+            s
+        });
+        let record = first.update(|s, w, cx| {
+            s.open_local(OpenTarget::NewTab, None, w, cx);
+            let top = s.tabs[s.current].active;
+            s.open_local(OpenTarget::Split(top, Axis::Down), None, w, cx);
+            s.tabs[0].name = "Shells".into();
+            s.event(
+                json!({"event":"opened","pane":7,"title":"Billing","server":"https://example.com","sessionKey":billing}),
+                w,
+                cx,
+            );
+            s.tabs_record(cx)
+        });
+        let tabs = record["tabs"].as_array().expect("tabs");
+        assert_eq!(tabs.len(), 2);
+        assert_eq!(record["current"], 1, "the session's tab was showing");
+        assert_eq!(tabs[0]["name"], "Shells");
+        assert_eq!(tabs[0]["active"], 1, "the lower shell was active");
+        assert_eq!(tabs[0]["layout"]["axis"], "down");
+        assert!(tabs[0]["layout"]["first"]["pane"]["local"]["shell"].is_string());
+        assert_eq!(tabs[1]["layout"]["pane"]["session"], billing);
+        assert_eq!(tabs[1]["layout"]["pane"]["title"], "Billing");
+
+        // Saved with the session's tab first, then the shells, then a session that is gone.
+        let lost = json!({"name":"","zoom":false,"active":0,"layout":{"pane":{"session":gone,"title":"Gone"}}});
+        let last = json!({"current":0,"tabs":[tabs[1].clone(), tabs[0].clone(), lost]});
+        first.update(|_, _, cx| {
+            cx.set_global(last_session::LastSession {
+                windows: Some(vec![last]),
+                file: None,
+            })
+        });
+        let (bridge, commands) = Bridge::recording();
+        let mut second = prompts.open_window(move |w, cx| {
+            let mut s = Workspace::new(false, w, cx);
+            s.bridge = Some(bridge);
+            s
+        });
+        second.update(|s, w, cx| {
+            assert_eq!(last_session::last_session_tabs(cx), 3);
+            s.open_title_bar_menu(point(px(400.), px(20.)), cx);
+            assert!(matches!(s.overlay, Some(OverlayMenu::TitleBar(_))));
+            s.reopen_last_session(w, cx);
+            assert!(s.overlay.is_none());
+            assert_eq!(last_session::last_session_tabs(cx), 0, "it reopens once");
+            assert!(s.tabs.is_empty(), "tabs wait for the session tab before them");
+        });
+        let reopens: Vec<Value> = std::iter::from_fn(|| commands.try_recv().ok())
+            .filter(|c| c["op"] == "reopen")
+            .collect();
+        assert_eq!(reopens.len(), 2);
+        assert_eq!(reopens[0]["session"], billing);
+        assert_eq!(reopens[1]["session"], gone);
+        let slot = |i: usize| reopens[i]["slot"].as_u64().expect("slot");
+        second.update(|s, w, cx| {
+            s.event(
+                json!({"event":"opened","pane":9,"slot":slot(0),"title":"Billing","server":"https://example.com","sessionKey":billing}),
+                w,
+                cx,
+            );
+            assert_eq!(s.tabs.len(), 2, "the session's tab, then the shells after it");
+            assert_eq!(s.remote.get(&9), Some(&s.tabs[0].active));
+            assert_eq!(s.current, 0, "the tab that was showing shows again");
+            assert_eq!(s.tabs[1].name, "Shells");
+            let Layout::Split { axis, first, second, .. } = &s.tabs[1].layout else {
+                panic!("the shells keep their split");
+            };
+            assert_eq!(*axis, Axis::Down);
+            assert_eq!(s.tabs[1].active, second.first(), "the lower shell is active again");
+            assert_ne!(first.first(), second.first());
+            s.event(
+                json!({"event":"error","slot":slot(1),"op":"reopen","message":"Sign in to https://example.com again to reopen this session."}),
+                w,
+                cx,
+            );
+            assert_eq!(s.tabs.len(), 2, "a tab whose only session failed is left out");
+            let (title, message) = s.error_showing.clone().expect("one window says what failed");
+            assert_eq!(title, "Could not reopen every tab");
+            assert!(message.starts_with("Gone: Sign in to https://example.com"), "{message}");
+            assert!(s.message.is_empty());
+        });
+        prompts.simulate_prompt_answer("OK");
+        prompts.run_until_parked();
+        second.update(|s, w, cx| {
+            s.reopen_last_session(w, cx);
+            assert_eq!(s.tabs.len(), 2, "nothing is left to reopen");
+        });
+        first.update(|_, w, _| w.remove_window());
+        second.update(|_, w, _| w.remove_window());
+        prompts.run_until_parked();
+    }
     let mut workspace = prompts.open_window(|w, cx| Workspace::new(false, w, cx));
     let (left, right) = workspace.update(|s, w, cx| {
         s.open_local(OpenTarget::NewTab, None, w, cx);

@@ -5,6 +5,7 @@ pub(crate) mod files;
 mod find;
 mod home;
 mod image_view;
+mod last_session;
 mod panes;
 mod picker;
 mod session_form;
@@ -16,6 +17,7 @@ mod onboarding_screenshots;
 #[cfg(feature = "ui-tests")]
 mod ui_tests;
 
+pub(crate) use last_session::start as record_open_tabs;
 #[cfg(feature = "ui-tests")]
 pub use onboarding_screenshots::capture_onboarding_screenshots;
 #[cfg(feature = "ui-tests")]
@@ -63,6 +65,8 @@ enum Page {
 enum OverlayMenu {
     NewTab,
     BarOverflow,
+    /// The title bar's own menu, from a right-click where there are no tabs.
+    TitleBar(Point<Pixels>),
     Pane(Id),
     Context(Id, Point<Pixels>),
     Split(Id, Axis, Point<Pixels>),
@@ -192,6 +196,8 @@ pub struct Workspace {
     /// Error windows waiting their turn, and the one showing; one shows at a time.
     errors: VecDeque<(String, String)>,
     error_showing: Option<(String, String)>,
+    /// Tabs from last session that are being reopened.
+    reopening: last_session::Reopening,
     accounts: Value,
     prefs: Preferences,
     address: Entity<InputState>,
@@ -412,6 +418,7 @@ impl Workspace {
             message,
             errors: VecDeque::new(),
             error_showing: None,
+            reopening: Default::default(),
             accounts,
             prefs: hub_prefs.unwrap_or_default(),
             address,
@@ -1784,6 +1791,7 @@ impl Render for Workspace {
             )
             .child(self.context_menu_overlay(cx))
             .child(self.tab_context_menu_overlay(cx))
+            .child(self.title_bar_menu_overlay(cx))
             .child(self.split_menu_overlay(cx))
             .children(self.tab_rename_overlay(cx))
             .children(self.drag_overlay(w))

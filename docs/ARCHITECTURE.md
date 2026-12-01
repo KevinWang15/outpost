@@ -1096,6 +1096,16 @@ have separate hit targets. Dragging transfers the existing terminal and its
 draft when the pointer is released. Closing a pane, tab or window confirms
 the affected terminals and keeps any sessions on their machines running.
 
+Desktop records every window's tabs as they change (`workspace/last_session.rs`):
+their order, names, splits and active pane, and what each pane shows, a local
+shell's executable and arguments or an Outpost session's `desktopSessionId`. The
+record is `open-tabs.json` in the profile directory. At the next start it
+becomes `last-session.json`, which **Reopen all tabs from last session** in the
+title bar's menu consumes. The helper's `reopen` command attaches each session
+for a slot its tab reserved. A tab is added once its sessions attached, after the
+tabs before it; sessions that failed or stopped answering are reported together
+in one error window.
+
 New session and Edit session share one GPUI form (`workspace/session_form.rs`).
 It sends the form's fields to the helper, which checks and converts them with
 the web dialogs' code in `shared/sessionSettings.ts`. Edit session saves only

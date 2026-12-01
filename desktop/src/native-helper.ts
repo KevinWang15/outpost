@@ -4,7 +4,13 @@ import { createInterface } from 'node:readline'
 import { join } from 'node:path'
 import { mkdir } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
-import { parseDesktopEntry, type DesktopSessionChoice, type DesktopSessionReference } from '../../shared/desktopAuth'
+import {
+  desktopSessionId,
+  parseDesktopEntry,
+  validDesktopId,
+  type DesktopSessionChoice,
+  type DesktopSessionReference,
+} from '../../shared/desktopAuth'
 import { softwareLabel, type Session } from '../../shared/model'
 import { uuidRegexCaseInsensitive } from '../../shared/schemas'
 import { serverOrigin } from '../../shared/serverOrigin'
@@ -218,6 +224,25 @@ async function openSessionCommand(c: Extract<HelperCommand, { op: 'openSession' 
   throw new Error(`Could not find session ${label}${hint} in your signed-in Outpost servers.`)
 }
 
+/** The session a saved tab's pane showed, from its `desktopSessionId`, if it is one. */
+function savedSession(key: string): DesktopSessionReference | null {
+  let value: unknown
+  try {
+    value = JSON.parse(key)
+  } catch {
+    return null
+  }
+  if (!Array.isArray(value) || value.length !== 4 || !value.every(part => typeof part === 'string')) return null
+  const [server, accountId, targetId, sessionId] = value as string[]
+  if (![accountId, targetId, sessionId].every(validDesktopId)) return null
+  try {
+    if (serverOrigin(server) !== server) return null
+  } catch {
+    return null
+  }
+  return { server, accountId, targetId, sessionId }
+}
+
 /** The title of the error window for a command a person started, such as Create session
  * or a paste. Commands that run on their own (refresh, terminal input, suggestions while
  * typing) have none: Desktop shows their errors in its status bar instead of a window. */
@@ -302,6 +327,13 @@ async function handle(c: HelperCommand) {
     }
     case 'openSession':
       return openSessionCommand(c)
+    case 'reopen': {
+      const ref = savedSession(c.session)
+      if (!ref) throw new Error('The tab names no session Outpost can open.')
+      if (!ownsSession(ref)) throw new Error(`Sign in to ${ref.server} again to reopen this session.`)
+      if (panes.isOpen(desktopSessionId(ref))) return emit('reopened', { window: c.window, slot: c.slot })
+      return panes.attach(await accounts.launch(ref), c.window, c.slot)
+    }
     case 'prefs':
       await prefs.set(
         {
@@ -455,6 +487,7 @@ async function main() {
       const context: Record<string, unknown> = {}
       if ('window' in c && c.window !== undefined) context.window = c.window
       if ('pane' in c && c.pane !== undefined) context.pane = c.pane
+      if (c.op === 'reopen') context.slot = c.slot
       context.op = c.op
       const title = actionTitle(c)
       if (title) context.title = title

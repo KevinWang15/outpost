@@ -42,6 +42,7 @@ pub fn run() {
     app.run(move |cx| {
         init(cx);
         menu::init(cx);
+        workspace::record_open_tabs(cx);
         let local = queue.is_empty();
         hub::Hub::start(queue, cx);
         open_workspace(local, cx).expect("Open Outpost window");

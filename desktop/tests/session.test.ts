@@ -227,12 +227,15 @@ async function exerciseSession(t: TestContext, quitDuringSave: boolean) {
       recent: { title: string }[]
       cols: number
       rows: number
+      slot?: number
     }) => boolean,
   ) {
     for (;;) {
       const item = await received.next()
       assert(!item.done, 'helper exited')
       const e = JSON.parse(item.value)
+      // Only an error the caller waits for is expected.
+      if (e.event === 'error' && match(e)) return e
       assert.notEqual(e.event, 'error', e.message)
       if (e.event === 'links' && e.cells.some((cell: unknown[]) => cell[3] === 'https://example.com/test'))
         linkReceived = true
@@ -285,6 +288,15 @@ async function exerciseSession(t: TestContext, quitDuringSave: boolean) {
   const metadata = await wait(e => e.event === 'session')
   assert.equal(metadata.tool, session.tool)
   await wait(e => e.event === 'connection' && e.state.kind === 'connected')
+  // Reopen all tabs from last session: a session a pane already shows keeps that pane,
+  // and a saved key that names no session is refused, each answered with its slot.
+  cmd({ op: 'reopen', session: catalogue.sessions[0].id, slot: 41, window: 1 })
+  assert.equal((await wait(e => e.event === 'reopened')).slot, 41)
+  cmd({ op: 'reopen', session: '["not a server","a","b","c"]', slot: 42, window: 1 })
+  const refused = await wait(e => e.event === 'error' && e.slot === 42)
+  assert.equal(refused.op, 'reopen')
+  assert.match(refused.message, /names no session/)
+  assert.equal(refused.title, undefined, 'Desktop reports failed reopens together')
   cmd({ op: 'preview', pane, file })
   const failed = await wait(e => e.event === 'previewFailed')
   assert.equal(failed.id, file.id)

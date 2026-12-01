@@ -459,6 +459,43 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// Right-click on the title bar where there are no tabs: new tabs, and the tabs
+    /// from last session. On Windows this takes the place of the caption's system menu.
+    pub(super) fn open_title_bar_menu(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        self.overlay = Some(OverlayMenu::TitleBar(position));
+        cx.notify();
+    }
+
+    pub(super) fn title_bar_menu_overlay(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let position = match self.overlay {
+            Some(OverlayMenu::TitleBar(position)) => Some(position),
+            _ => None,
+        };
+        let mut menu = popup_menu("title-bar-menu", position)
+            .min_width(px(260.))
+            .on_close(cx.listener(|s, _, _, cx| {
+                if matches!(s.overlay, Some(OverlayMenu::TitleBar(_))) {
+                    s.overlay = None;
+                    cx.notify();
+                }
+            }));
+        if position.is_some() {
+            let reopenable = last_session::last_session_tabs(cx);
+            menu = menu
+                .entries(self.open_menu_entries(OpenTarget::NewTab, cx))
+                .entry(MenuEntry::Separator)
+                .entry(
+                    MenuEntry::item_with_icon(
+                        "Reopen all tabs from last session",
+                        LucideIcon::RotateCcw,
+                        cx.listener(|s, _, w, cx| s.reopen_last_session(w, cx)),
+                    )
+                    .with_disabled(reopenable == 0),
+                );
+        }
+        menu
+    }
+
     pub(super) fn chrome(&self, w: &Window, cx: &mut Context<Self>) -> Div {
         let slots = self.strip_slots();
         let active_tab_idx = (self.page == Page::Terminal).then_some(self.current);
@@ -491,7 +528,16 @@ impl Workspace {
             .id("tabs")
             .hide_scrollbar()
             .track_scroll(&self.drag.strip)
-            .overflow_x_scroll();
+            .overflow_x_scroll()
+            // Tabs stop their own right-clicks; the strip's empty space opens the bar's menu.
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|s, e: &MouseDownEvent, w, cx| {
+                    w.prevent_default();
+                    cx.stop_propagation();
+                    s.open_title_bar_menu(e.position, cx);
+                }),
+            );
         for (pos, &slot) in slots.iter().enumerate() {
             let Some(i) = slot else {
                 let preview = self.drag.preview.as_ref().expect("preview slot");
@@ -833,6 +879,16 @@ impl Workspace {
                     .min_w(px(layout.drag_min))
                     .h_full()
                     .window_control_area(WindowControlArea::Drag)
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|s, e: &MouseDownEvent, w, cx| {
+                            w.prevent_default();
+                            cx.stop_propagation();
+                            s.open_title_bar_menu(e.position, cx);
+                        }),
+                    )
+                    // Windows shows the caption's system menu on release unless it is taken.
+                    .on_mouse_up(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                     .when(!cfg!(windows), |area| {
                         area.on_mouse_down(MouseButton::Left, |event, w, _| {
                             if event.click_count == 2 {

@@ -228,6 +228,20 @@ impl Pane {
         cx.new(|cx| Self::new(transport, title, font_size, w, cx))
     }
 
+    /// What reopening this pane after a restart starts: its local shell, in the same
+    /// profile, or the Outpost session it shows. None for a session it cannot name.
+    pub(crate) fn reopen_record(&self) -> Option<serde_json::Value> {
+        match &self.transport {
+            Transport::Local { profile, .. } => Some(serde_json::json!({
+                "local": { "shell": profile.shell, "args": profile.args },
+            })),
+            Transport::Remote(..) => self
+                .session_key
+                .as_ref()
+                .map(|key| serde_json::json!({ "session": key, "title": self.title })),
+        }
+    }
+
     pub(crate) fn restarted_local(&self, w: &mut Window, cx: &mut App) -> Result<Entity<Self>> {
         let Transport::Local { profile, .. } = &self.transport else {
             anyhow::bail!("The local shell profile is unavailable.");

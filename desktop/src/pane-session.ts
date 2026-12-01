@@ -237,11 +237,19 @@ export class PaneRegistry {
     }
   }
 
-  async attach(launch: DesktopLaunch, window?: number) {
+  /** Whether a pane shows the session with this `desktopSessionId`. */
+  isOpen(key: string) {
+    for (const attachment of this.panes.values()) if (attachment.key === key) return true
+    return false
+  }
+
+  /** `slot`: the pane a reopened tab reserved for this session, echoed in `opened`. */
+  async attach(launch: DesktopLaunch, window?: number, slot?: number) {
     if (this.host.closing() || !this.host.ownsSession(launch)) return
     const key = desktopSessionId(launch)
     for (const [pane, existing] of this.panes)
       if (existing.key === key) {
+        if (slot !== undefined) this.host.emit('reopened', { window, slot })
         existing.reconnecting?.abort()
         existing.reconnecting = undefined
         if (existing.launch.loginId === launch.loginId && existing.socket.connected)
@@ -266,6 +274,7 @@ export class PaneRegistry {
       server: launch.server,
       tool: this.host.knownTool(key),
       sessionKey: key,
+      ...(slot !== undefined ? { slot } : {}),
     })
     state.socket.setScrollback(this.host.scrollback())
     state.socket.open()

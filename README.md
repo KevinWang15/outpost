@@ -527,6 +527,12 @@ a divider to resize, or double-click it to restore equal sizes. Use the pane’s
 **…** menu to move it to a tab or window. The **×** in the pane header closes
 that pane. The **×** in the tab strip closes the whole tab.
 
+Right-click the title bar where there are no tabs to open a new tab, or to choose
+**Reopen all tabs from last session**. Desktop records its windows' tabs as it
+runs, so the tabs of the previous run, or of one that crashed, come back in
+their order with their splits. Outpost sessions attach again; local shells start
+again in their profile.
+
 Right-click a tab or the terminal to open terminal actions. You can search
 scrollback, change its limit in **Terminal Settings**, compose a multiline message, clear the screen, copy a selection or
 paste text. Managed panes can attach clipboard images, list session files, preview raster

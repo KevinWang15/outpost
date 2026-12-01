@@ -45,6 +45,10 @@ export type HelperCommand =
   | { op: 'refresh' }
   | { op: 'forget' }
   | { op: 'choose'; value: string; window?: number }
+  /** Reopen all tabs from last session: attach the session a saved pane showed, by its
+   * `desktopSessionId`. `slot` names the pane in the tab being rebuilt; the answer is
+   * `opened` or `reopened` (already open) with that slot, or an `error` carrying it. */
+  | { op: 'reopen'; session: string; slot: number; window: number }
   | {
       op: 'openSession'
       window?: number

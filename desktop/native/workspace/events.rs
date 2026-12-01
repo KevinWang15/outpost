@@ -75,8 +75,21 @@ impl Workspace {
                         pane.session_key = e["sessionKey"].as_str().map(str::to_owned);
                         pane
                     });
+                    // A reopened tab kept this session's place; otherwise it is a new tab.
+                    let p = match e["slot"].as_u64() {
+                        Some(slot) => match self.reopen_attached(slot, n, p, w, cx) {
+                            Ok(()) => return,
+                            Err(p) => p,
+                        },
+                        None => p,
+                    };
                     let id = self.insert(p, w, cx);
                     self.remote.insert(n, id);
+                }
+            }
+            "reopened" => {
+                if let Some(slot) = e["slot"].as_u64() {
+                    self.reopen_skipped(slot, w, cx);
                 }
             }
             "select" => {
@@ -126,6 +139,10 @@ impl Workspace {
                 if pane_id.is_none() || pane_id == active_pane {
                     self.show_toast(pane_id, strval(&e, "message"), false, cx);
                 }
+            }
+            "error" if e["slot"].is_u64() => {
+                let slot = e["slot"].as_u64().unwrap_or(0);
+                self.reopen_failed(slot, &strval(&e, "message"), w, cx);
             }
             "error" => {
                 if let Some(&id) = self.remote.get(&n) {

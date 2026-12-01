@@ -362,9 +362,9 @@ async function handle(c: HelperCommand) {
           const targets = await server.targets(lookup.controller.signal)
           if (!lookup.controller.signal.aborted) emit('targets', { ...context, targets })
         } else {
-          const { tools, missing } = await server.options(c.target, lookup.controller.signal)
+          const { tools, missing, proxies } = await server.options(c.target, lookup.controller.signal)
           if (!lookup.controller.signal.aborted)
-            emit('options', { ...context, target: c.target, tools, missing: missing.map(softwareLabel) })
+            emit('options', { ...context, target: c.target, tools, missing: missing.map(softwareLabel), proxies })
         }
       } catch (error) {
         if (!lookup.controller.signal.aborted) throw error

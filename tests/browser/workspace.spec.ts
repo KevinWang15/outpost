@@ -131,7 +131,16 @@ test('Machines detects installed coding tools, offers auto-setup for unavailable
     lastConnectedAt: null,
     storage: {},
     delivery: 'auto',
-    config: { revision: 1, instructions: null, model: null, mode: null, mcpServers: {}, args: '', env: {} },
+    config: {
+      revision: 1,
+      instructions: null,
+      model: null,
+      mode: null,
+      mcpServers: {},
+      args: '',
+      env: {},
+      proxy: null,
+    },
     conversation: crypto.randomUUID(),
     conversations: [{ id: crypto.randomUUID(), tool: 'deepseek', startedAt: now, movedTo: null }],
     status: 'ready',
@@ -411,4 +420,53 @@ test('a failed worktree creation shows the error and creates no session', async 
   await expect(rows).toHaveCount(initialCount)
   await expect(rows.filter({ hasText: 'feature/rejected' })).toHaveCount(0)
   await expect(source).toBeVisible()
+})
+
+test('a machine defines proxies; sessions choose one, and a proxy in use is kept', async ({ page }) => {
+  await addMachine(page, 'Proxy box')
+  const panel = page.getByRole('region', { name: 'Proxies' })
+  await expect(panel).toContainText('None · sessions connect directly')
+  await panel.getByRole('button', { name: 'Add proxy' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add a proxy' })
+  await dialog.getByLabel('Name', { exact: true }).fill('Office')
+  await dialog.getByLabel('Host', { exact: true }).fill('proxy.example.com')
+  await dialog.getByLabel('Port', { exact: true }).fill('3128')
+  await dialog.getByLabel(/^Username/).fill('me')
+  await dialog.getByLabel('Password', { exact: true }).fill('secret')
+  await dialog.getByLabel('Reach the proxy over TLS').check()
+  await dialog.getByLabel('Skip verifying the proxy’s certificate').check()
+  await dialog.getByRole('button', { name: 'Add proxy' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(panel).toContainText('1 proxy')
+  await expect(panel).toContainText('https://proxy.example.com:3128 · signs in as me · certificate not checked')
+
+  // New session offers the machine's proxies; none is the default.
+  await page.getByRole('button', { name: 'New session' }).first().click()
+  const create = page.getByRole('dialog', { name: 'New session' })
+  const field = create.getByLabel('Proxy')
+  await expect(field).toHaveValue('')
+  await field.selectOption({ label: 'Office' })
+  await create.getByLabel('Name', { exact: true }).fill('Behind the proxy')
+  await create.getByRole('combobox', { name: 'Project directory' }).fill('~/behind-proxy')
+  await create.getByRole('button', { name: 'Create session' }).click()
+  await page
+    .getByRole('dialog', { name: 'Create the directory?' })
+    .getByRole('button', { name: 'Create directory' })
+    .click()
+  await expect(page.getByRole('row').filter({ hasText: 'Behind the proxy' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'More actions for Behind the proxy' }).click()
+  await page.getByRole('menuitem', { name: 'Edit session' }).click()
+  const edit = page.getByRole('dialog', { name: 'Edit Behind the proxy' })
+  await expect(edit.getByLabel('Proxy').locator('option:checked')).toHaveText('Office')
+  await edit.getByRole('button', { name: 'Cancel' }).click()
+
+  // A proxy a session uses cannot be removed.
+  await panel.getByRole('button', { name: 'Remove Office' }).click()
+  await page.getByRole('dialog', { name: 'Remove Office?' }).getByRole('button', { name: 'Remove proxy' }).click()
+  const failure = page.getByRole('alertdialog', { name: 'Could not remove the proxy' })
+  await expect(failure).toContainText('used by Behind the proxy')
+  await failure.getByRole('button', { name: 'OK', exact: true }).click()
+  await page.getByRole('dialog', { name: 'Remove Office?' }).getByRole('button', { name: 'Cancel' }).click()
+  await expect(panel).toContainText('1 proxy')
 })

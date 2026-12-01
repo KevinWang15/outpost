@@ -9,14 +9,13 @@ import {
   type ChatServerMessage,
   type SessionRef,
 } from '../../shared/chatApi'
-import { sessionCreationOptions } from '../../shared/sessionCreation'
 import type { Owner } from '../deployment'
 import { AppError } from '../errors'
 import type { Services } from '../services'
 import {
   createSession,
   deleteSession,
-  inspectTargetSoftware,
+  sessionFormOptions,
   newSessionConversation,
   switchSession,
   terminateSession,
@@ -261,8 +260,7 @@ class Connection implements ChatClient {
         return { ok: true }
       case 'session-options': {
         const context = await this.server.services.resolve(this.owner, message.targetId)
-        const report = await inspectTargetSoftware(this.server.services, context, AbortSignal.timeout(60_000))
-        return { ok: true, data: sessionCreationOptions(report.software) }
+        return { ok: true, data: await sessionFormOptions(this.server.services, context, AbortSignal.timeout(60_000)) }
       }
       case 'directories': {
         const context = await this.server.services.resolve(this.owner, message.targetId)

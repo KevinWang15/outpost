@@ -164,7 +164,7 @@ test('Fork in Chat is the same New session, filled in, on the source machine', a
   const dialog = page.getByRole('dialog', { name: 'Fork Writer', exact: true })
   await expect(dialog.getByLabel('Name')).toHaveValue('Writer (fork)')
   await expect(dialog.getByRole('combobox', { name: 'Project directory' })).toHaveValue(/chat-fork-writer$/)
-  await expect(dialog.getByLabel('Machine')).toBeDisabled()
+  await expect(dialog.getByLabel(/^Machine/)).toBeDisabled()
   await expect(dialog.getByLabel('Instructions')).toHaveValue('Write release notes.')
   await dialog.getByRole('button', { name: 'Fork session', exact: true }).click()
   await expect(dialog).toBeHidden()

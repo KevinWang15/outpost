@@ -45,6 +45,7 @@ import {
 } from './sessions'
 import { socketAddress, statePath, terminalSocket } from './state'
 import { installSshHelpers } from './sshBridgeCore'
+import { listProxies, removeProxy, saveProxy, testProxy } from './proxies'
 
 function remoteError(error: unknown): RemoteError {
   if (error instanceof RegistryError) return { message: error.message, status: error.status, ...errorDetails(error) }
@@ -277,6 +278,13 @@ export async function serveNode(socketName: string) {
           throw new RegistryError('Invalid software inspection request.', 400)
         return inspectSoftware(allSoftware, args.marker)
       },
+      'proxies.list': () => ({ proxies: listProxies() }),
+      'proxies.save': args => saveProxy(args.input, args.id),
+      'proxies.remove': async args => {
+        await removeProxy(args.id)
+        return {}
+      },
+      'proxies.test': args => testProxy(args.id),
       'sessions.list': async () => ({ sessions: await listSessions() }),
       'sessions.get': args => getSession(args.id),
       'sessions.create': async args => {

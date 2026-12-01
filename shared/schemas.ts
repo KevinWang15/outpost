@@ -2,6 +2,7 @@
 // matching types in shared/model.ts are derived from them, so the two cannot
 // drift. Strings exclude control characters unless they carry free text.
 import Type from 'typebox'
+import { proxyId } from './proxies'
 import { harnesses, harnessIds } from './harnesses'
 
 const strict = { additionalProperties: false } as const
@@ -102,8 +103,10 @@ const mcpServers = Type.Record(Type.String(), mcpServer, {
   maxProperties: 16,
   propertyNames: { pattern: '^(?!outpost(?![\\s\\S]))[A-Za-z0-9_-]{1,64}(?![\\s\\S])' },
 })
+/** One of the machine's proxies, or null for none. */
+const proxy = Type.Union([proxyId, Type.Null()])
 /** What a session's coding tool starts with. */
-const launch = { instructions, model: choice, mode: choice, mcpServers, args, env }
+const launch = { instructions, model: choice, mode: choice, mcpServers, args, env, proxy }
 /** Native store location, e.g. { CLAUDE_CONFIG_DIR: '/home/me/.claude' }. */
 const storage = Type.Record(Type.String(), absolutePath, { minProperties: 1, maxProperties: 1 })
 // Each harness pins its own native conversation ID format and storage variable.

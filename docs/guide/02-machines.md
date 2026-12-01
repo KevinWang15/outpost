@@ -31,6 +31,17 @@ Select a machine to view its **Software** panel:
 - Click **Set up** next to any missing tool to install it using its official installer (or offline archives if `OUTPOST_TOOL_ASSET_DIR` is configured on the server). Nex has no installer Outpost runs: install it on the machine first, and **Set up** says so.
 - Open **View setup log** to inspect installation output and diagnostics.
 
+## Proxies
+
+The **Proxies** panel on a machine's page holds proxies for that machine's sessions. Each machine has its own.
+
+- **Add proxy** asks for a name, the type (**HTTP (CONNECT)** or **SOCKS5**), host, port and an optional username and password. An HTTP proxy can be reached over TLS, and **Skip verifying the proxy's certificate** accepts one with a self-signed certificate. **No proxy for** lists hosts, domains (`.example.com`) and IPv4 ranges (`10.0.0.0/8`) that sessions reach directly.
+- Proxies are stored on the machine in `~/.outpost/proxies.json`, readable only by its account. Editing leaves the password field empty: leave it empty to keep the stored password.
+- **Test** checks the proxy the way a session uses it: Outpost opens a session's CONNECT listener on the machine and runs `curl --proxytunnel` with only the proxy variables a coding tool gets, fetching `http://captive.apple.com/hotspot-detect.html`. It passes when the page says Success and reports how long it took. A proxy that shows its own sign-in page fails. The test needs `curl` on the machine.
+- A proxy that a session uses cannot be removed. Change those sessions first.
+
+Sessions choose a proxy in their **Proxy** field (see [Sessions](03-sessions.md#launch-settings)).
+
 ## Checking status and removing a machine
 
 On the Linux machine itself, inspect the active enrollment with:

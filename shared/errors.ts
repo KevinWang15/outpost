@@ -17,6 +17,7 @@ export const errorFields = [
   'mcpServers',
   'args',
   'env',
+  'proxy',
 ] as const
 export type ErrorField = (typeof errorFields)[number]
 export const errorField = (value: unknown): value is ErrorField => (errorFields as readonly unknown[]).includes(value)

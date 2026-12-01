@@ -8,7 +8,8 @@ import {
 import type { DirectorySuggestions, Session, SessionInput, SessionUpdate } from '../../shared/model'
 import { harnessIds } from '../../shared/harnesses'
 import { softwareIds } from '../../shared/schemas'
-import type { SessionCreationOptions } from '../../shared/sessionCreation'
+import type { SessionFormOptions } from '../../shared/sessionCreation'
+import { maxProxies, proxyIdPattern } from '../../shared/proxies'
 import { parseServerTargets } from './server-targets'
 import { ServerApiError } from './server-api'
 
@@ -45,19 +46,26 @@ export function sessionServer(summary: { origin: string; account: DesktopAccount
     async targets(signal: AbortSignal) {
       return parseServerTargets(await request('/targets', { signal }))
     },
-    async options(targetId: string, signal: AbortSignal): Promise<SessionCreationOptions> {
-      const result = (await request(`${path(targetId)}/session-options`, { signal })) as SessionCreationOptions
+    async options(targetId: string, signal: AbortSignal): Promise<SessionFormOptions> {
+      const result = (await request(`${path(targetId)}/session-options`, { signal })) as SessionFormOptions
       if (
         !result ||
         !Array.isArray(result.tools) ||
         !Array.isArray(result.missing) ||
+        !Array.isArray(result.proxies) ||
         result.tools.length > harnessIds.length ||
-        !result.tools.every(tool => harnessIds.includes(tool)) ||
         result.missing.length > softwareIds.length ||
-        !result.missing.every(id => softwareIds.includes(id))
+        result.proxies.length > maxProxies ||
+        !result.tools.every(id => harnessIds.includes(id)) ||
+        !result.missing.every(id => softwareIds.includes(id)) ||
+        !result.proxies.every(item => proxyIdPattern.test(item?.id) && typeof item.name === 'string')
       )
         throw new Error('Invalid session creation options.')
-      return { tools: result.tools, missing: result.missing }
+      return {
+        tools: result.tools,
+        missing: result.missing,
+        proxies: result.proxies.map(({ id, name }) => ({ id, name: name.slice(0, 80) })),
+      }
     },
     async directories(targetId: string, prefix: string, signal: AbortSignal): Promise<DirectorySuggestions> {
       const result = (await request(`${path(targetId)}/directories?path=${encodeURIComponent(prefix)}`, {

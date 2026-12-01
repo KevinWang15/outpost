@@ -9,12 +9,11 @@ import { withRequestSignal } from '../request'
 import type { Services } from '../services'
 import type { SessionCreationRequest, SessionUpdate } from '../../shared/model'
 import { desktopSessionCreationInput, directoryQuery, sessionUpdate } from '../../shared/schemas'
-import { sessionCreationOptions } from '../../shared/sessionCreation'
 import type { TargetContext } from '../sessions'
 import {
   createSession,
   desktopSession,
-  inspectTargetSoftware,
+  sessionFormOptions,
   terminalLaunch,
   terminateSession,
   updateSession,
@@ -103,11 +102,7 @@ export function desktopRoutes(app: FastifyInstance, services: Services, access: 
     return targets.map(({ id, name }) => ({ id, name }) satisfies DesktopTarget)
   })
   app.get<{ Params: TargetParams }>('/api/desktop/targets/:targetId/session-options', async (request, reply) =>
-    withRequestSignal(reply, signal =>
-      asApp(request, async context =>
-        sessionCreationOptions((await inspectTargetSoftware(services, context, signal)).software),
-      ),
-    ),
+    withRequestSignal(reply, signal => asApp(request, context => sessionFormOptions(services, context, signal))),
   )
   app.get<{ Params: TargetParams; Querystring: { path: string } }>(
     '/api/desktop/targets/:targetId/directories',

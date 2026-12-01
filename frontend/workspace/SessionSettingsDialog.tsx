@@ -26,11 +26,14 @@ export default function SessionSettingsDialog({
   session,
   tools,
   directories,
+  proxies = null,
   onSave,
   onRestart,
   onClose,
 }: {
   session: Session
+  /** The machine's proxies for the Proxy field, or null while they load. */
+  proxies?: readonly { id: string; name: string }[] | null
   /** Installed coding tools on the machine (all harnesses shown when omitted). */
   tools?: HarnessId[]
   /** Live directory suggestions on the machine, if available. */
@@ -334,7 +337,13 @@ export default function SessionSettingsDialog({
                 </span>
               </label>
             )}
-            <LaunchFields tool={tool} value={launch} onChange={setLaunch} errorFor={errors.errorFor} />
+            <LaunchFields
+              tool={tool}
+              value={launch}
+              onChange={setLaunch}
+              proxies={proxies}
+              errorFor={errors.errorFor}
+            />
           </fieldset>
         ) : (
           <label className="field">

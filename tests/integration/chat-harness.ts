@@ -72,7 +72,7 @@ export async function chatHarness(names: string[], options: { idleMs?: number; t
       lastConnectedAt: null,
       storage: { CLAUDE_CONFIG_DIR: home },
       delivery: 'auto',
-      config: { revision: 1, instructions, model: null, mode: null, mcpServers: {}, args: '', env: {} },
+      config: { revision: 1, instructions, model: null, mode: null, mcpServers: {}, args: '', env: {}, proxy: null },
       conversation,
       conversations: [{ id: conversation, tool: 'claude', startedAt: new Date().toISOString(), movedTo: null }],
     }
@@ -116,6 +116,7 @@ export async function chatHarness(names: string[], options: { idleMs?: number; t
         model: null,
         mode: null,
         instructions: null,
+        proxy: null,
       },
       { onExit: () => hosts.get(session.id) === host && hosts.delete(session.id), idleMs: options.idleMs },
     )

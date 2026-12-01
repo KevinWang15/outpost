@@ -19,11 +19,14 @@ export default function LaunchFields({
   tool,
   value,
   onChange,
+  proxies,
   errorFor = () => undefined,
 }: {
   tool: HarnessId | undefined
   value: LaunchDraft
   onChange: (value: LaunchDraft) => void
+  /** The machine's proxies for the Proxy field, or null while they load. */
+  proxies?: readonly { id: string; name: string }[] | null
   /** What an error said about one of these fields, until it is edited. */
   errorFor?: (field: ErrorField) => string | undefined
 }) {
@@ -183,6 +186,33 @@ export default function LaunchFields({
           </button>
         </div>
       </details>
+      <label className="field" data-error-field="proxy">
+        <span className="label">Proxy</span>
+        <select
+          name="proxy"
+          value={value.proxy}
+          onChange={event => set({ proxy: event.target.value })}
+          aria-invalid={invalid('proxy')}
+        >
+          <option value="">No proxy · connect directly</option>
+          {(proxies ?? []).map(proxy => (
+            <option key={proxy.id} value={proxy.id}>
+              {proxy.name}
+            </option>
+          ))}
+          {value.proxy && proxies && !proxies.some(proxy => proxy.id === value.proxy) && (
+            <option value={value.proxy}>A removed proxy</option>
+          )}
+        </select>
+        <FieldMessage text={errorFor('proxy')} />
+        <small>
+          {proxies && proxies.length === 0
+            ? 'Add proxies under Proxies on the machine page.'
+            : value.proxy
+              ? `${label} reaches the network through this proxy.`
+              : `${label} connects to the network directly.`}
+        </small>
+      </label>
     </>
   )
 }

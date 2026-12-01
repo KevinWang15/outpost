@@ -11,7 +11,7 @@ import { softwareLabel } from '../../shared/model'
 import { harnesses, harnessLabel } from '../../shared/harnesses'
 import { pagePaths } from '../../shared/pages'
 import type { ChatSession, SessionRef } from '../../shared/chatApi'
-import type { SessionCreationOptions } from '../../shared/sessionCreation'
+import type { SessionFormOptions } from '../../shared/sessionCreation'
 import { Link } from '../ui/Link'
 import ConversationsDialog from '../workspace/ConversationsDialog'
 import FinderDialog from '../workspace/FinderDialog'
@@ -64,14 +64,14 @@ export function NewSessionDialog({
   const [targetId, setTargetId] = useState(machine ?? client.targets[0]?.id ?? '')
   const [loaded, setLoaded] = useState<{
     targetId: string
-    options: SessionCreationOptions | null
+    options: SessionFormOptions | null
     problem: string
   } | null>(null)
   const requestId = useRef(crypto.randomUUID())
   useEffect(() => {
     if (!targetId) return
     let current = true
-    client.call<SessionCreationOptions>({ type: 'session-options', targetId }).then(
+    client.call<SessionFormOptions>({ type: 'session-options', targetId }).then(
       options => current && setLoaded({ targetId, options, problem: '' }),
       error => current && setLoaded({ targetId, options: null, problem: (error as Error).message }),
     )
@@ -89,6 +89,7 @@ export function NewSessionDialog({
   return (
     <SessionDialog
       target={options ? target : null}
+      proxies={options?.proxies ?? null}
       tools={options && !options.missing.length ? options.tools : []}
       conversation={conversation}
       fork={
@@ -172,11 +173,11 @@ export function SessionSettingsChatDialog({ target: selected, onClose }: { targe
   const { client } = useChat()
   const target = plainRef(selected)
   const session = client.session(target)
-  const [tools, setTools] = useState<SessionCreationOptions['tools'] | undefined>(undefined)
+  const [options, setOptions] = useState<SessionFormOptions | null>(null)
   useEffect(() => {
     let active = true
-    client.call<SessionCreationOptions>({ type: 'session-options', targetId: target.targetId }).then(
-      options => active && setTools(options.tools),
+    client.call<SessionFormOptions>({ type: 'session-options', targetId: target.targetId }).then(
+      options => active && setOptions(options),
       () => {},
     )
     return () => {
@@ -191,8 +192,9 @@ export function SessionSettingsChatDialog({ target: selected, onClose }: { targe
   return (
     <SessionSettingsDialog
       session={session}
-      tools={tools}
+      tools={options?.tools}
       directories={directories}
+      proxies={options?.proxies ?? null}
       onClose={onClose}
       onSave={update => client.call<Session>({ type: 'session-update', ...target, update })}
       onRestart={async () => {

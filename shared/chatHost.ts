@@ -167,6 +167,8 @@ export interface ChatLaunch {
   /** The model and mode each conversation starts with, as the tool names them. */
   model: string | null
   mode: string | null
+  /** The machine proxy the coding tool reaches the network through, or null. */
+  proxy: string | null
 }
 
 // Bounds -------------------------------------------------------------------------

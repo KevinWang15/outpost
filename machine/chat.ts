@@ -29,6 +29,8 @@ import { recordEvent } from './events'
 import { followConversation } from './registry'
 import { contentPath, fileLink, filesDirectory } from './files'
 import { readLaunchConfig, socketAddress, statePath } from './state'
+import { openSessionProxy } from './proxies'
+import { proxyIdPattern } from '../shared/proxies'
 import { terminalService } from '../shared/terminalService'
 
 const identifier = (value: unknown): value is string => typeof value === 'string' && keyIdRegex.test(value)
@@ -55,7 +57,8 @@ function validLaunch(value: unknown): value is ChatLaunch {
     Array.isArray(launch.mcpServers) &&
     (launch.instructions === null ||
       (typeof launch.instructions === 'string' && launch.instructions.length <= 32_000)) &&
-    [launch.model, launch.mode].every(value => value === null || (typeof value === 'string' && value.length <= 200))
+    [launch.model, launch.mode].every(value => value === null || (typeof value === 'string' && value.length <= 200)) &&
+    (launch.proxy === null || (typeof launch.proxy === 'string' && proxyIdPattern.test(launch.proxy)))
   )
 }
 
@@ -159,9 +162,19 @@ export class ChatHost {
 
   // Agent --------------------------------------------------------------------------
 
+  private proxy?: Awaited<ReturnType<typeof openSessionProxy>>
+  /** The session's proxy: one CONNECT listener for this host's lifetime, shared by
+   * every agent process it starts. */
+  private async proxyEnvironment() {
+    if (this.launch.proxy === null) return {}
+    this.proxy ??= await openSessionProxy(this.launch.proxy)
+    return this.proxy.environment()
+  }
+
   private async open() {
     const [command, ...args] = this.launch.command
-    const child = spawn(command, args, { cwd: this.launch.cwd, env: this.launch.env, stdio: ['pipe', 'pipe', 'pipe'] })
+    const env = { ...this.launch.env, ...(await this.proxyEnvironment()) }
+    const child = spawn(command, args, { cwd: this.launch.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] })
     this.child = child
     child.stderr!.setEncoding('utf8')
     child.stderr!.on('data', (text: string) => {
@@ -853,6 +866,7 @@ export class ChatHost {
     if (this.idleTimer) clearTimeout(this.idleTimer)
     this.broadcast({ type: 'info', info: this.info })
     this.server?.close()
+    void this.proxy?.close()
     try {
       unlinkSync(statePath(this.launch.socket))
     } catch {

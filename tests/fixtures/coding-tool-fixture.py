@@ -201,6 +201,9 @@ else:
 pid = os.getpid()
 with open('starts.log', 'a') as stream:
     stream.write(str(pid) + '\n')
+# The proxy variables the session gave the tool, for the proxy tests.
+with open('proxy-env.json', 'w') as stream:
+    json.dump({key: value for key, value in os.environ.items() if 'PROXY' in key.upper()}, stream)
 
 
 def start_conversation(record, source, background):

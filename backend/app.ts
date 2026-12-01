@@ -20,6 +20,7 @@ import { targetResolver, type Services } from './services'
 import { TerminalBroker } from './terminal/broker'
 import { ConnectTokens } from './terminal/tokens'
 import { sessionRoutes } from './routes/sessions'
+import { proxyRoutes } from './routes/proxies'
 import { terminalRoutes } from './routes/terminal'
 import { enrollmentRoutes } from './enrollment'
 import { workspaceRoutes } from './routes/workspace'
@@ -223,6 +224,7 @@ export async function createApp(options: AppOptions) {
     history?.forgetTarget(owner, targetId)
   })
   sessionRoutes(app, services, hub)
+  proxyRoutes(app, services)
   terminalRoutes(app, services)
   chatRoutes(app, services, chat)
   logRoutes(app, services)

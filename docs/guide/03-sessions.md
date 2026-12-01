@@ -29,6 +29,7 @@ Every session supports the same configuration:
 - **Arguments**: extra CLI flags parsed with Bash syntax (e.g., `--verbose`). Flags that hijack conversation selection (like `--resume`) are reserved for Outpost.
 - **Environment variables**: `KEY=VALUE` pairs passed to both terminal and Chat drivers.
 - **MCP servers**: standard `mcpServers` JSON objects (`stdio` command or `http` URL) merged alongside Outpost's built-in `outpost` MCP server.
+- **Proxy**: **No proxy** (the default) or one of the machine's [proxies](02-machines.md#proxies). The session's Outpost process then opens a CONNECT proxy on `127.0.0.1` for as long as the session runs, and the coding tool gets `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` pointing at it. Each connection is tunnelled through the machine's proxy unread, so the tool's TLS goes end to end. Only the coding tool and what it starts use it; the machine's connection to Outpost does not.
 
 ## Editing a session
 
@@ -38,7 +39,7 @@ Open **Edit session** from a session's **…** menu to update any session parame
 - **Coding harness**: switch the session to another installed coding tool on the same machine. Remembered conversation IDs from earlier harnesses are preserved on the session.
 - **Project directory**: point the session at a different directory (with live path autocomplete).
 - **Resume conversation ID**: choose a remembered conversation, enter a native ID directly, or click **Start fresh** to clear it so the next start begins a new conversation.
-- **Launch settings & Edit source**: update instructions, model, mode, arguments, environment variables, or MCP servers in the form or as a single JSON document via **Edit source**, with a live **Start command** preview.
+- **Launch settings & Edit source**: update instructions, model, mode, arguments, environment variables, MCP servers, or the proxy in the form or as a single JSON document via **Edit source**, with a live **Start command** preview.
 
 > [!TIP]
 > When you change a running session's harness, directory, conversation ID, or launch settings, Outpost prompts right after saving to **Close and restart now** or apply the changes **Later** on the next start.

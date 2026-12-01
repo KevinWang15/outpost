@@ -109,6 +109,7 @@ export class FakeSessions implements SessionService {
         mcpServers: input.mcpServers ?? {},
         args: input.args ?? '',
         env: input.env ?? {},
+        proxy: input.proxy ?? null,
       },
       conversation,
       conversations: [{ id: conversation, tool: input.tool, startedAt: now, movedTo: null }],

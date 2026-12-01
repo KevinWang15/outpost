@@ -42,6 +42,7 @@ import { readRegistry, session as findSession } from './registry'
 import { InlineImageRewriter, InlineImageStore } from './inlineImages'
 import { Sequences } from './sequences'
 import { readLaunchConfig, socketAddress, statePath } from './state'
+import { openSessionProxy } from './proxies'
 
 interface Launch {
   scrollback?: Scrollback
@@ -54,6 +55,8 @@ interface Launch {
   env: Record<string, string>
   cols: number
   rows: number
+  /** The machine proxy the coding tool reaches the network through, or null. */
+  proxy: string | null
 }
 interface Viewer {
   scrollback?: Scrollback
@@ -90,7 +93,9 @@ export async function serveTerminal() {
       broadcast(terminalFrame('O', osc52.subarray(offset, offset + 65536)))
   }
   const clipboard = adapter.definition.clipboard ? await openTerminalClipboard(launch.env, forwardClipboard) : null
-  const agentEnv = { ...launch.env }
+  // The session's proxy: a CONNECT listener for as long as this terminal runs.
+  const proxy = launch.proxy ? await openSessionProxy(launch.proxy) : null
+  const agentEnv: Record<string, string> = { ...launch.env, ...proxy?.environment() }
   if (clipboard) {
     Object.assign(agentEnv, {
       DISPLAY: clipboard.display,
@@ -546,6 +551,7 @@ export async function serveTerminal() {
       /* Already removed during explicit termination. */
     }
     clipboard?.close()
+    void proxy?.close()
     pty.close()
     term.dispose()
     // Slow readers cannot retain a dead service indefinitely. Healthy viewers

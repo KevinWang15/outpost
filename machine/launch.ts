@@ -23,6 +23,7 @@ import {
 } from './state'
 import { driverStatus } from './drivers'
 import { installSshHelpers } from './sshBridgeCore'
+import { sessionProxy } from './proxies'
 
 type Driver = SessionBinding['driver']
 
@@ -100,6 +101,8 @@ export async function prepare(session: SessionRecord, driver: Driver) {
     )
   }
   const adapter = harness(session.tool)
+  // A removed proxy stops the start rather than going out without it.
+  if (session.config.proxy) sessionProxy(session.config.proxy)
   const environment = environmentFor(session)
   const executable = which(adapter.command, environment.PATH)
   if (!executable)
@@ -232,6 +235,7 @@ export async function startTerminal(session: SessionRecord, cols: number, rows: 
       cols,
       rows,
       scrollback,
+      proxy: session.config.proxy,
     },
     statePath('logs', `${session.id}.log`),
     async () => (await driverStatus(session.id)).terminal !== null,
@@ -262,6 +266,7 @@ export async function startChat(session: SessionRecord) {
       instructions: session.config.instructions,
       model: session.config.model,
       mode: session.config.mode,
+      proxy: session.config.proxy,
     },
     statePath('logs', `${session.id}.chat.log`),
     async () => (await driverStatus(session.id)).chat !== null,

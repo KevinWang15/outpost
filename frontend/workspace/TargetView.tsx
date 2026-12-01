@@ -22,6 +22,8 @@ import { Menu } from '../ui/Menu'
 import { useShowError } from '../ui/error-context'
 import { useToast } from '../ui/toast-context'
 import ConversationsDialog from './ConversationsDialog'
+import { ProxiesPanel } from './ProxiesPanel'
+import { useProxies } from './useProxies'
 import SessionDialog from './SessionDialog'
 import { DeleteConfirm, StopConfirm } from './SessionMenu'
 import SessionSettingsDialog from './SessionSettingsDialog'
@@ -60,6 +62,7 @@ export default function TargetView({
   const showError = useShowError()
   const [available, setAvailable] = useState(target.kind !== 'outbound')
   const { sessions, error, refreshing, refresh } = useSessions(target.id, available)
+  const proxies = useProxies(target.id, available)
   const connectFlow = useConnect(target, refresh)
   const software = useSoftware(target.id, available)
   const [panel, setPanel] = useState<Panel | null>(() =>
@@ -206,6 +209,7 @@ export default function TargetView({
       {available && (
         <>
           <SoftwarePanel target={target} state={software} onInstalled={() => void refresh()} />
+          <ProxiesPanel targetId={target.id} state={proxies} />
           <SessionTable
             sessions={sessions}
             error={missing.length > 0 ? '' : error}
@@ -253,6 +257,7 @@ export default function TargetView({
               : undefined
           }
           directories={directories}
+          proxies={proxies.proxies}
           copyFrom={[...(sessions ?? [])].sort(compareSessionsByRecency).map(session => ({
             key: session.id,
             label: `${session.name} · ${harnessLabel(session.tool)}`,
@@ -272,6 +277,7 @@ export default function TargetView({
           session={panel.session}
           tools={ready ? tools : undefined}
           directories={directories}
+          proxies={proxies.proxies}
           onClose={close}
           onSave={async (update: SessionUpdate) => {
             const updated = await api<Session>(sessionPath(panel.session), 'PATCH', update)

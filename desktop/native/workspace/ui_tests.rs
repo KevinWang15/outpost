@@ -3208,6 +3208,42 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         form.update(|_, w, _| w.remove_window());
         prompts.run_until_parked();
     }
+    // The session form's Proxy field: no proxy by default, then one of the machine's.
+    {
+        let (bridge, commands) = Bridge::recording();
+        let mut form = prompts.open_window(move |w, cx| {
+            let mut s = Workspace::new(false, w, cx);
+            s.bridge = Some(bridge);
+            s
+        });
+        let office = "a".repeat(32);
+        form.update(|s, w, cx| {
+            let origin = "https://example.com";
+            s.create_form(origin.into(), "first".into(), w, cx);
+            s.event(
+                json!({"event":"targets","origin":origin,"accountId":"first","targets":[{"id":"machine","name":"dev-box"}]}),
+                w,
+                cx,
+            );
+            s.event(
+                json!({"event":"options","origin":origin,"accountId":"first","target":"machine","tools":["claude"],"missing":[],"proxies":[{"id":office,"name":"Office"}]}),
+                w,
+                cx,
+            );
+            assert_eq!(s.form.proxy, "", "sessions connect directly unless set");
+            s.form.name.update(cx, |name, cx| name.set_value_silent("Proxied", cx));
+            s.form.set_directory_silent("~/proxied", cx);
+            s.form.cancel_directory_lookups(false, cx);
+            s.form.proxy = office.clone();
+            s.submit(w, cx);
+        });
+        let created = std::iter::from_fn(|| commands.try_recv().ok())
+            .find(|c| c["op"] == "create")
+            .expect("the form creates the session");
+        assert_eq!(created["form"]["draft"]["proxy"], office);
+        form.update(|_, w, _| w.remove_window());
+        prompts.run_until_parked();
+    }
     // Reopen all tabs from last session: the record keeps each tab's place, name and
     // splits and what each pane shows; reopening rebuilds the tabs in their order, each
     // once its Outpost sessions attached, and reports the sessions it could not reopen.

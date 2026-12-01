@@ -47,6 +47,7 @@ export default function SessionDialog({
   description,
   copyFrom = [],
   fork,
+  proxies = null,
   onSave,
   onClose,
 }: {
@@ -63,6 +64,8 @@ export default function SessionDialog({
   /** Sessions to offer under Copy settings from. */
   copyFrom?: SettingsSource[]
   fork?: ForkSource
+  /** The machine's proxies for the Proxy field, or null while they load. */
+  proxies?: readonly { id: string; name: string }[] | null
   onSave: (input: SessionInput) => Promise<void>
   onClose: () => void
 }) {
@@ -318,7 +321,14 @@ export default function SessionDialog({
                   )}
                 </>
               )}
-              <LaunchFields key={copied} tool={tool} value={launch} onChange={setLaunch} errorFor={errors.errorFor} />
+              <LaunchFields
+                key={copied}
+                tool={tool}
+                value={launch}
+                onChange={setLaunch}
+                proxies={proxies}
+                errorFor={errors.errorFor}
+              />
             </>
           )}
         </fieldset>

@@ -35,6 +35,7 @@ import {
 } from './registry'
 import { chatSocket, expandHomePath, locked, now, statePath, terminalSocket, validateBashArgs } from './state'
 import { Scan } from './stores'
+import { sessionProxy } from './proxies'
 
 async function describe(record: SessionRecord, registry: Registry): Promise<Session> {
   const { terminal, chat } = await driverStatus(record.id)
@@ -70,7 +71,8 @@ export async function getSession(id: unknown) {
   return describe(findSession(registry, id), registry)
 }
 
-function validLaunch({ env, args, mcpServers }: LaunchSettings) {
+function validLaunch({ env, args, mcpServers, proxy }: LaunchSettings) {
+  if (proxy) sessionProxy(proxy)
   if (Buffer.byteLength(JSON.stringify({ env, args, mcpServers })) > 32 * 1024)
     throw new RegistryError('Environment variables, arguments and MCP servers must fit within 32 KiB.', 400)
   const problem = validateBashArgs(args)
@@ -113,7 +115,7 @@ function createWorktree(source: string, destination: string, branch: string) {
   run('worktree', 'add', '-b', branch, '--', destination, 'HEAD')
 }
 
-const launchKeys = ['instructions', 'model', 'mode', 'mcpServers', 'args', 'env'] as const
+const launchKeys = ['instructions', 'model', 'mode', 'mcpServers', 'args', 'env', 'proxy'] as const
 const launchOf = (source: Partial<LaunchSettings>): LaunchSettings => ({
   instructions: source.instructions?.trim() || null,
   model: source.model?.trim() || null,
@@ -121,6 +123,7 @@ const launchOf = (source: Partial<LaunchSettings>): LaunchSettings => ({
   mcpServers: source.mcpServers ?? {},
   args: source.args ?? '',
   env: source.env ?? {},
+  proxy: source.proxy ?? null,
 })
 
 interface Creation {

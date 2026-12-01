@@ -930,6 +930,45 @@ removal. A `file-receive` stream stores exactly the declared number of bytes;
 a `file-read` stream sends one file's metadata, then its bytes. Removing a file
 leaves its source alone; deleting a managed session removes its store.
 
+### Session proxies
+
+A machine defines proxies for its sessions' coding tools in
+`~/.outpost/proxies.json` (owner-only, validated on every read;
+`machine/proxies.ts`). Each is an HTTP CONNECT proxy, optionally reached over
+TLS with or without verifying the proxy's own certificate, or a SOCKS5 proxy
+(username and password authentication, host names resolved by the proxy), with
+an optional username and password and a No proxy list. Clients list and edit
+them through the node (`proxies.list`, `.save`, `.remove`, `.test`) and see
+`hasPassword`, never the password. A save without a password keeps the stored
+one. A proxy a session names cannot be removed. `proxies.test` opens a session
+listener and runs `curl --proxytunnel` with only the listener's variables,
+fetching `http://captive.apple.com/hotspot-detect.html`. A pass needs HTTP 200
+and the Success page. A failure reports the listener's reason when a tunnel
+failed, else curl's.
+
+A session names one proxy by ID in its launch configuration, or none (the
+default). When it starts, the process that runs the coding tool, the terminal
+service or the chat host, opens its own CONNECT listener on a random
+`127.0.0.1` port (`machine/proxyTunnel.ts`) and closes it when it exits. The
+coding tool gets `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and their lowercase
+forms as `http://outpost:<password>@127.0.0.1:<port>`, with a random password
+per listener, `NO_PROXY` (this machine plus the proxy's list) and
+`NODE_USE_ENV_PROXY=1`. The listener:
+
+- answers a wrong or missing password with `407` and anything but `CONNECT`
+  with `405`. Plain-HTTP requests through a proxy are not supported;
+- reads the machine's proxy afresh for each tunnel, so edits apply to the next
+  connection and a removed proxy fails it with `502`;
+- connects hosts in No proxy directly and others through the machine's proxy,
+  answering `502` with the reason when the tunnel fails;
+- after `200 Connection established`, copies bytes in both directions without
+  reading them. The coding tool's own TLS runs end to end to its provider.
+
+Only the coding tool's environment changes, along with the processes it starts,
+which inherit it. The machine's connection to Outpost and software setup never
+use a session proxy, and the Outpost MCP server reaches the node over its local
+socket. A session that names a removed proxy fails to start and says so.
+
 ### Outpost MCP
 
 Every launch, whichever driver (terminal or chat) and harness runs it, gets
@@ -1230,14 +1269,15 @@ current conversation.
 | Event log (activity changes, conversation changes, driver starts and exits) | `~/.outpost/events/events.ndjson`, rotated once at 4 MiB to `events.1.ndjson` |
 | Image file-path pastes (explicit and fallback) | `~/.outpost/clipboard/<session>/` (newest 20) |
 | Session files | `~/.outpost/files/<session>/<file-id>/` (`metadata.json`, `content/<name>`) |
+| Proxies for sessions' coding tools | `~/.outpost/proxies.json` |
 | Kimi Code plugin | `~/.outpost/integrations/kimi/` |
 | Antigravity CLI plugin | `~/.outpost/integrations/antigravity/` |
 | Claude Code chat adapter | `~/.outpost/agents/claude-agent-acp-<version>/`, linked from `~/.outpost/bin/` |
 | Outpost machine service and helpers | `~/.outpost/bin/` |
 
 A session record holds its name, tool, directory, pinned native store, its
-configuration (instructions, model, mode, MCP servers, arguments and
-environment, with a revision that changes only when one of them does)
+configuration (instructions, model, mode, MCP servers, arguments,
+environment and proxy, with a revision that changes only when one of them does)
 and its conversation timeline; the last conversation is current, and one that
 another session resumed names where it moved. Every registry write holds the
 registry lock and replaces the file atomically. Records are validated

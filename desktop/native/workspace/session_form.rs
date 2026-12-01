@@ -325,6 +325,9 @@ pub(super) struct SessionForm {
     server_select: Entity<ComboBoxState<String>>,
     machine_select: Entity<ComboBoxState<String>>,
     tool_select: Entity<ComboBoxState<String>>,
+    /// One of the machine's proxies for the coding tool, or "" for none.
+    pub(super) proxy: String,
+    proxy_select: Entity<ComboBoxState<String>>,
     directory: Entity<PathInputState>,
     pending_dirs: Rc<RefCell<HashMap<u64, DirReply>>>,
     create_directory: bool,
@@ -343,7 +346,7 @@ pub(super) struct SessionForm {
     pub(super) reveal: FieldReveal,
     /// Loading the server's machines, or the machine's coding tools, failed.
     pub(super) lookup_failed: bool,
-    _subscriptions: [Subscription; 6],
+    _subscriptions: [Subscription; 7],
 }
 
 impl SessionForm {
@@ -422,6 +425,22 @@ impl SessionForm {
                         s.form.follow_tool_conversation(cx);
                         cx.notify();
                     }
+                }
+            },
+        );
+
+        let proxy_select = cx.new(|cx| {
+            ComboBoxState::new(Vec::new(), cx)
+                .placeholder("No proxy · connect directly")
+                .empty_message("No matching proxies.")
+                .clearable(false)
+        });
+        let proxy_sub = cx.subscribe(
+            &proxy_select,
+            |s: &mut Workspace, _, event: &ComboBoxEvent<String>, cx| {
+                if let ComboBoxEvent::Change(values) = event {
+                    s.form.proxy = values.first().cloned().unwrap_or_default();
+                    cx.notify();
                 }
             },
         );
@@ -547,6 +566,8 @@ impl SessionForm {
             server_select,
             machine_select,
             tool_select,
+            proxy: String::new(),
+            proxy_select,
             directory,
             pending_dirs,
             create_directory: false,
@@ -563,7 +584,7 @@ impl SessionForm {
             field_error: None,
             reveal: FieldReveal::default(),
             lookup_failed: false,
-            _subscriptions: [name_sub, server_sub, machine_sub, tool_sub, dir_sub, branch_sub],
+            _subscriptions: [name_sub, server_sub, machine_sub, tool_sub, dir_sub, branch_sub, proxy_sub],
         }
     }
 
@@ -600,6 +621,7 @@ impl SessionForm {
     }
 
     fn reset_inputs(&mut self, cx: &mut App) {
+        self.proxy.clear();
         self.directory
             .update(cx, |d, cx| d.set_value_silent("", cx));
         for input in [&self.args, &self.model, &self.mode, &self.conversation] {
@@ -654,6 +676,7 @@ impl SessionForm {
         for variable in items(&draft["env"]) {
             self.push_env(&strval(variable, "name"), &strval(variable, "value"), cx);
         }
+        self.proxy = strval(draft, "proxy");
         self.delivery_auto = e["delivery"] != "manual";
         // Open when something in it is set, as the web's disclosure does.
         self.launch_open = self.configured_launch_summary(cx).is_some();
@@ -694,6 +717,7 @@ impl SessionForm {
                 "servers": self.servers.read(cx).value(),
                 "args": self.args.read(cx).value(),
                 "env": env,
+                "proxy": self.proxy,
             },
         })
     }
@@ -704,7 +728,9 @@ impl SessionForm {
         match field {
             "name" | "tool" | "rootDir" => wire[field].clone(),
             "mcpServers" => wire["draft"]["servers"].clone(),
-            "instructions" | "model" | "mode" | "args" | "env" => wire["draft"][field].clone(),
+            "instructions" | "model" | "mode" | "args" | "env" | "proxy" => {
+                wire["draft"][field].clone()
+            }
             "branch" => json!(self.branch.read(cx).value()),
             "conversation" => json!(self.conversation.read(cx).value()),
             _ => Value::Null,
@@ -756,6 +782,7 @@ impl SessionForm {
             "model" => Some(self.model.read(cx).focus_handle(cx)),
             "mode" => Some(self.mode.read(cx).focus_handle(cx)),
             "mcpServers" => Some(self.servers.read(cx).focus_handle(cx)),
+            "proxy" => Some(self.proxy_select.read(cx).focus_handle(cx)),
             "args" => Some(self.args.read(cx).focus_handle(cx)),
             "env" => self.env_rows.first().map(|r| r.name.read(cx).focus_handle(cx)),
             _ => None,
@@ -991,7 +1018,29 @@ impl Workspace {
         });
     }
 
+    /// The machine's proxies, from its options, for the Proxy field. A proxy the session
+    /// names but the machine no longer has stays visible, so saving does not drop it.
+    pub(super) fn sync_proxy_select(&mut self, cx: &mut Context<Self>) {
+        let mut options = vec![ComboBoxOption::new(String::new(), "No proxy · connect directly")
+            .icon(LucideIcon::Globe)];
+        let listed = items(&self.form.options["proxies"]);
+        for proxy in listed {
+            options.push(
+                ComboBoxOption::new(strval(proxy, "id"), strval(proxy, "name")).icon(LucideIcon::Globe),
+            );
+        }
+        let chosen = self.form.proxy.clone();
+        if !chosen.is_empty() && !listed.iter().any(|p| strval(p, "id") == chosen) {
+            options.push(ComboBoxOption::new(chosen.clone(), "A removed proxy").icon(LucideIcon::CircleX));
+        }
+        self.form.proxy_select.update(cx, |cb, cx| {
+            cb.set_options(options, cx);
+            cb.set_values_silent(Some(chosen), cx);
+        });
+    }
+
     pub(super) fn sync_tool_select(&mut self, cx: &mut Context<Self>) {
+        self.sync_proxy_select(cx);
         let pending = !self.form.target.is_empty() && self.form.options.is_null();
         let checking = pending && !self.form.lookup_failed;
         let failed = pending && self.form.lookup_failed;
@@ -1613,6 +1662,23 @@ impl Workspace {
                     }),
             );
         }
+        let proxy_problem = self.form.field_problem("proxy", cx);
+        let proxy_hint = if items(&self.form.options["proxies"]).is_empty() && !self.form.options.is_null() {
+            "Add proxies under Proxies on the machine page.".to_owned()
+        } else if self.form.proxy.is_empty() {
+            format!("{tool_name} connects to the network directly.")
+        } else {
+            format!("{tool_name} reaches the network through this proxy.")
+        };
+        details_card = details_card.child(card_divider()).child(
+            col()
+                .gap(px(7.))
+                .p(px(16.))
+                .child(field_label("Proxy"))
+                .child(marked(styled_select(&self.form.proxy_select), &proxy_problem))
+                .children(proxy_problem.map(|m| field_problem_note(m, &self.form.reveal)))
+                .child(text(proxy_hint, 11.5, 0x7e7e7e)),
+        );
         if !creating {
             let conversation_problem = self.form.field_problem("conversation", cx);
             details_card = details_card

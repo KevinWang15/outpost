@@ -10,6 +10,8 @@ import type { TerminalTicket } from '../../shared/protocol'
 import { createApp } from '../../backend/app'
 import { LocalDeployment } from '../../backend/deployment'
 import { api, provisionMachine, fixtureHome, removeHome, TerminalClient } from './helpers'
+import { connect as netConnect, createServer, type AddressInfo, type Socket } from 'node:net'
+import { proxyTestUrl, type ProxyTestResult, type ProxyView } from '../../shared/proxies'
 
 const execute = promisify(execFile)
 /** An Outpost server on loopback whose local target is a fixture home. */
@@ -294,5 +296,121 @@ test(
     clients.push(client)
     await client.message('ready')
     await client.text('OUTPOST_FIXTURE_READY')
+  },
+)
+
+test(
+  "a session set to a machine proxy gets its own CONNECT listener in its coding tool's environment",
+  { timeout: 60_000, skip: process.platform !== 'linux' },
+  async t => {
+    // The site, and the machine's proxy in front of it, which wants user:secret.
+    const site = createServer(socket => socket.pipe(socket))
+    const seen: string[] = []
+    const upstream = createServer(client => {
+      client.on('error', () => {})
+      client.once('data', chunk => {
+        const head = chunk.toString('latin1')
+        seen.push(head.split('\r\n')[0])
+        if (!head.includes(`Proxy-Authorization: Basic ${Buffer.from('user:secret').toString('base64')}`))
+          return client.end('HTTP/1.1 407 Proxy Authentication Required\r\n\r\n')
+        const [host, port] = head.split(' ')[1].split(':')
+        // Test's page, served from here: the test needs no internet.
+        if (host === 'captive.apple.com') {
+          client.write('HTTP/1.1 200 Connection established\r\n\r\n')
+          const page = '<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>'
+          return client.once('data', () =>
+            client.end(`HTTP/1.1 200 OK\r\nContent-Length: ${page.length}\r\n\r\n${page}`),
+          )
+        }
+        const next = netConnect(Number(port), host, () => {
+          client.write('HTTP/1.1 200 Connection established\r\n\r\n')
+          client.pipe(next).pipe(client)
+        })
+      })
+    })
+    for (const server of [site, upstream]) {
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+      t.after(() => server.close())
+    }
+    const port = (server: typeof site) => (server.address() as AddressInfo).port
+    const app = await localApp(t)
+    const target = await app.request<Target>('POST', '/targets', { kind: 'local', name: 'Behind a proxy' }, 201)
+    app.provision(target.id)
+    const proxy = await app.request<ProxyView>(
+      'POST',
+      `/targets/${target.id}/proxies`,
+      {
+        name: 'Office',
+        type: 'http',
+        host: '127.0.0.1',
+        port: port(upstream),
+        username: 'user',
+        password: 'secret',
+        tls: false,
+        skipTlsVerify: false,
+        noProxy: ['.corp.example'],
+      },
+      201,
+    )
+    assert.equal(proxy.hasPassword, true)
+    assert.equal('password' in proxy, false)
+    assert.deepEqual(await app.request<ProxyView[]>('GET', `/targets/${target.id}/proxies`), [proxy])
+    // Test fetches its page through a session listener, as a coding tool would.
+    const tested = await app.request<ProxyTestResult>('POST', `/targets/${target.id}/proxies/${proxy.id}/test`, {})
+    assert.deepEqual({ ...tested, milliseconds: 0 }, { url: proxyTestUrl, milliseconds: 0, direct: false })
+    assert.ok(seen.includes('CONNECT captive.apple.com:80 HTTP/1.1'))
+
+    const session = await app.request<Session>(
+      'POST',
+      `/targets/${target.id}/sessions`,
+      { name: 'Proxied', rootDir: '~/proxied', tool: 'claude', createDirectory: true, proxy: proxy.id },
+      201,
+    )
+    assert.equal(session.config.proxy, proxy.id)
+    const { token } = await app.request<TerminalTicket>(
+      'POST',
+      `/targets/${target.id}/sessions/${session.id}/connect`,
+      {},
+    )
+    const client = new TerminalClient(`ws://127.0.0.1:${app.port}/api/terminal?token=${encodeURIComponent(token)}`)
+    app.clients.push(client)
+    await client.message('ready')
+    await client.text('OUTPOST_FIXTURE_READY')
+    const env = JSON.parse(await readFile(join(app.home, 'proxied', 'proxy-env.json'), 'utf8'))
+    const url = new URL(env.HTTPS_PROXY)
+    assert.equal(url.username, 'outpost')
+    assert.equal(url.hostname, '127.0.0.1')
+    assert.equal(env.HTTP_PROXY, env.HTTPS_PROXY)
+    assert.equal(env.NO_PROXY, 'localhost,127.0.0.1,::1,.corp.example')
+    assert.equal(env.NODE_USE_ENV_PROXY, '1')
+
+    // What the coding tool does with it: a CONNECT tunnel to its site, through the proxy.
+    const reply = await new Promise<{ status: string; socket: Socket }>((resolve, reject) => {
+      const socket = netConnect(Number(url.port), '127.0.0.1', () =>
+        socket.write(
+          `CONNECT 127.0.0.1:${port(site)} HTTP/1.1\r\nHost: 127.0.0.1:${port(site)}\r\n` +
+            `Proxy-Authorization: Basic ${Buffer.from(`outpost:${url.password}`).toString('base64')}\r\n\r\n`,
+        ),
+      )
+      socket.once('data', chunk => resolve({ status: chunk.toString('latin1'), socket }))
+      socket.on('error', reject)
+    })
+    assert.match(reply.status, /^HTTP\/1\.1 200 /)
+    const echoed = await new Promise<string>(resolve => {
+      reply.socket.once('data', chunk => resolve(chunk.toString()))
+      reply.socket.write('bytes the tool sends')
+    })
+    reply.socket.destroy()
+    assert.equal(echoed, 'bytes the tool sends')
+    assert.ok(seen.includes(`CONNECT 127.0.0.1:${port(site)} HTTP/1.1`))
+
+    // A proxy in use stays until its sessions choose another.
+    const refused = await app.request<{ message: string; field?: string }>(
+      'DELETE',
+      `/targets/${target.id}/proxies/${proxy.id}`,
+      undefined,
+      409,
+    )
+    assert.match(refused.message, /used by Proxied/)
   },
 )

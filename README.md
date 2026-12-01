@@ -88,6 +88,12 @@ Use `~/.outpost/bin/outpost-terminal status` to inspect an active or pending enr
 1. Run `~/.outpost/bin/outpost-terminal unenroll` as the original Linux execution user. This releases the machine, stops starting its outbound connection at boot and keeps coding sessions and files in that account. To remove the executable too, stop the sessions first and use `uninstall` in place of `unenroll`.
 2. Choose **Remove machine** in the old workspace. This closes its connections and revokes its outbound credential even when the machine is offline. Remove the old hosted account’s authorized SSH key if you granted it exclusively for Outpost.
 
+### Proxies
+
+**Proxies** on the machine page holds the proxies that machine's sessions can use: an HTTP CONNECT proxy, optionally reached over TLS (with **Skip verifying the proxy's certificate** for one with a self-signed certificate), or a SOCKS5 proxy, each with an optional username and password and a **No proxy for** list. They are stored on the machine in `~/.outpost/proxies.json`, readable only by its account, and Outpost never sends a stored password back to a client. **Test** opens a session's CONNECT listener and fetches `http://captive.apple.com/hotspot-detect.html` with `curl --proxytunnel` and only the proxy variables a coding tool gets, so it fails for the same reasons a session would. It needs `curl` on the machine.
+
+A session connects directly unless its **Proxy** field names one of these. Then the session's own Outpost process opens a CONNECT proxy on a random `127.0.0.1` port, with a random password, for as long as the session runs, and the coding tool gets `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` for it. Each tunnel goes through the machine's proxy, or directly for a host in its No proxy list. Outpost only opens tunnels and passes their bytes along unread, so the coding tool's TLS runs end to end to its provider as with any proxy it is configured for. The setting affects only the coding tool and the processes it starts: the machine's connection to Outpost is unchanged. The listener accepts only `CONNECT`; a tool that sends plain HTTP requests to a proxy gets an error asking to add that host to No proxy.
+
 Each new workspace entry has its own machine identity, including when you add the same address again. Each Linux account enrolls on its own, so two accounts on one host are two machines, each with its own sessions and files.
 
 ## Edit a session and its conversations
@@ -95,7 +101,7 @@ Each new workspace entry has its own machine identity, including when you add th
 **Edit session** in a session’s **…** menu changes its name, how messages reach
 its terminal, its coding tool and project directory, its instructions and, under
 **Model, MCP servers and launch**, its model, agent mode for Chat, MCP servers,
-arguments and environment. In Outpost Desktop, **Edit session…** is in a managed
+arguments and environment, and the machine proxy it uses. In Outpost Desktop, **Edit session…** is in a managed
 pane's **…** menu and the terminal's right-click menu. The name and message
 delivery change at once. The rest applies when the session next starts: a running
 session shows **Changes apply at the next start** with **Restart now**, which
@@ -114,7 +120,8 @@ same settings as one JSON document, for editing or pasting in bulk:
     "db": { "command": "npx", "args": ["-y", "my-db-mcp"], "env": { "DB_URL": "…" } }
   },
   "args": "",
-  "env": {}
+  "env": {},
+  "proxy": null
 }
 ```
 
@@ -134,6 +141,8 @@ same settings as one JSON document, for editing or pasting in bulk:
   server takes them.
 - **Arguments** (Bash syntax) are added to the terminal command, and the
   **environment** applies to both.
+- **Proxy** is one of the machine's [proxies](#proxies), by ID in Edit source,
+  or none.
 
 **New session** can start from another session's settings: **Copy settings
 from** fills in its instructions, model, mode, MCP servers, arguments and

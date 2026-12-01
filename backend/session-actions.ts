@@ -6,6 +6,8 @@ import type { ChatHub } from './chat/hub'
 import { AppError } from './errors'
 import type { Services } from './services'
 import { launchSize, type TargetContext } from './sessions'
+import type { ProxyView } from '../shared/proxies'
+import { sessionCreationOptions, type SessionFormOptions } from '../shared/sessionCreation'
 
 const machine = (context: TargetContext) => ({ id: context.target.id, name: context.target.name })
 const named = (session: Session) => ({ id: session.id, name: session.name })
@@ -174,6 +176,20 @@ export function desktopSession(session: Session, target: { id: string; name: str
     tool: session.tool,
     lastUsedAt: Number.isFinite(parsed) && parsed >= 0 ? parsed : 0,
   }
+}
+
+/** A session form's options for Chat and Outpost Desktop: the machine's coding tools,
+ * what it is missing, and its proxies. */
+export async function sessionFormOptions(
+  services: Services,
+  context: TargetContext,
+  signal: AbortSignal,
+): Promise<SessionFormOptions> {
+  const [report, { proxies }] = await Promise.all([
+    inspectTargetSoftware(services, context, signal),
+    context.machine.call<{ proxies: ProxyView[] }>('proxies.list', {}, { signal }),
+  ])
+  return { ...sessionCreationOptions(report.software), proxies: proxies.map(({ id, name }) => ({ id, name })) }
 }
 
 export async function inspectTargetSoftware(services: Services, context: TargetContext, signal: AbortSignal) {

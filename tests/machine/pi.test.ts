@@ -114,7 +114,16 @@ test('a turn ends with an answer that calls no tool and stopped for good', () =>
 test('launches: Pi names its session and loads Outpost’s extension; omp gets a plugin with Outpost’s server', async t => {
   const { home } = store(t)
   const session = record(home, 'pi', uuid, {
-    config: { revision: 1, instructions: 'Be brief.', model: 'mock/m1', mode: null, mcpServers: {}, args: '', env: {} },
+    config: {
+      revision: 1,
+      instructions: 'Be brief.',
+      model: 'mock/m1',
+      mode: null,
+      mcpServers: {},
+      args: '',
+      env: {},
+      proxy: null,
+    },
   })
   const launch = {
     session,

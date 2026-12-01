@@ -1169,6 +1169,25 @@ textarea.code,
     }
   }
 }
+.software-details li.proxy-row {
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  gap: 6px;
+}
+.proxy-name {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  > strong,
+  > small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  > small {
+    color: var(--muted);
+    font-size: 12px;
+  }
+}
 .software-group {
   display: grid;
   gap: 6px;

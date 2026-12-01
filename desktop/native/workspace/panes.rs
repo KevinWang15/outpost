@@ -479,6 +479,11 @@ impl Workspace {
                 LucideIcon::Settings2,
                 Self::open_edit_session,
             ));
+            entries.push(item(
+                "Fork Outpost session…",
+                LucideIcon::GitFork,
+                Self::open_fork_session,
+            ));
         }
         entries.extend([MenuEntry::destructive_item(
             "Close pane",
@@ -671,6 +676,11 @@ impl Workspace {
                 ))
                 .when(self.is_managed(pane_id, cx), |menu| {
                     menu.entry(MenuEntry::item_with_icon(
+                        "Edit session…",
+                        LucideIcon::Settings2,
+                        cx.listener(move |s, _, w, cx| s.open_edit_session(pane_id, w, cx)),
+                    ))
+                    .entry(MenuEntry::item_with_icon(
                         "Fork Outpost session…",
                         LucideIcon::GitFork,
                         cx.listener(move |s, _, w, cx| s.open_fork_session(pane_id, w, cx)),
@@ -935,6 +945,11 @@ impl Workspace {
                         "Edit session…",
                         LucideIcon::Settings2,
                         cx.listener(move |s, _, w, cx| s.open_edit_session(id, w, cx)),
+                    ))
+                    .entry(MenuEntry::item_with_icon(
+                        "Fork Outpost session…",
+                        LucideIcon::GitFork,
+                        cx.listener(move |s, _, w, cx| s.open_fork_session(id, w, cx)),
                     ));
             }
         }

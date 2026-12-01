@@ -51,7 +51,7 @@ Open **Edit session** from a session's **…** menu to update any session parame
 
 ## Forking a session
 
-Choose **Fork** in a session's **…** menu on the web, or **Fork Outpost session…** when you right-click its tab in Outpost Desktop. Both open New session filled in from the source: the same machine, coding tool, directory and launch settings, named "‹name› (fork)", with a fresh conversation. You can change any of it before you click **Fork session**.
+Choose **Fork** in a session's **…** menu on the web, or **Fork Outpost session…** in Outpost Desktop, from the right-click menu of the session's tab or terminal, or its pane's **…** menu. Both open New session filled in from the source: the same machine, coding tool, directory and launch settings, named "‹name› (fork)", with a fresh conversation. You can change any of it before you click **Fork session**.
 
 - **Same directory**: leave **New Git branch** empty, and the fork works in the source's directory.
 - **New Git worktree**: enter a branch, such as `feature/new-login`, and the directory moves to a worktree beside the source (`~/project-feature-new-login`) until you type one yourself; **Use suggested directory** brings the suggestion back. The branch starts at the source directory's current commit, and uncommitted changes stay in the source. Git must be installed, and an invalid repository, an existing branch or an existing directory stops the fork before any session is created.

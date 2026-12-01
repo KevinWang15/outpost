@@ -100,8 +100,8 @@ Each new workspace entry has its own machine identity, including when you add th
 **Edit session** in a session’s **…** menu changes its name, how messages reach
 its terminal, its coding tool and project directory, its instructions and, under
 **Model, MCP servers and launch**, its model, agent mode for Chat, MCP servers,
-arguments and environment, and the machine proxy it uses. In Outpost Desktop, **Edit session…** is in a managed
-pane's **…** menu and the terminal's right-click menu, with the same fields. The name and message
+arguments and environment, and the machine proxy it uses. In Outpost Desktop, **Edit session…** is in the right-click menu of a session's
+tab and of its terminal, and in a pane's **…** menu, with the same fields. The name and message
 delivery change at once. The rest applies when the session next starts: saving a
 running session asks whether to **Close and restart now**, showing the next start
 command, and restarts it in the same conversation. Until it restarts, the web
@@ -210,8 +210,8 @@ meaning while `version` is 1.
 
 ## Fork a session
 
-Choose **Fork** in a session’s **…** menu, or **Fork Outpost session…** on its
-tab in Outpost Desktop. Both open New session filled in from the source: its
+Choose **Fork** in a session’s **…** menu, or **Fork Outpost session…** in
+Outpost Desktop's right-click menu of its tab or terminal, or its pane's **…** menu. Both open New session filled in from the source: its
 machine, coding tool, directory and launch settings, named “‹name› (fork)”,
 with a fresh conversation.
 

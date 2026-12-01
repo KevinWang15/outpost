@@ -90,17 +90,8 @@ export abstract class Harness {
   /** Allocate a conversation the tool will use, without a model request; null for a
    * tool that names its conversation itself when it starts (see `openConversation`). */
   abstract create(root: string, environment: Record<string, string>, executable: string): Promise<string | null>
-  /** Native conversations in this environment's store, without writing anything. */
-  abstract discover(environment: Record<string, string>, scan: Scan, cwd?: string): Iterable<NativeConversation>
-  /** Conversation text in a native record, for search. */
-  abstract text(record: Record<string, unknown>): Iterable<string>
   /** The newest main transcript of a conversation in the session's store. */
   abstract transcript(session: SessionRecord, conversation: string): string | null
-
-  find(conversation: string, environment: Record<string, string>, cwd: string, scan: Scan) {
-    for (const found of this.discover(environment, scan, cwd)) if (found.id === conversation) return found
-    return null
-  }
 
   // Hooks --------------------------------------------------------------------------
 

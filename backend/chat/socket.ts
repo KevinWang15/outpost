@@ -275,13 +275,6 @@ class Connection implements ChatClient {
         await hub.refreshFor(this.owner)
         return { ok: true, data: { targetId: context.target.id, sessionId: session.id } }
       }
-      case 'conversation-search': {
-        const context = await this.server.services.resolve(this.owner, message.targetId)
-        return {
-          ok: true,
-          data: await this.server.services.sessions.search(context, message.search, AbortSignal.timeout(60_000)),
-        }
-      }
       default:
         throw new AppError('Unknown chat request.', 400)
     }

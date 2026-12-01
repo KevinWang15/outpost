@@ -6,7 +6,6 @@ import { chatHost, chatOrigin, type ChatEntry, type ChatInfo, type ChatJournalSn
 import type { Session } from './model'
 import {
   acknowledgeInput,
-  conversationSearch,
   directoryQuery,
   keyIdSchema,
   sessionInput,
@@ -273,8 +272,6 @@ export const chatClientMessage = Type.Union([
     requestId: uuid,
     input: sessionInput,
   }),
-  /** Search the coding tools' history on one machine. */
-  message('conversation-search', { id, targetId, search: conversationSearch }),
 ])
 export type ChatClientMessage = Static<typeof chatClientMessage>
 export type ChannelInput = Static<typeof channelInput>

@@ -5,10 +5,7 @@ import { appendFileSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, write
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { constants, zstdCompressSync } from 'node:zlib'
-import { harness } from '../../machine/harnesses'
 import { catalog, readBatch, readMessage } from '../../machine/history'
-import { searchConversations } from '../../machine/search'
-import { Scan } from '../../machine/stores'
 import { machine, tools } from './fixtures'
 
 function records(id = 'native-example', version = 4): Record<string, unknown>[] {
@@ -76,7 +73,7 @@ function setup(t: TestContext) {
   return { home, store, put }
 }
 
-test('raw and compressed generations read once, as canonical messages, and are searchable', async t => {
+test('raw and compressed generations read once, as canonical messages', async t => {
   const { put } = setup(t)
   for (let version = 0; version < 5; version++) put(`native-${version}`, { version, compressed: version % 2 === 1 })
   put('native-4', { version: 3 }) // A retained older generation is not indexed again.
@@ -99,9 +96,6 @@ test('raw and compressed generations read once, as canonical messages, and are s
     'RUNTIME_CONTEXT',
   ])
     assert.ok(!JSON.stringify(messages).includes(forbidden), forbidden)
-  const found = searchConversations('缓存', 'deepseek', [])
-  assert.equal(found.sessions.length, 5)
-  assert.deepEqual(found.warnings, [])
 })
 
 test('compressed appends continue the checkpoint; a torn frame waits; a rewrite resets', async t => {
@@ -158,13 +152,12 @@ test('a long compressed message pages by characters and the native file is uncha
   assert.equal(digest(), before)
 })
 
-test('subagent runs are history but not sessions to resume; linked files are refused', async t => {
+test('subagent runs are history; linked files are refused', async t => {
   const { put, home } = setup(t)
   const rows = records('child')
   rows[0].origin = 'subagent'
   const child = put('child', { rows })
   assert.equal(catalog([], null).sources.length, 1)
-  assert.deepEqual([...harness('deepseek').discover(process.env as Record<string, string>, new Scan())], [])
   const outside = join(home, 'private.jsonl')
   writeFileSync(outside, readFileSync(child))
   unlinkSync(child)

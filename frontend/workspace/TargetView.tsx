@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useEffectEvent, useState } from 'react'
-import { Monitor, Pencil, Plus, Search, Server, Trash2 } from 'lucide-react'
+import { useCallback, useState } from 'react'
+import { Monitor, Pencil, Plus, Server, Trash2 } from 'lucide-react'
 import {
   compareSessionsByRecency,
   harnessSoftware,
-  type ConversationMatch,
   type DirectorySuggestions,
   type Session,
   type SessionInput,
@@ -37,24 +36,17 @@ import { address, chatHref } from './labels'
 import { sessionCreationOptions } from '../../shared/sessionCreation'
 
 type Panel =
-  | { kind: 'session'; conversation: ConversationMatch | null }
+  | { kind: 'session' }
   | { kind: 'fork' | 'settings' | 'conversations' | 'stop' | 'delete'; session: Session }
   | { kind: 'edit' }
   | { kind: 'remove' }
 
-/** What a machine's page does first when another view sends the user here. */
-export type TargetRequest = { kind: 'open'; sessionId: string } | { kind: 'link'; match: ConversationMatch }
-
 export default function TargetView({
   target,
-  request,
-  onFind,
   onUpdated,
   onRemoved,
 }: {
   target: Target
-  request: TargetRequest | null
-  onFind: () => void
   onUpdated: (target: Target) => void
   onRemoved: (target: Target) => void
 }) {
@@ -65,9 +57,7 @@ export default function TargetView({
   const proxies = useProxies(target.id, available)
   const connectFlow = useConnect(target, refresh)
   const software = useSoftware(target.id, available)
-  const [panel, setPanel] = useState<Panel | null>(() =>
-    request?.kind === 'link' ? { kind: 'session', conversation: request.match } : null,
-  )
+  const [panel, setPanel] = useState<Panel | null>(null)
   const [checking, setChecking] = useState<string[]>([])
   const options = sessionCreationOptions(software.report?.software ?? [])
   const tools = options.tools
@@ -105,10 +95,6 @@ export default function TargetView({
 
   /** Prefer Chat for ACP-driven sessions and tools without a native CLI. */
   const opensInChat = (session: Session) => session.driver === 'chat' || !supportsTerminal(session.tool)
-  function open(session: Session) {
-    if (opensInChat(session)) inChat(session)
-    else connect(session)
-  }
 
   /** Stop the session and start it again with its current settings. */
   async function restart(session: Session) {
@@ -117,24 +103,6 @@ export default function TargetView({
     else connect(session)
     await refresh()
   }
-
-  // A conversation found on this machine opens its session; linking one starts in the dialog above.
-  const opening = request?.kind === 'open' ? request.sessionId : null
-  const openFound = useEffectEvent((session: Session) => open(session))
-  const failed = useEffectEvent((problem: Error) => showError('Could not open the session', problem))
-  useEffect(() => {
-    if (!opening) return
-    const controller = new AbortController()
-    void api<Session>(`/targets/${target.id}/sessions/${opening}`, 'GET', undefined, controller.signal).then(
-      session => {
-        if (!controller.signal.aborted) openFound(session)
-      },
-      problem => {
-        if (!controller.signal.aborted) failed(problem as Error)
-      },
-    )
-    return () => controller.abort()
-  }, [opening, target.id])
 
   async function check(session: Session) {
     if (!session.activity.completionId) return
@@ -177,15 +145,11 @@ export default function TargetView({
           </div>
         </div>
         <div className="page-actions">
-          <button className="button find-button" aria-label="Find a conversation" onClick={onFind}>
-            <Search size={15} />
-            <span>Find a conversation</span>
-          </button>
           <button
             className="button primary"
             disabled={!ready}
             title={createDisabledTitle}
-            onClick={() => setPanel({ kind: 'session', conversation: null })}
+            onClick={() => setPanel({ kind: 'session' })}
           >
             <Plus size={15} />
             New session
@@ -217,7 +181,7 @@ export default function TargetView({
             canCreate={ready}
             checking={checking}
             onRefresh={() => void refresh()}
-            onCreate={() => setPanel({ kind: 'session', conversation: null })}
+            onCreate={() => setPanel({ kind: 'session' })}
             primary={session =>
               opensInChat(session)
                 ? { kind: 'chat', href: chatHref(target.id, session.id) }
@@ -250,7 +214,6 @@ export default function TargetView({
           setupError={software.job?.status === 'failed' ? software.job.error : software.error || null}
           onSetupTool={tool => void software.setup(harnessSoftware(tool))}
           beforeFields={!available && <p className="warning">Reconnect this machine to create a session.</p>}
-          conversation={panel.kind === 'session' ? panel.conversation : null}
           fork={
             panel.kind === 'fork'
               ? { session: panel.session, taken: (sessions ?? []).map(session => session.name) }

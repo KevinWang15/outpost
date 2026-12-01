@@ -173,50 +173,6 @@ export class Antigravity extends Harness {
     return this.transcriptIn(home, conversation) !== null
   }
 
-  *discover(environment: Record<string, string>, scan: Scan, cwd?: string) {
-    const home = this.home(environment, cwd)
-    if (!scan.enterStore(this.id, home)) return
-    scan.check()
-    scan.files++
-    const summaries = this.summaries(home)
-    const children = new Map<string, string[]>()
-    const roots = new Set<string>()
-    for (const [id, row] of summaries) {
-      if (!row.subagent) roots.add(id)
-      else {
-        const owner = this.rootId(id, summaries)
-        const list = children.get(owner) ?? []
-        list.push(id)
-        children.set(owner, list)
-      }
-    }
-    for (const directory of glob(home, 'antigravity-cli/brain/*')) {
-      scan.check()
-      const id = basename(directory)
-      if (!this.validId(id) || summaries.get(id)?.subagent) continue
-      if (this.transcriptIn(home, id)) roots.add(id)
-    }
-    for (const id of roots) {
-      scan.check()
-      const main = this.transcriptIn(home, id)
-      const subagents = (children.get(id) ?? [])
-        .map(child => this.transcriptIn(home, child))
-        .filter((path): path is string => path !== null)
-      const history = [...(main ? [main] : []), ...subagents]
-      if (!summaries.has(id) && !history.length) continue
-      yield this.conversation(id, home, summaries, history)
-    }
-  }
-
-  *text(record: Record<string, unknown>) {
-    if (record.type === 'USER_INPUT' && typeof record.content === 'string') yield unwrapUserInput(record.content)
-    else if (record.type === 'PLANNER_RESPONSE') {
-      if (typeof record.content === 'string' && record.content) yield record.content
-      if (typeof record.thinking === 'string' && record.thinking) yield record.thinking
-    } else if (record.type === 'GENERIC' && record.source === 'MODEL' && typeof record.content === 'string')
-      yield record.content
-  }
-
   transcript(session: SessionRecord, conversation: string) {
     return this.transcriptIn(this.storeOf(session), conversation)
   }

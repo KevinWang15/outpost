@@ -6,12 +6,9 @@ import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test, { type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { harness } from '../../machine/harnesses'
 import { catalog, readBatch } from '../../machine/history'
 import { prepare } from '../../machine/launch'
-import { searchConversations } from '../../machine/search'
 import { statePath } from '../../machine/state'
-import { Scan } from '../../machine/stores'
 import { machine, record, register, tools } from './fixtures'
 
 function putLines(path: string, rows: object[]) {
@@ -74,7 +71,7 @@ function setup(t: TestContext) {
   return { home, store, cli, addSummary, transcriptPath }
 }
 
-test('summaries, full transcripts, composed prompts and subagents are indexed once and searchable', async t => {
+test('summaries, full transcripts, composed prompts and subagents are indexed once', async t => {
   const { home, store, addSummary, transcriptPath } = setup(t)
   const rootId = crypto.randomUUID()
   const childId = crypto.randomUUID()
@@ -142,30 +139,15 @@ test('summaries, full transcripts, composed prompts and subagents are indexed on
     },
   ])
 
-  const discovered = [...harness('antigravity').discover(process.env as Record<string, string>, new Scan())]
-  assert.equal(discovered.length, 1, 'subagents are not offered as standalone sessions to resume')
-  assert.equal(discovered[0].id, rootId)
-  assert.equal(discovered[0].root, work)
-  assert.equal(discovered[0].created, '2026-11-16T02:01:03.000Z')
-  assert.equal(discovered[0].updated, '2026-11-16T02:38:07.218Z')
-
-  // Keyword search finds root text, thinking, tool output and subagent replies under the root conversation.
-  for (const needle of ['缓存失效', 'ANTIGRAVITY_THINKING_TRACE', 'cache check passed', 'SUBAGENT_DEEP_FINDING']) {
-    const found = searchConversations(needle, 'antigravity', [])
-    assert.deepEqual(
-      found.sessions.map(item => item.conversation),
-      [rootId],
-      needle,
-    )
-  }
-  assert.equal(searchConversations('LOCAL_TIME_METADATA_NOISE', 'antigravity', []).sessions.length, 0)
-  assert.equal(searchConversations('TRUNCATED_COMPACT_ONLY', 'antigravity', []).sessions.length, 0)
-
   // Cross-machine history catalog attributes both transcripts to the root conversation and its Outpost session.
   const session = record(home, 'antigravity', rootId, { storage: { ANTIGRAVITY_GEMINI_DIR: store } })
   const sources = catalog([session], null).sources.filter(source => source.tool === 'antigravity')
   assert.equal(sources.length, 2)
-  assert.ok(sources.every(source => source.nativeId === rootId && source.managedSessionId === session.id))
+  assert.ok(
+    sources.every(
+      source => source.nativeId === rootId && source.cwd === work && source.managedSessionId === session.id,
+    ),
+  )
   const batch = readBatch(
     [session],
     sources.map(source => ({ source, checkpoint: null })),
@@ -189,7 +171,7 @@ test('summaries, full transcripts, composed prompts and subagents are indexed on
     assert.ok(!JSON.stringify(messages).includes(forbidden), forbidden)
 })
 
-test('escaped symlinks are refused in discovery and history reads', async t => {
+test('escaped symlinks are refused in history reads', async t => {
   const { home, addSummary, transcriptPath } = setup(t)
   const id = crypto.randomUUID()
   addSummary({ id, cwd: home, title: 'Linked' })
@@ -203,7 +185,6 @@ test('escaped symlinks are refused in discovery and history reads', async t => {
   unlinkSync(path)
   symlinkSync(outside, path)
   assert.deepEqual(catalog([], null).sources, [])
-  assert.equal(searchConversations('SECRET', 'antigravity', []).sessions.length, 0)
 })
 
 test('the Outpost plugin is additive, idempotent, and rejects malformed plugins.json', async t => {

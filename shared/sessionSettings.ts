@@ -225,7 +225,7 @@ export function worktreePath(root: string, branch: string) {
 
 /** A new session's input from a form, checked as an edit is. Throws with what is wrong. */
 export function newSessionInput(
-  fields: Pick<SessionInput, 'name' | 'tool' | 'rootDir' | 'createDirectory' | 'conversation' | 'storage' | 'fork'>,
+  fields: Pick<SessionInput, 'name' | 'tool' | 'rootDir' | 'createDirectory' | 'fork'>,
   draft: LaunchDraftValues,
 ): SessionInput {
   const launch = readDraft(draft)
@@ -233,7 +233,7 @@ export function newSessionInput(
     name: fields.name,
     tool: fields.tool,
     rootDir: fields.rootDir,
-    conversation: fields.conversation ?? null,
+    conversation: null,
     delivery: 'auto',
     ...launch,
   })

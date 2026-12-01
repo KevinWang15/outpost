@@ -109,19 +109,13 @@ const proxy = Type.Union([proxyId, Type.Null()])
 const launch = { instructions, model: choice, mode: choice, mcpServers, args, env, proxy }
 /** Native store location, e.g. { CLAUDE_CONFIG_DIR: '/home/me/.claude' }. */
 const storage = Type.Record(Type.String(), absolutePath, { minProperties: 1, maxProperties: 1 })
-// Each harness pins its own native conversation ID format and storage variable.
-const perHarness = (conversation: boolean) =>
-  harnesses.map(harness => ({
-    if: { properties: { tool: { const: harness.id } } },
-    then: {
-      properties: {
-        ...(conversation ? { conversation: { type: 'string', pattern: harness.nativeId } } : {}),
-        storage: { type: 'object', propertyNames: { const: harness.storageKey } },
-      },
-    },
-  }))
+// Each harness pins its own storage variable.
+const perHarness = harnesses.map(harness => ({
+  if: { properties: { tool: { const: harness.id } } },
+  then: { properties: { storage: { type: 'object', propertyNames: { const: harness.storageKey } } } },
+}))
 
-/** A new session; `conversation` links an existing native conversation instead of starting one. */
+/** A new session, which starts its own conversation. */
 export const sessionInput = Type.Object(
   {
     name,
@@ -129,13 +123,11 @@ export const sessionInput = Type.Object(
     createDirectory: Type.Optional(Type.Boolean()),
     tool: harnessId,
     ...Type.Partial(Type.Object(launch)).properties,
-    conversation: Type.Optional(Type.String({ maxLength: 128 })),
-    storage: Type.Optional(storage),
     /** Fork: a new session from this one's settings, with a fresh conversation, in the
      * same directory or, given a branch, in a new Git worktree at `rootDir`. */
     fork: Type.Optional(Type.Object({ session: uuidSchema, branch: Type.Optional(text(256)) }, strict)),
   },
-  { ...strict, dependencies: { storage: ['conversation'] }, allOf: perHarness(true) },
+  strict,
 )
 
 /** What a session runs with. Each change is a new revision; a running driver
@@ -188,7 +180,7 @@ export const sessionRecord = Type.Object(
     conversation: conversationChoice,
     conversations: Type.Array(sessionConversation, { minItems: 0, maxItems: 200 }),
   },
-  { ...strict, allOf: perHarness(false) },
+  { ...strict, allOf: perHarness },
 )
 
 export const desktopSessionCreationInput = Type.Object(
@@ -200,13 +192,6 @@ export const desktopSessionCreationInput = Type.Object(
 )
 
 export const acknowledgeInput = Type.Object({ completionId: Type.String({ pattern: '^[0-9a-f]{64}$' }) }, strict)
-export const conversationSearch = Type.Object(
-  {
-    query: Type.String({ minLength: 1, maxLength: 256, pattern: '^(?=.*\\S)[^\\u0000-\\u001f\\u007f]+$' }),
-    tool: Type.Optional(harnessId),
-  },
-  strict,
-)
 export const directoryQuery = Type.Object(
   { path: Type.String({ maxLength: 4096, pattern: '^(|~|(?:~/|/)[^\\u0000-\\u001f\\u007f]*)$' }) },
   strict,

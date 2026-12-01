@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import Type from 'typebox'
-import type { ConversationSearch, SessionInput, SessionUpdate } from '../../shared/model'
-import { acknowledgeInput, conversationSearch, directoryQuery, sessionInput, sessionUpdate } from '../../shared/schemas'
+import type { SessionInput, SessionUpdate } from '../../shared/model'
+import { acknowledgeInput, directoryQuery, sessionInput, sessionUpdate } from '../../shared/schemas'
 import type { ChatHub } from '../chat/hub'
 import { withRequestSignal } from '../request'
 import type { Services } from '../services'
@@ -99,14 +99,6 @@ export function sessionRoutes(app: FastifyInstance, services: Services, hub: Cha
       const context = await services.context(request, request.params.targetId)
       return (await terminalLaunch(services, context, request.params.sessionId, signal)).launch
     }),
-  )
-  app.post<{ Params: Params; Body: ConversationSearch }>(
-    '/api/targets/:targetId/conversations/search',
-    { schema: { body: conversationSearch } },
-    async (request, reply) =>
-      withRequestSignal(reply, async signal =>
-        sessions.search(await services.context(request, request.params.targetId), request.body, signal),
-      ),
   )
   app.get<{ Params: Params; Querystring: { path: string } }>(
     '/api/targets/:targetId/directories',

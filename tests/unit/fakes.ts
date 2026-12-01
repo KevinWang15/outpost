@@ -91,7 +91,7 @@ export class FakeSessions implements SessionService {
   }
   async create(context: TargetContext, input: SessionInput) {
     const now = new Date().toISOString()
-    const conversation = input.conversation ?? crypto.randomUUID()
+    const conversation = crypto.randomUUID()
     const session: Session = {
       id: crypto.randomUUID(),
       name: input.name,
@@ -99,7 +99,7 @@ export class FakeSessions implements SessionService {
       rootDir: input.rootDir,
       createdAt: now,
       lastConnectedAt: null,
-      storage: input.storage ?? { CLAUDE_CONFIG_DIR: '/home/dev/.claude' },
+      storage: { CLAUDE_CONFIG_DIR: '/home/dev/.claude' },
       delivery: 'auto',
       config: {
         revision: 1,
@@ -204,9 +204,6 @@ export class FakeSessions implements SessionService {
   }
   async directories() {
     return { directories: [], truncated: false }
-  }
-  async search() {
-    return { sessions: [], truncated: false, warnings: [] }
   }
   async attach(context: TargetContext, id: string, cols: number, rows: number): Promise<Stream> {
     this.attached.push({ targetId: context.target.id, id, cols, rows })

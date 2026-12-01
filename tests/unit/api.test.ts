@@ -151,23 +151,7 @@ test('targets and sessions are validated strictly', async t => {
   const base = `/targets/${target.id}/sessions`
   assert.equal((await call('POST', base, { name: 'a', rootDir: 'relative', tool: 'kimi' })).status, 400)
   assert.equal(
-    (await call('POST', base, { name: 'a', rootDir: '~/p', tool: 'kimi', conversation: 'not-a-kimi-id' })).status,
-    400,
-  )
-  assert.equal(
     (await call('POST', base, { name: 'a', rootDir: '~/p', tool: 'kimi', env: { 'BAD NAME': 'x' } })).status,
-    400,
-  )
-  assert.equal(
-    (
-      await call('POST', base, {
-        name: 'a',
-        rootDir: '~/p',
-        tool: 'kimi',
-        conversation: 'session_abc',
-        storage: { CODEX_HOME: '/x' },
-      })
-    ).status,
     400,
   )
   assert.equal(

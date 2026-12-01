@@ -49,27 +49,6 @@ export class Kimi extends Harness {
     }
   }
 
-  *discover(environment: Record<string, string>, scan: Scan, cwd?: string) {
-    const home = this.home(environment, cwd)
-    if (!scan.enterStore(this.id, home)) return
-    for (const directory of glob(home, 'sessions/*/session_*')) {
-      scan.check()
-      scan.files++
-      const id = directory.split(sep).at(-1)!
-      if (!this.validId(id)) continue
-      yield this.conversation(directory, home, scan, [...glob(join(directory, 'agents'), '*/wire.jsonl', home)])
-    }
-  }
-
-  *text(record: Record<string, unknown>) {
-    if (
-      ['context.append_message', 'turn.prompt', 'turn.steer', 'context.append_loop_event'].includes(
-        record.type as string,
-      )
-    )
-      yield* strings(record)
-  }
-
   transcript(session: SessionRecord, conversation: string) {
     return newest(glob(this.storeOf(session), `sessions/*/${conversation}/agents/main/wire.jsonl`))
   }

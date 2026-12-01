@@ -6,7 +6,7 @@ import { readdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import type { SessionRecord } from '../../shared/model'
 import { machineExecutable } from '../state'
-import { glob, isRecord, lines, strings, timestamp, type Scan } from '../stores'
+import { glob, isRecord, lines, strings, timestamp } from '../stores'
 import { Harness, historyMessage, type Launch, type NativeConversation } from './harness'
 
 const sessions = (home: string) => join(home, '.config', 'nex', 'sessions')
@@ -44,25 +44,6 @@ export class Nex extends Harness {
       storage: this.storage(home),
       format: '',
     }
-  }
-
-  *discover(environment: Record<string, string>, scan: Scan, cwd?: string) {
-    const home = this.home(environment, cwd)
-    if (!scan.enterStore(this.id, home)) return
-    for (const path of this.historyPaths(home)) {
-      scan.check()
-      scan.files++
-      try {
-        yield this.conversation(path, home)
-      } catch {
-        scan.skipped++
-      }
-    }
-  }
-
-  *text(record: Record<string, unknown>) {
-    if (record.type === 'message' && isRecord(record.msg)) yield* strings(record.msg.content)
-    else if (record.type === 'compact' && isRecord(record.summary)) yield* strings(record.summary.content)
   }
 
   transcript(session: SessionRecord, conversation: string) {

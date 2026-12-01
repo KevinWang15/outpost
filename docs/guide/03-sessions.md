@@ -66,7 +66,3 @@ Each session follows the conversation its coding tool is in: when you start a ne
 
 > [!NOTE]
 > A conversation can belong to at most one active session at a time. If you delete a session that held a moved conversation, Outpost automatically restores ownership to its previous session.
-
-## Finding existing conversations
-
-Click **Find a conversation** on any machine page to search transcripts across all installed coding tools, including conversations you started outside Outpost, and link them directly into an Outpost session.

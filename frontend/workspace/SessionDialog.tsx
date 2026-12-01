@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Download, LoaderCircle } from 'lucide-react'
-import type { ConversationMatch, Session, SessionInput, SoftwareId, Target } from '../../shared/model'
+import type { Session, SessionInput, SoftwareId, Target } from '../../shared/model'
 import { harnessLabel, type HarnessId } from '../../shared/harnesses'
 import { ToolIcon } from '../ui/ToolIcon'
 import { Confirm, Dialog } from '../ui/Dialog'
@@ -31,9 +31,9 @@ export interface ForkSource {
   taken: readonly string[]
 }
 
-/** Create a session, link an existing conversation found by Find conversations, or fork
- * a session: New session filled in from it, with a fresh conversation and optionally a
- * new Git branch in its own worktree. Outpost Desktop's form forks the same way. */
+/** Create a session, or fork one: New session filled in from it, with a fresh
+ * conversation and optionally a new Git branch in its own worktree. Outpost
+ * Desktop's form forks the same way. */
 export default function SessionDialog({
   target,
   tools,
@@ -41,7 +41,6 @@ export default function SessionDialog({
   settingUpTools = [],
   setupError = null,
   onSetupTool,
-  conversation,
   directories,
   beforeFields,
   description,
@@ -57,7 +56,6 @@ export default function SessionDialog({
   settingUpTools?: SoftwareId[]
   setupError?: string | null
   onSetupTool?: (tool: HarnessId) => void
-  conversation: ConversationMatch | null
   directories: DirectorySource
   beforeFields?: ReactNode
   description?: string
@@ -70,15 +68,11 @@ export default function SessionDialog({
   onClose: () => void
 }) {
   const [selectedTool, setTool] = useState<HarnessId | undefined>(fork?.session.tool)
-  const tool = conversation?.tool ?? (selectedTool && tools.includes(selectedTool) ? selectedTool : tools[0])
+  const tool = selectedTool && tools.includes(selectedTool) ? selectedTool : tools[0]
   const [busy, setBusy] = useState(false)
   const form = useRef<HTMLFormElement>(null)
   const errors = useFormErrors(form)
-  const failure = conversation
-    ? 'Could not link the conversation'
-    : fork
-      ? 'Could not fork the session'
-      : 'Could not create the session'
+  const failure = fork ? 'Could not fork the session' : 'Could not create the session'
   const [launch, setLaunch] = useState(() => launchDraft(fork?.session.config))
   // A fork's directory follows its branch: the source's own, or a worktree beside it,
   // until the user types one.
@@ -93,15 +87,9 @@ export default function SessionDialog({
   const branchId = useId()
   const [copied, setCopied] = useState('')
   const copyId = useId()
-  const available = target && (conversation ? tools.includes(conversation.tool) : Boolean(tool))
+  const available = target && Boolean(tool)
   const setupRunning = settingUpTools.length > 0
-  const installable = conversation
-    ? !tools.includes(conversation.tool) && onSetupTool
-      ? [conversation.tool]
-      : []
-    : onSetupTool
-      ? unavailableTools
-      : []
+  const installable = onSetupTool ? unavailableTools : []
 
   // A new session's directory is created only once the user confirms it is new.
   const [missingDirectory, setMissingDirectory] = useState<SessionInput | null>(null)
@@ -120,7 +108,6 @@ export default function SessionDialog({
           tool,
           name: String(data.get('name')).trim(),
           rootDir: fork ? directory : String(data.get('rootDir')),
-          ...(conversation ? { conversation: conversation.conversation, storage: conversation.storage } : {}),
           ...(fork ? { fork: { session: fork.session.id, ...(branch.trim() ? { branch: branch.trim() } : {}) } } : {}),
         },
         launch,
@@ -128,24 +115,22 @@ export default function SessionDialog({
       await onSave(input)
     } catch (problem) {
       setBusy(false)
-      if (input && !conversation && (problem as ApiError).code === 'directory-missing') setMissingDirectory(input)
+      if (input && (problem as ApiError).code === 'directory-missing') setMissingDirectory(input)
       else errors.report(failure, problem)
     }
   }
 
   return (
     <Dialog
-      title={conversation ? 'Link a conversation' : fork ? `Fork ${fork.session.name}` : 'New session'}
+      title={fork ? `Fork ${fork.session.name}` : 'New session'}
       busy={busy}
       onClose={onClose}
       description={
-        conversation
-          ? `Resume this ${harnessLabel(conversation.tool)} conversation as an Outpost session.`
-          : fork
-            ? forkDescription
-            : target
-              ? (description ?? `On ${target.name}. It starts when you first connect.`)
-              : 'Choose where the session runs.'
+        fork
+          ? forkDescription
+          : target
+            ? (description ?? `On ${target.name}. It starts when you first connect.`)
+            : 'Choose where the session runs.'
       }
       footer={
         <>
@@ -153,7 +138,7 @@ export default function SessionDialog({
             Cancel
           </button>
           <button className="button primary" form="session-form" disabled={busy || !available}>
-            {busy ? 'Creating…' : conversation ? 'Link session' : fork ? 'Fork session' : 'Create session'}
+            {busy ? 'Creating…' : fork ? 'Fork session' : 'Create session'}
           </button>
         </>
       }
@@ -175,7 +160,7 @@ export default function SessionDialog({
                       const source = copyFrom.find(item => item.key === event.target.value)
                       setCopied(event.target.value)
                       setLaunch(launchDraft(source?.session.config))
-                      if (source && !conversation && tools.includes(source.session.tool)) setTool(source.session.tool)
+                      if (source && tools.includes(source.session.tool)) setTool(source.session.tool)
                     }}
                   >
                     <option value="">Nothing; start empty</option>
@@ -186,8 +171,8 @@ export default function SessionDialog({
                     ))}
                   </select>
                   <small>
-                    Its instructions, model, mode, MCP servers, arguments and environment
-                    {conversation ? '' : ', and its coding tool if this machine has it'}.
+                    Its instructions, model, mode, MCP servers, arguments and environment, and its coding tool if this
+                    machine has it.
                   </small>
                 </div>
               )}
@@ -207,14 +192,13 @@ export default function SessionDialog({
               <fieldset className="field" data-error-field="tool">
                 <legend className="label">Coding tool</legend>
                 <div className="toggle-group">
-                  {(conversation ? [conversation.tool] : tools).map(value => (
+                  {tools.map(value => (
                     <label key={value} className="toggle">
                       <input
                         type="radio"
                         name="tool"
                         value={value}
                         checked={tool === value}
-                        disabled={Boolean(conversation)}
                         onChange={() => setTool(value)}
                       />
                       <ToolIcon tool={value} size={15} />
@@ -224,9 +208,7 @@ export default function SessionDialog({
                 </div>
                 <FieldMessage text={errors.errorFor('tool')} />
                 {!available && !installable.length && (
-                  <small className="error">
-                    Install {conversation ? harnessLabel(conversation.tool) : 'a coding tool'} on this machine first.
-                  </small>
+                  <small className="error">Install a coding tool on this machine first.</small>
                 )}
                 {installable.length > 0 && onSetupTool && (
                   <div className="unavailable-tools">
@@ -273,53 +255,38 @@ export default function SessionDialog({
                   </div>
                 )}
               </fieldset>
-              {conversation ? (
-                <label className="field" data-error-field="rootDir">
-                  <span className="label">Project directory</span>
-                  <input
-                    name="rootDir"
-                    value={conversation.rootDir}
-                    readOnly
-                    aria-invalid={errors.errorFor('rootDir') ? true : undefined}
-                  />
-                  <FieldMessage text={errors.errorFor('rootDir')} />
-                </label>
+              {fork ? (
+                <DirectoryInput
+                  source={directories}
+                  value={directory}
+                  onChange={setChosenDirectory}
+                  error={errors.errorFor('rootDir')}
+                />
               ) : (
-                <>
-                  {fork ? (
-                    <DirectoryInput
-                      source={directories}
-                      value={directory}
-                      onChange={setChosenDirectory}
-                      error={errors.errorFor('rootDir')}
-                    />
-                  ) : (
-                    <DirectoryInput source={directories} error={errors.errorFor('rootDir')} />
+                <DirectoryInput source={directories} error={errors.errorFor('rootDir')} />
+              )}
+              {fork && (
+                <div className="field" data-error-field="branch">
+                  <label className="label" htmlFor={branchId}>
+                    New Git branch <span className="muted">(optional)</span>
+                  </label>
+                  <input
+                    id={branchId}
+                    maxLength={256}
+                    spellCheck={false}
+                    placeholder="feature/new-login"
+                    value={branch}
+                    onChange={event => setBranch(event.target.value)}
+                    aria-invalid={errors.errorFor('branch') ? true : undefined}
+                  />
+                  <FieldMessage text={errors.errorFor('branch')} />
+                  <small>{forkBranchHint}</small>
+                  {chosenDirectory !== null && chosenDirectory !== suggestedDirectory && (
+                    <button className="button small" type="button" onClick={() => setChosenDirectory(null)}>
+                      Use suggested directory
+                    </button>
                   )}
-                  {fork && (
-                    <div className="field" data-error-field="branch">
-                      <label className="label" htmlFor={branchId}>
-                        New Git branch <span className="muted">(optional)</span>
-                      </label>
-                      <input
-                        id={branchId}
-                        maxLength={256}
-                        spellCheck={false}
-                        placeholder="feature/new-login"
-                        value={branch}
-                        onChange={event => setBranch(event.target.value)}
-                        aria-invalid={errors.errorFor('branch') ? true : undefined}
-                      />
-                      <FieldMessage text={errors.errorFor('branch')} />
-                      <small>{forkBranchHint}</small>
-                      {chosenDirectory !== null && chosenDirectory !== suggestedDirectory && (
-                        <button className="button small" type="button" onClick={() => setChosenDirectory(null)}>
-                          Use suggested directory
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </>
+                </div>
               )}
               <LaunchFields
                 key={copied}

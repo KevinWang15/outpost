@@ -1,15 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import {
-  CalendarClock,
-  Hash,
-  History,
-  LoaderCircle,
-  Plus,
-  Search,
-  SquareTerminal,
-  TriangleAlert,
-  X,
-} from 'lucide-react'
+import { CalendarClock, Hash, LoaderCircle, Plus, Search, SquareTerminal, TriangleAlert, X } from 'lucide-react'
 import { sessionKey, type ChannelView, type ChatSession } from '../../shared/chatApi'
 import { compareSessionsByRecency } from '../../shared/model'
 import { isMac } from '../browser'
@@ -124,13 +114,13 @@ export default function Sidebar({ selection }: { selection: Selection }) {
           ref={search}
           value={query}
           placeholder="Search"
-          aria-label="Search sessions, channels and conversation history"
+          aria-label="Search sessions and channels"
           onChange={event => setQuery(event.target.value)}
           onKeyDown={event => {
             if (event.key === 'Escape') {
               setQuery('')
               event.currentTarget.blur()
-            } else if (event.key === 'Enter' && filter) open({ kind: 'find', query: query.trim() })
+            }
           }}
         />
         {query ? (
@@ -257,11 +247,6 @@ export default function Sidebar({ selection }: { selection: Selection }) {
               )
             })}
           </section>
-        )}
-        {filter && client.targets.length > 0 && (
-          <button className="chat-row hint-row" onClick={() => open({ kind: 'find', query: query.trim() })}>
-            <History size={15} /> Search conversation history for “{query.trim()}”
-          </button>
         )}
       </div>
     </SidebarBody>

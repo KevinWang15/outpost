@@ -9,64 +9,13 @@ export class SearchLimit extends Error {}
 export class Scan {
   readonly deadline: number
   bytesLeft: number
-  skipped = 0
   files = 0
-  private stores = new Set<string>()
   constructor(seconds = 12, bytes = 256 * 1024 * 1024) {
     this.deadline = performance.now() + seconds * 1000
     this.bytesLeft = bytes
   }
-  /** Scan a canonical store once per request, even when several sessions share it. */
-  enterStore(tool: string, home: string) {
-    const key = `${tool}\0${home}`
-    if (this.stores.has(key)) return false
-    this.stores.add(key)
-    return true
-  }
   check() {
     if (performance.now() >= this.deadline || this.bytesLeft < 0 || this.files > 20_000) throw new SearchLimit()
-  }
-  /** JSON objects, one per line. Torn, oversized or invalid lines are skipped. */
-  *records(path: string): Generator<Record<string, unknown>> {
-    this.check()
-    this.files++
-    if (!regularFile(path)) return
-    let complete = 0
-    for (const { record, line, end } of lines(path)) {
-      this.check()
-      this.bytesLeft -= line
-      this.check()
-      complete = end
-      if (record) yield record
-      else this.skipped++
-    }
-    // A torn final line: the tool is writing it, or it never finished.
-    if (fileSize(path) > complete) this.skipped++
-  }
-  /** JSON objects in a file the tool encodes (decoded by its adapter), one per line. */
-  *decodedRecords(path: string, read: (path: string) => { data: Buffer }): Generator<Record<string, unknown>> {
-    this.check()
-    this.files++
-    if (!regularFile(path)) return
-    let data: Buffer
-    try {
-      data = read(path).data
-    } catch {
-      this.skipped++
-      return
-    }
-    this.bytesLeft -= data.length
-    this.check()
-    for (let start = 0; start < data.length;) {
-      let end = data.indexOf(10, start)
-      if (end < 0) end = data.length
-      const line = data.subarray(start, end)
-      start = end + 1
-      if (!line.length) continue
-      const record = line.length > maxLine ? null : decode(line)
-      if (record) yield record
-      else this.skipped++
-    }
   }
   /** A JSON object document, or {} when missing or invalid. */
   document(path: string): Record<string, unknown> {
@@ -77,12 +26,11 @@ export class Scan {
       const raw = readFileSync(path)
       this.bytesLeft -= raw.length
       this.check()
-      if (raw.length > maxLine) return (this.skipped++, {})
+      if (raw.length > maxLine) return {}
       const value = JSON.parse(raw.toString('utf8'))
       return isRecord(value) ? value : {}
     } catch (error) {
       if (error instanceof SearchLimit) throw error
-      this.skipped++
       return {}
     }
   }
@@ -91,14 +39,6 @@ export class Scan {
 export const maxLine = 8 * 1024 * 1024
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
-
-const fileSize = (path: string) => {
-  try {
-    return lstatSync(path).size
-  } catch {
-    return 0
-  }
-}
 
 function regularFile(path: string) {
   try {
@@ -164,16 +104,6 @@ export function decode(line: Buffer | string): Record<string, unknown> | null {
   } catch {
     return null
   }
-}
-
-/** Collapse whitespace and drop control characters. */
-export function clean(value: unknown, limit = 280) {
-  if (typeof value !== 'string') return ''
-  return [...value.replace(/\s+/g, ' ')]
-    .filter(c => c.charCodeAt(0) >= 32 && c.charCodeAt(0) !== 127)
-    .join('')
-    .trim()
-    .slice(0, limit)
 }
 
 /** ISO 8601 in UTC, from ISO text or epoch seconds/milliseconds; null when invalid. */

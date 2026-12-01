@@ -19,7 +19,6 @@ export const machineSetupLabels = {
 export type SshTarget = Extract<Target, { kind: 'ssh' }>
 export type SessionCreationRequest = Static<typeof schemas.desktopSessionCreationInput>
 export type SessionInput = Static<typeof schemas.sessionInput>
-export type ConversationSearch = Static<typeof schemas.conversationSearch>
 export type SoftwareId = (typeof softwareIds)[number]
 export type InstallationInput = Static<typeof schemas.installationInput>
 export interface Environment {
@@ -87,21 +86,6 @@ export function compareSessionsByRecency(
   return a.name.localeCompare(b.name)
 }
 
-export interface ConversationMatch {
-  tool: HarnessId
-  conversation: string
-  storage: Record<string, string>
-  rootDir: string
-  createdAt: string | null
-  updatedAt: string | null
-  excerpt: string | null
-  managedSessionIds: string[]
-}
-export interface ConversationResults {
-  sessions: ConversationMatch[]
-  truncated: boolean
-  warnings: string[]
-}
 export interface DirectorySuggestions {
   directories: string[]
   truncated: boolean

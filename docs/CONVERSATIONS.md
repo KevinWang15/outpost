@@ -37,8 +37,7 @@ service, outside the session's terminal. Opening one from agent view does not ch
 the Outpost session's conversation, and the copies the background service makes are
 not the terminal's. When the tool next starts, the session reopens the terminal's own
 conversation; what was typed in a session opened from agent view stays in that
-session. Every conversation stays in the coding tool's history, and
-**Find a conversation** can open any of them as its own session.
+session. Every conversation stays in the coding tool's history.
 
 Codex's agent view switches conversations inside the terminal's own process, so
 Outpost follows it like `/resume`.

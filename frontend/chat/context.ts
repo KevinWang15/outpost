@@ -1,6 +1,5 @@
 import { createContext, useContext, useSyncExternalStore } from 'react'
 import type { SessionRef } from '../../shared/chatApi'
-import type { ConversationMatch } from '../../shared/model'
 import type { ChatClient } from './client'
 import type { SessionFiles } from '../files/sessionFiles'
 import type { SessionFilesState } from '../files/useSessionFiles'
@@ -8,12 +7,10 @@ import type { SessionFilesState } from '../files/useSessionFiles'
 export type Selection = ({ kind: 'session' } & SessionRef) | { kind: 'channel'; channelId: string } | null
 
 export type ChatDialog =
-  /** A new session; with a conversation found on `targetId`, a session that resumes it. */
-  | { kind: 'session'; targetId?: string; conversation?: ConversationMatch }
+  | { kind: 'session' }
   | { kind: 'channel'; channelId: string | null; membersOnly?: boolean }
   | { kind: 'schedule'; scheduleId: string | null; session: SessionRef | null }
   | ({ kind: 'settings' | 'conversations' | 'fork' | 'stop' | 'delete' } & SessionRef)
-  | { kind: 'find'; query: string }
 
 interface ChatShell {
   select(selection: Selection): void

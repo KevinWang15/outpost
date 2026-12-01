@@ -15,7 +15,6 @@ conversation in Chat or either terminal.
 - **Local tool or hosted service, or both.** Run it on your own computer with your SSH config, or host it for a team with accounts and per-user SSH keys.
 - **One terminal, every server.** Outpost Desktop signs in to several Outpost servers at once and opens all their sessions in one window. A local server at work reaches the machines behind the company firewall; a hosted one reaches your home workstation behind its router. Work sessions never pass through the public server.
 - **Know what needs you.** Each session shows whether the agent is working, idle, or finished a turn you haven't seen.
-- **Find any conversation.** Search the coding tools' history on all your machines, including conversations started outside Outpost, and resume them as sessions.
 - **See what happened.** Logs records when agents start, work, finish or fail, every message passed between sessions, channels and schedules, and errors, and sends what you choose to your own webhooks.
 - **Recall work across machines.** The built-in Outpost MCP searches indexed Claude Code, Codex, Kimi Code, DeepSeek Harness, Antigravity CLI, Pi, omp and Nex histories across your machines using keyword, semantic, or mixed search. Results identify the machine and tool, and you can read the surrounding conversation.
 
@@ -90,7 +89,7 @@ Use `~/.outpost/bin/outpost-terminal status` to inspect an active or pending enr
 
 ### Proxies
 
-**Proxies** on the machine page holds the proxies that machine's sessions can use: an HTTP CONNECT proxy, optionally reached over TLS (with **Skip verifying the proxy's certificate** for one with a self-signed certificate), or a SOCKS5 proxy, each with an optional username and password and a **No proxy for** list. They are stored on the machine in `~/.outpost/proxies.json`, readable only by its account, and Outpost never sends a stored password back to a client. **Test** opens a session's CONNECT listener and fetches `http://captive.apple.com/hotspot-detect.html` with `curl --proxytunnel` and only the proxy variables a coding tool gets, so it fails for the same reasons a session would. It needs `curl` on the machine.
+**Proxies** on the machine page holds the proxies that machine's sessions can use: an HTTP CONNECT proxy, optionally reached over TLS (with **Skip verifying the proxy's certificate** for one with a self-signed certificate), or a SOCKS5 proxy, each with an optional username and password and a **No proxy for** list. They are stored on the machine in `~/.outpost/proxies.json`, readable only by its account, and Outpost never sends a stored password back to a client. **Test** opens a session's CONNECT listener and fetches `http://captive.apple.com/hotspot-detect.html` with `curl --proxytunnel` and only the proxy variables a coding tool gets, so it fails for the same reasons a session would. It needs `curl` on the machine. In Outpost Desktop, **Manage proxies** beside the session form's **Proxy** field does the same for the form's machine, on the server the form uses; a proxy added there is chosen when you go back to the form.
 
 A session connects directly unless its **Proxy** field names one of these. Then the session's own Outpost process opens a CONNECT proxy on a random `127.0.0.1` port, with a random password, for as long as the session runs, and the coding tool gets `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` for it. Each tunnel goes through the machine's proxy, or directly for a host in its No proxy list. Outpost only opens tunnels and passes their bytes along unread, so the coding tool's TLS runs end to end to its provider as with any proxy it is configured for. The setting affects only the coding tool and the processes it starts: the machine's connection to Outpost is unchanged. The listener accepts only `CONNECT`; a tool that sends plain HTTP requests to a proxy gets an error asking to add that host to No proxy.
 
@@ -163,15 +162,6 @@ titled by where it came from and what was asked, such as `#release · the user:
 while the session runs stops its coding tool first (chat starts it again in that
 conversation). A conversation resumed in another session moves there, and the
 session it left asks which conversation to continue.
-
-## Find a conversation
-
-**Find a conversation** on a machine's page in Machines, or typing in chat's
-search box and choosing **Search conversation history** (or pressing Enter),
-searches the coding tools' history on all your machines or one of them,
-including conversations started outside Outpost. A conversation that already
-belongs to a session opens it; any other can be linked as a new session that
-resumes it.
 
 ## Logs and webhooks
 

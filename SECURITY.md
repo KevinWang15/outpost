@@ -79,7 +79,7 @@ administrator rights on a machine: it runs no `sudo`, and installs nothing outsi
 account's home, so it can do no more than the account itself. An agent’s Outpost tools
 act only as its own session. A session an agent starts gets only a name,
 directory, coding tool and instructions. It runs with that tool's own default
-mode and permission settings on the machine, never the caller's launch settings. Owners choose the tools to provision. Built-in installers and administrator-approved packages run as the execution account. Find a conversation returns bounded metadata and excerpts. The
+mode and permission settings on the machine, never the caller's launch settings. Owners choose the tools to provision. Built-in installers and administrator-approved packages run as the execution account. The
 cross-machine history index keeps message text and embeddings on the Outpost
 server, in each account's own index; native history files are only read, never
 changed. Pasted images are kept under `~/.outpost/clipboard/` (newest 20 per

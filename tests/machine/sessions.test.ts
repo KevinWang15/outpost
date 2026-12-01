@@ -310,7 +310,7 @@ test('a fork keeps literal paths, refuses a taken name, and needs its source', a
 })
 
 test('a fork without a branch shares its source directory and starts its own conversation', async t => {
-  const { forkOf, input, project, registryBytes } = setup(t)
+  const { forkOf, input, project } = setup(t)
   const source = await createSession(input({ name: 'Billing', args: '--verbose', env: { MODEL: 'fixture' } }))
   const fork = await forkOf(source, project)
   assert.equal(fork.name, 'Billing (fork)')
@@ -318,19 +318,6 @@ test('a fork without a branch shares its source directory and starts its own con
   assert.equal(fork.tool, source.tool)
   assert.deepEqual({ ...fork.config, revision: 1 }, source.config)
   assert.notEqual(fork.conversation, source.conversation)
-  // No Git needed, and a fork cannot take over a conversation.
-  const before = registryBytes()
-  await assert.rejects(
-    createSession({
-      name: 'Taken',
-      rootDir: project,
-      tool: 'claude',
-      conversation: source.conversation!,
-      fork: { session: source.id },
-    }),
-    { status: 400, message: /own conversation/ },
-  )
-  assert.deepEqual(registryBytes(), before)
 })
 
 test('a fork whose conversation cannot be allocated reports the worktree it made', async t => {

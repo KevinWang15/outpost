@@ -34,7 +34,6 @@ import {
   type Registry,
 } from './registry'
 import { chatSocket, expandHomePath, locked, now, statePath, terminalSocket, validateBashArgs } from './state'
-import { Scan } from './stores'
 import { sessionProxy } from './proxies'
 
 async function describe(record: SessionRecord, registry: Registry): Promise<Session> {
@@ -132,8 +131,6 @@ interface Creation {
   createDirectory?: boolean
   tool: SessionInput['tool']
   launch: LaunchSettings
-  conversation?: string
-  storage?: Record<string, string>
   /** Fork: a new worktree for this branch from the source session's directory. */
   worktree?: { source: string; branch: string }
 }
@@ -160,7 +157,7 @@ async function create(input: Creation, creationKey?: string): Promise<Session> {
     if (!isAbsolute(path))
       throw new RegistryError('Root directory must be absolute or begin with ~/', 400, { field: 'rootDir' })
     const adapter = harness(input.tool)
-    const environment = { ...(process.env as Record<string, string>), ...input.launch.env, ...(input.storage ?? {}) }
+    const environment = { ...(process.env as Record<string, string>), ...input.launch.env }
     const executable = which(adapter.command, environment.PATH)
     if (!executable)
       throw new RegistryError(
@@ -176,23 +173,12 @@ async function create(input: Creation, creationKey?: string): Promise<Session> {
         { code: 'directory-missing', field: 'rootDir' },
       )
     const root = realpathSync(path)
-    let conversation: string | null = null
-    let storage: Record<string, string>
+    const storage = adapter.storage(adapter.home(environment, root))
+    let conversation: string | null
     try {
-      if (input.conversation) {
-        const found = adapter.find(input.conversation, environment, root, new Scan())
-        if (!found)
-          throw new RegistryError('The conversation was not found on this machine. Search again to refresh it.')
-        if (!found.root || realpathSync(found.root) !== root)
-          throw new RegistryError('Use the conversation’s working directory when linking it to a session.', 400)
-        conversation = found.id
-        storage = found.storage
-      } else {
-        storage = adapter.storage(adapter.home(environment, root))
-        conversation = argsSelectSession(input.tool, input.launch.args)
-          ? null
-          : await adapter.create(root, environment, executable)
-      }
+      conversation = argsSelectSession(input.tool, input.launch.args)
+        ? null
+        : await adapter.create(root, environment, executable)
     } catch (error) {
       if (input.worktree)
         throw new RegistryError(`Worktree created at ${root}, but session creation failed: ${(error as Error).message}`)
@@ -214,11 +200,6 @@ async function create(input: Creation, creationKey?: string): Promise<Session> {
     return changeRegistry(registry => {
       // Re-check after slow external work; never overwrite concurrent changes.
       uniqueName(registry, name)
-      if (
-        conversation &&
-        findConversationOwner(registry.sessions, record.tool, Object.values(storage)[0], conversation)
-      )
-        throw new RegistryError('This conversation already has an Outpost session on this machine.', 409)
       registry.sessions.push(record)
       if (creationKey) registry.creations[creationKey] = { fingerprint, sessionId: record.id }
       return record
@@ -231,7 +212,6 @@ export async function createSession(input: SessionInput, creationKey?: string) {
   // given a branch, its own Git worktree made from the source's directory.
   let worktree: Creation['worktree']
   if (input.fork) {
-    if (input.conversation !== undefined) throw new RegistryError('A fork starts its own conversation.', 400)
     const source = findSession(readRegistry(), input.fork.session)
     const branch = input.fork.branch
     if (branch !== undefined && (!branch || branch !== branch.trim() || branch.length > 256))
@@ -245,8 +225,6 @@ export async function createSession(input: SessionInput, creationKey?: string) {
       createDirectory: worktree ? undefined : input.createDirectory,
       tool: input.tool,
       launch: launchOf(input),
-      conversation: input.conversation,
-      storage: input.storage,
       ...(worktree ? { worktree } : {}),
     },
     creationKey,

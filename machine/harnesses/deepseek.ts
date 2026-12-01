@@ -7,7 +7,7 @@ import type { SessionRecord } from '../../shared/model'
 import { terminalService } from '../../shared/terminalService'
 import { machineExecutable } from '../state'
 import { withRpc } from '../rpc'
-import { decode, glob, isRecord, lines, strings, timestamp, type Scan } from '../stores'
+import { decode, glob, isRecord, lines, strings, timestamp } from '../stores'
 import { Harness, historyMessage, type NativeConversation } from './harness'
 
 const generation = /^session(?:\.v([0-9]+))?\.jsonl(?:\.zstd)?$/
@@ -145,26 +145,6 @@ export class DeepSeek extends Harness {
       storage: this.storage(home),
       format: String(header.version),
     }
-  }
-
-  *discover(environment: Record<string, string>, scan: Scan, cwd?: string) {
-    const home = this.home(environment, cwd)
-    if (!scan.enterStore(this.id, home)) return
-    for (const path of this.generations(home)) {
-      scan.check()
-      scan.files++
-      try {
-        const header = this.metadata(path)
-        // Subagents stay searchable, but ACP resumes root sessions only.
-        if (header.origin !== 'subagent') yield this.conversation(path, home, header)
-      } catch {
-        scan.skipped++
-      }
-    }
-  }
-
-  *text(record: Record<string, unknown>) {
-    for (const message of this.historyMessages(record)) yield message.text
   }
 
   transcript(session: SessionRecord, conversation: string) {

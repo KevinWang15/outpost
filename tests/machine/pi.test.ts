@@ -7,7 +7,6 @@ import test, { type TestContext } from 'node:test'
 import { harness } from '../../machine/harnesses'
 import type { Launch } from '../../machine/harnesses/harness'
 import { catalog, readBatch } from '../../machine/history'
-import { searchConversations } from '../../machine/search'
 import { machine, record, tools, uuid } from './fixtures'
 
 const pi = harness('pi')
@@ -80,8 +79,6 @@ test('Pi and omp sessions read as the user, the agent and tools said them, each 
     )
     assert.ok(!JSON.stringify(messages).includes('THINKING_SECRET'))
   }
-  assert.equal(searchConversations('缓存', 'pi', []).sessions.length, 1)
-  assert.equal(searchConversations('缓存', 'omp', []).sessions.length, 1)
 })
 
 test('both tools share PI_CODING_AGENT_DIR, yet a session pins only its own tool’s store', async t => {
@@ -92,10 +89,6 @@ test('both tools share PI_CODING_AGENT_DIR, yet a session pins only its own tool
   const sources = catalog([session], null).sources
   assert.deepEqual(
     sources.filter(source => source.nativeId === uuid).map(source => source.tool),
-    ['pi'],
-  )
-  assert.deepEqual(
-    searchConversations('缓存', undefined, [session]).sessions.map(item => item.tool),
     ['pi'],
   )
 })

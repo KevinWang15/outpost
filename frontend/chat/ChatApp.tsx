@@ -9,7 +9,6 @@ import { ChannelDialog } from './ChannelDialog'
 import {
   ConversationsChatDialog,
   DeleteChatDialog,
-  FindChatDialog,
   ForkChatDialog,
   MachineLink,
   NewSessionDialog,
@@ -126,10 +125,7 @@ function Shell() {
           <Welcome />
         )}
       </main>
-      {dialog?.kind === 'session' && (
-        <NewSessionDialog machine={dialog.targetId} conversation={dialog.conversation} onClose={close} />
-      )}
-      {dialog?.kind === 'find' && <FindChatDialog query={dialog.query} onClose={close} />}
+      {dialog?.kind === 'session' && <NewSessionDialog onClose={close} />}
       {dialog?.kind === 'fork' && <ForkChatDialog target={dialog} onClose={close} />}
       {dialog?.kind === 'stop' && <StopChatDialog target={dialog} onClose={close} />}
       {dialog?.kind === 'delete' && <DeleteChatDialog target={dialog} onClose={close} />}

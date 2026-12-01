@@ -5,7 +5,7 @@ import { basename, dirname, join, relative, sep } from 'node:path'
 import type { SessionRecord } from '../../shared/model'
 import { shellJoin } from '../../shared/shell'
 import { statePath } from '../state'
-import { glob, isRecord, lines, newest, strings, timestamp, type Scan } from '../stores'
+import { glob, isRecord, lines, newest, strings, timestamp } from '../stores'
 import {
   Harness,
   historyMessage,
@@ -55,21 +55,6 @@ export class Claude extends Harness {
       storage: this.storage(home),
       format: '',
     }
-  }
-
-  *discover(environment: Record<string, string>, scan: Scan, cwd?: string) {
-    const home = this.home(environment, cwd)
-    if (!scan.enterStore(this.id, home)) return
-    for (const path of glob(home, 'projects/*/*.jsonl')) {
-      scan.check()
-      scan.files++
-      if (this.validId(basename(path, '.jsonl'))) yield this.conversation(path, home)
-    }
-  }
-
-  *text(record: Record<string, unknown>) {
-    if ((record.type === 'user' || record.type === 'assistant') && isRecord(record.message))
-      yield* strings(record.message.content)
   }
 
   transcript(session: SessionRecord, conversation: string) {

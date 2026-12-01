@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { appendFileSync, mkdirSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { confined, foldLines, glob, lines, maxLine, reverseRecords, Scan } from '../../machine/stores'
+import { confined, foldLines, glob, lines, maxLine, reverseRecords } from '../../machine/stores'
 import { machine } from './fixtures'
 
 const forward = (path: string) =>
@@ -79,13 +79,4 @@ test('patterns never follow a link out of their store, and sources must be insid
   assert.deepEqual(confined(store, join(store, 'projects', 'a', 'one.jsonl')), ['projects', 'a', 'one.jsonl'])
   assert.throws(() => confined(store, join(outside, 'secret.jsonl')), /outside its store/)
   assert.throws(() => confined(store, join(store, 'projects', 'a', 'linked.jsonl')), /symlinks/)
-})
-
-test('a scan counts what it skipped, including a torn final line', async t => {
-  const home = machine(t)
-  const path = join(home, 'scan.jsonl')
-  writeFileSync(path, '{"a":1}\nnot json\n{"b":2}\n{"torn":')
-  const scan = new Scan()
-  assert.deepEqual([...scan.records(path)], [{ a: 1 }, { b: 2 }])
-  assert.equal(scan.skipped, 2)
 })

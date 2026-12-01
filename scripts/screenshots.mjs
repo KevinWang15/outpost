@@ -44,11 +44,7 @@ const call = async (method, path, body) => {
 try {
   await ready(`http://127.0.0.1:${api}/health`)
   await ready(`http://127.0.0.1:${web}/`)
-  const target = await call('POST', '/targets', {
-    kind: 'local',
-    name: 'Workstation',
-    tools: ['claude', 'codex', 'kimi'],
-  })
+  const target = await call('POST', '/targets', { kind: 'local', name: 'Workstation' })
   const { environment } = await call('GET', `/targets/${target.id}/software`)
   for (const [name, rootDir, tool] of [
     ['Billing API refactor', '~/projects/billing-api', 'claude'],
@@ -70,6 +66,7 @@ try {
     await route.fulfill({ response, body })
   }
   const page = await browser.newPage({ viewport: { width: 1360, height: 820 }, deviceScaleFactor: 2 })
+  await page.addInitScript(() => globalThis.localStorage.setItem('outpost.onboarding.dismissed', '1'))
   await page.route('**/api/**', neutralize)
   await page.setContent(
     (await readFile(new URL('./banner.html', import.meta.url), 'utf8')).replace(
@@ -85,7 +82,7 @@ try {
   await page.setViewportSize({ width: 1360, height: 820 })
   await page.goto(`http://127.0.0.1:${web}/?target=${target.id}`)
   await page.getByRole('row').filter({ hasText: 'Billing API refactor' }).waitFor()
-  await page.getByText('Ready', { exact: true }).waitFor()
+  await page.locator('.card.software.ready').waitFor()
   await page.screenshot({ path: new URL('workspace.png', images).pathname })
   await page.getByRole('button', { name: 'Connect', exact: true }).first().click()
   const opened = page.waitForEvent('popup')
@@ -95,10 +92,11 @@ try {
   await terminal.waitForTimeout(800)
   await terminal.screenshot({ path: new URL('web-terminal.png', images).pathname })
   const phone = await browser.newPage({ ...devices['iPhone 13'] })
+  await phone.addInitScript(() => globalThis.localStorage.setItem('outpost.onboarding.dismissed', '1'))
   await phone.route('**/api/**', neutralize)
   await phone.goto(`http://127.0.0.1:${web}/?target=${target.id}`)
   await phone.getByRole('row').filter({ hasText: 'Release notes' }).waitFor()
-  await phone.getByText('Ready', { exact: true }).waitFor()
+  await phone.locator('.card.software.ready').waitFor()
   await phone.screenshot({ path: new URL('phone.png', images).pathname })
   await browser.close()
   console.log('Saved README images to docs/images/')

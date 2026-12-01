@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, readdir, stat, symlink, writeFile, appendFile, utimes } from 'node:fs/promises'
+import { mkdir, readFile, readdir, stat, symlink, writeFile, utimes } from 'node:fs/promises'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import type { Session, Target } from '../../shared/model.ts'
 import { SessionClient } from '../../backend/sessions.ts'
 import { localMachine } from './helpers.ts'
 
-// Conversation discovery and native identity, run by the machine's node on a local target.
+// Native conversation identity and allocation, run by the machine's node on a local target.
 const settings: Target = {
   kind: 'local',
   id: 'coding',
@@ -28,239 +28,20 @@ async function fixture(t: TestContext) {
 }
 
 test(
-  'search reads all three CLI stores on the target, including tool output, reasoning, Unicode, and subagents',
+  'new sessions have native IDs and pin their store on the machine',
   { skip: process.platform !== 'linux' },
   async t => {
-    const { home, root, env, service, put, target } = await fixture(t)
-    const ids = { codex: randomUUID(), claude: randomUUID(), kimi: 'session_search_fixture' }
-    const needle = 'Needle 项目 [literal].*'
-    await put(
-      join(env.CODEX_HOME, 'sessions/2026/09/30', `rollout-fixture-${ids.codex}.jsonl`),
-      jsonl([
-        { type: 'session_meta', payload: { id: ids.codex, cwd: root, timestamp: '2026-09-30T01:00:00Z' } },
-        {
-          type: 'response_item',
-          payload: { type: 'function_call_output', call_id: 'call', output: `Earlier tool output: ${needle}` },
-        },
-        {
-          type: 'response_item',
-          payload: {
-            type: 'message',
-            role: 'user',
-            content: [{ type: 'input_image', image_url: 'data:image/png;base64,HIDDEN_IMAGE_KEYWORD' }],
-          },
-        },
-      ]),
-    )
-    await put(
-      join(env.CODEX_HOME, 'session_index.jsonl'),
-      jsonl([{ id: ids.codex, thread_name: 'Auth investigation' }]),
-    )
-    await put(
-      join(env.CLAUDE_CONFIG_DIR, 'projects', 'project', ids.claude + '.jsonl'),
-      jsonl([
-        {
-          type: 'user',
-          cwd: root,
-          sessionId: ids.claude,
-          timestamp: '2026-09-30T02:00:00Z',
-          message: { content: 'Initial request' },
-        },
-        { type: 'assistant', message: { content: [{ type: 'thinking', thinking: `Reasoning with ${needle}` }] } },
-        { type: 'assistant', message: null },
-      ]) + '{"type":"user","message":',
-    )
-    await put(
-      join(env.CLAUDE_CONFIG_DIR, 'projects', 'project', ids.claude, 'subagents/agent-fixture.jsonl'),
-      jsonl([{ type: 'assistant', message: { content: [{ type: 'text', text: 'CLAUDE_SUBAGENT_ONLY_KEYWORD' }] } }]),
-    )
-    const kimi = join(env.KIMI_CODE_HOME, 'sessions', 'bucket', ids.kimi)
-    await put(join(env.KIMI_CODE_HOME, 'session_index.jsonl'), jsonl([{ sessionId: ids.kimi, workDir: root }]))
-    await put(
-      join(kimi, 'state.json'),
-      JSON.stringify({ title: 'Parser work', createdAt: 1790730000000, updatedAt: 1790735000000 }, null, 2),
-    )
-    await put(
-      join(kimi, 'agents/main/wire.jsonl'),
-      jsonl([
-        {
-          type: 'context.append_message',
-          agentId: 'main',
-          message: { role: 'assistant', content: [{ type: 'text', text: `Response with ${needle}` }] },
-        },
-      ]),
-    )
-    await put(
-      join(kimi, 'agents/agent-1/wire.jsonl'),
-      jsonl([
-        {
-          type: 'context.append_loop_event',
-          event: { type: 'tool.result', content: { data: 'SUBAGENT_ONLY_KEYWORD' } },
-        },
-      ]),
-    )
-    const result = await service.search(target, { query: needle.toLowerCase() })
-    assert.equal(result.sessions.length, 3)
-    assert.deepEqual(new Set(result.sessions.map(session => session.conversation)), new Set(Object.values(ids)))
-    for (const session of result.sessions) {
-      assert.equal(session.rootDir, root)
-      assert.ok(session.excerpt?.includes(needle))
-      assert.deepEqual(session.managedSessionIds, [])
-      assert.ok(session.excerpt!.length <= 280)
-    }
-    assert.equal(result.truncated, false)
-    assert.ok(
-      (await service.search(target, { query: 'no_match_anywhere' })).warnings.some(warning =>
-        warning.includes('incomplete'),
-      ),
-    )
-    assert.deepEqual(
-      (await service.search(target, { query: 'subagent_only_keyword', tool: 'kimi' })).sessions.map(
-        session => session.conversation,
-      ),
-      [ids.kimi],
-    )
-    assert.deepEqual(
-      (await service.search(target, { query: 'CLAUDE_SUBAGENT_ONLY_KEYWORD', tool: 'claude' })).sessions.map(
-        session => session.conversation,
-      ),
-      [ids.claude],
-    )
-    assert.equal((await service.search(target, { query: 'HIDDEN_IMAGE_KEYWORD' })).sessions.length, 0)
-    assert.equal((await service.search(target, { query: ids.codex })).sessions[0].conversation, ids.codex)
-    assert.ok(
-      !(await readdir(join(home, '.outpost'))).includes('registry.json'),
-      'search never initializes a session registry',
-    )
-  },
-)
-
-test(
-  'a fresh target stays untouched, queries are literal, search is live, and escaping symlinks are ignored',
-  { skip: process.platform !== 'linux' },
-  async t => {
-    const { home, root, env, service, put, target } = await fixture(t)
-    assert.deepEqual(await service.search(target, { query: 'nothing' }), {
-      sessions: [],
-      truncated: false,
-      warnings: [],
-    })
-    const id = randomUUID()
-    const path = join(env.CODEX_HOME, 'sessions', '2026', `rollout-live-${id}.jsonl`)
-    await put(path, jsonl([{ type: 'session_meta', payload: { id, cwd: root } }]))
-    assert.equal((await service.search(target, { query: 'new words' })).sessions.length, 0)
-    await appendFile(
-      path,
-      jsonl([
-        { type: 'response_item', payload: { type: 'message', role: 'user', content: 'Brand NEW WORDS appear live' } },
-      ]),
-    )
-    assert.equal((await service.search(target, { query: 'new words' })).sessions.length, 1)
-    const malicious = `$(touch ${join(home, 'INJECTED')}) ; [.*] 'quote'`
-    await appendFile(
-      path,
-      jsonl([{ type: 'response_item', payload: { type: 'function_call_output', output: malicious } }]),
-    )
-    assert.equal((await service.search(target, { query: malicious })).sessions.length, 1)
-    assert.ok(!(await readdir(home)).includes('INJECTED'))
-    const external = join(home, 'external')
-    await put(
-      join(external, 'rollout-private.jsonl'),
-      jsonl([
-        { type: 'session_meta', payload: { id: randomUUID(), cwd: root } },
-        { type: 'response_item', payload: { content: 'SECRET_EXTERNAL_KEYWORD' } },
-      ]),
-    )
-    await symlink(external, join(env.CODEX_HOME, 'sessions', 'escape'), 'dir')
-    await symlink(join(external, 'rollout-private.jsonl'), join(env.CODEX_HOME, 'sessions', 'rollout-symlink.jsonl'))
-    assert.equal((await service.search(target, { query: 'SECRET_EXTERNAL_KEYWORD' })).sessions.length, 0)
-    for (const query of ['', ' ', 'x'.repeat(257), 'new\nwords'])
-      await assert.rejects(service.search(target, { query }), /keyword/)
-  },
-)
-
-test(
-  'new and imported sessions have native IDs, preserve storage scope, prevent duplicate links, and keep conversation content out of the registry',
-  { skip: process.platform !== 'linux' },
-  async t => {
-    const { home, root, env, service, put, target } = await fixture(t)
+    const { home, root, env, service, target } = await fixture(t)
     for (const tool of ['codex', 'kimi', 'claude', 'antigravity'] as const) {
       const created = await service.create(target, { name: tool, tool, rootDir: root })
       assert.notEqual(created.conversation, created.id)
       assert.equal(created.status, 'ready')
       assert.ok(Object.values(created.storage).every(path => path.startsWith(home)))
     }
-    const conversation = randomUUID()
-    const claudeHome = join(home, 'custom claude store')
-    const history = join(claudeHome, 'projects', 'project', conversation + '.jsonl')
-    await put(history, jsonl([{ type: 'user', cwd: root, message: { content: 'PRIVATE_CONVERSATION_CONTENT' } }]))
-    const input = {
-      name: 'Imported Claude',
-      tool: 'claude' as const,
-      rootDir: root,
-      conversation,
-      storage: { CLAUDE_CONFIG_DIR: claudeHome },
-    }
-    const previousMode = (await stat(history)).mode
-    const linked = await service.create(target, input)
-    assert.equal(linked.conversation, conversation)
-    assert.deepEqual(linked.storage, input.storage)
-    const found = await service.search(target, { query: 'PRIVATE_CONVERSATION_CONTENT' })
-    assert.equal(found.sessions.length, 1)
-    assert.deepEqual(found.sessions[0].managedSessionIds, [linked.id])
-    await assert.rejects(service.create(target, { ...input, name: 'Duplicate' }), /already has an Outpost session/)
-    await assert.rejects(service.create(target, { ...input, name: 'Wrong root', rootDir: home }), /working directory/)
-    await assert.rejects(service.create(target, { ...input, name: 'Missing', conversation: randomUUID() }), /not found/)
-    const saved = JSON.parse(await readFile(join(home, '.outpost', 'registry.json'), 'utf8'))
-    assert.equal(JSON.stringify(saved).includes('PRIVATE_CONVERSATION_CONTENT'), false)
-    assert.equal(
-      (await stat(history)).mode,
-      previousMode,
-      'reading and linking preserves the CLI-owned file permissions',
-    )
     assert.equal(
       (await stat(join(env.CODEX_HOME, 'sessions', ...new Date().toISOString().slice(0, 10).split('-')))).isDirectory(),
       true,
     )
-    assert.equal((await service.get(target, linked.id)).conversation, conversation)
-    await service.remove(target, linked.id)
-    assert.equal(
-      await readFile(history, 'utf8'),
-      jsonl([{ type: 'user', cwd: root, message: { content: 'PRIVATE_CONVERSATION_CONTENT' } }]),
-    )
-  },
-)
-
-test(
-  'broad searches are bounded and mark partial results, while malformed neighboring sessions do not hide valid matches',
-  { skip: process.platform !== 'linux' },
-  async t => {
-    const { root, env, service, put, target } = await fixture(t)
-    for (let index = 0; index < 61; index++) {
-      await put(
-        join(env.CLAUDE_CONFIG_DIR, 'projects', 'project', randomUUID() + '.jsonl'),
-        jsonl([{ type: 'user', cwd: root, message: { content: `common_keyword result ${index}` } }]),
-      )
-    }
-    await put(
-      join(env.CLAUDE_CONFIG_DIR, 'projects', 'project', randomUUID() + '.jsonl'),
-      jsonl([{ type: 'user', message: null }]),
-    )
-    await put(
-      join(env.CLAUDE_CONFIG_DIR, 'projects', 'project', randomUUID() + '.jsonl'),
-      jsonl([
-        { type: 'user', cwd: root, message: { content: { type: [], text: 'common_keyword malformed content type' } } },
-      ]) +
-        '{"type":"user","message":{"content":' +
-        '['.repeat(1200) +
-        '"too deep"' +
-        ']'.repeat(1200) +
-        '}}\n',
-    )
-    const result = await service.search(target, { query: 'common_keyword' })
-    assert.equal(result.sessions.length, 50)
-    assert.equal(result.truncated, true)
-    assert.ok(JSON.stringify(result).length < 64 * 1024)
   },
 )
 

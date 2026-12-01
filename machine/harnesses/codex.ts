@@ -18,7 +18,7 @@ import { shellJoin } from '../../shared/shell'
 import { terminalService } from '../../shared/terminalService'
 import { machineExecutable } from '../state'
 import { withRpc } from '../rpc'
-import { glob, isRecord, lines, strings, timestamp, type Scan } from '../stores'
+import { glob, isRecord, lines, strings, timestamp } from '../stores'
 import {
   Harness,
   historyMessage,
@@ -95,26 +95,6 @@ export class Codex extends Harness {
       storage: this.storage(home),
       format: '',
       forkedFrom: this.validId(meta.forked_from_id) ? meta.forked_from_id : null,
-    }
-  }
-
-  *discover(environment: Record<string, string>, scan: Scan, cwd?: string) {
-    const home = this.home(environment, cwd)
-    if (!scan.enterStore(this.id, home)) return
-    for (const folder of ['sessions', 'archived_sessions'])
-      for (const path of glob(home, `${folder}/**/rollout-*.jsonl`)) {
-        scan.check()
-        scan.files++
-        const meta = this.meta(path)
-        if (meta) yield this.conversation(path, home, meta)
-      }
-  }
-
-  *text(record: Record<string, unknown>) {
-    if (record.type === 'response_item') yield* strings(record.payload)
-    else if (record.type === 'event_msg' && isRecord(record.payload)) {
-      const payload = record.payload
-      if (payload.type === 'user_message' || payload.type === 'agent_message') yield* strings(payload.message)
     }
   }
 

@@ -1,13 +1,5 @@
 import type { Scrollback } from '../shared/terminalService'
-import type {
-  ConversationResults,
-  ConversationSearch,
-  DirectorySuggestions,
-  Session,
-  SessionInput,
-  SessionUpdate,
-  Target,
-} from '../shared/model'
+import type { DirectorySuggestions, Session, SessionInput, SessionUpdate, Target } from '../shared/model'
 import type { TerminalDelivery } from '../shared/machine'
 import type { Owner } from './deployment'
 import { AppError } from './errors'
@@ -79,9 +71,6 @@ export class SessionClient {
   }
   directories({ machine }: TargetContext, path: string, signal?: AbortSignal) {
     return machine.call<DirectorySuggestions>('directories', { path }, { signal })
-  }
-  search({ machine }: TargetContext, input: ConversationSearch, signal?: AbortSignal) {
-    return machine.call<ConversationResults>('conversations.search', input, { signal, timeoutMs: 60_000 })
   }
   /** A terminal attachment: the terminal service's own protocol, carried as a stream. */
   attach(

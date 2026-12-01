@@ -1,12 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { LoaderCircle } from 'lucide-react'
-import type {
-  ConversationMatch,
-  ConversationResults,
-  DirectorySuggestions,
-  Session,
-  SessionInput,
-} from '../../shared/model'
+import type { DirectorySuggestions, Session, SessionInput } from '../../shared/model'
 import { softwareLabel } from '../../shared/model'
 import { harnesses, harnessLabel } from '../../shared/harnesses'
 import { pagePaths } from '../../shared/pages'
@@ -14,7 +8,6 @@ import type { ChatSession, SessionRef } from '../../shared/chatApi'
 import type { SessionFormOptions } from '../../shared/sessionCreation'
 import { Link } from '../ui/Link'
 import ConversationsDialog from '../workspace/ConversationsDialog'
-import FinderDialog from '../workspace/FinderDialog'
 import SessionDialog from '../workspace/SessionDialog'
 import { DeleteConfirm, StopConfirm } from '../workspace/SessionMenu'
 import SessionSettingsDialog from '../workspace/SessionSettingsDialog'
@@ -47,15 +40,13 @@ export function DialogFooter({
   )
 }
 
-/** Create a session that starts in chat, or link a conversation found on a machine. */
+/** Create a session that starts in chat. */
 export function NewSessionDialog({
   machine,
-  conversation = null,
   fork = null,
   onClose,
 }: {
   machine?: string
-  conversation?: ConversationMatch | null
   /** Fork this session: New session filled in from it, on its machine. */
   fork?: ChatSession | null
   onClose: () => void
@@ -91,7 +82,6 @@ export function NewSessionDialog({
       target={options ? target : null}
       proxies={options?.proxies ?? null}
       tools={options && !options.missing.length ? options.tools : []}
-      conversation={conversation}
       fork={
         fork
           ? {
@@ -111,11 +101,7 @@ export function NewSessionDialog({
         <>
           <label className="field">
             <span className="label">Machine</span>
-            <select
-              value={targetId}
-              disabled={Boolean(conversation || fork)}
-              onChange={event => setTargetId(event.target.value)}
-            >
+            <select value={targetId} disabled={Boolean(fork)} onChange={event => setTargetId(event.target.value)}>
               {client.targets.map(item => (
                 <option key={item.id} value={item.id}>
                   {item.name}
@@ -144,8 +130,7 @@ export function NewSessionDialog({
           {options &&
             options.missing.length === 0 &&
             options.tools.length > 0 &&
-            options.tools.length < harnesses.length &&
-            !conversation && (
+            options.tools.length < harnesses.length && (
               <p className="hint">
                 Need another coding tool? Set it up on{' '}
                 <MachineLink targetId={targetId}>{target?.name}’s machine page</MachineLink>.
@@ -264,24 +249,6 @@ export function ForkChatDialog({ target: selected, onClose }: { target: SessionR
   const session = client.session(plainRef(selected))
   if (!session) return null
   return <NewSessionDialog machine={session.targetId} fork={session} onClose={onClose} />
-}
-
-/** Find a conversation on any machine; one Outpost has opens here, others link as new sessions. */
-export function FindChatDialog({ query, onClose }: { query: string; onClose: () => void }) {
-  const { client, select, open } = useChat()
-  return (
-    <FinderDialog
-      machines={client.targets}
-      initialQuery={query}
-      search={(targetId, search) => client.call<ConversationResults>({ type: 'conversation-search', targetId, search })}
-      onOpen={(targetId, sessionId) => {
-        onClose()
-        select({ kind: 'session', targetId, sessionId })
-      }}
-      onLink={(targetId, match) => open({ kind: 'session', targetId, conversation: match })}
-      onClose={onClose}
-    />
-  )
 }
 
 export function MachineLink({ targetId, children }: { targetId?: string; children: React.ReactNode }) {

@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useState } from 'react'
 import { LoaderCircle, Monitor, Plus, Server } from 'lucide-react'
-import type { ConversationResults, ConversationSearch, Target, TargetInput } from '../shared/model'
+import type { Target, TargetInput } from '../shared/model'
 import { pagePaths } from '../shared/pages'
 import { api } from './api'
 import { useAuth } from './auth/useAuth'
@@ -9,21 +9,18 @@ import { replaceUrl } from './router'
 import { SidebarBody } from './ui/AppSidebar'
 import { Link } from './ui/Link'
 import { getCachedTargets, setCachedTargets } from './workspace/cache'
-import FinderDialog from './workspace/FinderDialog'
 import { address } from './workspace/labels'
 import TargetDialog from './workspace/TargetDialog'
-import TargetView, { type TargetRequest } from './workspace/TargetView'
+import TargetView from './workspace/TargetView'
 
 interface Workspace {
   targets: Target[] | null
   selected: string
   visit: number
-  /** What the newly shown machine should do first, e.g. open a found conversation. */
-  request: TargetRequest | null
 }
 type Action =
   | { type: 'loaded'; targets: Target[] }
-  | { type: 'select'; id: string; request?: TargetRequest }
+  | { type: 'select'; id: string }
   | { type: 'added' | 'updated'; target: Target }
   | { type: 'removed'; id: string }
 
@@ -45,9 +42,9 @@ function reducer(state: Workspace, action: Action): Workspace {
         selected: pickSelected(action.targets, state.selected),
       }
     case 'select':
-      return { ...state, selected: action.id, visit: state.visit + 1, request: action.request ?? null }
+      return { ...state, selected: action.id, visit: state.visit + 1 }
     case 'added':
-      return { targets: [...targets, action.target], selected: action.target.id, visit: state.visit + 1, request: null }
+      return { targets: [...targets, action.target], selected: action.target.id, visit: state.visit + 1 }
     case 'updated':
       return { ...state, targets: targets.map(target => (target.id === action.target.id ? action.target : target)) }
     case 'removed': {
@@ -56,7 +53,6 @@ function reducer(state: Workspace, action: Action): Workspace {
         targets: remaining,
         selected: state.selected === action.id ? (remaining[0]?.id ?? '') : state.selected,
         visit: state.visit + 1,
-        request: null,
       }
     }
   }
@@ -68,21 +64,16 @@ function initialWorkspace(accountKey: string): Workspace {
     targets: cached,
     selected: cached ? pickSelected(cached, '') : '',
     visit: 0,
-    request: null,
   }
 }
-
-const searchMachine = (id: string, input: ConversationSearch, signal: AbortSignal) =>
-  api<ConversationResults>(`/targets/${id}/conversations/search`, 'POST', input, signal)
 
 export default function App() {
   const { user } = useAuth()
   const accountKey = user?.id ?? 'local'
-  const [{ targets, selected, visit, request }, dispatch] = useReducer(reducer, accountKey, initialWorkspace)
+  const [{ targets, selected, visit }, dispatch] = useReducer(reducer, accountKey, initialWorkspace)
   const [error, setError] = useState('')
   // Chat links here with ?add=1 to add a machine.
   const [adding, setAdding] = useState(() => new URLSearchParams(window.location.search).has('add'))
-  const [finding, setFinding] = useState(false)
   const target = targets?.find(item => item.id === selected)
 
   useEffect(() => {
@@ -170,8 +161,6 @@ export default function App() {
           <TargetView
             key={`${target.id}:${visit}`}
             target={target}
-            request={request}
-            onFind={() => setFinding(true)}
             onUpdated={updated => dispatch({ type: 'updated', target: updated })}
             onRemoved={removed => dispatch({ type: 'removed', id: removed.id })}
           />
@@ -217,22 +206,6 @@ export default function App() {
             dispatch({ type: 'added', target })
             setAdding(false)
           }}
-        />
-      )}
-      {finding && targets && (
-        <FinderDialog
-          machines={targets}
-          initialMachine={selected}
-          search={searchMachine}
-          onOpen={(machineId, sessionId) => {
-            setFinding(false)
-            dispatch({ type: 'select', id: machineId, request: { kind: 'open', sessionId } })
-          }}
-          onLink={(machineId, match) => {
-            setFinding(false)
-            dispatch({ type: 'select', id: machineId, request: { kind: 'link', match } })
-          }}
-          onClose={() => setFinding(false)}
         />
       )}
     </>

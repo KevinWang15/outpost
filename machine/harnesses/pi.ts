@@ -9,7 +9,7 @@ import { basename, dirname, join, relative, sep } from 'node:path'
 import type { SessionRecord } from '../../shared/model'
 import { shellJoin } from '../../shared/shell'
 import { machineExecutable, statePath, writeFile } from '../state'
-import { glob, isRecord, lines, newest, timestamp, type Scan } from '../stores'
+import { glob, isRecord, lines, newest, timestamp } from '../stores'
 import { Harness, historyMessage, type Launch, type McpServer, type NativeConversation } from './harness'
 
 /** Entry types and roles that carry the conversation. */
@@ -124,25 +124,6 @@ abstract class PiFamily extends Harness {
       forkedFrom:
         typeof header.parentSession === 'string' ? basename(header.parentSession, '.jsonl').split('_').at(-1) : null,
     }
-  }
-
-  *discover(environment: Record<string, string>, scan: Scan, cwd?: string) {
-    const home = this.home(environment, cwd)
-    if (!scan.enterStore(this.id, home)) return
-    for (const path of this.historyPaths(home)) {
-      scan.check()
-      scan.files++
-      try {
-        yield this.conversation(path, home)
-      } catch {
-        scan.skipped++
-      }
-    }
-  }
-
-  *text(record: Record<string, unknown>) {
-    const words = spoken(record)
-    if (words) yield words.text
   }
 
   transcript(session: SessionRecord, conversation: string) {

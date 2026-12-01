@@ -31,7 +31,7 @@ import { eventsDirectory, readEvents } from './events'
 import { listFiles, readFile, removeFile, StoredFile } from './files'
 import { catalog, readBatch, readMessage } from './history'
 import { readRegistry, RegistryError, session as findSession } from './registry'
-import { directories, searchConversations } from './search'
+import { directories } from './search'
 import {
   acknowledgeSession,
   createSession,
@@ -318,7 +318,6 @@ export async function serveNode(socketName: string) {
         return reply.deliveries
       },
       directories: args => directories(args.path),
-      'conversations.search': args => searchConversations(args.query, args.tool, sessions()),
       'files.list': args => (findSession(readRegistry(), args.session), listFiles(String(args.session))),
       'files.remove': async args => {
         findSession(readRegistry(), args.session)

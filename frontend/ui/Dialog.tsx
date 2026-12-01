@@ -4,8 +4,7 @@ import { useShowError } from './error-context'
 
 /** Modal dialog. Escape closes it until something in it is edited; after that only
  * its Close and Cancel controls do, so a draft is never lost to a stray key. Dialogs
- * whose fields hold no draft (a search) set `drafts={false}`. Clicks outside never
- * close it. */
+ * with no draft to lose set `drafts={false}`. Clicks outside never close it. */
 export function Dialog({
   title,
   description,

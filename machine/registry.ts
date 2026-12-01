@@ -45,7 +45,7 @@ export function sessionStorageFor(session: SessionRecord, tool: HarnessId): stri
 }
 
 /** Whether `session` currently owns (non-moved) `conversationId` in `(tool, storageHome)`. */
-export function ownsConversation(
+function ownsConversation(
   session: SessionRecord,
   tool: HarnessId,
   storageHome: string,

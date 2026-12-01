@@ -297,10 +297,6 @@ kbd {
   font-size: 11.5px;
   font-weight: 500;
   white-space: nowrap;
-  &.accent {
-    background: var(--accent-soft);
-    color: var(--accent-hover);
-  }
 }
 .count {
   margin-left: 6px;
@@ -1704,57 +1700,7 @@ textarea.code,
   }
 }
 
-/* Finder, account */
-.search-form {
-  display: flex;
-  gap: 8px;
-  select {
-    width: 150px;
-  }
-}
-.matches {
-  display: grid;
-  margin: 0;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  list-style: none;
-  li {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    padding: 12px 14px;
-    & + li {
-      border-top: 1px solid var(--border);
-    }
-  }
-}
-.match-text {
-  display: grid;
-  flex: 1;
-  gap: 4px;
-  min-width: 0;
-  small {
-    overflow: hidden;
-    color: var(--muted);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-}
-.match-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  strong {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-}
-.excerpt {
-  color: var(--text);
-  font-size: 13px;
-}
+/* Account */
 .account-key {
   display: grid;
   gap: 8px;
@@ -2135,15 +2081,11 @@ textarea.code,
       justify-content: flex-end;
     }
   }
-  .find-button span {
-    display: none;
-  }
   // Outpost Desktop does not run on a phone.
   .sidebar-footer .desktop-entry {
     display: none;
   }
-  .form-row,
-  .search-form {
+  .form-row {
     flex-wrap: wrap;
   }
   .field.port {

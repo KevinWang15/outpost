@@ -6,7 +6,7 @@ import type { ChatHub } from './chat/hub'
 import { AppError } from './errors'
 import type { Services } from './services'
 import { launchSize, type TargetContext } from './sessions'
-import type { ProxyView } from '../shared/proxies'
+import { listProxies } from './proxy-actions'
 import { sessionCreationOptions, type SessionFormOptions } from '../shared/sessionCreation'
 
 const machine = (context: TargetContext) => ({ id: context.target.id, name: context.target.name })
@@ -74,11 +74,7 @@ export async function createSession(
   services.log.record(owner, {
     kind: 'session',
     type: 'created',
-    message: input.conversation
-      ? `${session.name} was linked to an existing conversation`
-      : startedBy
-        ? `${session.name} was started by ${startedBy}`
-        : `${session.name} was created`,
+    message: startedBy ? `${session.name} was started by ${startedBy}` : `${session.name} was created`,
     machine: machine(context),
     session: named(session),
     details: { tool: session.tool, directory: session.rootDir, ...(startedBy ? { startedBy } : {}) },
@@ -185,9 +181,9 @@ export async function sessionFormOptions(
   context: TargetContext,
   signal: AbortSignal,
 ): Promise<SessionFormOptions> {
-  const [report, { proxies }] = await Promise.all([
+  const [report, proxies] = await Promise.all([
     inspectTargetSoftware(services, context, signal),
-    context.machine.call<{ proxies: ProxyView[] }>('proxies.list', {}, { signal }),
+    listProxies(context, signal),
   ])
   return { ...sessionCreationOptions(report.software), proxies: proxies.map(({ id, name }) => ({ id, name })) }
 }

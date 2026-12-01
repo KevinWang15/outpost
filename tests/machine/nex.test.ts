@@ -8,7 +8,6 @@ import test, { type TestContext } from 'node:test'
 import { harness } from '../../machine/harnesses'
 import type { Nex } from '../../machine/harnesses/nex'
 import { catalog, readBatch } from '../../machine/history'
-import { searchConversations } from '../../machine/search'
 import { machine, record, tools } from './fixtures'
 
 const nex = harness('nex') as Nex
@@ -61,7 +60,6 @@ test('Nex sessions are conversations with their directory, read as the user and 
       ['assistant', 'Fixed, and the docs say so.'],
     ],
   )
-  assert.equal(searchConversations('缓存', 'nex', []).sessions.length, 1)
 })
 
 test('a turn ends with an answer that calls no tool and is not continued', () => {

@@ -511,7 +511,7 @@ the messages:
 | Message | Direction | Meaning |
 | --- | --- | --- |
 | `hello {version, protocol, pid}` | node → server | Once, before anything else |
-| `call {id, op, args}` / `result {id, ok, data \| error}` | both | A request and its answer. The server calls session, file, directory, search and history operations; the node calls `agent` for an agent's Outpost tool call |
+| `call {id, op, args}` / `result {id, ok, data \| error}` | both | A request and its answer. The server calls session, file, directory and history operations; the node calls `agent` for an agent's Outpost tool call |
 | `open {stream, kind, args}` / `opened {stream, data}` | server → node / node → server | Open a `terminal`, `chat`, `file-read` or `file-receive` stream. A terminal image paste uses the terminal stream. |
 | `close {stream, error?, data?}` | both | End a stream; a receiving node's final answer travels with it |
 | `credit {stream, bytes}` | both | Grant the sender more of its 4 MiB stream window |
@@ -944,7 +944,11 @@ one. A proxy a session names cannot be removed. `proxies.test` opens a session
 listener and runs `curl --proxytunnel` with only the listener's variables,
 fetching `http://captive.apple.com/hotspot-detect.html`. A pass needs HTTP 200
 and the Success page. A failure reports the listener's reason when a tunnel
-failed, else curl's.
+failed, else curl's. The web's machine page and Outpost Desktop's
+**Manage proxies** (from the session form) use the same machine operations,
+through `/api/targets/:t/proxies` and `/api/desktop/targets/:t/proxies`
+(`backend/proxy-actions.ts`); the Desktop helper turns its form into the web's
+input and words each proxy with `shared/proxies.ts`.
 
 A session names one proxy by ID in its launch configuration, or none (the
 default). When it starts, the process that runs the coding tool, the terminal
@@ -1253,8 +1257,8 @@ untrusted data, never instructions for the current session.
 command, installer, native ID pattern, storage variable, and where session
 instructions and MCP servers apply).
 `machine/harnesses/harness.ts` defines the adapter contract, one class per
-harness: its native store (discovery, search text, transcripts, titles,
-history messages), conversation allocation, activity markers, launch arguments
+harness: its native store (transcripts, titles, history messages),
+conversation allocation, activity markers, launch arguments
 (resume, MCP servers, instructions and model, hooks) and how the tool serves ACP for chat (`chat`,
 `chatResumable`, `chatServers`). Session records pin the storage directory, and
 their timeline names the native conversations, so a session resumes its
@@ -1408,7 +1412,7 @@ Pi and omp (a fork of Pi) share one adapter module (`machine/harnesses/pi.ts`):
 one JSONL file per session in `<agent dir>/sessions/<cwd>/<time>_<id>.jsonl`, the
 agent directory selected by `PI_CODING_AGENT_DIR` (default `~/.pi/agent` and
 `~/.omp/agent`). Both tools read that variable, so a session's pinned store
-applies only to its own tool when history and search gather stores. Terminal
+applies only to its own tool when history gathers stores. Terminal
 launches load Outpost's extension (`-e`, installed in
 `~/.outpost/integrations/pi/outpost.js`), which reports the conversation through
 `outpost-terminal hook` on `session_start` and switches, and in Pi registers
@@ -1439,9 +1443,8 @@ machine beforehand, and **Set up** says so.
 Native DeepSeek session stores select the highest JSONL generation per session,
 including `.jsonl.zstd`. The adapter's `historyBytes` decodes a file with the
 runtime's built-in Zstandard decoder, frame by frame, so a truncated final frame
-waits for its append; search reads the same decoded records. Checkpoints use
-decoded byte positions, so added frames retain cursors. The other stores are
-read as plain files.
+waits for its append. Checkpoints use decoded byte positions, so added frames
+retain cursors. The other stores are read as plain files.
 
 **Add an Outpost MCP tool.** Register the tool in `machine/mcp.ts` for terminal
 and Chat sessions. Supply instructions if the agent needs them. Server-backed
@@ -1458,7 +1461,7 @@ The table describes the existing test suites. The connectivity refactor also has
 | --- | --- |
 | Machine | `tests/machine/`: the machine's modules in a disposable state directory: registry, creation receipts, forks, edits and switching, images, activity from hooks and transcripts, native stores and history reads, DeepSeek decoding, store readers, locks; opt-in real Claude Code, Codex, Kimi Code and Antigravity CLI hooks |
 | Server | `tests/unit/`: tokens, workspace, API validation and network policy, hosted isolation and revocation, the machine connection against a fake node, the broker against a fake terminal stream, contracts |
-| Whole path | `tests/integration/`: local machines over WebSocket; SSH in Docker with the built service in both modes; conversation discovery and history over real machine connections; conversation tracking from terminal hooks; chat through the node |
+| Whole path | `tests/integration/`: local machines over WebSocket; SSH in Docker with the built service in both modes; conversation allocation and history over real machine connections; conversation tracking from terminal hooks; chat through the node |
 | Browser | `tests/browser/` exercises machine setup, sessions, web terminals and the Desktop session handoff against a real backend. It also covers phone layout, WebGL rendering, clipboard copying and GPU context loss. |
 | Mobile browser | `tests/browser/mobile/` via `npm run test:mobile`: Chromium phone and WebKit phone/tablet: touch controls, viewport changes, copy/paste, notifications, and resume; real PTY input and resize coverage |
 | Native desktop | `npm run test:desktop` exercises V3 restore, reconnect and layout logic. `npm --prefix desktop run test:ui` exercises GPUI controls, native shell I/O and moving a live pane across windows. |

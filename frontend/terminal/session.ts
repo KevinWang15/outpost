@@ -17,7 +17,8 @@ import { TerminalSocket } from '../../shared/terminal/socket'
 import { isApple, touchInput } from '../browser'
 import { attachBell } from './bell'
 import { openBrowserTab } from './browser'
-import { attachClipboard } from './clipboard'
+import { attachClipboard, type DroppedFiles } from './clipboard'
+import { uploadBatch, type UploadProgress } from '../../shared/terminal/uploads'
 import { TerminalGeometry } from './geometry'
 import { terminalKey, type TerminalModifiers } from './keys'
 import { attachTerminalLinks } from './links'
@@ -37,6 +38,12 @@ interface SessionOptions {
   bellChanged(value: boolean): void
   modifiersChanged(value: TerminalModifiers): void
   notice(message: string, sticky?: boolean): void
+  /** Files dropped on the terminal, for the view to ask about. */
+  dropped(drop: DroppedFiles): void
+  /** How far the upload is, or null when none runs. */
+  uploadChanged(progress: UploadProgress | null): void
+  /** Something the person started failed: the view opens the error window. */
+  failed(title: string, error: unknown): void
   blockedLink(url: string): void
   viewImage(image: ViewedImage): void
   filesChanged(): void
@@ -183,6 +190,9 @@ export class TerminalSession {
       this.clipboard = attachClipboard(term, {
         connected: () => this.connection.connected,
         pasteImage: (file, mode) => void this.pasteImage(file, mode),
+        dropped: drop => {
+          if (!this.disposed) options.dropped(drop)
+        },
         status: this.notice,
         pasteFallback: options.showComposer,
       })
@@ -256,6 +266,45 @@ export class TerminalSession {
   }
 
   private imageBusy = false
+  private upload: AbortController | null = null
+
+  /** The machine the session runs on, once the terminal has connected. */
+  get machine() {
+    return this.target?.name ?? null
+  }
+
+  get uploading() {
+    return this.upload !== null
+  }
+
+  /** Upload dropped files to the session's machine and paste their paths there. */
+  async uploadFiles(files: File[]) {
+    if (this.disposed || this.upload) return
+    const controller = new AbortController()
+    this.upload = controller
+    const report = (progress: UploadProgress) => {
+      if (!this.disposed) this.options.uploadChanged(progress)
+    }
+    try {
+      await uploadBatch(
+        this.connection,
+        files.map(file => ({ name: file.name, size: file.size, contents: async () => file })),
+        controller.signal,
+        report,
+      )
+    } catch (error) {
+      // Cancelling is not a failure.
+      if (!controller.signal.aborted && !this.disposed)
+        this.options.failed(files.length > 1 ? 'Could not upload the files' : 'Could not upload the file', error)
+    } finally {
+      this.upload = null
+      if (!this.disposed) this.options.uploadChanged(null)
+    }
+  }
+
+  cancelUpload() {
+    this.upload?.abort()
+  }
 
   async pasteImage(file: File, mode: ImagePasteMode = 'attachment') {
     if (this.disposed) return
@@ -372,6 +421,7 @@ export class TerminalSession {
   dispose() {
     if (this.disposed) return
     this.disposed = true
+    this.upload?.abort()
     // Unsubscribe first, close the connection, then dispose rendering and xterm.
     // A cleanup failure must not leave other listeners active.
     for (const cleanup of this.cleanups.splice(0).reverse()) {

@@ -76,7 +76,7 @@ function Harness() {
     term.unicode.activeVersion = '11'
     term.open(surface.current!)
     const detach = attach(term, container.current!)
-    const clipboard = attachClipboard(term, { connected: () => true, pasteImage() {}, status() {} })
+    const clipboard = attachClipboard(term, { connected: () => true, pasteImage() {}, dropped() {}, status() {} })
     term.attachCustomKeyEventHandler(event => clipboard.handleKey(event))
     const input: string[] = []
     const data = term.onData(value => input.push(value))

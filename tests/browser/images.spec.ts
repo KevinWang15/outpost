@@ -29,11 +29,16 @@ async function openSession(page: Page) {
   return session
 }
 
-async function gesture(page: Page, kind: 'paste' | 'drop', files = [{ type: 'image/png', name: 'screen.png' }]) {
+async function gesture(
+  page: Page,
+  kind: 'paste' | 'drop',
+  files: { type: string; name: string; data?: number[] }[] = [{ type: 'image/png', name: 'screen.png' }],
+) {
   return page.locator('.xterm').evaluate(
     (element, { kind, files, bytes }) => {
       const transfer = new DataTransfer()
-      for (const file of files) transfer.items.add(new File([new Uint8Array(bytes)], file.name, { type: file.type }))
+      for (const file of files)
+        transfer.items.add(new File([new Uint8Array(file.data ?? bytes)], file.name, { type: file.type }))
       const event =
         kind === 'paste'
           ? new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: transfer })
@@ -58,6 +63,8 @@ test(`Web terminal: picker, clipboard paste and drop deliver exact pixels throug
     if (kind === 'picker')
       await page.locator('input[type=file]').setInputFiles({ name: 'screen.png', mimeType: 'image/png', buffer: bytes })
     else expect(await gesture(page, kind)).toBe(true)
+    // A drop asks first; the image is attached as a paste would.
+    if (kind === 'drop') await page.getByRole('menuitem', { name: 'Attach the image' }).click()
     await expect.poll(async () => (await input()).slice(before.length)).toBe('\x16')
     await expect.poll(() => readFile(join(session.rootDir, 'clipboard.png')).catch(() => null)).toEqual(bytes)
     expect(await page.locator('.xterm-screen').boundingBox()).toEqual(originalSize)
@@ -85,24 +92,33 @@ test('the explicit file path action inserts a readable path without pressing Ent
   expect(await readFile(inserted)).toEqual(bytes)
 })
 
-test('invalid or multiple image drops are rejected without navigation or terminal input', async ({ page }) => {
+test('a drop asks first: other files and several images offer only the upload, and nothing is sent', async ({
+  page,
+}) => {
   let uploads = 0
   page.on('websocket', socket =>
     socket.on('framesent', ({ payload }) => {
-      if (typeof payload === 'string' && JSON.parse(payload).type === 'image-write') uploads++
+      const type = typeof payload === 'string' ? JSON.parse(payload).type : ''
+      if (type === 'image-write' || type === 'file-write') uploads++
     }),
   )
   const session = await openSession(page)
   const url = page.url()
+  const menu = page.getByRole('menu', { name: 'Dropped files' })
   expect(await gesture(page, 'drop', [{ name: 'document.txt', type: 'text/plain' }])).toBe(true)
-  await expect(page.getByRole('status').filter({ hasText: 'That is not a PNG' })).toBeVisible()
+  await expect(menu.getByRole('menuitem', { name: /^Upload to .+ and paste its path/ })).toBeVisible()
+  await expect(menu.getByRole('menuitem', { name: 'Attach the image' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeHidden()
   expect(
     await gesture(page, 'drop', [
       { name: 'a.png', type: 'image/png' },
       { name: 'b.png', type: 'image/png' },
     ]),
   ).toBe(true)
-  await expect(page.getByRole('status').filter({ hasText: 'Drop one image at a time' })).toBeVisible()
+  await expect(menu.getByRole('menuitem', { name: /^Upload 2 files to .+ and paste their paths/ })).toBeVisible()
+  await expect(menu.getByRole('menuitem', { name: 'Attach the image' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
   await page
     .locator('input[type=file]')
     .setInputFiles({ name: 'empty.png', mimeType: 'image/png', buffer: Buffer.alloc(0) })
@@ -145,7 +161,7 @@ test('upload progress leaves the viewport and live typing intact, and a second i
         }),
       )
       .toBe('typing-during-upload')
-    await gesture(page, 'drop')
+    await gesture(page, 'paste')
     await expect(page.getByRole('status').filter({ hasText: 'An image is already' })).toBeVisible()
     expect(uploads).toBe(1)
   } finally {
@@ -154,6 +170,57 @@ test('upload progress leaves the viewport and live typing intact, and a second i
   await expect(page.getByRole('status').filter({ hasText: 'Image attached' })).toBeVisible()
   expect(await page.locator('.xterm-screen').boundingBox()).toEqual(size)
   expect(uploads).toBe(1)
+})
+
+test('a dropped file uploads to the machine and its path is pasted there', async ({ page }) => {
+  const session = await openSession(page)
+  const data = [...Buffer.from('quarter,total\nq4,42\n')]
+  await gesture(page, 'drop', [{ name: 'Quarterly report.csv', type: 'text/csv', data }])
+  const upload = page.getByRole('menuitem', { name: /^Upload to .+ and paste its path/ })
+  await expect(upload).toContainText(`${data.length} B`)
+  await upload.click()
+  const capture = () => readFile(join(session.rootDir, 'input.bin'), 'utf8').catch(() => '')
+  await expect.poll(capture).toContain('Quarterly report.csv')
+  const pasted = (await capture()).replaceAll('\x1b[200~', '').replaceAll('\x1b[201~', '')
+  // One shell word, quoted as a shell reads it; the test home itself holds a quote.
+  const path = /^'(.+)' $/.exec(pasted)?.[1]?.replaceAll(`'\\''`, `'`)
+  expect(path, pasted).toMatch(/\/Quarterly report\.csv$/)
+  expect([...(await readFile(path!))]).toEqual(data)
+  await expect(page.getByRole('status', { name: 'Upload progress' })).toBeHidden()
+})
+
+test('an upload shows its progress while the terminal stays usable, and Cancel stops it', async ({ page }) => {
+  let release!: () => void
+  const gate = new Promise<void>(resolve => {
+    release = resolve
+  })
+  let commits = 0
+  await page.routeWebSocket(/\/api\/terminal\?/, socket => {
+    const server = socket.connectToServer()
+    socket.onMessage(async frame => {
+      const type = typeof frame === 'string' ? JSON.parse(frame).type : ''
+      if (type === 'file-commit') commits++
+      if (type === 'file-write') await gate
+      server.send(frame)
+    })
+  })
+  const session = await openSession(page)
+  await gesture(page, 'drop', [
+    { name: 'big.bin', type: 'application/octet-stream', data: [...Buffer.alloc(300_000, 7)] },
+  ])
+  await page.getByRole('menuitem', { name: /^Upload to/ }).click()
+  const progress = page.getByRole('status', { name: 'Upload progress' })
+  await expect(progress).toContainText('Uploading big.bin')
+  await page.getByRole('textbox', { name: 'Terminal input' }).pressSequentially('typing-during-upload')
+  await expect
+    .poll(() => readFile(join(session.rootDir, 'input.bin'), 'utf8').catch(() => ''))
+    .toBe('typing-during-upload')
+  await progress.getByRole('button', { name: 'Cancel upload' }).click()
+  release()
+  await expect(progress).toBeHidden()
+  await page.waitForTimeout(300)
+  expect(commits).toBe(0)
+  expect(await readFile(join(session.rootDir, 'input.bin'), 'utf8')).toBe('typing-during-upload')
 })
 
 test('an inline image a program shows can be opened in the image viewer', async ({ page }) => {

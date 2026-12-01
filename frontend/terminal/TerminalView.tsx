@@ -29,6 +29,10 @@ import TerminalTextDialog from './TerminalTextDialog'
 import TerminalSearch from './TerminalSearch'
 import TerminalFiles from './TerminalFiles'
 import { ImageViewer, type ShownImage } from '../files/ImageViewer'
+import { useShowError } from '../ui/error-context'
+import type { UploadProgress } from '../../shared/terminal/uploads'
+import type { DroppedFiles } from './clipboard'
+import { DropMenu, UploadCard } from './TerminalDrop'
 import { useTerminalSearch } from './useTerminalSearch'
 import { touchInput as touch } from '../browser'
 import { useTerminalViewport } from './viewport'
@@ -76,6 +80,9 @@ export default function TerminalView({ token, title, onClose }: Props) {
   const [tool, setTool] = useState<HarnessId>()
   const [bellRinging, setBellRinging] = useState(false)
   const [status, setStatus] = useState('')
+  const [dropped, setDropped] = useState<DroppedFiles | null>(null)
+  const [upload, setUpload] = useState<UploadProgress | null>(null)
+  const showError = useShowError()
   const [connection, setConnection] = useState<{ token: string; socket: TerminalSession['connection'] } | null>(null)
   const [filesRevision, setFilesRevision] = useState(0)
   const [blockedLink, setBlockedLink] = useState<string | null>(null)
@@ -175,6 +182,9 @@ export default function TerminalView({ token, title, onClose }: Props) {
         bellChanged: setBellRinging,
         modifiersChanged: setModifiers,
         notice: notify,
+        dropped: setDropped,
+        uploadChanged: setUpload,
+        failed: showError,
         blockedLink: setBlockedLink,
         viewImage: image => setViewedImage({ ...image, url: URL.createObjectURL(image.blob) }),
         filesChanged: () => setFilesRevision(value => value + 1),
@@ -201,7 +211,7 @@ export default function TerminalView({ token, title, onClose }: Props) {
       session.current = null
       current.dispose()
     }
-  }, [token, title, mountAttempt, notify, focusRecovery, attachSearch, bufferChanged])
+  }, [token, title, mountAttempt, notify, showError, focusRecovery, attachSearch, bufferChanged])
 
   const send = async (text: string) => {
     if (!session.current) throw new Error('The terminal is not available. Your draft is kept.')
@@ -377,6 +387,21 @@ export default function TerminalView({ token, title, onClose }: Props) {
             }}
           />
         )}
+        {dropped && (
+          <DropMenu
+            drop={dropped}
+            machine={session.current?.machine ?? null}
+            connected={connected}
+            uploading={upload !== null}
+            onAttach={file => void session.current?.pasteImage(file)}
+            onUpload={files => void session.current?.uploadFiles(files)}
+            onClose={() => {
+              setDropped(null)
+              if (!touch()) session.current?.terminal.focus()
+            }}
+          />
+        )}
+        {upload && <UploadCard upload={upload} onCancel={() => session.current?.cancelUpload()} />}
         {/* Notices float over the screen; they must never change PTY geometry. */}
         <div className={`terminal-notices${!toolbarShown ? ' toolbar-hidden' : ''}`}>
           {(status || (!toolbarShown && (state.kind === 'connecting' || state.kind === 'reconnecting'))) && (

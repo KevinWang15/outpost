@@ -291,13 +291,13 @@ inserting its path.
 Local Desktop panes use normal text paste and forward the application's own
 clipboard key.
 
-Files dropped on an Outpost session in Outpost Desktop can be uploaded to its
-machine. `TerminalSocket.uploadFile` sends `file-write` chunks in order, up to
+Files dropped on an Outpost session, in Outpost Desktop or the web terminal, can
+be uploaded to its machine; both run the same batch (`shared/terminal/uploads.ts`). `TerminalSocket.uploadFile` sends `file-write` chunks in order, up to
 four awaiting an answer, and the machine writes each to disk as it arrives
 (`machine/terminalUploads.ts`) through the session file store, up to 512 MiB.
 `file-commit` stores the file as a session file (`source: uploaded`) and answers
-with it and its path on the machine; Desktop then pastes the paths with a `paste`
-request. `file-cancel`, a minute without chunks, a new upload or the viewer
+with it and its path on the machine; the client then pastes the paths with a
+`paste` request. `file-cancel`, a minute without chunks, a new upload or the viewer
 disconnecting deletes the partial file. A batch of several files that fails or is
 cancelled removes the files it already stored.
 

@@ -2,6 +2,14 @@ import type { ImagePasteMode } from '../../shared/terminalFiles'
 import type { Terminal } from '@xterm/xterm'
 import { isMac, touchInput } from '../browser'
 
+/** Files dropped on the terminal, and where; a folder arrives as an entry without contents. */
+export interface DroppedFiles {
+  files: File[]
+  folders: string[]
+  x: number
+  y: number
+}
+
 /** Only text already visible in xterm; no remote history request or mode change. */
 export function screenText(term: Terminal) {
   const buffer = term.buffer.active
@@ -22,6 +30,8 @@ export function attachClipboard(
   options: {
     connected: () => boolean
     pasteImage: (file: File, mode?: ImagePasteMode) => void
+    /** Files dropped on the terminal: the view asks what to do with them. */
+    dropped: (drop: DroppedFiles) => void
     status: (message: string) => void
     pasteFallback?: () => void
   },
@@ -56,8 +66,8 @@ export function attachClipboard(
     const file = images[0].getAsFile()
     if (file) options.pasteImage(file)
   }
-  // File drops use the same path as paste and the image picker. Ignore other
-  // drags, including the desktop tab bar's own drag protocol.
+  // File drops ask what to do with the files. Ignore other drags, including the
+  // desktop tab bar's own drag protocol.
   const dragOver = (event: DragEvent) => {
     if (!event.dataTransfer?.types.includes('Files')) return
     event.preventDefault()
@@ -68,9 +78,14 @@ export function attachClipboard(
     if (!event.dataTransfer?.types.includes('Files')) return
     event.preventDefault()
     event.stopImmediatePropagation()
-    const files = [...event.dataTransfer.files]
-    if (files.length !== 1) return options.status('Drop one image at a time.')
-    options.pasteImage(files[0])
+    const files: File[] = []
+    const folders: string[] = []
+    const items = [...event.dataTransfer.items].filter(item => item.kind === 'file')
+    ;[...event.dataTransfer.files].forEach((file, index) => {
+      if (items[index]?.webkitGetAsEntry?.()?.isDirectory) folders.push(file.name)
+      else files.push(file)
+    })
+    if (files.length || folders.length) options.dropped({ files, folders, x: event.clientX, y: event.clientY })
   }
   const nativeCopy = (event: ClipboardEvent) => {
     if (!term.hasSelection() || !event.clipboardData) return

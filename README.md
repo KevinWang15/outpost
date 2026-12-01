@@ -247,7 +247,8 @@ updated together.
 ### Web terminal
 
 Opens full-window in the browser. Paste images with your normal paste shortcut,
-drop them onto the terminal, or use the image button. On phones, an on-screen
+or use the image button. Drop files onto the terminal to attach an image or to
+upload the files to the session's machine and paste their paths there. On phones, an on-screen
 key bar (Esc, Tab, Ctrl, Alt, arrows, ⇧↩, ^C) and a message box are shown. Dropped connections reconnect by
 themselves.
 
@@ -306,8 +307,9 @@ In the web terminal, **Hide terminal toolbar** frees screen space. The button at
 the top right restores it. The terminal context menu also offers copy, paste,
 image upload, the message box and on-screen keys.
 
-Attach images directly in the terminal: paste from the clipboard, drop a file
-onto the terminal, or use the image button (also available in the context menu).
+Attach images directly in the terminal: paste from the clipboard, drop an image
+onto the terminal and choose **Attach the image**, or use the image button (also
+available in the context menu).
 Outpost sends PNG, JPEG, GIF and WebP images up to 16 MiB over the active
 connection. In a native Codex, Claude Code or Kimi session, the tool reads the
 image from its own private Linux clipboard. In a session started in Chat,

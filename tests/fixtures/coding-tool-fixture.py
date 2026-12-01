@@ -125,6 +125,10 @@ if tool == 'codex' and len(native_arguments) >= 2 and native_arguments[0] == 're
     history = next((Path(os.environ['CODEX_HOME']) / 'sessions').glob('**/*' + cli_session_id + '.jsonl'))
     assert json.loads(history.read_text().splitlines()[0])['payload']['id'] == cli_session_id
     arguments = native_arguments[2:]
+elif tool == 'codex':
+    # Codex names a new conversation itself and saves it with the first turn.
+    cli_session_id = str(uuid.uuid4())
+    arguments = native_arguments
 elif tool == 'claude' and len(native_arguments) >= 2 and native_arguments[0] in ('--session-id', '--resume'):
     reference = native_arguments[1]
     cli_session_id = Path(reference).stem if native_arguments[0] == '--resume' else reference

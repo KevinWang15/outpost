@@ -1,16 +1,5 @@
 // Codex: rollout files, its thread index, launch-scoped MCP and trusted hooks.
-import { randomUUID } from 'node:crypto'
-import {
-  closeSync,
-  existsSync,
-  fsyncSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  realpathSync,
-  statSync,
-  writeSync,
-} from 'node:fs'
+import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { SessionRecord } from '../../shared/model'
@@ -27,21 +16,6 @@ import {
   type McpStdioServer,
   type NativeConversation,
 } from './harness'
-
-/** A new conversation must not inherit another thread's ancestry or identity. */
-const inherited = [
-  'git',
-  'forked_from_id',
-  'forked_from_ordinal_exclusive',
-  'parent_thread_id',
-  'history_base',
-  'subagent_history_start_ordinal',
-  'agent_nickname',
-  'agent_role',
-  'agent_path',
-  'thread_source',
-  'dynamic_tools',
-]
 
 /** The small JSON-shaped subset of TOML that Codex's -c overrides take. */
 export function toml(value: unknown): string {
@@ -168,82 +142,9 @@ export class Codex extends Harness {
     return record.type === 'event_msg' && isRecord(record.payload) && record.payload.type === 'task_complete'
   }
 
-  /** Codex resumes by ID but has no new-ID flag, and defers writing an empty
-   * thread. A metadata-only rollout reserves the ID without a model request. */
-  async create(root: string, environment: Record<string, string>, executable: string) {
-    const home = this.home(environment, root)
-    const started = await withRpc([executable, 'app-server'], environment, root, async rpc => {
-      await rpc.call('initialize', { clientInfo: { name: 'outpost', version: terminalService.version } })
-      rpc.send({ method: 'initialized', params: {} })
-      return rpc.call('thread/start', { cwd: root })
-    })
-    const thread = started.thread
-    const provider = started.modelProvider
-    if (
-      !isRecord(thread) ||
-      !this.validId(thread.id) ||
-      typeof provider !== 'string' ||
-      !provider.trim() ||
-      typeof thread.cliVersion !== 'string'
-    )
-      throw new Error('Codex returned invalid new-thread metadata.')
-    const id = thread.id
-    const now = new Date()
-    // Resume replays session_meta, and Codex rejects a minimal one; copy the
-    // newest real conversation's metadata so the shape matches this build.
-    const record = this.template(home, provider) ?? { type: 'session_meta', payload: {} }
-    const meta = record.payload as Record<string, unknown>
-    Object.assign(meta, { id, session_id: id, cli_version: thread.cliVersion, source: 'cli', model_provider: provider })
-    for (const key of inherited) delete meta[key]
-    Object.assign(meta, {
-      timestamp: now.toISOString(),
-      cwd: root,
-      originator: 'outpost',
-      base_instructions: null,
-      selected_capability_roots: [],
-    })
-    if (Array.isArray(meta.runtime_workspace_roots)) meta.runtime_workspace_roots = [root]
-    if (isRecord(meta.context_window)) meta.context_window.window_id = randomUUID()
-    record.timestamp = now.toISOString()
-    const pad = (value: number) => String(value).padStart(2, '0')
-    const day = `${now.getUTCFullYear()}/${pad(now.getUTCMonth() + 1)}/${pad(now.getUTCDate())}`
-    const stamp = now.toISOString().slice(0, 19).replace(/:/g, '-')
-    const directory = join(home, 'sessions', day)
-    mkdirSync(directory, { recursive: true, mode: 0o700 })
-    const descriptor = openSync(join(directory, `rollout-${stamp}-${id}.jsonl`), 'wx', 0o600)
-    try {
-      writeSync(descriptor, `${JSON.stringify(record)}\n`)
-      fsyncSync(descriptor)
-    } finally {
-      closeSync(descriptor)
-    }
-    return id
-  }
-
-  private template(home: string, provider: string): Record<string, unknown> | null {
-    const candidates: { path: string; mtime: number }[] = []
-    for (const path of glob(home, 'sessions/**/rollout-*.jsonl')) {
-      try {
-        candidates.push({ path, mtime: statSync(path).mtimeMs })
-      } catch {
-        /* Removed meanwhile. */
-      }
-      if (candidates.length > 20_000) break
-    }
-    for (const { path } of candidates.sort((a, b) => b.mtime - a.mtime).slice(0, 200)) {
-      for (const { record } of lines(path)) {
-        const meta = record?.type === 'session_meta' ? record.payload : null
-        if (
-          isRecord(meta) &&
-          meta.originator !== 'outpost' &&
-          this.validId(meta.id) &&
-          meta.source === 'cli' &&
-          meta.model_provider === provider
-        )
-          return record
-        break
-      }
-    }
+  /** Codex names a new conversation itself. Its SessionStart hook reports it with
+   * the first turn, when Codex also saves it; before that there is nothing to resume. */
+  async create() {
     return null
   }
 

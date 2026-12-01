@@ -55,7 +55,7 @@ export const harnesses = [
       instructions: (value: string) => ['-c', `developer_instructions=${JSON.stringify(value)}`],
       model: (value: string) => ['-c', `model=${JSON.stringify(value)}`],
       resume: (id: string) => ['resume', id],
-      fresh: () => ['resume', '<new-id>'],
+      fresh: () => [] as string[],
     },
   },
   {

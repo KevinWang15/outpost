@@ -19,9 +19,10 @@ providers' terms. It was last checked against the terms in December 2026.
   traffic. A session proxy ([Proxies](../README.md#proxies)) is a CONNECT
   tunnel that passes bytes through unread, so each tool's TLS runs end to end to
   its provider.
-- **Local state only.** Where Outpost works with a tool's own files, such as
-  reading its transcripts for history or reserving a Codex conversation ID so
-  `codex resume` finds it, it stays on the machine.
+- **Local state only.** Where Outpost works with a tool's own files, it stays on
+  the machine: it reads their transcripts for history, and registers its plugin
+  where a tool lists plugins in its own settings (Kimi Code, Antigravity CLI).
+  It never touches their credentials.
 
 ## By provider
 

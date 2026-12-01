@@ -259,7 +259,9 @@ test('a fork is a new session in a new worktree, with the source settings and a 
     assert.equal(fork.tool, tool)
     assert.deepEqual({ ...fork.config, revision: 1 }, source.config)
     assert.deepEqual(fork.storage, source.storage)
-    assert.notEqual(fork.conversation, source.conversation)
+    // Codex names a fork's conversation itself, with its first turn.
+    if (tool === 'codex') assert.equal(fork.conversation, null)
+    else assert.notEqual(fork.conversation, source.conversation)
     assert.equal(fork.status, 'ready')
     assert.equal(fork.lastConnectedAt, null)
     assert.ok(statSync(join(destination, '.git')).isFile())
@@ -323,9 +325,9 @@ test('a fork without a branch shares its source directory and starts its own con
 test('a fork whose conversation cannot be allocated reports the worktree it made', async t => {
   const { forkOf, input, home, bin, git, repository, registryBytes } = setup(t)
   repository()
-  const source = await createSession(input({ tool: 'codex' }))
+  const source = await createSession(input({ tool: 'kimi' }))
   const original = registryBytes()
-  writeFileSync(join(bin, 'codex'), '#!/bin/sh\nexit 1\n')
+  writeFileSync(join(bin, 'kimi'), '#!/bin/sh\nexit 1\n')
   const destination = join(home, 'fork-without-session')
   await assert.rejects(forkOf(source, destination, 'feature/no-cli'), {
     status: 409,
@@ -526,12 +528,12 @@ test('editing harness, directory, and conversation ID preserves per-harness hist
     [['claude', claudeId]],
   )
 
-  // Starting a fresh session with no custom selection flag auto-allocates and remembers a codex conversation.
+  // Codex starts fresh without one: it names its conversation and reports it with the first turn.
   const codexRecord = readRegistry().sessions.find(s => s.id === created.id)!
   const preparedCodex = await prepare(codexRecord, 'terminal')
-  const codexId = preparedCodex.launch.conversation
-  assert.ok(codexId)
-  assert.equal(readRegistry().sessions.find(s => s.id === created.id)!.conversation, codexId)
+  assert.equal(preparedCodex.launch.conversation, '')
+  assert.equal(readRegistry().sessions.find(s => s.id === created.id)!.conversation, null)
+  const codexId = crypto.randomUUID()
 
   // Switch harness codex -> kimi with an explicit conversation ID, and change rootDir.
   const kimiId = 'session_manual_123'

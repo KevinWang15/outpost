@@ -1,0 +1,293 @@
+//! Server accounts and everything the app does with them: first-use trust, browser
+//! sign-in and saved logins, the session catalogue and Recent sessions, preferences
+//! and local shells, links, and the session and proxy forms.
+mod api;
+mod auth;
+mod catalogue;
+mod commands;
+mod json_store;
+mod logins;
+mod prefs;
+mod recent;
+mod servers;
+mod sessions;
+mod shells;
+mod sign_in;
+#[cfg(test)]
+mod tests;
+mod trust;
+
+use super::{
+    Outbox, ServiceError,
+    panes::Panes,
+    store,
+    types::{BoxFuture, DesktopLaunch, PaneHost, RecentEntry, Scrollback, SessionRef},
+};
+use auth::SessionChoice;
+use futures_util::future::Shared;
+use logins::LoginStore;
+use prefs::Prefs;
+use recent::Recent;
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    future::Future,
+    path::PathBuf,
+    pin::Pin,
+    sync::{Arc, Mutex, MutexGuard, OnceLock, Weak},
+    time::{SystemTime, UNIX_EPOCH},
+};
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
+use trust::Trust;
+
+/// What the accounts ask of the session panes: `Panes`, or a double in tests.
+trait PaneSet: Send + Sync {
+    fn session(&self, pane: u64) -> Result<SessionRef, ServiceError>;
+    fn reconnect(&self, pane: u64);
+    fn set_scrollback(&self, scrollback: Scrollback);
+    fn remove_account(&self, keep: &(dyn Fn(&SessionRef) -> bool + Send + Sync));
+    fn is_open(&self, key: &str) -> bool;
+    fn attach(
+        &self,
+        launch: DesktopLaunch,
+        window: Option<u64>,
+        slot: Option<u64>,
+    ) -> Pin<Box<dyn Future<Output = Result<(), ServiceError>> + Send + '_>>;
+}
+
+impl PaneSet for Panes {
+    fn session(&self, pane: u64) -> Result<SessionRef, ServiceError> {
+        Panes::session(self, pane)
+    }
+    fn reconnect(&self, pane: u64) {
+        Panes::reconnect(self, pane)
+    }
+    fn set_scrollback(&self, scrollback: Scrollback) {
+        Panes::set_scrollback(self, scrollback)
+    }
+    fn remove_account(&self, keep: &(dyn Fn(&SessionRef) -> bool + Send + Sync)) {
+        Panes::remove_account(self, keep)
+    }
+    fn is_open(&self, key: &str) -> bool {
+        Panes::is_open(self, key)
+    }
+    fn attach(
+        &self,
+        launch: DesktopLaunch,
+        window: Option<u64>,
+        slot: Option<u64>,
+    ) -> Pin<Box<dyn Future<Output = Result<(), ServiceError>> + Send + '_>> {
+        Box::pin(Panes::attach(self, launch, window, slot))
+    }
+}
+
+pub struct Accounts {
+    /// This service's own handle, for work that outlives a call.
+    me: Weak<Accounts>,
+    outbox: Outbox,
+    client: reqwest::Client,
+    trust: Arc<Trust>,
+    logins: LoginStore,
+    recent: Recent,
+    prefs: Prefs,
+    /// The local shells, as the `prefs` event lists them.
+    profiles: Value,
+    panes: OnceLock<Arc<dyn PaneSet>>,
+    /// Ends every request when the app quits.
+    lifetime: CancellationToken,
+    /// Recent sessions writes started by panes, finished before the app quits.
+    writes: TaskTracker,
+    state: Mutex<State>,
+}
+
+/// Everything that changes as the app runs, under one lock that is never held
+/// across a wait.
+#[derive(Default)]
+struct State {
+    /// Each server's connection status, for the login it was found with.
+    connections: HashMap<String, servers::Connection>,
+    /// Sign-outs under way, by server; whoever asks again waits for the same one.
+    signing_out: HashMap<String, servers::Work<()>>,
+    /// The check of every saved login under way, shared by refreshes.
+    checking: Option<Shared<BoxFuture<()>>>,
+    sign_ins: sign_in::SignIns,
+    /// The sessions of every signed-in account, as servers last listed them.
+    catalogue: Vec<SessionChoice>,
+    /// The catalogue load under way; a new refresh cancels it.
+    listing: Option<CancellationToken>,
+    /// The revision of each pane's session as Edit session loaded it, for saving.
+    editing: HashMap<u64, u64>,
+    /// Each window's session creation, reusing its request id while the form is
+    /// unchanged so a retry recovers a creation the server could not confirm.
+    creations: HashMap<u64, commands::Creation>,
+    /// Machine, option and directory lookups, one of each kind per window.
+    lookups: HashMap<(commands::LookupKind, u64), commands::Lookup>,
+    serial: u64,
+}
+
+impl State {
+    fn next_serial(&mut self) -> u64 {
+        self.serial += 1;
+        self.serial
+    }
+}
+
+/// Milliseconds since the epoch, as servers write times.
+fn now_ms() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_millis() as i64)
+}
+
+impl Accounts {
+    /// Load the profile in `dir` (trust, logins, Recent sessions, preferences) and
+    /// send the first `prefs` and `accounts` events.
+    pub async fn start(outbox: Outbox, dir: PathBuf) -> Result<Arc<Self>, ServiceError> {
+        store::create_private_dir(&dir)?;
+        let client = api::client()?;
+        let trust = Trust::new(dir.join("server-trust.json"), outbox.clone());
+        trust.load().await?;
+        let logins = LoginStore::new(dir.join("server-logins.json"));
+        logins.load(|origin| trust.has(origin)).await?;
+        let recent = Recent::new(dir.join("recent-sessions.json"));
+        recent.load().await?;
+        recent.retain(|session| logins.owns(session)).await?;
+        let prefs = Prefs::new(dir.join("preferences.json"));
+        prefs.load().await?;
+        let profiles = serde_json::to_value(shells::shell_profiles())?;
+        let accounts = Arc::new_cyclic(|me| Self {
+            me: me.clone(),
+            outbox,
+            client,
+            trust,
+            logins,
+            recent,
+            prefs,
+            profiles,
+            panes: OnceLock::new(),
+            lifetime: CancellationToken::new(),
+            writes: TaskTracker::new(),
+            state: Mutex::default(),
+        });
+        accounts.emit_prefs();
+        accounts.snapshot();
+        Ok(accounts)
+    }
+
+    /// The panes, once they exist: they need the accounts too.
+    pub fn attach_panes(&self, panes: Arc<Panes>) {
+        self.set_panes(panes);
+    }
+
+    fn set_panes(&self, panes: Arc<dyn PaneSet>) {
+        let _ = self.panes.set(panes);
+    }
+
+    /// After start: check every saved login with its server in the background.
+    pub fn begin(self: Arc<Self>) {
+        tokio::spawn(async move { self.refresh().await });
+    }
+
+    /// Every command that is not a pane's.
+    pub async fn handle(self: Arc<Self>, command: Value) -> Result<(), ServiceError> {
+        self.run(command).await
+    }
+
+    /// A pane closed: forget its Edit session.
+    pub fn forget_pane(&self, pane: u64) {
+        self.state().editing.remove(&pane);
+    }
+
+    /// Quitting: refuse open trust prompts, stop lookups and sign-ins.
+    pub async fn shutdown(&self) {
+        self.trust.refuse_all();
+        {
+            let mut state = self.state();
+            for (_, lookup) in state.lookups.drain() {
+                lookup.token.cancel();
+            }
+            state.creations.clear();
+        }
+        self.lifetime.cancel();
+        self.close_sign_ins();
+        self.writes.close();
+        self.writes.wait().await;
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap()
+    }
+
+    fn panes(&self) -> &dyn PaneSet {
+        self.panes.get().expect("the panes are attached before commands arrive").as_ref()
+    }
+
+    /// This service, for work that outlives the call that starts it.
+    fn this(&self) -> Result<Arc<Self>, ServiceError> {
+        self.me.upgrade().ok_or_else(|| ServiceError::new("The Outpost session service has stopped."))
+    }
+
+    fn emit_prefs(&self) {
+        self.outbox.emit("prefs", prefs::event(&self.prefs.get(), &self.profiles));
+    }
+
+    /// Send the `accounts` event: the saved accounts, pending sign-ins, Recent
+    /// sessions and the catalogue, for accounts still signed in. It is built and sent
+    /// under the state lock, so the last one sent is always the newest.
+    fn snapshot(&self) {
+        let state = self.state();
+        let accounts = self.summaries(&state);
+        let owns = |session: &SessionRef| self.logins.owns(session);
+        let recent = self.recent.list(owns);
+        let mut sessions: Vec<SessionChoice> = state
+            .catalogue
+            .iter()
+            .filter(|choice| owns(&choice.session))
+            .map(|choice| {
+                let connected = self.recent.get(&choice.id).map_or(0., |entry| entry.last_connected_at);
+                SessionChoice { last_used_at: Some(choice.last_used_at.unwrap_or(0.).max(connected)), ..choice.clone() }
+            })
+            .collect();
+        sessions.sort_by(catalogue::newest_first);
+        self.outbox.emit(
+            "accounts",
+            json!({
+                "accounts": accounts,
+                "signIns": state.sign_ins.summary(),
+                "recent": recent,
+                "sessions": sessions,
+            }),
+        );
+    }
+
+    /// The account that owns a session the catalogue or Recent sessions knows by key.
+    fn known_session(&self, key: &str) -> Option<SessionRef> {
+        let listed = self.state().catalogue.iter().find(|choice| choice.id == key).map(|choice| choice.session.clone());
+        listed.or_else(|| self.recent.get(key).map(|entry| entry.session))
+    }
+}
+
+impl PaneHost for Accounts {
+    fn owns_session(&self, session: &SessionRef) -> bool {
+        self.logins.owns(session)
+    }
+    fn launch(&self, session: SessionRef) -> BoxFuture<Result<DesktopLaunch, ServiceError>> {
+        let this = self.this();
+        Box::pin(async move { this?.launch(&session, None).await })
+    }
+    fn scrollback(&self) -> Scrollback {
+        self.prefs.scrollback()
+    }
+    fn known_tool(&self, session_key: &str) -> Option<String> {
+        let listed =
+            self.state().catalogue.iter().find(|choice| choice.id == session_key).map(|choice| choice.tool.clone());
+        listed.or_else(|| self.recent.get(session_key).map(|entry| entry.tool))
+    }
+    fn remember_session(&self, entry: RecentEntry) {
+        let Ok(this) = self.this() else { return };
+        self.writes.spawn(async move {
+            match this.recent.remember(entry).await {
+                Ok(()) => this.snapshot(),
+                Err(error) => super::report(&this.outbox, json!({}), error),
+            }
+        });
+    }
+}

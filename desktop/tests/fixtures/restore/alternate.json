@@ -1,0 +1,413 @@
+{
+ "scrollback": null,
+ "parts": [
+  {
+   "part": "begin",
+   "version": 3,
+   "cols": 40,
+   "rows": 12,
+   "state": {
+    "active": "alt",
+    "normal": {
+     "x": 11,
+     "y": 11,
+     "ybase": 9,
+     "scrollTop": 0,
+     "scrollBottom": 11,
+     "tabs": {
+      "0": true,
+      "8": true,
+      "16": true,
+      "24": true,
+      "32": true
+     },
+     "savedX": 11,
+     "savedY": 20,
+     "savedAttributes": {
+      "fg": 0,
+      "bg": 0,
+      "ext": 0,
+      "url": 0
+     }
+    },
+    "alt": {
+     "x": 14,
+     "y": 5,
+     "ybase": 0,
+     "scrollTop": 2,
+     "scrollBottom": 9,
+     "tabs": {
+      "4": true,
+      "12": true,
+      "30": true
+     },
+     "savedX": 19,
+     "savedY": 9,
+     "savedAttributes": {
+      "fg": 285212675,
+      "bg": 268435456,
+      "ext": 0,
+      "url": 0
+     }
+    },
+    "modes": {
+     "insertMode": true
+    },
+    "dec": {
+     "applicationCursorKeys": true,
+     "applicationKeypad": true,
+     "bracketedPasteMode": true,
+     "origin": false,
+     "reverseWraparound": false,
+     "sendFocus": true,
+     "synchronizedOutput": false,
+     "wraparound": false
+    },
+    "cursorBlink": false,
+    "cursorHidden": true,
+    "cursorInitialized": true,
+    "mouseProtocol": "DRAG",
+    "mouseEncoding": "SGR",
+    "attributes": {
+     "fg": 50397699,
+     "bg": 0,
+     "ext": 0,
+     "url": 0
+    },
+    "charsets": [],
+    "glevel": 0,
+    "title": "",
+    "icon": "",
+    "titleStack": [],
+    "iconStack": [],
+    "join": 0,
+    "nextLink": 1,
+    "colors": {}
+   }
+  },
+  {
+   "part": "lines",
+   "buffer": "normal",
+   "first": 0,
+   "lines": [
+    {
+     "cells": "bgBAAAAAAAAAAAAAbwBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAYQBAAAAAAAAAAAAAbABAAAAAAAAAAAAAIABAAAAAAAAAAAAAMABAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 31
+    },
+    {
+     "cells": "bgBAAAAAAAAAAAAAbwBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAYQBAAAAAAAAAAAAAbABAAAAAAAAAAAAAIABAAAAAAAAAAAAAMQBAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 31
+    },
+    {
+     "cells": "bgBAAAAAAAAAAAAAbwBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAYQBAAAAAAAAAAAAAbABAAAAAAAAAAAAAIABAAAAAAAAAAAAAMgBAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 31
+    },
+    {
+     "cells": "bgBAAAAAAAAAAAAAbwBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAYQBAAAAAAAAAAAAAbABAAAAAAAAAAAAAIABAAAAAAAAAAAAAMwBAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 31
+    },
+    {
+     "cells": "bgBAAAAAAAAAAAAAbwBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAYQBAAAAAAAAAAAAAbABAAAAAAAAAAAAAIABAAAAAAAAAAAAANABAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 31
+    },
+    {
+     "cells": "bgBAAAAAAAAAAAAAbwBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAYQBAAAAAAAAAAAAAbABAAAAAAAAAAAAAIABAAAAAAAAAAAAANQBAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 31
+    },
+    {
+     "cells": "bgBAAAAAAAAAAAAAbwBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAYQBAAAAAAAAAAAAAbABAAAAAAAAAAAAAIABAAAAAAAAAAAAANgBAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 31
+    },
+    {
+     "cells": "bgBAAAAAAAAAAAAAbwBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAYQBAAAAAAAAAAAAAbABAAAAAAAAAAAAAIABAAAAAAAAAAAAANwBAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 31
+    }
+   ]
+  },
+  {
+   "part": "lines",
+   "buffer": "normal",
+   "first": 8,
+   "lines": [
+    {
+     "cells": "bgBAAAAAAAAAAAAAbwBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAYQBAAAAAAAAAAAAAbABAAAAAAAAAAAAAIABAAAAAAAAAAAAAOABAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 31
+    },
+    {
+     "cells": "bgBAAAAAAAAAAAAAbwBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAYQBAAAAAAAAAAAAAbABAAAAAAAAAAAAAIABAAAAAAAAAAAAAOQBAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 31
+    },
+    {
+     "cells": "bgBAAAAAAAAAAAAAbwBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAYQBAAAAAAAAAAAAAbABAAAAAAAAAAAAAIABAAAAAAAAAAAAAMQBAAAAAAAAAAAAAMABAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 30
+    },
+    {
+     "cells": "bgBAAAAAAAAAAAAAbwBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAYQBAAAAAAAAAAAAAbABAAAAAAAAAAAAAIABAAAAAAAAAAAAAMQBAAAAAAAAAAAAAMQBAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 30
+    },
+    {
+     "cells": "bgBAAAAAAAAAAAAAbwBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAYQBAAAAAAAAAAAAAbABAAAAAAAAAAAAAIABAAAAAAAAAAAAAMQBAAAAAAAAAAAAAMgBAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 30
+    },
+    {
+     "cells": "bgBAAAAAAAAAAAAAbwBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAYQBAAAAAAAAAAAAAbABAAAAAAAAAAAAAIABAAAAAAAAAAAAAMQBAAAAAAAAAAAAAMwBAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 30
+    },
+    {
+     "cells": "bgBAAAAAAAAAAAAAbwBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAYQBAAAAAAAAAAAAAbABAAAAAAAAAAAAAIABAAAAAAAAAAAAAMQBAAAAAAAAAAAAANABAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 30
+    },
+    {
+     "cells": "bgBAAAAAAAAAAAAAbwBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAYQBAAAAAAAAAAAAAbABAAAAAAAAAAAAAIABAAAAAAAAAAAAAMQBAAAAAAAAAAAAANQBAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 30
+    }
+   ]
+  },
+  {
+   "part": "lines",
+   "buffer": "normal",
+   "first": 16,
+   "lines": [
+    {
+     "cells": "bgBAAAAAAAAAAAAAbwBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAYQBAAAAAAAAAAAAAbABAAAAAAAAAAAAAIABAAAAAAAAAAAAAMQBAAAAAAAAAAAAANgBAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 30
+    },
+    {
+     "cells": "bgBAAAAAAAAAAAAAbwBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAYQBAAAAAAAAAAAAAbABAAAAAAAAAAAAAIABAAAAAAAAAAAAAMQBAAAAAAAAAAAAANwBAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 30
+    },
+    {
+     "cells": "bgBAAAAAAAAAAAAAbwBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAYQBAAAAAAAAAAAAAbABAAAAAAAAAAAAAIABAAAAAAAAAAAAAMQBAAAAAAAAAAAAAOABAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 30
+    },
+    {
+     "cells": "bgBAAAAAAAAAAAAAbwBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAYQBAAAAAAAAAAAAAbABAAAAAAAAAAAAAIABAAAAAAAAAAAAAMQBAAAAAAAAAAAAAOQBAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 30
+    },
+    {
+     "cells": "cwBAAAIAAAEAAAAAYQBAAAIAAAEAAAAAdgBAAAIAAAEAAAAAZQBAAAIAAAEAAAAAZABAAAIAAAEAAAAAIABAAAIAAAEAAAAAZwBAAAIAAAEAAAAAcgBAAAIAAAEAAAAAZQBAAAIAAAEAAAAAZQBAAAIAAAEAAAAAbgBAAAIAAAEAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 28
+    }
+   ]
+  },
+  {
+   "part": "lines",
+   "buffer": "alt",
+   "first": 0,
+   "lines": [
+    {
+     "cells": "IABAAAAAAAgEAAABYQBAAAAAAAgEAAABbABAAAAAAAgEAAABdABAAAAAAAgEAAABIABAAAAAAAgEAAABdABAAAAAAAgEAAABaQBAAAAAAAgEAAABdABAAAAAAAgEAAABbABAAAAAAAgEAAABZQBAAAAAAAgEAAABIABAAAAAAAgEAAABAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 28
+    },
+    {
+     "cells": "YQBAAAAAAAAAAAAAbABAAAAAAAAAAAAAdABAAAAAAAAAAAAAIABAAAAAAAAAAAAAYgBAAAAAAAAAAAAAbwBAAAAAAAAAAAAAZABAAAAAAAAAAAAAeQBAAAAAAAAAAAAAIABAAAAAAAAAAAAAbABAAAAAAAAAAAAAaQBAAAAAAAAAAAAAbgBAAAAAAAAAAAAAZQBAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 26
+    },
+    {
+     "cells": "AABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 39
+    },
+    {
+     "cells": "AABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 39
+    },
+    {
+     "cells": "AABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 39
+    },
+    {
+     "cells": "AABAAAAAAAAAAAAAAABAAAAAAAAAAAAAAABAAAAAAAAAAAAAYwBAAAAAAAAAAAAAdQBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAcwBAAAAAAAAAAAAAbwBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAIABAAAAAAAAAAAAAaABAAAAAAAAAAAAAZQBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAZQBAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 25
+    },
+    {
+     "cells": "AABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 39
+    },
+    {
+     "cells": "AABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 39
+    }
+   ]
+  },
+  {
+   "part": "lines",
+   "buffer": "alt",
+   "first": 8,
+   "lines": [
+    {
+     "cells": "AABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 39
+    },
+    {
+     "cells": "AABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 39
+    },
+    {
+     "cells": "AABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 39
+    },
+    {
+     "cells": "AABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 39
+    }
+   ]
+  },
+  {
+   "part": "end"
+  }
+ ],
+ "events": [
+  {
+   "event": "reset",
+   "pane": 1,
+   "cols": 40,
+   "rows": 12
+  },
+  {
+   "event": "output",
+   "pane": 1,
+   "data": "bm9ybWFsIDANCm5vcm1hbCAxDQpub3JtYWwgMg0Kbm9ybWFsIDMNCm5vcm1hbCA0DQpub3JtYWwgNQ0Kbm9ybWFsIDYNCm5vcm1hbCA3DQpub3JtYWwgOA0Kbm9ybWFsIDkNCm5vcm1hbCAxMA0Kbm9ybWFsIDExDQpub3JtYWwgMTINCm5vcm1hbCAxMw0Kbm9ybWFsIDE0DQpub3JtYWwgMTUNCm5vcm1hbCAxNg0Kbm9ybWFsIDE3DQpub3JtYWwgMTgNCm5vcm1hbCAxOQ0KG1szMm1zYXZlZCBncmVlbhtbMzg7MjsxOzI7M20="
+  },
+  {
+   "event": "output",
+   "pane": 1,
+   "data": "G1s/NmwbWzNnG1sxOzFIG0gbWzE7OUgbSBtbMTsxN0gbSBtbMTsyNUgbSBtbMTszM0gbSBtbMTsxMnIbWzEyOzEySBtbMG0bNxtbMTI7MTJIG1swOzM4OzI7MTsyOzNt"
+  },
+  {
+   "event": "cursor",
+   "pane": 1,
+   "x": 11,
+   "y": 11
+  },
+  {
+   "event": "output",
+   "pane": 1,
+   "data": "G1s/MTA0OWgbW0gbWzQ0OzFtIGFsdCB0aXRsZSAbWzBtDQphbHQgYm9keSBsaW5lDQoNCg0KDQobWzNDY3Vyc29yIGhlcmUbWzM4OzI7MTsyOzNtG1s/MWgbWz82NmgbWz8yMDA0aBtbNGgbWz8xMDA0aBtbPzdsG1s/MTAwMmg="
+  },
+  {
+   "event": "output",
+   "pane": 1,
+   "data": "G1s/NmwbWzNnG1sxOzVIG0gbWzE7MTNIG0gbWzE7MzFIG0gbWzM7MTByG1sxMDsyMEgbWzA7NDszODs1OzNtGzcbWzY7MTVIG1swOzM4OzI7MTsyOzNt"
+  },
+  {
+   "event": "cursor",
+   "pane": 1,
+   "x": 14,
+   "y": 5
+  },
+  {
+   "event": "output",
+   "pane": 1,
+   "data": "G1s/MjVsG1s/MTAwNmg="
+  },
+  {
+   "event": "barrier",
+   "pane": 1,
+   "seq": 1
+  },
+  {
+   "event": "barrier",
+   "pane": 1,
+   "seq": 2
+  }
+ ]
+}

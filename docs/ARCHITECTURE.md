@@ -39,7 +39,7 @@ For the two enrollment methods and their acceptance criteria, see the [v3 connec
 6. **The client shims the platform.** Making a remote session feel native
    (paste an image with the usual shortcut, Shift+Enter for a newline, copying
    to your clipboard, opening links on your computer) is the client's job.
-   GPUI owns desktop input and rendering. The browser and native helper share the terminal connection code.
+   GPUI owns desktop input and rendering. Desktop speaks the same terminal protocol as the browser, in Rust.
 7. **Explicit gestures only.** The local clipboard is read only on a paste
    gesture, never polled. Remote programs can copy to your clipboard (OSC 52)
    and ask to open `http(s)` links, but can never read your clipboard.
@@ -143,14 +143,14 @@ authentication or desktop trust confirmation.
    page identifies just the server. The workspace's **Open in Outpost Desktop**
    button adds the expected `account`. A session's **Connect** action also
    adds the `target` and `session` IDs. A session link requires all three IDs.
-   The link contains no credentials. The native helper validates the link and
+   The link contains no credentials. Desktop's session service validates the link and
    confirms first-use trust before contacting the server.
-3. `ServerAccounts` uses an existing app login for the requested account, or
+3. The service uses an existing app login for the requested account, or
    starts browser approval. When the workspace supplied an expected account,
    consent requires that account. Pending session intents complete after login.
    Every session entry point requests a fresh scoped launch through
    `/api/desktop/targets/:t/sessions/:s/connect`.
-4. The web terminal and the native session helper use `TerminalSocket` to connect
+4. The web terminal (`TerminalSocket`) and Desktop's panes connect
    to `/api/terminal`. The broker returns a 30-day resume token in `hello`.
    Grants remain bound to their issuing login and one session; revoking that
    login closes its live connections. Resume tokens stay in memory, never in
@@ -1114,7 +1114,7 @@ eviction or a new client/session scope can require another download. Budgets cov
 cached blobs; actively displayed images and in-flight transfers also use memory.
 HTTP responses remain `no-store`, and authorization never enters a download URL.
 
-Browser caches live with the mounted terminal. The native session helper reads files over its pane’s attached socket.
+Browser caches live with the mounted terminal. Desktop reads files over its pane’s attached socket.
 
 ## Desktop shell and OS integration
 
@@ -1124,19 +1124,30 @@ PTY, a shell process and bounded I/O queues. Moving a pane moves its existing
 GPUI entity. Closing its last owner releases the PTY. Managed session panes
 attach to the same broker and terminal service as the browser.
 
-`desktop/src/native-helper.ts` runs in one bundled Node process per profile.
-It reuses the V3 TypeScript account, first-use trust, session discovery,
-creation and WebSocket clients. The GUI exchanges events and requests over
-private child-process pipes. The helper stores server logins separately from
-recent session references and presentation preferences. Browser authorization
-returns through the registered `outpost://`
+The session service (`desktop/native/service/`) runs in the app's own process, on
+a Tokio runtime thread. The workspace sends it commands and receives events as
+JSON values over in-process channels. `accounts/` owns first-use trust, browser
+sign-in (PKCE), saved logins, the session catalogue, Recent sessions,
+preferences, local shells, links and the session and proxy forms. `panes/` owns
+each managed pane's terminal WebSocket, its restore, input, messages, images,
+uploads and session files. Server logins are stored separately from recent
+session references and presentation preferences, in owner-only files replaced
+in one rename. Browser authorization returns through the registered `outpost://`
 handler. On platforms that launch a second process, the profile lock and a
 per-run secret route links to the owner of the sign-in verifier.
 
-The machine's versioned cell checkpoints are decoded in a temporary headless
-xterm grid. The helper translates the normal and alternate buffers, palette,
-margins, cursor, hyperlinks and input modes to the native terminal. After the
-checkpoint the temporary grid is disposed. Live bytes go directly to
+Desktop's session and proxy forms run on the server: Desktop sends the form as
+typed to `/api/desktop/…` (`backend/desktop-forms.ts`), which checks, converts
+and words it with the web dialogs' own code, so the native app carries none of
+that logic.
+
+The machine's versioned cell checkpoints arrive in xterm's cell layout.
+`panes/checkpoint.rs` decodes them and `panes/serialize.rs` writes each buffer as
+the escape sequences that redraw it (as `@xterm/addon-serialize` does), with the
+palette, margins, cursor and input modes, and hyperlinks as metadata. A
+conformance test replays recorded checkpoints and checks the native screens
+against the restore the former Node helper made of them
+(`desktop/tests/fixtures/restore/`). Live bytes go directly to
 Alacritty. The native client acknowledges output after applying it. Local PTY
 programs receive terminal replies locally. Managed programs receive replies
 from the terminal service on the machine.
@@ -1178,7 +1189,7 @@ On Windows, the tab strip supplies the native caption hit targets for dragging,
 snapping and window controls. The executable and installer share the Outpost icon.
 The **Machines ↗** action opens the signed-in server’s machine workspace in the system browser. `desktop/scripts/package.mjs`
 builds the macOS bundle, DMG and ZIP or the Windows per-user installer with
-the executable, session helper, Node runtime and third-party notices.
+the executable and third-party notices.
 
 ## Outpost Chat
 
@@ -1380,15 +1391,15 @@ The web app and Desktop report failures the same way:
 - **Nobody started it**, as with a background refresh, polling or a dropped
   connection: no window opens. A page or panel that could not load shows the
   reason in its place, usually with Retry. Desktop's status bar shows other
-  background failures. The native helper decides which is which. It titles
-  errors from commands a person started (`actionTitle` in
-  `desktop/src/native-helper.ts`), and an error without a title goes to the bar.
+  background failures. Desktop's session service decides which is which. It titles
+  errors from commands a person started (`action_title` in
+  `desktop/native/service/mod.rs`), and an error without a title goes to the bar.
 - **Progress and success** never use these places. Progress shows on the
   button ("Creating…"), and success is a toast.
 
 ## Extending Outpost
 
-**Add a desktop capability.** Implement workspace controls in GPUI. Route session operations through the native helper and the shared terminal protocol.
+**Add a desktop capability.** Implement workspace controls in GPUI. Route session operations through the session service (`desktop/native/service/`) and the terminal protocol.
 
 **Add a coding harness.** Add an entry to `shared/harnesses.ts`, then a
 `Harness` subclass in `machine/harnesses/<id>.ts`, registered in

@@ -1,0 +1,628 @@
+//! Panes against a fake Outpost server's terminal WebSocket (desktop/tests/session.test.ts):
+//! terminal restore, input and resizes, focus and completion observation, recovery
+//! after a dropped connection, opening a session again, previews and saves,
+//! clipboard images, uploads, and reconnecting with a fresh launch.
+use super::Panes;
+use crate::service::{
+    Outbox, ServiceError,
+    types::{BoxFuture, DesktopLaunch, PaneHost, RecentEntry, Scrollback, SessionRef},
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::{net::TcpListener, sync::mpsc};
+use tokio_tungstenite::tungstenite::{Message, handshake::server};
+
+const WAIT: Duration = Duration::from_secs(10);
+
+/// What the panes need from the accounts, for tests.
+struct Host {
+    launches: Mutex<VecDeque<Result<DesktopLaunch, ServiceError>>>,
+    remembered: Mutex<Vec<RecentEntry>>,
+}
+
+impl PaneHost for Host {
+    fn owns_session(&self, _: &SessionRef) -> bool {
+        true
+    }
+    fn launch(&self, _: SessionRef) -> BoxFuture<Result<DesktopLaunch, ServiceError>> {
+        let next = self.launches.lock().unwrap().pop_front();
+        Box::pin(async move { next.unwrap_or_else(|| Err(ServiceError::new("No launch."))) })
+    }
+    fn scrollback(&self) -> Scrollback {
+        Scrollback::Lines(10_000)
+    }
+    fn known_tool(&self, _: &str) -> Option<String> {
+        Some("codex".into())
+    }
+    fn remember_session(&self, entry: RecentEntry) {
+        self.remembered.lock().unwrap().push(entry);
+    }
+}
+
+/// How the fake server treats a connection.
+#[derive(Clone, Default)]
+struct Script {
+    /// The first connection's token has expired.
+    expire_first: bool,
+    /// The first file read is interrupted.
+    interrupt_first_read: bool,
+}
+
+#[derive(Default)]
+struct ServerState {
+    /// Each connection's query and Origin header.
+    connections: Vec<(HashMap<String, String>, Option<String>)>,
+    /// Every JSON message clients sent.
+    received: Vec<Value>,
+    acknowledged: Vec<String>,
+    reads: usize,
+    /// Launch tokens that activate a live connection.
+    grant: String,
+    /// The activity a reconnected client gets before readiness.
+    on_reconnect: Option<Value>,
+    clients: Vec<mpsc::UnboundedSender<Control>>,
+}
+
+enum Control {
+    Send(Value),
+    Drop,
+}
+
+const FILE_ID: &str = "ffffffffffffffffffffffffffffffff";
+
+fn sample() -> Vec<u8> {
+    (0..200_000u32).map(|i| (i * 7 % 251) as u8).collect()
+}
+
+fn file() -> Value {
+    json!({"id": FILE_ID, "name": "sample.png", "size": sample().len(), "source": "published",
+        "mediaType": "image/png", "createdAt": "2026-12-01T00:00:00.000Z"})
+}
+
+fn finished(id: &str) -> Value {
+    json!({"type": "activity", "activity": {"state": "finished", "blockedKind": null, "progress": null,
+        "completionId": id, "observation": "current", "detail": null, "observedAt": null, "updatedAt": null}})
+}
+
+fn checkpoint() -> Vec<Value> {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/restore/alternateLinks.json");
+    let fixture: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    fixture["parts"].as_array().unwrap().clone()
+}
+
+async fn serve(listener: TcpListener, script: Script, state: Arc<Mutex<ServerState>>) {
+    while let Ok((stream, _)) = listener.accept().await {
+        let (script, state) = (script.clone(), state.clone());
+        tokio::spawn(async move {
+            let mut request = None;
+            let callback =
+                |r: &server::Request, response: server::Response| -> Result<_, server::ErrorResponse> {
+                    request = Some((
+                        r.uri().to_string(),
+                        r.headers().get("origin").map(|o| o.to_str().unwrap().to_owned()),
+                    ));
+                    Ok(response)
+                };
+            let Ok(mut socket) = tokio_tungstenite::accept_hdr_async(stream, callback).await else { return };
+            let (uri, origin) = request.unwrap();
+            let query: HashMap<String, String> =
+                url::Url::parse(&format!("http://x{uri}")).unwrap().query_pairs().into_owned().collect();
+            let (control, mut controls) = mpsc::unbounded_channel();
+            let (count, reconnect) = {
+                let mut state = state.lock().unwrap();
+                state.connections.push((query, origin));
+                state.clients.push(control);
+                (state.connections.len(), state.on_reconnect.clone())
+            };
+            let send = |value: Value| Message::text(value.to_string());
+            if script.expire_first && count == 1 {
+                let closed = json!({"type": "closed", "reason": "expired",
+                    "message": "This connection expired. Click Connect in Outpost to open a new terminal."});
+                let _ = socket.send(send(closed)).await;
+                let _ = socket.close(None).await;
+                return;
+            }
+            let hello = json!({"type": "hello", "resume": "fixture.resume",
+                "session": {"id": "session", "name": "Fixture", "tool": "codex"},
+                "target": {"id": "machine", "name": "Test machine"}});
+            let _ = socket.send(send(hello)).await;
+            for part in checkpoint() {
+                let _ = socket.send(send(json!({"type": "restore", "checkpoint": part}))).await;
+            }
+            if count > 1
+                && let Some(activity) = reconnect
+            {
+                let _ = socket.send(send(activity)).await;
+            }
+            let _ = socket.send(send(json!({"type": "ready"}))).await;
+            loop {
+                let message = tokio::select! {
+                    control = controls.recv() => match control {
+                        Some(Control::Send(value)) => { let _ = socket.send(send(value)).await; continue }
+                        Some(Control::Drop) | None => return,
+                    },
+                    message = socket.next() => message,
+                };
+                let message = match message {
+                    Some(Ok(Message::Binary(bytes))) => {
+                        let _ = socket.send(Message::Binary(bytes)).await;
+                        continue;
+                    }
+                    Some(Ok(Message::Text(text))) => serde_json::from_str::<Value>(&text).unwrap(),
+                    Some(Ok(_)) => continue,
+                    _ => return,
+                };
+                let reply = {
+                    let mut state = state.lock().unwrap();
+                    state.received.push(message.clone());
+                    let id = message["id"].clone();
+                    let ok = |extra: Value| {
+                        let mut reply = json!({"type": "result", "id": id, "ok": true});
+                        reply.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+                        reply
+                    };
+                    match message["type"].as_str().unwrap() {
+                        "activate" if message["token"] == state.grant => Some(ok(json!({}))),
+                        "activate" => Some(json!({"type": "result", "id": id, "ok": false,
+                            "message": "Could not accept this launch ticket. Use Connect in Outpost again."})),
+                        "acknowledge" => {
+                            state.acknowledged.push(message["completionId"].as_str().unwrap().into());
+                            Some(ok(json!({})))
+                        }
+                        "file-read" => {
+                            state.reads += 1;
+                            if script.interrupt_first_read && state.reads == 1 {
+                                Some(
+                                    json!({"type": "result", "id": id, "ok": false, "message": "Download interrupted"}),
+                                )
+                            } else {
+                                let offset = message["offset"].as_u64().unwrap() as usize;
+                                let bytes = sample();
+                                let chunk = &bytes[offset..(offset + 65536).min(bytes.len())];
+                                Some(ok(json!({"chunk": STANDARD.encode(chunk)})))
+                            }
+                        }
+                        "resize" => Some(
+                            json!({"type": "geometry", "cols": message["cols"], "rows": message["rows"]}),
+                        ),
+                        "image-paste" => {
+                            let mode = if message["mode"] == "attachment" { "path" } else { "attachment" };
+                            Some(ok(json!({"mode": mode})))
+                        }
+                        "file-list" => Some(ok(json!({"files": [file()]}))),
+                        "file-commit" => {
+                            let name = state
+                                .received
+                                .iter()
+                                .rev()
+                                .find(|m| m["type"] == "file-write" && m["transfer"] == message["transfer"])
+                                .map(|m| m["name"].as_str().unwrap().to_owned())
+                                .unwrap();
+                            let mut stored = file();
+                            stored["name"] = name.clone().into();
+                            stored["source"] = "uploaded".into();
+                            Some(ok(json!({"file": stored, "path": format!("/uploads/{name}")})))
+                        }
+                        "image-write" | "file-write" | "file-remove" | "file-cancel" | "paste" | "send"
+                        | "clear" | "ping" => Some(ok(json!({}))),
+                        _ => None,
+                    }
+                };
+                if let Some(reply) = reply {
+                    let _ = socket.send(send(reply)).await;
+                }
+            }
+        });
+    }
+}
+
+struct Harness {
+    panes: Arc<Panes>,
+    host: Arc<Host>,
+    events: async_channel::Receiver<Value>,
+    /// Everything the panes wrote to their terminals.
+    output: String,
+    seen: Vec<Value>,
+    origin: String,
+    server: Arc<Mutex<ServerState>>,
+}
+
+impl Harness {
+    async fn new(script: Script) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let server =
+            Arc::new(Mutex::new(ServerState { grant: "fixture.grant".into(), ..Default::default() }));
+        tokio::spawn(serve(listener, script, server.clone()));
+        let (sender, events) = async_channel::unbounded();
+        let host = Arc::new(Host { launches: Mutex::default(), remembered: Mutex::default() });
+        let panes = Panes::new(Outbox::new(sender), host.clone());
+        Self { panes, host, events, output: String::new(), seen: Vec::new(), origin, server }
+    }
+
+    fn launch(&self, token: &str, login: &str) -> DesktopLaunch {
+        DesktopLaunch {
+            session: SessionRef {
+                server: self.origin.clone(),
+                account_id: "account".into(),
+                target_id: "machine".into(),
+                session_id: "session".into(),
+            },
+            login_id: format!("desktop:{login:-<36}"),
+            token: token.into(),
+            title: "Fixture".into(),
+        }
+    }
+
+    fn server(&self) -> std::sync::MutexGuard<'_, ServerState> {
+        self.server.lock().unwrap()
+    }
+
+    /// Send a pane command, as the workspace does.
+    fn command(
+        &self,
+        pane: u64,
+        op: &str,
+        fields: Value,
+    ) -> tokio::task::JoinHandle<Result<(), ServiceError>> {
+        let mut command = json!({"op": op, "pane": pane});
+        command.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        tokio::spawn(self.panes.handle(command))
+    }
+
+    /// The next event `matches` accepts. Barriers are acknowledged as the workspace
+    /// does; any other error or closed connection fails the test.
+    async fn event(&mut self, matches: impl Fn(&Value) -> bool) -> Value {
+        loop {
+            let event = tokio::time::timeout(WAIT, self.events.recv())
+                .await
+                .unwrap_or_else(|_| {
+                    panic!("no such event; seen {:#?}", self.seen.iter().rev().take(8).collect::<Vec<_>>())
+                })
+                .unwrap();
+            self.seen.push(event.clone());
+            if event["event"] == "barrier" {
+                let ack = json!({"op": "ack", "pane": event["pane"], "seq": event["seq"]});
+                tokio::spawn(self.panes.handle(ack));
+            }
+            if event["event"] == "output" {
+                self.output +=
+                    &String::from_utf8_lossy(&STANDARD.decode(event["data"].as_str().unwrap()).unwrap());
+            }
+            if matches(&event) {
+                return event;
+            }
+            assert_ne!(event["event"], "error", "{event}");
+            assert_ne!(event["state"]["kind"], "closed", "{event}");
+        }
+    }
+
+    async fn named(&mut self, name: &str) -> Value {
+        self.event(|e| e["event"] == name).await
+    }
+
+    async fn connected(&mut self) -> Value {
+        self.event(|e| e["event"] == "connection" && e["state"]["kind"] == "connected").await
+    }
+
+    /// Open the session's pane at a size and wait until it is connected.
+    async fn open(&mut self) -> u64 {
+        self.panes.attach(self.launch("fixture.grant", "one"), Some(1), None).await.unwrap();
+        let pane = self.named("opened").await["pane"].as_u64().unwrap();
+        self.command(pane, "resize", json!({"cols": 137, "rows": 41}));
+        self.connected().await;
+        pane
+    }
+
+    /// Wait until the session echoed input typed now, so what came before has arrived.
+    async fn sync(&mut self, pane: u64, marker: &str) {
+        self.command(pane, "input", json!({"data": STANDARD.encode(marker)}));
+        while !self.output.contains(marker) {
+            self.named("output").await;
+        }
+    }
+
+    /// Send every client a message from the server.
+    fn push(&self, message: Value) {
+        for client in &self.server().clients {
+            let _ = client.send(Control::Send(message.clone()));
+        }
+    }
+
+    fn sent(&self, kind: &str) -> Vec<Value> {
+        self.server().received.iter().filter(|m| m["type"] == kind).cloned().collect()
+    }
+}
+
+#[tokio::test]
+async fn a_pane_restores_its_terminal_and_carries_input_and_resizes() {
+    let mut h = Harness::new(Script::default()).await;
+    h.panes.attach(h.launch("fixture.grant", "one"), Some(1), None).await.unwrap();
+    let opened = h.named("opened").await;
+    let pane = opened["pane"].as_u64().unwrap();
+    assert_eq!(opened["title"], "Fixture");
+    assert_eq!(opened["server"], h.origin);
+    assert_eq!(opened["tool"], "codex");
+    assert_eq!(opened["window"], 1);
+    let key = r#"[""#.to_owned() + &h.origin + r#"","account","machine","session"]"#;
+    assert_eq!(opened["sessionKey"], key);
+    assert!(h.panes.is_open(&key));
+    assert_eq!(h.panes.session(pane).unwrap().session_id, "session");
+    // The first attachment waits for the pane's measured size.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(h.server().connections.is_empty());
+    h.command(pane, "resize", json!({"cols": 137, "rows": 41}));
+    let session = h.named("session").await;
+    assert_eq!((session["title"].as_str(), session["tool"].as_str()), (Some("Fixture"), Some("codex")));
+    h.named("reset").await;
+    let links = h.named("links").await;
+    assert!(links["cells"].as_array().unwrap().iter().any(|cell| cell[3] == "https://example.com/normal"));
+    h.connected().await;
+    assert!(h.output.contains("alt screen") && h.output.contains("\x1b[?1049h"));
+    {
+        let server = h.server();
+        let (query, origin) = &server.connections[0];
+        let field = |name: &str| query.get(name).map(String::as_str);
+        assert_eq!((field("cols"), field("rows")), (Some("137"), Some("41")));
+        assert_eq!(
+            (field("token"), field("start"), field("scrollback")),
+            (Some("fixture.grant"), Some("1"), Some("10000"))
+        );
+        assert_eq!(field("protocol"), Some("21"));
+        assert_eq!(origin.as_deref(), Some(h.origin.as_str()));
+    }
+    let remembered = h.host.remembered.lock().unwrap().clone();
+    assert_eq!(remembered.len(), 1);
+    assert_eq!((remembered[0].id.as_str(), remembered[0].title.as_str()), (key.as_str(), "Fixture"));
+    assert_eq!(
+        (remembered[0].machine.as_deref(), remembered[0].tool.as_str()),
+        (Some("Test machine"), "codex")
+    );
+
+    h.sync(pane, "live input").await;
+    h.command(pane, "resize", json!({"cols": 50, "rows": 12}));
+    let geometry = h.named("geometry").await;
+    assert_eq!((geometry["cols"].as_u64(), geometry["rows"].as_u64()), (Some(50), Some(12)));
+    h.panes.set_scrollback(Scrollback::Unlimited);
+    h.sync(pane, "after scrollback").await;
+    assert_eq!(h.sent("scrollback"), [json!({"type": "scrollback", "lines": "unlimited"})]);
+    assert!(h.sent("ack").iter().all(|m| m["bytes"].as_u64().unwrap() > 0), "the restore is acknowledged");
+
+    h.command(pane, "submit", json!({"text": "hello"})).await.unwrap().unwrap();
+    assert_eq!(h.named("submitted").await["text"], "hello");
+    assert_eq!(h.sent("send")[0]["data"], "hello");
+    h.command(pane, "draft", json!({"active": true}));
+    h.command(pane, "deliver", json!({}));
+    h.sync(pane, "drafted").await;
+    assert_eq!(h.sent("draft"), [json!({"type": "draft", "active": true})]);
+    assert_eq!(h.sent("deliver-now").len(), 1);
+}
+
+#[tokio::test]
+async fn focus_and_clicks_acknowledge_only_the_completion_the_person_saw() {
+    let mut h = Harness::new(Script::default()).await;
+    let pane = h.open().await;
+    let (first, second, third) = ("a".repeat(64), "b".repeat(64), "c".repeat(64));
+    h.push(finished(&first));
+    let one = h.event(|e| e["event"] == "activity" && e["activity"]["completionId"] == first.as_str()).await;
+    h.command(pane, "ack", json!({"seq": one["seq"]}));
+    h.command(pane, "resume", json!({}));
+    h.sync(pane, "background-ready").await;
+    assert!(h.server().acknowledged.is_empty(), "waking a background pane must not acknowledge it");
+
+    h.push(finished(&second));
+    let two = h.event(|e| e["event"] == "activity" && e["activity"]["completionId"] == second.as_str()).await;
+    h.command(pane, "focus", json!({"active": true}));
+    h.command(pane, "ack", json!({"seq": two["seq"]}));
+    h.sync(pane, "focused-first").await;
+    assert_eq!(
+        h.server().acknowledged,
+        [first.clone()],
+        "activation acknowledges the completion shown at that instant"
+    );
+    h.command(pane, "observe", json!({}));
+    h.command(pane, "observe", json!({}));
+    h.sync(pane, "clicked-second").await;
+    assert_eq!(h.server().acknowledged, [first.clone(), second.clone()]);
+
+    // A dropped connection recovers with the resume token and the last size.
+    h.command(pane, "resize", json!({"cols": 50, "rows": 12}));
+    h.named("geometry").await;
+    h.server().on_reconnect = Some(finished(&third));
+    for client in h.server().clients.drain(..) {
+        let _ = client.send(Control::Drop);
+    }
+    let reconnecting = h.event(|e| e["event"] == "connection" && e["state"]["kind"] == "reconnecting").await;
+    assert_eq!(reconnecting["state"]["message"], "The connection to Outpost was lost.");
+    let shown =
+        h.event(|e| e["event"] == "activity" && e["activity"]["completionId"] == third.as_str()).await;
+    h.command(pane, "ack", json!({"seq": shown["seq"]}));
+    h.connected().await;
+    h.sync(pane, "viewed-reconnect").await;
+    assert_eq!(h.server().acknowledged, [first, second, third]);
+    let server = h.server();
+    let (query, _) = &server.connections[1];
+    assert_eq!((query["token"].as_str(), query["start"].as_str()), ("fixture.resume", "0"));
+    assert_eq!((query["cols"].as_str(), query["rows"].as_str()), ("50", "12"));
+}
+
+#[tokio::test]
+async fn opening_a_session_again_keeps_its_pane() {
+    let mut h = Harness::new(Script::default()).await;
+    let pane = h.open().await;
+    h.panes.attach(h.launch("fixture.grant", "one"), Some(1), Some(41)).await.unwrap();
+    let reopened = h.named("reopened").await;
+    assert_eq!((reopened["slot"].as_u64(), reopened["window"].as_u64()), (Some(41), Some(1)));
+    assert_eq!(h.named("select").await["pane"], pane);
+    assert_eq!(h.server().connections.len(), 1, "the same login keeps the live connection");
+    assert_eq!(h.sent("activate")[0]["token"], "fixture.grant");
+
+    // A renewed login opens a fresh attachment in the same pane.
+    h.server().grant = "renewed.grant".into();
+    let attach = h.panes.attach(h.launch("renewed.grant", "two"), Some(1), None);
+    attach.await.unwrap();
+    assert_eq!(h.connected().await["pane"], pane);
+    assert_eq!(h.server().connections.len(), 2);
+    assert_eq!(h.server().connections[1].0["token"], "renewed.grant");
+    h.sync(pane, "renewed-login").await;
+
+    // A stale grant for a live connection is refused.
+    h.server().grant = "other.grant".into();
+    let refused = h.panes.attach(h.launch("renewed.grant", "two"), Some(1), None).await.unwrap_err();
+    assert_eq!(refused.message, "Could not accept this launch ticket. Use Connect in Outpost again.");
+
+    h.panes.remove_account(&|_| false);
+    assert_eq!(h.named("paneRemoved").await["pane"], pane);
+    assert!(h.panes.session(pane).is_err());
+}
+
+#[tokio::test]
+async fn previews_and_saves_read_each_file_once() {
+    let mut h = Harness::new(Script { interrupt_first_read: true, ..Default::default() }).await;
+    let pane = h.open().await;
+    h.command(pane, "preview", json!({"file": file()}));
+    let failed = h.named("previewFailed").await;
+    assert_eq!(
+        (failed["id"].as_str(), failed["message"].as_str()),
+        (Some(FILE_ID), Some("Download interrupted"))
+    );
+    h.command(pane, "preview", json!({"file": file()}));
+    let preview = h.named("preview").await;
+    assert_eq!(preview["mime"], "image/png");
+    assert_eq!(STANDARD.decode(preview["data"].as_str().unwrap()).unwrap(), sample());
+    let progress: Vec<u64> = h
+        .seen
+        .iter()
+        .filter(|e| e["event"] == "fileProgress")
+        .map(|e| e["received"].as_u64().unwrap())
+        .collect();
+    assert_eq!(progress.last(), Some(&(sample().len() as u64)));
+    let reads = h.server().reads;
+    assert_eq!(reads, 3 + 4, "a batch of three with an interrupted read, then the file's four chunks");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("saved.png");
+    let path = path.to_str().unwrap();
+    h.command(pane, "saveFile", json!({"file": file(), "path": path}));
+    assert_eq!(h.named("fileSaved").await["path"], path);
+    assert_eq!(std::fs::read(path).unwrap(), sample());
+    assert_eq!(h.server().reads, reads, "saving uses the bytes the preview fetched");
+
+    h.command(pane, "files", json!({}));
+    assert_eq!(h.named("files").await["files"], json!([file()]));
+    let invalid = h.command(pane, "preview", json!({"file": {"id": "x"}})).await.unwrap().unwrap_err();
+    assert_eq!(invalid.message, "Invalid session file metadata.");
+    h.command(pane, "deleteFile", json!({"file": file()})).await.unwrap().unwrap();
+    assert_eq!(h.sent("file-remove")[0]["file"], FILE_ID);
+}
+
+#[tokio::test]
+async fn a_pasted_image_is_uploaded_then_pasted() {
+    let mut h = Harness::new(Script::default()).await;
+    let pane = h.open().await;
+    let image: Vec<u8> = (0..100_000u32).map(|i| i as u8).collect();
+    let paste = json!({"data": STANDARD.encode(&image), "mime": "image/png", "mode": "attachment"});
+    h.command(pane, "image", paste);
+    assert_eq!(h.named("notice").await["message"], "Image path pasted");
+    let writes = h.sent("image-write");
+    let offsets: Vec<_> = writes.iter().map(|m| m["offset"].as_u64().unwrap()).collect();
+    assert_eq!(offsets, [0, 65536]);
+    assert!(writes.iter().all(|m| m["transfer"] == writes[0]["transfer"] && m["size"] == 100_000));
+    let pasted = h.sent("image-paste");
+    assert_eq!(
+        (&pasted[0]["transfer"], pasted[0]["mode"].as_str()),
+        (&writes[0]["transfer"], Some("attachment"))
+    );
+    let svg = json!({"data": STANDARD.encode("<svg/>"), "mime": "image/svg+xml", "mode": "path"});
+    let refused = h.command(pane, "image", svg).await.unwrap().unwrap_err();
+    assert_eq!(refused.message, "That is not a PNG, JPEG, GIF, or WebP image.");
+}
+
+#[tokio::test]
+async fn dropped_files_are_uploaded_then_their_paths_pasted() {
+    let mut h = Harness::new(Script::default()).await;
+    let pane = h.open().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (large, quoted) = (dir.path().join("large.bin"), dir.path().join("it's here.txt"));
+    std::fs::write(&large, vec![7u8; 300_000]).unwrap();
+    std::fs::write(&quoted, "").unwrap();
+    let files = [large.to_str().unwrap(), quoted.to_str().unwrap()];
+    h.command(pane, "upload", json!({"files": files}));
+    h.event(|e| e["event"] == "upload" && e["done"] == true).await;
+    let progress: Vec<_> = h.seen.iter().filter(|e| e["event"] == "upload" && e["done"].is_null()).collect();
+    assert_eq!(progress.first().unwrap()["name"], "large.bin");
+    assert_eq!(progress.last().unwrap()["sent"], 300_000);
+    assert!(progress.iter().all(|p| p["count"] == 2 && p["total"] == 300_000));
+    let writes = h.sent("file-write");
+    assert_eq!(writes.len(), 5 + 1, "five chunks, and one empty chunk for the empty file");
+    assert_eq!(writes[5]["chunk"], "");
+    assert_eq!(h.sent("file-commit").len(), 2);
+    assert_eq!(h.sent("paste")[0]["data"], r"/uploads/large.bin '/uploads/it'\''s here.txt' ");
+
+    let folder = json!({"files": [dir.path().to_str().unwrap()]});
+    let refused = h.command(pane, "upload", folder).await.unwrap().unwrap_err();
+    let name = dir.path().file_name().unwrap().to_str().unwrap().to_owned();
+    assert_eq!(refused.message, format!("{name} is a folder. Only files can be uploaded."));
+    h.named("upload").await;
+}
+
+#[tokio::test]
+async fn reconnect_mints_a_fresh_launch_after_expiry_and_a_failed_launch() {
+    let mut h = Harness::new(Script { expire_first: true, ..Default::default() }).await;
+    h.panes.attach(h.launch("fresh.launch_1", "one"), None, None).await.unwrap();
+    let pane = h.named("opened").await["pane"].as_u64().unwrap();
+    h.command(pane, "resize", json!({"cols": 80, "rows": 24}));
+    let expired = h.event(|e| e["event"] == "connection" && e["state"]["reason"] == "expired").await;
+    assert_eq!(expired["state"]["kind"], "closed");
+
+    // A failed launch shows on the pane instead of leaving it connecting.
+    h.host.launches.lock().unwrap().extend([
+        Err(ServiceError::new("Server temporarily unavailable.")),
+        Ok(h.launch("fresh.launch_3", "one")),
+    ]);
+    h.command(pane, "reconnect", json!({}));
+    let failed = h
+        .event(|e| e["event"] == "connection" && e["state"]["message"] == "Server temporarily unavailable.")
+        .await;
+    assert_eq!((failed["pane"].as_u64(), failed["state"]["kind"].as_str()), (Some(pane), Some("closed")));
+    h.command(pane, "reconnect", json!({}));
+    h.connected().await;
+    let tokens: Vec<_> = h.server().connections.iter().map(|(query, _)| query["token"].clone()).collect();
+    assert_eq!(tokens, ["fresh.launch_1", "fresh.launch_3"]);
+    assert_eq!(h.server().connections[1].0["start"], "1", "a person's reconnect may start the tool");
+}
+
+#[tokio::test]
+async fn server_signals_reach_the_pane_and_an_invalid_message_closes_it() {
+    let mut h = Harness::new(Script::default()).await;
+    let pane = h.open().await;
+    let signal = |kind: &str, payload: Value| json!({"type": "signal", "signal": {"type": kind, "payload": payload}});
+    h.push(signal("files.changed", json!({})));
+    assert_eq!(h.named("filesChanged").await["pane"], pane);
+    h.push(signal("browser.open", json!({"url": "https://example.com/docs"})));
+    assert_eq!(h.named("browser").await, json!({"event": "browser", "url": "https://example.com/docs"}));
+    h.push(signal("browser.open", json!({"url": "javascript:alert(1)"})));
+    let refused = h.event(|e| e["event"] == "error").await;
+    assert_eq!(refused["message"], "Browser links must use HTTP or HTTPS without credentials.");
+    h.push(json!({"type": "deliveries", "waiting": 2}));
+    assert_eq!(h.named("deliveries").await["waiting"], 2);
+    h.push(json!({"type": "clear"}));
+    h.named("clear").await;
+    h.push(json!({"type": "hello"}));
+    let closed = h.event(|e| e["event"] == "connection" && e["state"]["kind"] == "closed").await;
+    assert_eq!(
+        closed["state"]["message"],
+        "Outpost sent an invalid terminal message. Reload this terminal before reconnecting."
+    );
+    let submit = h.command(pane, "submit", json!({"text": "kept"})).await.unwrap().unwrap_err();
+    assert_eq!(submit.message, "The terminal is not connected. Your draft is kept.");
+    h.command(pane, "close", json!({})).await.unwrap().unwrap();
+    assert!(h.panes.session(pane).is_err());
+    assert!(h.command(pane, "submit", json!({"text": "gone"})).await.unwrap().is_ok(), "a closed pane ignores commands");
+}

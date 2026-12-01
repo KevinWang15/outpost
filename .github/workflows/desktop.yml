@@ -40,14 +40,11 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            desktop/package-lock.json
+          cache-dependency-path: package-lock.json
       - run: npm ci
         env:
           ONNXRUNTIME_NODE_INSTALL: skip
       - uses: dtolnay/rust-toolchain@stable
-      - run: npm --prefix desktop ci
       - run: npm --prefix desktop run typecheck
       - run: npm run test:desktop
       - if: runner.os == 'macOS'

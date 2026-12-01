@@ -2144,7 +2144,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         test.update_window(cloak_win.into(), |_, w, _| w.remove_window())?;
         test.run_until_parked();
 
-        // If the helper errors before sending prefs, the cloak lifts, the fallback shell opens,
+        // If the session service errors before sending prefs, the cloak lifts, the fallback shell opens,
         // and the error banner stays visible.
         let err_win = test.open_window(size(px(700.), px(500.)), |w, cx| {
             cx.new(|cx| Workspace::new(true, w, cx))
@@ -3320,7 +3320,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         });
         assert_eq!(asked("startCommand").unwrap()["tool"], "codex");
 
-        // Edit source: the helper words the form as JSON; reading it back fills the form.
+        // Edit source: the server words the form as JSON; reading it back fills the form.
         form.update(|s, _, cx| s.toggle_source(cx));
         let wanted = asked("sessionSource").expect("Edit source asks for the document");
         assert_eq!(wanted["form"]["tool"], "codex");
@@ -3666,7 +3666,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             )
         );
         window.read(|s, _| assert!(s.overlay.is_none() && s.dropped.is_empty()));
-        // Upload sends the files to the helper and shows progress at once.
+        // Upload sends the files to the session service and shows progress at once.
         drop_files(&mut window, vec![notes.clone(), report.clone()]);
         window.update(|s, w, cx| s.upload_dropped(pane, w, cx));
         let uploads = sent("upload");
@@ -3694,7 +3694,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             s.dropped.clear();
             cx.notify();
         });
-        // Cancel asks the helper to stop; its final report clears the progress.
+        // Cancel asks the session service to stop; its final report clears the progress.
         window.update(|s, w, cx| {
             s.cancel_upload(pane, cx);
             s.event(json!({"event":"upload","pane":31,"done":true}), w, cx);

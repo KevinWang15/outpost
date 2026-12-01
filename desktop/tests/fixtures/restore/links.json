@@ -1,0 +1,1038 @@
+{
+ "scrollback": 20,
+ "parts": [
+  {
+   "part": "begin",
+   "version": 3,
+   "cols": 30,
+   "rows": 8,
+   "state": {
+    "active": "normal",
+    "normal": {
+     "x": 10,
+     "y": 7,
+     "ybase": 4,
+     "scrollTop": 0,
+     "scrollBottom": 7,
+     "tabs": {
+      "0": true,
+      "8": true,
+      "16": true,
+      "24": true
+     },
+     "savedX": 0,
+     "savedY": 0,
+     "savedAttributes": {
+      "fg": 0,
+      "bg": 0,
+      "ext": 0,
+      "url": 0
+     }
+    },
+    "alt": {
+     "x": 0,
+     "y": 0,
+     "ybase": 0,
+     "scrollTop": 0,
+     "scrollBottom": 7,
+     "tabs": {
+      "0": true,
+      "8": true,
+      "16": true,
+      "24": true
+     },
+     "savedX": 0,
+     "savedY": 0,
+     "savedAttributes": {
+      "fg": 0,
+      "bg": 0,
+      "ext": 0,
+      "url": 0
+     }
+    },
+    "modes": {
+     "insertMode": false
+    },
+    "dec": {
+     "applicationCursorKeys": false,
+     "applicationKeypad": false,
+     "bracketedPasteMode": false,
+     "origin": false,
+     "reverseWraparound": false,
+     "sendFocus": false,
+     "synchronizedOutput": false,
+     "wraparound": true
+    },
+    "cursorBlink": false,
+    "cursorHidden": false,
+    "cursorInitialized": false,
+    "mouseProtocol": "NONE",
+    "mouseEncoding": "DEFAULT",
+    "attributes": {
+     "fg": 0,
+     "bg": 268435456,
+     "ext": 0,
+     "url": 6
+    },
+    "charsets": [],
+    "glevel": 0,
+    "title": "",
+    "icon": "",
+    "titleStack": [],
+    "iconStack": [],
+    "join": 2,
+    "nextLink": 7,
+    "colors": {}
+   }
+  },
+  {
+   "part": "links",
+   "links": [
+    [
+     6,
+     {
+      "uri": "https://example.com/open"
+     }
+    ],
+    [
+     1,
+     {
+      "uri": "https://example.com/scrolled"
+     }
+    ],
+    [
+     2,
+     {
+      "uri": "https://example.com/a"
+     }
+    ],
+    [
+     3,
+     {
+      "id": "b",
+      "uri": "https://example.com/b"
+     }
+    ],
+    [
+     4,
+     {
+      "uri": "https://example.com/wrapped"
+     }
+    ],
+    [
+     5,
+     {
+      "uri": "https://example.com/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     }
+    ]
+   ]
+  },
+  {
+   "part": "lines",
+   "buffer": "normal",
+   "first": 0,
+   "lines": [
+    {
+     "cells": "cwBAAAAAAAAAAAAQYwBAAAAAAAAAAAAQcgBAAAAAAAAAAAAQbwBAAAAAAAAAAAAQbABAAAAAAAAAAAAQbABAAAAAAAAAAAAQZQBAAAAAAAAAAAAQZABAAAAAAAAAAAAQIABAAAAAAAAAAAAQbABAAAAAAAAAAAAQaQBAAAAAAAAAAAAQbgBAAAAAAAAAAAAQawBAAAAAAAAAAAAQAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       1,
+       0,
+       1
+      ],
+      [
+       2,
+       0,
+       1
+      ],
+      [
+       3,
+       0,
+       1
+      ],
+      [
+       4,
+       0,
+       1
+      ],
+      [
+       5,
+       0,
+       1
+      ],
+      [
+       6,
+       0,
+       1
+      ],
+      [
+       7,
+       0,
+       1
+      ],
+      [
+       8,
+       0,
+       1
+      ],
+      [
+       9,
+       0,
+       1
+      ],
+      [
+       10,
+       0,
+       1
+      ],
+      [
+       11,
+       0,
+       1
+      ],
+      [
+       12,
+       0,
+       1
+      ]
+     ],
+     "repeat": 16
+    },
+    {
+     "cells": "ZgBAAAAAAAAAAAAAaQBAAAAAAAAAAAAAbABAAAAAAAAAAAAAbABAAAAAAAAAAAAAZQBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAIABAAAAAAAAAAAAAMABAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 21
+    },
+    {
+     "cells": "ZgBAAAAAAAAAAAAAaQBAAAAAAAAAAAAAbABAAAAAAAAAAAAAbABAAAAAAAAAAAAAZQBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAIABAAAAAAAAAAAAAMQBAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 21
+    },
+    {
+     "cells": "ZgBAAAAAAAAAAAAAaQBAAAAAAAAAAAAAbABAAAAAAAAAAAAAbABAAAAAAAAAAAAAZQBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAIABAAAAAAAAAAAAAMgBAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 21
+    },
+    {
+     "cells": "ZgBAAAAAAAAAAAAAaQBAAAAAAAAAAAAAbABAAAAAAAAAAAAAbABAAAAAAAAAAAAAZQBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAIABAAAAAAAAAAAAAMwBAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 21
+    },
+    {
+     "cells": "ZgBAAAAAAAAAAAAAaQBAAAAAAAAAAAAAbABAAAAAAAAAAAAAbABAAAAAAAAAAAAAZQBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAIABAAAAAAAAAAAAANABAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 21
+    },
+    {
+     "cells": "ZgBAAAAAAAAAAAAAaQBAAAAAAAAAAAAAbABAAAAAAAAAAAAAbABAAAAAAAAAAAAAZQBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAIABAAAAAAAAAAAAANQBAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 21
+    },
+    {
+     "cells": "cwBAAAAAAAAAAAAAZQBAAAAAAAAAAAAAZQBAAAAAAAAAAAAAIABAAAAAAAAAAAAAaABAAAAAAAAAAAAQZQBAAAAAAAAAAAAQcgBAAAAAAAAAAAAQZQBAAAAAAAAAAAAQIABAAAAAAAAAAAAAYQBAAAAAAAAAAAAAbgBAAAAAAAAAAAAAZABAAAAAAAAAAAAAIABAAAAAAAAAAAAAdABAAAAAAAAAAAAQaABAAAAAAAAAAAAQZQBAAAAAAAAAAAAQcgBAAAAAAAAAAAAQZQBAAAAAAAAAAAAQAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [
+      [
+       4,
+       0,
+       2
+      ],
+      [
+       5,
+       0,
+       2
+      ],
+      [
+       6,
+       0,
+       2
+      ],
+      [
+       7,
+       0,
+       2
+      ],
+      [
+       13,
+       0,
+       3
+      ],
+      [
+       14,
+       0,
+       3
+      ],
+      [
+       15,
+       0,
+       3
+      ],
+      [
+       16,
+       0,
+       3
+      ],
+      [
+       17,
+       0,
+       3
+      ]
+     ],
+     "repeat": 11
+    }
+   ]
+  },
+  {
+   "part": "lines",
+   "buffer": "normal",
+   "first": 8,
+   "lines": [
+    {
+     "cells": "YQBAAAAAAAAAAAAQIABAAAAAAAAAAAAQbABAAAAAAAAAAAAQaQBAAAAAAAAAAAAQbgBAAAAAAAAAAAAQawBAAAAAAAAAAAAQIABAAAAAAAAAAAAQdABAAAAAAAAAAAAQaABAAAAAAAAAAAAQYQBAAAAAAAAAAAAQdABAAAAAAAAAAAAQIABAAAAAAAAAAAAQdwBAAAAAAAAAAAAQcgBAAAAAAAAAAAAQYQBAAAAAAAAAAAAQcABAAAAAAAAAAAAQcwBAAAAAAAAAAAAQIABAAAAAAAAAAAAQYQBAAAAAAAAAAAAQYwBAAAAAAAAAAAAQcgBAAAAAAAAAAAAQbwBAAAAAAAAAAAAQcwBAAAAAAAAAAAAQcwBAAAAAAAAAAAAQIABAAAAAAAAAAAAQdABAAAAAAAAAAAAQdwBAAAAAAAAAAAAQbwBAAAAAAAAAAAAQIABAAAAAAAAAAAAQcgBAAAAAAAAAAAAQ",
+     "wrapped": false,
+     "combined": {},
+     "extended": [
+      [
+       0,
+       0,
+       4
+      ],
+      [
+       1,
+       0,
+       4
+      ],
+      [
+       2,
+       0,
+       4
+      ],
+      [
+       3,
+       0,
+       4
+      ],
+      [
+       4,
+       0,
+       4
+      ],
+      [
+       5,
+       0,
+       4
+      ],
+      [
+       6,
+       0,
+       4
+      ],
+      [
+       7,
+       0,
+       4
+      ],
+      [
+       8,
+       0,
+       4
+      ],
+      [
+       9,
+       0,
+       4
+      ],
+      [
+       10,
+       0,
+       4
+      ],
+      [
+       11,
+       0,
+       4
+      ],
+      [
+       12,
+       0,
+       4
+      ],
+      [
+       13,
+       0,
+       4
+      ],
+      [
+       14,
+       0,
+       4
+      ],
+      [
+       15,
+       0,
+       4
+      ],
+      [
+       16,
+       0,
+       4
+      ],
+      [
+       17,
+       0,
+       4
+      ],
+      [
+       18,
+       0,
+       4
+      ],
+      [
+       19,
+       0,
+       4
+      ],
+      [
+       20,
+       0,
+       4
+      ],
+      [
+       21,
+       0,
+       4
+      ],
+      [
+       22,
+       0,
+       4
+      ],
+      [
+       23,
+       0,
+       4
+      ],
+      [
+       24,
+       0,
+       4
+      ],
+      [
+       25,
+       0,
+       4
+      ],
+      [
+       26,
+       0,
+       4
+      ],
+      [
+       27,
+       0,
+       4
+      ],
+      [
+       28,
+       0,
+       4
+      ],
+      [
+       29,
+       0,
+       4
+      ]
+     ],
+     "repeat": 0
+    },
+    {
+     "cells": "bwBAAAAAAAAAAAAQdwBAAAAAAAAAAAAQcwBAAAAAAAAAAAAQAABAAAAAAAAAAAAA",
+     "wrapped": true,
+     "combined": {},
+     "extended": [
+      [
+       0,
+       0,
+       4
+      ],
+      [
+       1,
+       0,
+       4
+      ],
+      [
+       2,
+       0,
+       4
+      ]
+     ],
+     "repeat": 26
+    },
+    {
+     "cells": "dABAAAAAAAAAAAAQbwBAAAAAAAAAAAAQbwBAAAAAAAAAAAAQIABAAAAAAAAAAAAQbABAAAAAAAAAAAAQbwBAAAAAAAAAAAAQbgBAAAAAAAAAAAAQZwBAAAAAAAAAAAAQAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [
+      [
+       0,
+       0,
+       5
+      ],
+      [
+       1,
+       0,
+       5
+      ],
+      [
+       2,
+       0,
+       5
+      ],
+      [
+       3,
+       0,
+       5
+      ],
+      [
+       4,
+       0,
+       5
+      ],
+      [
+       5,
+       0,
+       5
+      ],
+      [
+       6,
+       0,
+       5
+      ],
+      [
+       7,
+       0,
+       5
+      ]
+     ],
+     "repeat": 21
+    },
+    {
+     "cells": "cwBAAAAAAAAAAAAQdABAAAAAAAAAAAAQaQBAAAAAAAAAAAAQbABAAAAAAAAAAAAQbABAAAAAAAAAAAAQIABAAAAAAAAAAAAQbwBAAAAAAAAAAAAQcABAAAAAAAAAAAAQZQBAAAAAAAAAAAAQbgBAAAAAAAAAAAAQAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [
+      [
+       0,
+       0,
+       6
+      ],
+      [
+       1,
+       0,
+       6
+      ],
+      [
+       2,
+       0,
+       6
+      ],
+      [
+       3,
+       0,
+       6
+      ],
+      [
+       4,
+       0,
+       6
+      ],
+      [
+       5,
+       0,
+       6
+      ],
+      [
+       6,
+       0,
+       6
+      ],
+      [
+       7,
+       0,
+       6
+      ],
+      [
+       8,
+       0,
+       6
+      ],
+      [
+       9,
+       0,
+       6
+      ]
+     ],
+     "repeat": 19
+    }
+   ]
+  },
+  {
+   "part": "end"
+  }
+ ],
+ "events": [
+  {
+   "event": "reset",
+   "pane": 1,
+   "cols": 30,
+   "rows": 8
+  },
+  {
+   "event": "output",
+   "pane": 1,
+   "data": "G1s0bXNjcm9sbGVkIGxpbmsNChtbMG1maWxsZXIgMA0KZmlsbGVyIDENCmZpbGxlciAyDQpmaWxsZXIgMw0KZmlsbGVyIDQNCmZpbGxlciA1DQpzZWUgG1s0bWhlcmUbWzBtIGFuZCAbWzRtdGhlcmUNCmEgbGluayB0aGF0IHdyYXBzIGFjcm9zcyB0d28gcm93cw0KdG9vIGxvbmcNCnN0aWxsIG9wZW4="
+  },
+  {
+   "event": "output",
+   "pane": 1,
+   "data": "G1s/NmwbWzNnG1sxOzFIG0gbWzE7OUgbSBtbMTsxN0gbSBtbMTsyNUgbSBtbMTs4chtbMTsxSBtbMG0bNxtbODsxMUgbWzBt"
+  },
+  {
+   "event": "links",
+   "pane": 1,
+   "cells": [
+    [
+     -4,
+     0,
+     "1",
+     "https://example.com/scrolled"
+    ],
+    [
+     -4,
+     1,
+     "1",
+     "https://example.com/scrolled"
+    ],
+    [
+     -4,
+     2,
+     "1",
+     "https://example.com/scrolled"
+    ],
+    [
+     -4,
+     3,
+     "1",
+     "https://example.com/scrolled"
+    ],
+    [
+     -4,
+     4,
+     "1",
+     "https://example.com/scrolled"
+    ],
+    [
+     -4,
+     5,
+     "1",
+     "https://example.com/scrolled"
+    ],
+    [
+     -4,
+     6,
+     "1",
+     "https://example.com/scrolled"
+    ],
+    [
+     -4,
+     7,
+     "1",
+     "https://example.com/scrolled"
+    ],
+    [
+     -4,
+     8,
+     "1",
+     "https://example.com/scrolled"
+    ],
+    [
+     -4,
+     9,
+     "1",
+     "https://example.com/scrolled"
+    ],
+    [
+     -4,
+     10,
+     "1",
+     "https://example.com/scrolled"
+    ],
+    [
+     -4,
+     11,
+     "1",
+     "https://example.com/scrolled"
+    ],
+    [
+     -4,
+     12,
+     "1",
+     "https://example.com/scrolled"
+    ],
+    [
+     3,
+     4,
+     "2",
+     "https://example.com/a"
+    ],
+    [
+     3,
+     5,
+     "2",
+     "https://example.com/a"
+    ],
+    [
+     3,
+     6,
+     "2",
+     "https://example.com/a"
+    ],
+    [
+     3,
+     7,
+     "2",
+     "https://example.com/a"
+    ],
+    [
+     3,
+     13,
+     "3",
+     "https://example.com/b"
+    ],
+    [
+     3,
+     14,
+     "3",
+     "https://example.com/b"
+    ],
+    [
+     3,
+     15,
+     "3",
+     "https://example.com/b"
+    ],
+    [
+     3,
+     16,
+     "3",
+     "https://example.com/b"
+    ],
+    [
+     3,
+     17,
+     "3",
+     "https://example.com/b"
+    ],
+    [
+     4,
+     0,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     4,
+     1,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     4,
+     2,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     4,
+     3,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     4,
+     4,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     4,
+     5,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     4,
+     6,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     4,
+     7,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     4,
+     8,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     4,
+     9,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     4,
+     10,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     4,
+     11,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     4,
+     12,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     4,
+     13,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     4,
+     14,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     4,
+     15,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     4,
+     16,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     4,
+     17,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     4,
+     18,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     4,
+     19,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     4,
+     20,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     4,
+     21,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     4,
+     22,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     4,
+     23,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     4,
+     24,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     4,
+     25,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     4,
+     26,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     4,
+     27,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     4,
+     28,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     4,
+     29,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     5,
+     0,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     5,
+     1,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     5,
+     2,
+     "4",
+     "https://example.com/wrapped"
+    ],
+    [
+     7,
+     0,
+     "6",
+     "https://example.com/open"
+    ],
+    [
+     7,
+     1,
+     "6",
+     "https://example.com/open"
+    ],
+    [
+     7,
+     2,
+     "6",
+     "https://example.com/open"
+    ],
+    [
+     7,
+     3,
+     "6",
+     "https://example.com/open"
+    ],
+    [
+     7,
+     4,
+     "6",
+     "https://example.com/open"
+    ],
+    [
+     7,
+     5,
+     "6",
+     "https://example.com/open"
+    ],
+    [
+     7,
+     6,
+     "6",
+     "https://example.com/open"
+    ],
+    [
+     7,
+     7,
+     "6",
+     "https://example.com/open"
+    ],
+    [
+     7,
+     8,
+     "6",
+     "https://example.com/open"
+    ],
+    [
+     7,
+     9,
+     "6",
+     "https://example.com/open"
+    ]
+   ]
+  },
+  {
+   "event": "cursor",
+   "pane": 1,
+   "x": 10,
+   "y": 7
+  },
+  {
+   "event": "output",
+   "pane": 1,
+   "data": "G1s/MjVo"
+  },
+  {
+   "event": "barrier",
+   "pane": 1,
+   "seq": 1
+  },
+  {
+   "event": "barrier",
+   "pane": 1,
+   "seq": 2
+  }
+ ]
+}

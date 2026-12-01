@@ -1,5 +1,5 @@
 //! Manage proxies: the proxies of the session form's machine, on the form's server
-//! account. They are stored on that machine; the helper reads and changes them through
+//! account. They are stored on that machine; the session service reads and changes them through
 //! the server, and words them with the web's code (`shared/proxies.ts`).
 use super::session_form::{field_label, mono_field, subtle_action};
 use super::*;
@@ -10,14 +10,14 @@ pub(super) struct ProxyManager {
     pub(super) account_id: String,
     pub(super) target: String,
     pub(super) machine: String,
-    /// The machine's proxies as the helper sends them, each with its one-line
+    /// The machine's proxies as the session service sends them, each with its one-line
     /// `summary`; Null until they arrive.
     pub(super) list: Value,
-    /// New proxies' defaults, as the helper sends them: `noProxy` and `ports`.
+    /// New proxies' defaults, as the session service sends them: `noProxy` and `ports`.
     defaults: Value,
     pub(super) failed: bool,
     pub(super) editor: Option<ProxyEditor>,
-    /// Saving or removing, until the helper answers.
+    /// Saving or removing, until the session service answers.
     pub(super) busy: bool,
     /// The proxy being tested.
     pub(super) testing: Option<String>,

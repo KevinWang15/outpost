@@ -42,7 +42,7 @@ credentials, hosted development shows verification links in the UI.
 | `frontend/` | React + SCSS | Browser |
 | `shared/` | TypeScript | Server, frontend and desktop contracts |
 | `machine/` | TypeScript + bundled Bun | Linux machines, installed executable (Outpost machine service) |
-| `desktop/` | Rust + GPUI, TypeScript session helper | Your computer (macOS, Windows) |
+| `desktop/` | Rust + GPUI | Your computer (macOS, Windows) |
 
 Code in `machine/` runs in Bun on machines and in Node in its tests: use Node's
 APIs (Bun implements them), except in the terminal service's PTY handling.

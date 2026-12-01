@@ -14,3 +14,4 @@ desktop/resources
 machine/vendor
 
 desktop/target
+desktop/tests/fixtures/restore/*.json

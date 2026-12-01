@@ -117,7 +117,7 @@ impl Workspace {
             .map(|path| path.to_string_lossy().into_owned())
             .collect();
         p.update(cx, |p, cx| {
-            // Shown at once; the helper reports how far it got from here.
+            // Shown at once; the session service reports how far it got from here.
             p.upload = Some(UploadProgress {
                 name: paths
                     .first()
@@ -135,7 +135,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Stop the pane's upload; the helper deletes what it stored and clears the progress.
+    /// Stop the pane's upload; the session service deletes what it stored and clears the progress.
     pub(super) fn cancel_upload(&self, id: Id, cx: &App) {
         if let Some(p) = self.panes.get(&id) {
             p.read(cx).command("cancelUpload", json!({}));

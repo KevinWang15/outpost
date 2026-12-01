@@ -1,0 +1,190 @@
+{
+ "scrollback": null,
+ "parts": [
+  {
+   "part": "begin",
+   "version": 3,
+   "cols": 20,
+   "rows": 4,
+   "state": {
+    "active": "normal",
+    "normal": {
+     "x": 3,
+     "y": 0,
+     "ybase": 0,
+     "scrollTop": 0,
+     "scrollBottom": 3,
+     "tabs": {
+      "0": true,
+      "8": true,
+      "16": true
+     },
+     "savedX": 0,
+     "savedY": 0,
+     "savedAttributes": {
+      "fg": 0,
+      "bg": 0,
+      "ext": 0,
+      "url": 0
+     }
+    },
+    "alt": {
+     "x": 0,
+     "y": 0,
+     "ybase": 0,
+     "scrollTop": 0,
+     "scrollBottom": 3,
+     "tabs": {
+      "0": true,
+      "8": true,
+      "16": true
+     },
+     "savedX": 0,
+     "savedY": 0,
+     "savedAttributes": {
+      "fg": 0,
+      "bg": 0,
+      "ext": 0,
+      "url": 0
+     }
+    },
+    "modes": {
+     "insertMode": false
+    },
+    "dec": {
+     "applicationCursorKeys": false,
+     "applicationKeypad": false,
+     "bracketedPasteMode": false,
+     "origin": false,
+     "reverseWraparound": false,
+     "sendFocus": false,
+     "synchronizedOutput": false,
+     "wraparound": true
+    },
+    "cursorBlink": false,
+    "cursorHidden": false,
+    "cursorInitialized": false,
+    "mouseProtocol": "NONE",
+    "mouseEncoding": "DEFAULT",
+    "attributes": {
+     "fg": 0,
+     "bg": 0,
+     "ext": 0,
+     "url": 0
+    },
+    "charsets": [],
+    "glevel": 0,
+    "title": "",
+    "icon": "",
+    "titleStack": [],
+    "iconStack": [],
+    "join": 0,
+    "nextLink": 1,
+    "colors": {
+     "1": [
+      255,
+      0,
+      0
+     ],
+     "200": [
+      18,
+      52,
+      86
+     ],
+     "256": [
+      170,
+      187,
+      204
+     ],
+     "257": [
+      1,
+      2,
+      3
+     ],
+     "258": [
+      254,
+      220,
+      186
+     ]
+    }
+   }
+  },
+  {
+   "part": "lines",
+   "buffer": "normal",
+   "first": 0,
+   "lines": [
+    {
+     "cells": "cgBAAAEAAAEAAAAAZQBAAAEAAAEAAAAAZABAAAEAAAEAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 16
+    },
+    {
+     "cells": "AABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 19
+    },
+    {
+     "cells": "AABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 19
+    },
+    {
+     "cells": "AABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 19
+    }
+   ]
+  },
+  {
+   "part": "end"
+  }
+ ],
+ "events": [
+  {
+   "event": "reset",
+   "pane": 1,
+   "cols": 20,
+   "rows": 4
+  },
+  {
+   "event": "output",
+   "pane": 1,
+   "data": "G1szMW1yZWQbWzBt"
+  },
+  {
+   "event": "output",
+   "pane": 1,
+   "data": "G1s/NmwbWzNnG1sxOzFIG0gbWzE7OUgbSBtbMTsxN0gbSBtbMTs0chtbMTsxSBtbMG0bNxtbMTs0SBtbMG0="
+  },
+  {
+   "event": "cursor",
+   "pane": 1,
+   "x": 3,
+   "y": 0
+  },
+  {
+   "event": "output",
+   "pane": 1,
+   "data": "G1s/MjVoG100OzE7cmdiOmZmLzAwLzAwG1wbXTQ7MjAwO3JnYjoxMi8zNC81NhtcG10xMDtyZ2I6YWEvYmIvY2MbXBtdMTE7cmdiOjAxLzAyLzAzG1wbXTEyO3JnYjpmZS9kYy9iYRtc"
+  },
+  {
+   "event": "barrier",
+   "pane": 1,
+   "seq": 1
+  },
+  {
+   "event": "barrier",
+   "pane": 1,
+   "seq": 2
+  }
+ ]
+}

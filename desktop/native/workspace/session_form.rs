@@ -151,7 +151,7 @@ type DirReply = async_channel::Sender<Result<PathSuggestions, SharedString>>;
 pub(super) enum Fork {
     Loading(Id),
     Of {
-        /// The source pane's number with the helper, which knows its session.
+        /// The source pane's number with the session service, which knows its session.
         remote: u64,
         name: String,
         /// The source's directory, which the fork's directory follows with its branch.
@@ -293,7 +293,7 @@ impl FieldReveal {
 
 /// The session Edit session is changing.
 pub(super) struct Editing {
-    /// The pane showing it; the helper finds the session from the pane.
+    /// The pane showing it; the session service finds the session from the pane.
     pub(super) pane: Id,
     /// Its settings have arrived and fill the form.
     pub(super) loaded: bool,
@@ -315,7 +315,7 @@ pub(super) struct SessionForm {
     pub(super) tool: String,
     pub(super) targets: Value,
     pub(super) options: Value,
-    /// Creating or saving, until the helper answers.
+    /// Creating or saving, until the session service answers.
     pub(super) busy: bool,
     /// The session being edited; None while creating one.
     pub(super) editing: Option<Editing>,
@@ -353,7 +353,7 @@ pub(super) struct SessionForm {
     /// Edit source: the settings as one JSON document, shown in place of the fields.
     source: Entity<TextBoxState>,
     pub(super) source_open: bool,
-    /// Edit session's Start command and its note, as the helper words them, and the
+    /// Edit session's Start command and its note, as the server words them, and the
     /// number of the latest request, so an older answer never replaces a newer one.
     pub(super) start_command: Option<(String, String)>,
     start_command_seq: u64,
@@ -687,7 +687,7 @@ impl SessionForm {
         self.start_command = None;
     }
 
-    /// Fill the form with a session's settings, as the helper sends them (`sessionSettings`).
+    /// Fill the form with a session's settings, as the session service sends them (`sessionSettings`).
     pub(super) fn load(&mut self, e: &Value, cx: &mut Context<Workspace>) {
         self.origin = strval(e, "origin");
         self.account_id = strval(e, "accountId");
@@ -704,7 +704,7 @@ impl SessionForm {
         }
     }
 
-    /// Set the fields to settings as the helper words them for the form: name, tool,
+    /// Set the fields to settings as the server words them for the form: name, tool,
     /// directory, conversation, delivery and launch draft.
     fn fill(&mut self, e: &Value, cx: &mut Context<Workspace>) {
         self.tool = strval(e, "tool");
@@ -778,8 +778,8 @@ impl SessionForm {
         }
     }
 
-    /// The form as the helper reads it: fields as typed and a launch draft
-    /// (`SessionForm` in desktop/src/helper-protocol.ts).
+    /// The form as the server reads it: fields as typed and a launch draft
+    /// (the `form` of a `create` command).
     fn wire(&self, cx: &App) -> Value {
         let env: Vec<Value> = self
             .env_rows
@@ -804,7 +804,7 @@ impl SessionForm {
         })
     }
 
-    /// Edit session's form as the helper reads it (`EditForm`): the session form, with
+    /// Edit session's form as the server reads it: the session form, with
     /// its conversation and message delivery.
     fn edit_wire(&self, cx: &App) -> Value {
         let mut form = self.wire(cx);
@@ -813,7 +813,7 @@ impl SessionForm {
         form
     }
 
-    /// What a field holds, as the helper receives it, to tell when it was edited.
+    /// What a field holds, as the server receives it, to tell when it was edited.
     fn field_value(&self, field: &str, cx: &App) -> Value {
         let wire = self.wire(cx);
         match field {
@@ -828,7 +828,7 @@ impl SessionForm {
         }
     }
 
-    /// Mark the field an error names (`field` in the helper's `error` event), or clear
+    /// Mark the field an error names (`field` in the service's `error` event), or clear
     /// the mark when it names none this form shows.
     pub(super) fn mark_field(&mut self, field: Option<&str>, message: &str, cx: &App) {
         self.field_error = field.and_then(|field| {

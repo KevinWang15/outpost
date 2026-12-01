@@ -1,0 +1,217 @@
+{
+ "scrollback": null,
+ "parts": [
+  {
+   "part": "begin",
+   "version": 3,
+   "cols": 24,
+   "rows": 10,
+   "state": {
+    "active": "normal",
+    "normal": {
+     "x": 8,
+     "y": 9,
+     "ybase": 0,
+     "scrollTop": 0,
+     "scrollBottom": 9,
+     "tabs": {
+      "0": true,
+      "8": true,
+      "16": true
+     },
+     "savedX": 0,
+     "savedY": 0,
+     "savedAttributes": {
+      "fg": 0,
+      "bg": 0,
+      "ext": 0,
+      "url": 0
+     }
+    },
+    "alt": {
+     "x": 0,
+     "y": 0,
+     "ybase": 0,
+     "scrollTop": 0,
+     "scrollBottom": 9,
+     "tabs": {
+      "0": true,
+      "8": true,
+      "16": true
+     },
+     "savedX": 0,
+     "savedY": 0,
+     "savedAttributes": {
+      "fg": 0,
+      "bg": 0,
+      "ext": 0,
+      "url": 0
+     }
+    },
+    "modes": {
+     "insertMode": false
+    },
+    "dec": {
+     "applicationCursorKeys": false,
+     "applicationKeypad": false,
+     "bracketedPasteMode": false,
+     "origin": false,
+     "reverseWraparound": false,
+     "sendFocus": false,
+     "synchronizedOutput": false,
+     "wraparound": true
+    },
+    "cursorBlink": false,
+    "cursorHidden": false,
+    "cursorInitialized": false,
+    "mouseProtocol": "NONE",
+    "mouseEncoding": "DEFAULT",
+    "attributes": {
+     "fg": 0,
+     "bg": 0,
+     "ext": 0,
+     "url": 0
+    },
+    "charsets": [],
+    "glevel": 0,
+    "title": "",
+    "icon": "",
+    "titleStack": [],
+    "iconStack": [],
+    "join": 4,
+    "nextLink": 1,
+    "colors": {}
+   }
+  },
+  {
+   "part": "lines",
+   "buffer": "normal",
+   "first": 0,
+   "lines": [
+    {
+     "cells": "dwBAAAAAAAAAAAAAaQBAAAAAAAAAAAAAZABAAAAAAAAAAAAAZQBAAAAAAAAAAAAAIABAAAAAAAAAAAAATHWAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIABAAAAAAAAAAAAAYwBAAAAAAAAAAAAAaABAAAAAAAAAAAAAYQBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAcwBAAAAAAAAAAAAAIABAAAAAAAAAAAAALU6AAAAAAAAAAAAAAAAAAAAAAAAAAAAAh2WAAAAAAAAAAAAAAAAAAAAAAAAAAAAAV1uAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 3
+    },
+    {
+     "cells": "ZQBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAbwBAAAAAAAAAAAAAagBAAAAAAAAAAAAAaQBAAAAAAAAAAAAAIABAAAAAAAAAAAAAQvaBAAAAAAAAAAAAAAAAAAAAAAAAAAAAIABAAAAAAAAAAAAAYQBAAAAAAAAAAAAAbgBAAAAAAAAAAAAAZABAAAAAAAAAAAAAIABAAAAAAAAAAAAAAABgAAAAAAAAAAAAIABAAAAAAAAAAAAAYwBAAAAAAAAAAAAAbwBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAYgBAAAAAAAAAAAAAaQBAAAAAAAAAAAAAbgBAAAAAAAAAAAAAaQBAAAAAAAAAAAAAbgBAAAAAAAAAAAAAZwBAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {
+      "13": "é"
+     },
+     "extended": [],
+     "repeat": 0
+    },
+    {
+     "cells": "ZgBAAAAAAAAAAAAAbABAAAAAAAAAAAAAYQBAAAAAAAAAAAAAZwBAAAAAAAAAAAAAcwBAAAAAAAAAAAAAIABAAAAAAAAAAAAA+vFBAAAAAAAAAAAA+PFBAAAAAAAAAAAAIABAAAAAAAAAAAAAegBAAAAAAAAAAAAAdwBAAAAAAAAAAAAAagBAAAAAAAAAAAAAIABAAAAAAAAAAAAAAACgAAAAAAAAAAAAAAAAAAAAAAAAAAAAu/SBAAAAAAAAAAAAAAAAAAAAAAAAAAAAIABAAAAAAAAAAAAAZQBAAAAAAAAAAAAAbgBAAAAAAAAAAAAAZABAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {
+      "13": "👩‍"
+     },
+     "extended": [],
+     "repeat": 2
+    },
+    {
+     "cells": "eABAAAAAAAAAAAAAeABAAAAAAAAAAAAAeABAAAAAAAAAAAAAeABAAAAAAAAAAAAAeABAAAAAAAAAAAAAeABAAAAAAAAAAAAAeABAAAAAAAAAAAAAeABAAAAAAAAAAAAAeABAAAAAAAAAAAAAeABAAAAAAAAAAAAAeABAAAAAAAAAAAAAeABAAAAAAAAAAAAAeABAAAAAAAAAAAAAeABAAAAAAAAAAAAAeABAAAAAAAAAAAAAeABAAAAAAAAAAAAAeABAAAAAAAAAAAAAeABAAAAAAAAAAAAAeABAAAAAAAAAAAAAeABAAAAAAAAAAAAAeABAAAAAAAAAAAAAeABAAAAAAAAAAAAAeABAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 0
+    },
+    {
+     "cells": "THWAAAAAAAAAAAAAAAAAAAAAAAAAAAAAdABAAAAAAAAAAAAAYQBAAAAAAAAAAAAAaQBAAAAAAAAAAAAAbABAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": true,
+     "combined": {},
+     "extended": [],
+     "repeat": 17
+    },
+    {
+     "cells": "eQBAAAAAAAAAAAAAeQBAAAAAAAAAAAAAeQBAAAAAAAAAAAAAeQBAAAAAAAAAAAAAeQBAAAAAAAAAAAAAeQBAAAAAAAAAAAAAeQBAAAAAAAAAAAAAeQBAAAAAAAAAAAAAeQBAAAAAAAAAAAAAeQBAAAAAAAAAAAAAeQBAAAAAAAAAAAAAeQBAAAAAAAAAAAAAeQBAAAAAAAAAAAAAeQBAAAAAAAAAAAAAeQBAAAAAAAAAAAAAeQBAAAAAAAAAAAAAeQBAAAAAAAAAAAAAeQBAAAAAAAAAAAAAeQBAAAAAAAAAAAAAeQBAAAAAAAAAAAAAeQBAAAAAAAAAAAAAeQBAAAAAAAAAAAAALU6AAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 0
+    },
+    {
+     "cells": "h2WAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": true,
+     "combined": {},
+     "extended": [],
+     "repeat": 21
+    },
+    {
+     "cells": "THWAAAAAAAABAAABAAAAAAAAAAABAAABLU6AAAAAAAACAAABAAAAAAAAAAACAAABAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 19
+    }
+   ]
+  },
+  {
+   "part": "lines",
+   "buffer": "normal",
+   "first": 8,
+   "lines": [
+    {
+     "cells": "aFGAAAAAAAAAAAAAAAAAAAAAAAAAAAAA0omAAAAAAAAAAAAAAAAAAAAAAAAAAAAAaFGAAAAAAAAAAAAAAAAAAAAAAAAAAAAA0omAAAAAAAAAAAAAAAAAAAAAAAAAAAAAaFGAAAAAAAAAAAAAAAAAAAAAAAAAAAAA0omAAAAAAAAAAAAAAAAAAAAAAAAAAAAAaFGAAAAAAAAAAAAAAAAAAAAAAAAAAAAA0omAAAAAAAAAAAAAAAAAAAAAAAAAAAAAaFGAAAAAAAAAAAAAAAAAAAAAAAAAAAAA0omAAAAAAAAAAAAAAAAAAAAAAAAAAAAAaFGAAAAAAAAAAAAAAAAAAAAAAAAAAAAA0omAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 0
+    },
+    {
+     "cells": "aFGAAAAAAAAAAAAAAAAAAAAAAAAAAAAA0omAAAAAAAAAAAAAAAAAAAAAAAAAAAAAaFGAAAAAAAAAAAAAAAAAAAAAAAAAAAAA0omAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": true,
+     "combined": {},
+     "extended": [],
+     "repeat": 15
+    }
+   ]
+  },
+  {
+   "part": "end"
+  }
+ ],
+ "events": [
+  {
+   "event": "reset",
+   "pane": 1,
+   "cols": 24,
+   "rows": 10
+  },
+  {
+   "event": "output",
+   "pane": 1,
+   "data": "d2lkZSDnlYwgY2hhcnMg5Lit5paH5a2XDQplbW9qaSDwn5mCIGFuZCBlzIEgY29tYmluaW5nDQpmbGFncyDwn4e68J+HuCB6d2og8J+RqeKAjfCfkrsgZW5kDQp4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eOeVjHRhaWwNCnl5eXl5eXl5eXl5eXl5eXl5eXl5eXnkuK3mlocNChtbNDFt55WMG1s0Mm3kuK0bWzBtDQrlhajop5Llhajop5Llhajop5Llhajop5Llhajop5Llhajop5Llhajop5Llhajop5I="
+  },
+  {
+   "event": "output",
+   "pane": 1,
+   "data": "G1s/NmwbWzNnG1sxOzFIG0gbWzE7OUgbSBtbMTsxN0gbSBtbMTsxMHIbWzE7MUgbWzBtGzcbWzEwOzlIG1swbQ=="
+  },
+  {
+   "event": "cursor",
+   "pane": 1,
+   "x": 8,
+   "y": 9
+  },
+  {
+   "event": "output",
+   "pane": 1,
+   "data": "G1s/MjVo"
+  },
+  {
+   "event": "barrier",
+   "pane": 1,
+   "seq": 1
+  },
+  {
+   "event": "barrier",
+   "pane": 1,
+   "seq": 2
+  }
+ ]
+}

@@ -56,5 +56,4 @@ bundled web UI. It depends on Express, `ws` and `cors` (MIT Licenses).
 
 The desktop workspace uses the KevinWang15 GPUI fork and Alacritty's terminal
 library (Apache-2.0), and portable-pty (MIT). Desktop packages include a
-`licenses` directory with Rust dependency notices, Node's distribution
-license, and notices for the session helper dependencies.
+`licenses` directory with its Rust dependency notices.

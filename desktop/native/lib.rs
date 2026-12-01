@@ -1,6 +1,7 @@
 mod agent_mark;
 mod box_glyphs;
 mod bridge;
+mod service;
 mod clipboard_image;
 mod colors;
 mod hub;

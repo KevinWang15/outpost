@@ -1,0 +1,643 @@
+//! The commands that are not a pane's: trust answers, links and
+//! sign-in, opening sessions, preferences, and the session and proxy forms.
+use super::{
+    Accounts,
+    auth::{Entry, SessionChoice, is_harness_id, parse_entry, random_uuid, saved_session, server_origin, valid_uuid},
+    prefs::{Preferences, scrollback_lines},
+    sessions::{Change, EditForm, NewForm},
+};
+use crate::service::{ServiceError, error::Result, types::SessionRef};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase", rename_all_fields = "camelCase")]
+enum Command {
+    Answer {
+        id: u64,
+        answer: bool,
+    },
+    Link {
+        value: String,
+        window: Option<u64>,
+    },
+    Login {
+        origin: String,
+    },
+    Cancel {
+        origin: String,
+    },
+    Logout {
+        origin: String,
+    },
+    Refresh,
+    Forget,
+    Choose {
+        value: String,
+        window: Option<u64>,
+    },
+    /// Reopen all tabs from last session: attach the session a saved pane showed.
+    Reopen {
+        session: String,
+        slot: u64,
+        window: Option<u64>,
+    },
+    OpenSession(OpenSession),
+    Prefs {
+        font_size: f64,
+        sound: bool,
+        scrollback_lines: f64,
+        unlimited_scrollback: bool,
+        local_shell: Option<String>,
+    },
+    Targets {
+        window: u64,
+        origin: String,
+        account_id: String,
+    },
+    Options {
+        window: u64,
+        origin: String,
+        account_id: String,
+        target: String,
+    },
+    Directories {
+        window: u64,
+        id: u64,
+        origin: String,
+        account_id: String,
+        target: String,
+        path: Option<String>,
+    },
+    Create {
+        window: u64,
+        origin: String,
+        account_id: String,
+        target: String,
+        form: NewForm,
+    },
+    EditSession {
+        pane: u64,
+    },
+    SaveSession {
+        pane: u64,
+        form: EditForm,
+        source: Option<String>,
+    },
+    RestartSession {
+        pane: u64,
+    },
+    /// Answered as `startCommand` with the same `seq`, so a slower answer never
+    /// replaces a newer one.
+    StartCommand {
+        pane: u64,
+        seq: u64,
+        tool: String,
+        conversation: String,
+        draft: StartDraft,
+    },
+    SessionSource {
+        pane: u64,
+        form: EditForm,
+    },
+    ReadSessionSource {
+        pane: u64,
+        source: String,
+    },
+    Proxies(ProxyCommand),
+    SaveProxy(ProxyCommand),
+    RemoveProxy(ProxyCommand),
+    TestProxy(ProxyCommand),
+}
+
+/// Open a session the CLI names, on whichever signed-in server has it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenSession {
+    window: Option<u64>,
+    session_id: Option<String>,
+    origin: Option<String>,
+    target_id: Option<String>,
+    hostname: Option<String>,
+    name: Option<String>,
+    /// The server of the pane the request came from.
+    pane_server: Option<String>,
+}
+
+/// The launch settings a start command depends on.
+#[derive(Serialize, Deserialize)]
+struct StartDraft {
+    instructions: String,
+    model: String,
+    args: String,
+}
+
+/// A machine's proxies, managed from the session form's Proxy field.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProxyCommand {
+    window: u64,
+    origin: String,
+    account_id: String,
+    target: String,
+    id: Option<String>,
+    /// Add or Edit proxy as typed (`ProxyForm`).
+    #[serde(default)]
+    form: Value,
+}
+
+impl ProxyCommand {
+    fn scope(&self) -> Value {
+        json!({ "window": self.window, "origin": self.origin, "accountId": self.account_id, "target": self.target })
+    }
+    fn id(&self) -> Result<&str> {
+        self.id.as_deref().ok_or_else(|| ServiceError::new("Choose a proxy."))
+    }
+}
+
+/// A window's session creation: the form it was for, and its request id.
+pub(super) struct Creation {
+    pub(super) origin: String,
+    pub(super) account_id: String,
+    key: String,
+    id: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum LookupKind {
+    Targets,
+    Options,
+    Directories,
+}
+
+/// A lookup under way for a window; a newer one of its kind cancels it.
+pub(super) struct Lookup {
+    serial: u64,
+    pub(super) origin: String,
+    pub(super) account_id: String,
+    pub(super) token: CancellationToken,
+}
+
+/// A session's name, from its title `name · machine`.
+fn session_name(title: &str) -> &str {
+    match title.rfind(" · ") {
+        Some(at) if at > 0 => &title[..at],
+        _ => title,
+    }
+}
+
+impl Accounts {
+    pub(super) async fn run(&self, command: Value) -> Result<()> {
+        let command: Command =
+            serde_json::from_value(command).map_err(|error| ServiceError::new(format!("Invalid command: {error}")))?;
+        match command {
+            Command::Answer { id, answer } => self.trust.answer(id, answer),
+            Command::Link { value, window } => {
+                if value.starts_with("outpost://login/") {
+                    for session in self.complete_sign_in(&value).await?.unwrap_or_default() {
+                        self.open(&session, window, None).await?;
+                    }
+                } else if let Some(launch) = self.connect(parse_entry(&value)?).await? {
+                    self.panes().attach(launch, window, None).await?;
+                }
+                self.refresh().await;
+            }
+            Command::Login { origin } => {
+                self.connect(Entry::server(origin)).await?;
+                self.refresh().await;
+            }
+            Command::Cancel { origin } => self.cancel_sign_in(&server_origin(&origin)?),
+            Command::Logout { origin } => {
+                self.logout(&origin).await?;
+                self.refresh().await;
+            }
+            Command::Refresh => self.refresh().await,
+            Command::Forget => {
+                self.recent.clear().await?;
+                self.snapshot();
+            }
+            Command::Choose { value, window } => {
+                let session =
+                    self.known_session(&value).ok_or_else(|| ServiceError::new("Session is no longer available"))?;
+                self.open(&session, window, None).await?;
+            }
+            Command::Reopen { session, slot, window } => self.reopen(&session, slot, window).await?,
+            Command::OpenSession(request) => self.open_session(request).await?,
+            Command::Prefs { font_size, sound, scrollback_lines: lines, unlimited_scrollback, local_shell } => {
+                let scrollback_lines =
+                    scrollback_lines(lines).ok_or_else(|| ServiceError::new("Invalid terminal preferences."))?;
+                let prefs = Preferences { font_size, sound, scrollback_lines, unlimited_scrollback, local_shell };
+                self.prefs.set(prefs).await?;
+                self.panes().set_scrollback(self.prefs.scrollback());
+                self.emit_prefs();
+            }
+            Command::Targets { window, origin, account_id } => self.targets(window, origin, account_id).await?,
+            Command::Options { window, origin, account_id, target } => {
+                self.options(window, origin, account_id, target).await?
+            }
+            Command::Directories { window, id, origin, account_id, target, path } => {
+                self.directories(window, id, origin, account_id, target, path).await
+            }
+            Command::Create { window, origin, account_id, target, form } => {
+                self.create(window, origin, account_id, target, form).await?
+            }
+            Command::EditSession { pane } => self.edit_session(pane).await?,
+            Command::SaveSession { pane, form, source } => {
+                let change = match source {
+                    Some(source) => Change::Source(source),
+                    None => Change::Form(form),
+                };
+                self.save_session(pane, change).await?
+            }
+            Command::RestartSession { pane } => {
+                let session = self.panes().session(pane)?;
+                self.session_server(&session.server, &session.account_id)?
+                    .terminate(&session.target_id, &session.session_id)
+                    .await?;
+                self.panes().reconnect(pane);
+            }
+            Command::StartCommand { pane, seq, tool, conversation, draft } => {
+                if !is_harness_id(&tool) {
+                    return Ok(());
+                }
+                let session = self.panes().session(pane)?;
+                let start = self
+                    .session_server(&session.server, &session.account_id)?
+                    .start_command(&tool, &conversation, serde_json::to_value(draft)?)
+                    .await?;
+                let event = json!({ "pane": pane, "seq": seq, "command": start.command, "note": start.note });
+                self.outbox.emit("startCommand", event);
+            }
+            Command::SessionSource { pane, form } => {
+                let session = self.panes().session(pane)?;
+                let source = self.session_server(&session.server, &session.account_id)?.source(&form).await?;
+                self.outbox.emit("sessionSource", json!({ "pane": pane, "source": source }));
+            }
+            Command::ReadSessionSource { pane, source } => {
+                let session = self.panes().session(pane)?;
+                let form = self.session_server(&session.server, &session.account_id)?.read_source(&source).await?;
+                let mut event = serde_json::to_value(form)?;
+                event["pane"] = json!(pane);
+                self.outbox.emit("sessionSourceRead", event);
+            }
+            Command::Proxies(command) => self.list_proxies(&command).await?,
+            Command::SaveProxy(command) => {
+                let server = self.session_server(&command.origin, &command.account_id)?;
+                let saved = server.save_proxy(&command.target, command.form.clone(), command.id.as_deref()).await?;
+                let mut event = command.scope();
+                merge(&mut event, json!({ "id": saved.id, "added": command.id.is_none() }));
+                self.outbox.emit("proxySaved", event);
+                self.list_proxies(&command).await?;
+            }
+            Command::RemoveProxy(command) => {
+                let server = self.session_server(&command.origin, &command.account_id)?;
+                server.remove_proxy(&command.target, command.id()?).await?;
+                self.list_proxies(&command).await?;
+            }
+            Command::TestProxy(command) => {
+                let server = self.session_server(&command.origin, &command.account_id)?;
+                let message = server.test_proxy(&command.target, command.id()?).await?;
+                let mut event = command.scope();
+                merge(&mut event, json!({ "id": command.id, "message": message }));
+                self.outbox.emit("proxyTested", event);
+            }
+        }
+        Ok(())
+    }
+
+    /// The account's machines, for New session's Machine field.
+    async fn targets(&self, window: u64, origin: String, account_id: String) -> Result<()> {
+        let (serial, token) = self.start_lookup(LookupKind::Targets, window, &origin, &account_id);
+        let result = async { self.session_server(&origin, &account_id)?.targets(&token).await }.await;
+        self.finish_lookup(LookupKind::Targets, window, serial);
+        match result {
+            _ if token.is_cancelled() => Ok(()),
+            Ok(targets) => {
+                let event = json!({ "window": window, "origin": origin, "accountId": account_id, "targets": targets });
+                self.outbox.emit("targets", event);
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// What New session can choose on the machine.
+    async fn options(&self, window: u64, origin: String, account_id: String, target: String) -> Result<()> {
+        let (serial, token) = self.start_lookup(LookupKind::Options, window, &origin, &account_id);
+        let result = async { self.session_server(&origin, &account_id)?.options(&target, &token).await }.await;
+        self.finish_lookup(LookupKind::Options, window, serial);
+        match result {
+            _ if token.is_cancelled() => Ok(()),
+            Ok(mut options) => {
+                merge(
+                    &mut options,
+                    json!({ "window": window, "origin": origin, "accountId": account_id, "target": target }),
+                );
+                self.outbox.emit("options", options);
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Directory suggestions as the person types a path; a failure answers the
+    /// suggestion request with its message.
+    async fn directories(
+        &self,
+        window: u64,
+        id: u64,
+        origin: String,
+        account_id: String,
+        target: String,
+        path: Option<String>,
+    ) {
+        let (serial, token) = self.start_lookup(LookupKind::Directories, window, &origin, &account_id);
+        let prefix = path.as_deref().unwrap_or_default();
+        let result = async { self.session_server(&origin, &account_id)?.directories(&target, prefix, &token).await };
+        let result = result.await;
+        self.finish_lookup(LookupKind::Directories, window, serial);
+        if token.is_cancelled() {
+            return;
+        }
+        let mut event =
+            json!({ "window": window, "id": id, "origin": origin, "accountId": account_id, "target": target });
+        if let Some(path) = path {
+            event["path"] = json!(path);
+        }
+        match result {
+            Ok(found) => merge(&mut event, found),
+            Err(error) => event["error"] = json!(error.message),
+        }
+        self.outbox.emit("directories", event);
+    }
+
+    /// Save Edit session against the revision it loaded, and ask a running session
+    /// whether to restart now, showing what the restart runs.
+    async fn save_session(&self, pane: u64, change: Change) -> Result<()> {
+        let revision = self.state().editing.get(&pane).copied();
+        let revision = revision.ok_or_else(|| ServiceError::new("Open Edit session again to save it."))?;
+        let session = self.panes().session(pane)?;
+        let saved = self
+            .session_server(&session.server, &session.account_id)?
+            .save(&session.target_id, &session.session_id, revision, change)
+            .await?;
+        self.state().editing.remove(&pane);
+        self.outbox.emit("session", json!({ "pane": pane, "title": saved.name, "tool": saved.tool }));
+        self.outbox.emit(
+            "sessionSaved",
+            json!({
+                "pane": pane,
+                "restart": saved.restart,
+                "name": saved.name,
+                "tool": saved.tool_label,
+                "rootDir": saved.root_dir,
+                "command": saved.command,
+                "working": saved.working,
+            }),
+        );
+        Ok(())
+    }
+
+    /// Attach a pane to the session with a fresh launch.
+    async fn open(&self, session: &SessionRef, window: Option<u64>, slot: Option<u64>) -> Result<()> {
+        let launch = self.launch(session, None).await?;
+        self.panes().attach(launch, window, slot).await
+    }
+
+    fn start_lookup(&self, kind: LookupKind, window: u64, origin: &str, account_id: &str) -> (u64, CancellationToken) {
+        let mut state = self.state();
+        let serial = state.next_serial();
+        let token = self.lifetime.child_token();
+        let lookup =
+            Lookup { serial, origin: origin.to_owned(), account_id: account_id.to_owned(), token: token.clone() };
+        if let Some(previous) = state.lookups.insert((kind, window), lookup) {
+            previous.token.cancel();
+        }
+        (serial, token)
+    }
+
+    fn finish_lookup(&self, kind: LookupKind, window: u64, serial: u64) {
+        let mut state = self.state();
+        if state.lookups.get(&(kind, window)).is_some_and(|lookup| lookup.serial == serial) {
+            state.lookups.remove(&(kind, window));
+        }
+    }
+
+    async fn reopen(&self, key: &str, slot: u64, window: Option<u64>) -> Result<()> {
+        let session =
+            saved_session(key).ok_or_else(|| ServiceError::new("The tab names no session Outpost can open."))?;
+        if !self.logins.owns(&session) {
+            return Err(ServiceError::new(format!("Sign in to {} again to reopen this session.", session.server)));
+        }
+        if self.panes().is_open(&session.key()) {
+            self.outbox.emit("reopened", json!({ "window": window, "slot": slot }));
+            return Ok(());
+        }
+        self.open(&session, window, Some(slot)).await
+    }
+
+    async fn open_session(&self, request: OpenSession) -> Result<()> {
+        let filled =
+            |value: &Option<String>| value.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
+        let session_id = request.session_id.as_deref().map(str::trim).unwrap_or_default();
+        if !valid_uuid(session_id) {
+            return Err(ServiceError::new("Invalid open-session request."));
+        }
+        let preferred =
+            request.origin.as_deref().filter(|origin| !origin.trim().is_empty()).and_then(|o| server_origin(o).ok());
+        let (target_id, pane_server) = (filled(&request.target_id), filled(&request.pane_server));
+        let signed_in = self.logins.list();
+        // A machine enrolled outbound names its exact server and machine: try that first.
+        if let (Some(origin), Some(target_id)) = (&preferred, &target_id)
+            && let Some(login) = signed_in.iter().find(|login| login.origin == *origin)
+        {
+            let session = SessionRef {
+                server: origin.clone(),
+                account_id: login.account.id.clone(),
+                target_id: target_id.clone(),
+                session_id: session_id.to_owned(),
+            };
+            if self.open(&session, request.window, None).await.is_ok() {
+                let this = self.this()?;
+                tokio::spawn(async move { this.refresh().await });
+                return Ok(());
+            }
+        }
+        let find = || {
+            let state = self.state();
+            let matches: Vec<&SessionChoice> = state
+                .catalogue
+                .iter()
+                .filter(|choice| choice.session.session_id == session_id && self.logins.owns(&choice.session))
+                .collect();
+            let on_server = |server: &Option<String>| {
+                server.as_ref().and_then(|server| matches.iter().find(|choice| choice.session.server == *server))
+            };
+            on_server(&preferred)
+                .or_else(|| on_server(&pane_server))
+                .or_else(|| {
+                    let target_id = target_id.as_ref()?;
+                    matches.iter().find(|choice| choice.session.target_id == *target_id)
+                })
+                .or(matches.first())
+                .map(|choice| choice.session.clone())
+        };
+        let found = match find() {
+            Some(session) => Some(session),
+            None => {
+                self.refresh().await;
+                find()
+            }
+        };
+        if let Some(session) = found {
+            return self.open(&session, request.window, None).await;
+        }
+        if signed_in.is_empty() {
+            return Err(ServiceError::new("Sign in to an Outpost server first to open sessions from the CLI."));
+        }
+        let label = filled(&request.name).map_or_else(|| session_id.to_owned(), |name| format!("\"{name}\""));
+        let hint = match (&preferred, request.hostname.as_deref().filter(|host| !host.is_empty())) {
+            (Some(origin), _) => format!(" ({origin})"),
+            (None, Some(host)) => format!(" on {host}"),
+            (None, None) => String::new(),
+        };
+        Err(ServiceError::new(format!("Could not find session {label}{hint} in your signed-in Outpost servers.")))
+    }
+
+    /// Create a session, or fork the one a pane shows, and open it. A retry of the
+    /// same form from the same window reuses its request id.
+    async fn create(
+        &self,
+        window: u64,
+        origin: String,
+        account_id: String,
+        target: String,
+        form: NewForm,
+    ) -> Result<()> {
+        let server = self.session_server(&origin, &account_id)?;
+        let fork = match &form.fork {
+            Some(fork) => {
+                let source = self.panes().session(fork.pane)?;
+                if source.server != origin || source.account_id != account_id || source.target_id != target {
+                    return Err(ServiceError::new("A fork runs on the same machine as its session."));
+                }
+                Some((source.session_id, fork.branch.trim().to_owned()))
+            }
+            None => None,
+        };
+        let request = form.request(fork);
+        let key = serde_json::to_string(&json!([origin, account_id, target, request]))?;
+        let request_id = {
+            let mut state = self.state();
+            let fresh = || Creation {
+                origin: origin.clone(),
+                account_id: account_id.clone(),
+                key: key.clone(),
+                id: random_uuid(),
+            };
+            let creation = state.creations.entry(window).or_insert_with(fresh);
+            if creation.key != key {
+                *creation = fresh();
+            }
+            creation.id.clone()
+        };
+        let created = server.create(&target, request, &request_id).await?;
+        self.open(&created.session, Some(window), None).await?;
+        self.state().creations.remove(&window);
+        Ok(())
+    }
+
+    /// Edit session: the pane's session settings for the form, with the names taken
+    /// on its machine, for a fork's name, and the machine's name, for Manage proxies.
+    async fn edit_session(&self, pane: u64) -> Result<()> {
+        let session = self.panes().session(pane)?;
+        let loaded = self
+            .session_server(&session.server, &session.account_id)?
+            .form(&session.target_id, &session.session_id)
+            .await?;
+        let (taken, machine) = {
+            let mut state = self.state();
+            state.editing.insert(pane, loaded.revision);
+            let here: Vec<&SessionChoice> = state
+                .catalogue
+                .iter()
+                .filter(|choice| {
+                    let listed = &choice.session;
+                    listed.server == session.server
+                        && listed.account_id == session.account_id
+                        && listed.target_id == session.target_id
+                })
+                .collect();
+            let taken: Vec<String> = here.iter().map(|choice| session_name(&choice.title).to_owned()).collect();
+            let titled = here.iter().find(|choice| choice.title.contains(" · ")).map(|choice| choice.title.as_str());
+            let machine =
+                titled.and_then(|title| title.rsplit_once(" · ")).map_or("", |(_, machine)| machine).to_owned();
+            (taken, machine)
+        };
+        let mut event = serde_json::to_value(&loaded.form)?;
+        merge(
+            &mut event,
+            json!({
+                "pane": pane,
+                "origin": session.server,
+                "accountId": session.account_id,
+                "target": session.target_id,
+                "conversations": loaded.conversations,
+                "remembered": loaded.remembered,
+                "taken": taken,
+                "machine": machine,
+            }),
+        );
+        self.outbox.emit("sessionSettings", event);
+        Ok(())
+    }
+
+    /// Send the machine's proxies, as Manage proxies lists them.
+    async fn list_proxies(&self, command: &ProxyCommand) -> Result<()> {
+        let server = self.session_server(&command.origin, &command.account_id)?;
+        let (proxies, defaults) = server.proxies(&command.target).await?;
+        let mut event = command.scope();
+        merge(&mut event, json!({ "proxies": proxies, "defaults": defaults }));
+        self.outbox.emit("proxies", event);
+        Ok(())
+    }
+}
+
+/// Add an object's fields to another object.
+fn merge(target: &mut Value, fields: Value) {
+    if let (Value::Object(target), Value::Object(fields)) = (target, fields) {
+        target.extend(fields);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commands_read_as_the_app_sends_them() {
+        let refresh: Command = serde_json::from_value(json!({"op":"refresh","window":1})).unwrap();
+        assert!(matches!(refresh, Command::Refresh));
+        let open: Command = serde_json::from_value(json!({
+            "op":"openSession","window":2,"sessionId":"s","name":null,"origin":null,"targetId":"m","paneServer":"x"
+        }))
+        .unwrap();
+        assert!(matches!(open, Command::OpenSession(OpenSession { window: Some(2), name: None, .. })));
+        let proxy: Command = serde_json::from_value(json!({
+            "op":"saveProxy","window":1,"origin":"o","accountId":"a","target":"m","id":null,"form":{"name":"x"}
+        }))
+        .unwrap();
+        assert!(matches!(proxy, Command::SaveProxy(ProxyCommand { id: None, .. })));
+        let error = serde_json::from_value::<Command>(json!({"op":"nope"})).err().unwrap();
+        assert!(error.to_string().contains("unknown variant"));
+    }
+
+    #[test]
+    fn names_come_from_titles() {
+        assert_eq!(session_name("Billing · Devbox"), "Billing");
+        assert_eq!(session_name("a · b · Devbox"), "a · b");
+        assert_eq!(session_name("Plain"), "Plain");
+        assert_eq!(session_name(" · Devbox"), " · Devbox");
+    }
+}

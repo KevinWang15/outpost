@@ -46,12 +46,12 @@ clipboard writes, bells or browser requests. Target binaries are installed
 from a fixed release after checksum and version validation.
 
 **Outpost Desktop.** The native workspace confirms first-use server trust and
-opens authorization in the system browser. A bundled Node process owns PKCE
-state, saved account credentials and scoped terminal grants. It checks server
-and account identity before opening a managed session. Credential-bearing HTTP
-requests disable redirects. The GPUI process exchanges messages with this
-helper over its inherited pipes. The profile's single-instance lock and a
-random per-run secret protect local protocol handoffs.
+opens authorization in the system browser. Its session service, in the same
+process, owns PKCE state, saved account credentials and scoped terminal grants.
+It checks server and account identity before opening a managed session.
+Credential-bearing HTTP requests disable redirects. The profile's
+single-instance lock and a random per-run secret protect local protocol
+handoffs.
 
 Local shells run with the signed-in user's privileges. Managed session output
 feeds Alacritty in the native process. Only HTTP and HTTPS links are eligible to

@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
-import Type from 'typebox'
+import Type, { type Static } from 'typebox'
 import { desktopProofPattern, type DesktopLaunch, type DesktopTarget } from '../../shared/desktopAuth'
 import { serverOrigin } from '../../shared/serverOrigin'
 import { AppError } from '../errors'
@@ -7,10 +7,31 @@ import type { DesktopAccess } from '../desktop-access'
 import { RateLimit } from '../rate-limit'
 import { withRequestSignal } from '../request'
 import type { Services } from '../services'
-import type { SessionCreationRequest, SessionUpdate } from '../../shared/model'
-import { desktopSessionCreationInput, directoryQuery, sessionUpdate } from '../../shared/schemas'
+import { softwareLabel } from '../../shared/model'
+import { directoryQuery } from '../../shared/schemas'
+import { proxyDefaultPorts, defaultNoProxy, proxySummary, proxyTestMessage } from '../../shared/proxies'
+import { settingsChange } from '../../shared/sessionSettings'
+import {
+  createForm,
+  editSessionForm,
+  newSession,
+  proxyForm,
+  proxyInput,
+  readSource,
+  readSourceForm,
+  saveForm,
+  saveResult,
+  savedSettings,
+  sessionSource,
+  sourceForm,
+  startCommand,
+  startCommandForm,
+  type CreateForm,
+  type EditForm,
+  type SaveForm,
+  type StartCommandForm,
+} from '../desktop-forms'
 import type { TargetContext } from '../sessions'
-import { proxyInputSchema, type ProxyInput } from '../../shared/proxies'
 import { listProxies, proxyParams, removeProxy, saveProxy, testProxy } from '../proxy-actions'
 import {
   createSession,
@@ -105,21 +126,34 @@ export function desktopRoutes(app: FastifyInstance, services: Services, access: 
     return targets.map(({ id, name }) => ({ id, name }) satisfies DesktopTarget)
   })
   app.get<{ Params: TargetParams }>('/api/desktop/targets/:targetId/session-options', async (request, reply) =>
-    withRequestSignal(reply, signal => asApp(request, context => sessionFormOptions(services, context, signal))),
+    withRequestSignal(reply, signal =>
+      asApp(request, async context => {
+        // Desktop shows what is missing by name.
+        const options = await sessionFormOptions(services, context, signal)
+        return { ...options, missing: options.missing.map(softwareLabel) }
+      }),
+    ),
   )
-  // The machine's proxies, managed from the session form's Proxy field.
+  // The machine's proxies, managed from the session form's Proxy field. The server
+  // turns the form into the machine's input and words each proxy, as the web does.
+  const proxyList = async (context: TargetContext, signal?: AbortSignal) => ({
+    proxies: (await listProxies(context, signal)).map(proxy => ({ ...proxy, summary: proxySummary(proxy) })),
+    defaults: { noProxy: defaultNoProxy, ports: proxyDefaultPorts },
+  })
   app.get<{ Params: TargetParams }>('/api/desktop/targets/:targetId/proxies', async (request, reply) =>
-    withRequestSignal(reply, signal => asApp(request, context => listProxies(context, signal))),
+    withRequestSignal(reply, signal => asApp(request, context => proxyList(context, signal))),
   )
-  app.post<{ Params: TargetParams; Body: ProxyInput }>(
+  app.post<{ Params: TargetParams; Body: Static<typeof proxyForm> }>(
     '/api/desktop/targets/:targetId/proxies',
-    { schema: { body: proxyInputSchema } },
-    async (request, reply) => reply.code(201).send(await asApp(request, context => saveProxy(context, request.body))),
+    { schema: { body: proxyForm } },
+    async (request, reply) =>
+      reply.code(201).send(await asApp(request, context => saveProxy(context, proxyInput(request.body.form, false)))),
   )
-  app.put<{ Params: ProxyParams; Body: ProxyInput }>(
+  app.put<{ Params: ProxyParams; Body: Static<typeof proxyForm> }>(
     '/api/desktop/targets/:targetId/proxies/:proxyId',
-    { schema: { params: proxyParams, body: proxyInputSchema } },
-    async request => asApp(request, context => saveProxy(context, request.body, request.params.proxyId)),
+    { schema: { params: proxyParams, body: proxyForm } },
+    async request =>
+      asApp(request, context => saveProxy(context, proxyInput(request.body.form, true), request.params.proxyId)),
   )
   app.delete<{ Params: ProxyParams }>(
     '/api/desktop/targets/:targetId/proxies/:proxyId',
@@ -132,7 +166,38 @@ export function desktopRoutes(app: FastifyInstance, services: Services, access: 
   app.post<{ Params: ProxyParams }>(
     '/api/desktop/targets/:targetId/proxies/:proxyId/test',
     { schema: { params: proxyParams } },
-    async request => asApp(request, context => testProxy(context, request.params.proxyId)),
+    async request =>
+      asApp(request, async context => {
+        const { proxyId } = request.params
+        const proxy = (await listProxies(context)).find(item => item.id === proxyId)
+        if (!proxy) throw new AppError('Proxy not found.', 404)
+        return { message: proxyTestMessage(proxy, await testProxy(context, proxyId)) }
+      }),
+  )
+  // Session forms: the server checks and words them with the web's code.
+  app.post<{ Body: StartCommandForm }>(
+    '/api/desktop/session-form/start-command',
+    { schema: { body: startCommandForm } },
+    async request => {
+      access.authorize(request)
+      return startCommand(request.body)
+    },
+  )
+  app.post<{ Body: { form: EditForm } }>(
+    '/api/desktop/session-form/source',
+    { schema: { body: sourceForm } },
+    async request => {
+      access.authorize(request)
+      return { source: sessionSource(request.body.form) }
+    },
+  )
+  app.post<{ Body: { source: string } }>(
+    '/api/desktop/session-form/read',
+    { schema: { body: readSourceForm } },
+    async request => {
+      access.authorize(request)
+      return { form: readSource(request.body.source) }
+    },
   )
   app.get<{ Params: TargetParams; Querystring: { path: string } }>(
     '/api/desktop/targets/:targetId/directories',
@@ -142,11 +207,12 @@ export function desktopRoutes(app: FastifyInstance, services: Services, access: 
         asApp(request, context => sessions.directories(context, request.query.path, signal)),
       ),
   )
-  app.post<{ Params: TargetParams; Body: SessionCreationRequest }>(
+  app.post<{ Params: TargetParams; Body: CreateForm }>(
     '/api/desktop/targets/:targetId/sessions',
-    { schema: { body: desktopSessionCreationInput } },
+    { schema: { body: createForm } },
     async (request, reply) => {
-      const { input, requestId } = request.body
+      const { form, requestId } = request.body
+      const input = newSession(form)
       // Display metadata makes the confirmed session immediately selectable,
       // even if the next catalogue request fails. Authorization remains separate.
       const created = await asApp(request, async context =>
@@ -163,16 +229,31 @@ export function desktopRoutes(app: FastifyInstance, services: Services, access: 
     ),
   )
   // Edit session: the same operations, and the same activity log entries, as the web's.
-  app.get<{ Params: SessionParams }>('/api/desktop/targets/:targetId/sessions/:sessionId', async (request, reply) =>
-    withRequestSignal(reply, signal =>
-      asApp(request, context => sessions.get(context, request.params.sessionId, signal)),
-    ),
+  app.get<{ Params: SessionParams }>(
+    '/api/desktop/targets/:targetId/sessions/:sessionId/form',
+    async (request, reply) =>
+      withRequestSignal(reply, signal =>
+        asApp(request, async context => editSessionForm(await sessions.get(context, request.params.sessionId, signal))),
+      ),
   )
-  app.patch<{ Params: SessionParams; Body: SessionUpdate }>(
+  // Save Edit session's form, or its source, against the revision the form showed.
+  app.patch<{ Params: SessionParams; Body: SaveForm }>(
     '/api/desktop/targets/:targetId/sessions/:sessionId',
-    { schema: { body: sessionUpdate } },
+    { schema: { body: saveForm } },
     async request =>
-      asApp(request, context => updateSession(services, context, request.params.sessionId, request.body)),
+      asApp(request, async context => {
+        const { sessionId } = request.params
+        const settings = savedSettings(request.body)
+        const current = await sessions.get(context, sessionId)
+        if (current.config.revision !== request.body.revision)
+          throw new AppError(
+            'This session changed since you opened Edit session. Open it again to see the change.',
+            409,
+          )
+        const { update, restart } = settingsChange(current, settings)
+        const saved = update ? await updateSession(services, context, sessionId, update) : current
+        return saveResult(saved, restart)
+      }),
   )
   app.post<{ Params: SessionParams }>('/api/desktop/targets/:targetId/sessions/:sessionId/terminate', async request =>
     asApp(request, context => terminateSession(services, context, request.params.sessionId)),

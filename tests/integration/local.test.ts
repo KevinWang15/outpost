@@ -11,6 +11,8 @@ import { createApp } from '../../backend/app'
 import { LocalDeployment } from '../../backend/deployment'
 import { api, provisionMachine, fixtureHome, removeHome, TerminalClient } from './helpers'
 import { connect as netConnect, createServer, type AddressInfo, type Socket } from 'node:net'
+import { createHash, randomBytes } from 'node:crypto'
+import { parseDesktopLoginCallback } from '../../shared/desktopAuth'
 import { proxyTestUrl, type ProxyTestResult, type ProxyView } from '../../shared/proxies'
 
 const execute = promisify(execFile)
@@ -412,5 +414,67 @@ test(
       409,
     )
     assert.match(refused.message, /used by Proxied/)
+
+    // Outpost Desktop manages the same proxies through its own routes, sending the
+    // form as typed; the server converts and words it as the web does.
+    const verifier = randomBytes(32).toString('base64url')
+    const desktop = async (method: string, path: string, body?: object) => {
+      const response = await fetch(`http://127.0.0.1:${app.port}/api/desktop${path}`, {
+        method,
+        headers: {
+          'x-outpost-request': '1',
+          ...(body ? { 'content-type': 'application/json' } : {}),
+          ...(appToken ? { authorization: `Bearer ${appToken}` } : {}),
+        },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      })
+      return { status: response.status, body: response.status === 204 ? undefined : await response.json() }
+    }
+    let appToken = ''
+    const started = await desktop('POST', '/authorizations', {
+      state: randomBytes(32).toString('base64url'),
+      challenge: createHash('sha256').update(verifier).digest('base64url'),
+    })
+    const approved = await app.request<{ callback: string }>(
+      'POST',
+      `/desktop/authorizations/${started.body.requestId}`,
+      {
+        allow: true,
+        accountId: 'local',
+      },
+    )
+    appToken = (await desktop('POST', '/token', { code: parseDesktopLoginCallback(approved.callback).code, verifier }))
+      .body.token
+    const listed = await desktop('GET', `/targets/${target.id}/proxies`)
+    assert.equal(listed.body.proxies[0].summary, `http://127.0.0.1:${port(upstream)} · signs in as user`)
+    assert.deepEqual(listed.body.defaults.ports, { http: 3128, socks5: 1080 })
+    const form = {
+      name: ' Home ',
+      type: 'socks5',
+      host: '127.0.0.1',
+      port: '1080',
+      username: '',
+      password: '',
+      clearPassword: false,
+      tls: false,
+      skipTlsVerify: false,
+      noProxy: 'localhost, .home',
+    }
+    const added = await desktop('POST', `/targets/${target.id}/proxies`, { form })
+    assert.equal(added.status, 201)
+    assert.deepEqual([added.body.name, added.body.port, added.body.noProxy], ['Home', 1080, ['localhost', '.home']])
+    const refusedForm = await desktop('POST', `/targets/${target.id}/proxies`, {
+      form: { ...form, name: 'Bad', port: '' },
+    })
+    assert.equal(refusedForm.status, 400)
+    assert.match(refusedForm.body.message, /port from 1 to 65535/)
+    const edited = await desktop('PUT', `/targets/${target.id}/proxies/${added.body.id}`, {
+      form: { ...form, port: '1081' },
+    })
+    assert.equal(edited.body.port, 1081)
+    const desktopTest = await desktop('POST', `/targets/${target.id}/proxies/${proxy.id}/test`)
+    assert.equal(desktopTest.body.message.startsWith('Reached captive.apple.com through Office in '), true)
+    assert.equal((await desktop('DELETE', `/targets/${target.id}/proxies/${added.body.id}`)).status, 204)
+    assert.equal((await desktop('GET', `/targets/${target.id}/proxies`)).body.proxies.length, 1)
   },
 )

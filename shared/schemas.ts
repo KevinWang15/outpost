@@ -183,14 +183,6 @@ export const sessionRecord = Type.Object(
   { ...strict, allOf: perHarness },
 )
 
-export const desktopSessionCreationInput = Type.Object(
-  {
-    requestId: Type.String({ pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$' }),
-    input: sessionInput,
-  },
-  strict,
-)
-
 export const acknowledgeInput = Type.Object({ completionId: Type.String({ pattern: '^[0-9a-f]{64}$' }) }, strict)
 export const directoryQuery = Type.Object(
   { path: Type.String({ maxLength: 4096, pattern: '^(|~|(?:~/|/)[^\\u0000-\\u001f\\u007f]*)$' }) },

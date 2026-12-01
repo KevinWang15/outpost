@@ -332,7 +332,7 @@ impl Workspace {
         self.panes.insert(id, p);
     }
 
-    /// The helper attached a reopened session: its pane takes the place its tab kept.
+    /// The session service attached a reopened session: its pane takes the place its tab kept.
     /// False when no tab waits for it any more, and it opens as a tab of its own.
     pub(super) fn reopen_attached(
         &mut self,

@@ -3,5 +3,5 @@
   "compilerOptions": {
     "types": ["node"]
   },
-  "include": ["tests", "desktop/tests/*.ts", "shared"]
+  "include": ["tests", "desktop/tests/**/*.ts", "shared"]
 }

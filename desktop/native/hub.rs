@@ -14,10 +14,10 @@ impl Hub {
     pub fn start(links: async_channel::Receiver<String>, cx: &mut App) {
         let mut error = String::new();
         let bridge = match Bridge::start() {
-            Ok((bridge, events, mut process)) => {
+            Ok((bridge, events, mut service)) => {
                 cx.on_app_quit(move |_| {
-                    // Keep the profile lock until the helper finishes its disk writes.
-                    if let Err(error) = process.shutdown() {
+                    // Keep the profile lock until the service finishes its disk writes.
+                    if let Err(error) = service.shutdown() {
                         eprintln!("{error}");
                     }
                     std::future::ready(())

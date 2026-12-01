@@ -1,0 +1,269 @@
+{
+ "scrollback": null,
+ "parts": [
+  {
+   "part": "begin",
+   "version": 3,
+   "cols": 20,
+   "rows": 14,
+   "state": {
+    "active": "normal",
+    "normal": {
+     "x": 20,
+     "y": 13,
+     "ybase": 3,
+     "scrollTop": 0,
+     "scrollBottom": 13,
+     "tabs": {
+      "0": true,
+      "8": true,
+      "16": true
+     },
+     "savedX": 0,
+     "savedY": 0,
+     "savedAttributes": {
+      "fg": 0,
+      "bg": 0,
+      "ext": 0,
+      "url": 0
+     }
+    },
+    "alt": {
+     "x": 0,
+     "y": 0,
+     "ybase": 0,
+     "scrollTop": 0,
+     "scrollBottom": 13,
+     "tabs": {
+      "0": true,
+      "8": true,
+      "16": true
+     },
+     "savedX": 0,
+     "savedY": 0,
+     "savedAttributes": {
+      "fg": 0,
+      "bg": 0,
+      "ext": 0,
+      "url": 0
+     }
+    },
+    "modes": {
+     "insertMode": false
+    },
+    "dec": {
+     "applicationCursorKeys": false,
+     "applicationKeypad": false,
+     "bracketedPasteMode": false,
+     "origin": false,
+     "reverseWraparound": false,
+     "sendFocus": false,
+     "synchronizedOutput": false,
+     "wraparound": true
+    },
+    "cursorBlink": false,
+    "cursorHidden": false,
+    "cursorInitialized": false,
+    "mouseProtocol": "NONE",
+    "mouseEncoding": "DEFAULT",
+    "attributes": {
+     "fg": 0,
+     "bg": 0,
+     "ext": 0,
+     "url": 0
+    },
+    "charsets": [],
+    "glevel": 0,
+    "title": "",
+    "icon": "",
+    "titleStack": [],
+    "iconStack": [],
+    "join": 2,
+    "nextLink": 1,
+    "colors": {}
+   }
+  },
+  {
+   "part": "lines",
+   "buffer": "normal",
+   "first": 0,
+   "lines": [
+    {
+     "cells": "YQBAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 19
+    },
+    {
+     "cells": "YQBAAAAAAAAAAAAA",
+     "wrapped": true,
+     "combined": {},
+     "extended": [],
+     "repeat": 19
+    },
+    {
+     "cells": "YQBAAAAAAAAAAAAAYQBAAAAAAAAAAAAAYQBAAAAAAAAAAAAAYQBAAAAAAAAAAAAAYQBAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": true,
+     "combined": {},
+     "extended": [],
+     "repeat": 14
+    },
+    {
+     "cells": "YgBAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 19
+    },
+    {
+     "cells": "ZABAAAAAAAAEAAAB",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 19
+    },
+    {
+     "cells": "ZABAAAAAAAAEAAABZABAAAAAAAAEAAABZABAAAAAAAAEAAABZABAAAAAAAAEAAABZABAAAAAAAAEAAABAABAAAAAAAAAAAAA",
+     "wrapped": true,
+     "combined": {},
+     "extended": [],
+     "repeat": 14
+    },
+    {
+     "cells": "ZQBAAAAAAAAAAAAAZQBAAAAAAAAAAAAAZQBAAAAAAAAAAAAAZQBAAAAAAAAAAAAAZQBAAAAAAAAAAAAAZQBAAAAAAAAAAAAAZQBAAAAAAAAAAAAAZQBAAAAAAAAAAAAAZQBAAAAAAAAAAAAAZQBAAAAAAAAAAAAAZQBAAAAAAAAAAAAAZQBAAAAAAAAAAAAAZQBAAAAAAAAAAAAAZQBAAAAAAAAAAAAAZQBAAAAAAAAAAAAAAABAAAAAAAAAAAAAAABAAAAAAAAAAAAAAABAAAAAAAAAAAAAAABAAAAAAAAAAAAAZgBAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 0
+    },
+    {
+     "cells": "ZwBAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": true,
+     "combined": {},
+     "extended": [],
+     "repeat": 18
+    }
+   ]
+  },
+  {
+   "part": "lines",
+   "buffer": "normal",
+   "first": 8,
+   "lines": [
+    {
+     "cells": "aABAAAAAAAADAAAB",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 19
+    },
+    {
+     "cells": "aQBAAAAAAAAAAAAAaQBAAAAAAAAAAAAAaQBAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": true,
+     "combined": {},
+     "extended": [],
+     "repeat": 16
+    },
+    {
+     "cells": "agBAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 19
+    },
+    {
+     "cells": "awBAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": true,
+     "combined": {},
+     "extended": [],
+     "repeat": 18
+    },
+    {
+     "cells": "bABAAAAAAAAAAAAAbABAAAAAAAAAAAAAbABAAAAAAAAAAAAAbABAAAAAAAAAAAAAbABAAAAAAAAAAAAAbABAAAAAAAAAAAAAbABAAAAAAAAAAAAAbABAAAAAAAAAAAAAbABAAAAAAAAAAAAAbABAAAAAAAAAAAAAbABAAAAAAAAAAAAAbABAAAAAAAAAAAAAbABAAAAAAAAAAAAAbABAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 5
+    },
+    {
+     "cells": "bABAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": true,
+     "combined": {},
+     "extended": [],
+     "repeat": 18
+    },
+    {
+     "cells": "bQBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAbQBAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 0
+    },
+    {
+     "cells": "THWAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": true,
+     "combined": {},
+     "extended": [],
+     "repeat": 17
+    }
+   ]
+  },
+  {
+   "part": "lines",
+   "buffer": "normal",
+   "first": 16,
+   "lines": [
+    {
+     "cells": "bgBAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 19
+    }
+   ]
+  },
+  {
+   "part": "end"
+  }
+ ],
+ "events": [
+  {
+   "event": "reset",
+   "pane": 1,
+   "cols": 20,
+   "rows": 14
+  },
+  {
+   "event": "output",
+   "pane": 1,
+   "data": "YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhDQpiYmJiYmJiYmJiYmJiYmJiYmJiYg0KG1s0NG1kZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkG1swbQ0KZWVlZWVlZWVlZWVlZWVlG1s0Q2ZnDQobWzQzbWhoaGhoaGhoaGhoaGhoaGhoaGhoLRtbMUQbWzFYG1swbWlpaQ0KampqampqampqampqampqampqamprDQpsbGxsbGxsbGxsbGxsbC0tLS0tLS0bWzFEG1sxWBtbQRtbMTRDG1s2WBtbMTREG1tCbA0KbW1tbW1tbW1tbW1tbW1tbW1tbeeVjA0Kbm5ubm5ubm5ubm5ubm5ubm5ubm4="
+  },
+  {
+   "event": "output",
+   "pane": 1,
+   "data": "G1s/NmwbWzNnG1sxOzFIG0gbWzE7OUgbSBtbMTsxN0gbSBtbMTsxNHIbWzE7MUgbWzBtGzcbWzE0OzIwSBtbMG0="
+  },
+  {
+   "event": "cursor",
+   "pane": 1,
+   "x": 20,
+   "y": 13
+  },
+  {
+   "event": "output",
+   "pane": 1,
+   "data": "G1s/MjVo"
+  },
+  {
+   "event": "barrier",
+   "pane": 1,
+   "seq": 1
+  },
+  {
+   "event": "barrier",
+   "pane": 1,
+   "seq": 2
+  }
+ ]
+}

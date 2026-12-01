@@ -1,0 +1,524 @@
+{
+ "scrollback": null,
+ "parts": [
+  {
+   "part": "begin",
+   "version": 3,
+   "cols": 60,
+   "rows": 10,
+   "state": {
+    "active": "normal",
+    "normal": {
+     "x": 4,
+     "y": 2,
+     "ybase": 0,
+     "scrollTop": 0,
+     "scrollBottom": 9,
+     "tabs": {
+      "0": true,
+      "8": true,
+      "16": true,
+      "24": true,
+      "32": true,
+      "40": true,
+      "48": true,
+      "56": true
+     },
+     "savedX": 0,
+     "savedY": 0,
+     "savedAttributes": {
+      "fg": 0,
+      "bg": 0,
+      "ext": 0,
+      "url": 0
+     }
+    },
+    "alt": {
+     "x": 0,
+     "y": 0,
+     "ybase": 0,
+     "scrollTop": 0,
+     "scrollBottom": 9,
+     "tabs": {
+      "0": true,
+      "8": true,
+      "16": true,
+      "24": true,
+      "32": true,
+      "40": true,
+      "48": true,
+      "56": true
+     },
+     "savedX": 0,
+     "savedY": 0,
+     "savedAttributes": {
+      "fg": 0,
+      "bg": 0,
+      "ext": 0,
+      "url": 0
+     }
+    },
+    "modes": {
+     "insertMode": false
+    },
+    "dec": {
+     "applicationCursorKeys": false,
+     "applicationKeypad": false,
+     "bracketedPasteMode": false,
+     "origin": false,
+     "reverseWraparound": false,
+     "sendFocus": false,
+     "synchronizedOutput": false,
+     "wraparound": true
+    },
+    "cursorBlink": false,
+    "cursorHidden": false,
+    "cursorInitialized": false,
+    "mouseProtocol": "NONE",
+    "mouseEncoding": "DEFAULT",
+    "attributes": {
+     "fg": 150994949,
+     "bg": 0,
+     "ext": 0,
+     "url": 0
+    },
+    "charsets": [],
+    "glevel": 0,
+    "title": "",
+    "icon": "",
+    "titleStack": [],
+    "iconStack": [],
+    "join": 0,
+    "nextLink": 2,
+    "colors": {}
+   }
+  },
+  {
+   "part": "links",
+   "links": [
+    [
+     1,
+     {
+      "uri": "https://example.com/u"
+     }
+    ]
+   ]
+  },
+  {
+   "part": "lines",
+   "buffer": "normal",
+   "first": 0,
+   "lines": [
+    {
+     "cells": "YgBAAAAAAAgAAAAAbwBAAAAAAAgAAAAAbABAAAAAAAgAAAAAZABAAAAAAAgAAAAAIABAAAAAAAAAAAAAZABAAAAAAAAAAAAIaQBAAAAAAAAAAAAIbQBAAAAAAAAAAAAIIABAAAAAAAAAAAAAaQBAAAAAAAAAAAAEdABAAAAAAAAAAAAEYQBAAAAAAAAAAAAEbABAAAAAAAAAAAAEaQBAAAAAAAAAAAAEYwBAAAAAAAAAAAAEIABAAAAAAAAAAAAAdQBAAAAAABAAAAAQbgBAAAAAABAAAAAQZABAAAAAABAAAAAQZQBAAAAAABAAAAAQcgBAAAAAABAAAAAQIABAAAAAAAAAAAAAYgBAAAAAACAAAAAAbABAAAAAACAAAAAAaQBAAAAAACAAAAAAbgBAAAAAACAAAAAAawBAAAAAACAAAAAAIABAAAAAAAAAAAAAaQBAAAAAAAQAAAAAbgBAAAAAAAQAAAAAdgBAAAAAAAQAAAAAZQBAAAAAAAQAAAAAcgBAAAAAAAQAAAAAcwBAAAAAAAQAAAAAZQBAAAAAAAQAAAAAIABAAAAAAAAAAAAAaABAAAAAAEAAAAAAaQBAAAAAAEAAAAAAZABAAAAAAEAAAAAAZABAAAAAAEAAAAAAZQBAAAAAAEAAAAAAbgBAAAAAAEAAAAAAIABAAAAAAAAAAAAAcwBAAAAAAIAAAAAAdABAAAAAAIAAAAAAcgBAAAAAAIAAAAAAaQBAAAAAAIAAAAAAawBAAAAAAIAAAAAAZQBAAAAAAIAAAAAAIABAAAAAAAAAAAAAbwBAAAAAAAAAAABAdgBAAAAAAAAAAABAZQBAAAAAAAAAAABAcgBAAAAAAAAAAABAIABAAAAAAAAAAAAAYQBAAAAAAJgAAAAUbABAAAAAAJgAAAAUbABAAAAAAJgAAAAUAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [
+      [
+       16,
+       67108864,
+       0
+      ],
+      [
+       17,
+       67108864,
+       0
+      ],
+      [
+       18,
+       67108864,
+       0
+      ],
+      [
+       19,
+       67108864,
+       0
+      ],
+      [
+       20,
+       67108864,
+       0
+      ],
+      [
+       55,
+       67108864,
+       0
+      ],
+      [
+       56,
+       67108864,
+       0
+      ],
+      [
+       57,
+       67108864,
+       0
+      ]
+     ],
+     "repeat": 1
+    },
+    {
+     "cells": "YwBAAAAAABAAAAAQdQBAAAAAABAAAAAQcgBAAAAAABAAAAAQbABAAAAAABAAAAAQeQBAAAAAABAAAAAQIABAAAAAAAAAAAAAYwBAAAAAAAAAAAAAbwBAAAAAAAAAAAAAbABAAAAAAAAAAAAAbwBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAZQBAAAAAAAAAAAAAZABAAAAAAAAAAAAAIABAAAAAAAAAAAAAdQBAAAAAAAAAAAAAbgBAAAAAAAAAAAAAZABAAAAAAAAAAAAAZQBAAAAAAAAAAAAAcgBAAAAAAAAAAAAAbABAAAAAAAAAAAAAaQBAAAAAAAAAAAAAbgBAAAAAAAAAAAAAZQBAAAAAAAAAAAAAIABAAAAAAAAAAAAAZABAAAAAABAAAAAQbwBAAAAAABAAAAAQdQBAAAAAABAAAAAQYgBAAAAAABAAAAAQbABAAAAAABAAAAAQZQBAAAAAABAAAAAQAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [
+      [
+       0,
+       201326592,
+       0
+      ],
+      [
+       1,
+       201326592,
+       0
+      ],
+      [
+       2,
+       201326592,
+       0
+      ],
+      [
+       3,
+       201326592,
+       0
+      ],
+      [
+       4,
+       201326592,
+       0
+      ],
+      [
+       24,
+       201326591,
+       0
+      ],
+      [
+       25,
+       201326591,
+       0
+      ],
+      [
+       26,
+       201326591,
+       0
+      ],
+      [
+       27,
+       201326591,
+       0
+      ],
+      [
+       28,
+       201326591,
+       0
+      ],
+      [
+       29,
+       201326591,
+       0
+      ]
+     ],
+     "repeat": 29
+    },
+    {
+     "cells": "ZgBAAAAAABAAAAAQZwBAAAAAABAAAAAQIABAAAAAABAAAAAQdQBAAAAAABAAAAAQbgBAAAAAABAAAAAQZABAAAAAABAAAAAQZQBAAAAAABAAAAAQcgBAAAAAABAAAAAQbABAAAAAABAAAAAQaQBAAAAAABAAAAAQbgBAAAAAABAAAAAQZQBAAAAAABAAAAAQIABAAAAAABAAAAAQdABAAAAAABAAAAAQaABAAAAAABAAAAAQZQBAAAAAABAAAAAQbgBAAAAAABAAAAAQIABAAAAAABAAAAAQbABAAAAAABAAAAAQaQBAAAAAABAAAAAQbgBAAAAAABAAAAAQawBAAAAAABAAAAAQZQBAAAAAABAAAAAQZABAAAAAABAAAAAQAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [
+      [
+       0,
+       134217727,
+       0
+      ],
+      [
+       1,
+       134217727,
+       0
+      ],
+      [
+       2,
+       134217727,
+       0
+      ],
+      [
+       3,
+       134217727,
+       0
+      ],
+      [
+       4,
+       134217727,
+       0
+      ],
+      [
+       5,
+       134217727,
+       0
+      ],
+      [
+       6,
+       134217727,
+       0
+      ],
+      [
+       7,
+       134217727,
+       0
+      ],
+      [
+       8,
+       134217727,
+       0
+      ],
+      [
+       9,
+       134217727,
+       0
+      ],
+      [
+       10,
+       134217727,
+       0
+      ],
+      [
+       11,
+       134217727,
+       0
+      ],
+      [
+       12,
+       134217727,
+       0
+      ],
+      [
+       13,
+       134217727,
+       1
+      ],
+      [
+       14,
+       134217727,
+       1
+      ],
+      [
+       15,
+       134217727,
+       1
+      ],
+      [
+       16,
+       134217727,
+       1
+      ],
+      [
+       17,
+       134217727,
+       1
+      ],
+      [
+       18,
+       134217727,
+       1
+      ],
+      [
+       19,
+       134217727,
+       1
+      ],
+      [
+       20,
+       134217727,
+       1
+      ],
+      [
+       21,
+       134217727,
+       1
+      ],
+      [
+       22,
+       134217727,
+       1
+      ],
+      [
+       23,
+       134217727,
+       1
+      ]
+     ],
+     "repeat": 35
+    },
+    {
+     "cells": "YwBAAAEAAAkEAAABbwBAAAEAAAkEAAABbQBAAAEAAAkEAAABYgBAAAEAAAkEAAABbwBAAAEAAAkEAAABIABAAAAAAAAAAAAAcABAAAAAAAAAAAAAbABAAAAAAAAAAAAAYQBAAAAAAAAAAAAAaQBAAAAAAAAAAAAAbgBAAAAAAAAAAAAAIABAAAAAAAAAAAAAcgBAAAIAAAUAAAAAZQBAAAIAAAUAAAAAdgBAAAIAAAUAAAAAAABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 44
+    },
+    {
+     "cells": "AABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 59
+    },
+    {
+     "cells": "AABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 59
+    },
+    {
+     "cells": "AABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 59
+    },
+    {
+     "cells": "AABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 59
+    }
+   ]
+  },
+  {
+   "part": "lines",
+   "buffer": "normal",
+   "first": 8,
+   "lines": [
+    {
+     "cells": "AABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 59
+    },
+    {
+     "cells": "AABAAAAAAAAAAAAA",
+     "wrapped": false,
+     "combined": {},
+     "extended": [],
+     "repeat": 59
+    }
+   ]
+  },
+  {
+   "part": "end"
+  }
+ ],
+ "events": [
+  {
+   "event": "reset",
+   "pane": 1,
+   "cols": 60,
+   "rows": 10
+  },
+  {
+   "event": "output",
+   "pane": 1,
+   "data": "G1sxbWJvbGQbWzBtIBtbMm1kaW0bWzBtIBtbM21pdGFsaWMbWzBtIBtbNG11bmRlchtbMG0gG1s1bWJsaW5rG1swbSAbWzdtaW52ZXJzZRtbMG0gG1s4bWhpZGRlbhtbMG0gG1s5bXN0cmlrZRtbMG0gG1s1M21vdmVyG1swbSAbWzE7NDszOzltYWxsDQobWzIyOzIzOzI5bWN1cmx5G1swbSBjb2xvcmVkIHVuZGVybGluZSAbWzRtZG91YmxlDQpmZyB1bmRlcmxpbmUgdGhlbiBsaW5rZWQNChtbMzE7NDQ7MTsyNG1jb21ibxtbMG0gcGxhaW4gG1szMjs3bXJldhtbMUEbWzExRBtbMzU7Mjc7MW0="
+  },
+  {
+   "event": "output",
+   "pane": 1,
+   "data": "G1s/NmwbWzNnG1sxOzFIG0gbWzE7OUgbSBtbMTsxN0gbSBtbMTsyNUgbSBtbMTszM0gbSBtbMTs0MUgbSBtbMTs0OUgbSBtbMTs1N0gbSBtbMTsxMHIbWzE7MUgbWzBtGzcbWzM7NUgbWzA7MTszODs1OzVt"
+  },
+  {
+   "event": "links",
+   "pane": 1,
+   "cells": [
+    [
+     2,
+     13,
+     "1",
+     "https://example.com/u"
+    ],
+    [
+     2,
+     14,
+     "1",
+     "https://example.com/u"
+    ],
+    [
+     2,
+     15,
+     "1",
+     "https://example.com/u"
+    ],
+    [
+     2,
+     16,
+     "1",
+     "https://example.com/u"
+    ],
+    [
+     2,
+     17,
+     "1",
+     "https://example.com/u"
+    ],
+    [
+     2,
+     18,
+     "1",
+     "https://example.com/u"
+    ],
+    [
+     2,
+     19,
+     "1",
+     "https://example.com/u"
+    ],
+    [
+     2,
+     20,
+     "1",
+     "https://example.com/u"
+    ],
+    [
+     2,
+     21,
+     "1",
+     "https://example.com/u"
+    ],
+    [
+     2,
+     22,
+     "1",
+     "https://example.com/u"
+    ],
+    [
+     2,
+     23,
+     "1",
+     "https://example.com/u"
+    ]
+   ]
+  },
+  {
+   "event": "cursor",
+   "pane": 1,
+   "x": 4,
+   "y": 2
+  },
+  {
+   "event": "output",
+   "pane": 1,
+   "data": "G1s/MjVo"
+  },
+  {
+   "event": "barrier",
+   "pane": 1,
+   "seq": 1
+  },
+  {
+   "event": "barrier",
+   "pane": 1,
+   "seq": 2
+  }
+ ]
+}

@@ -1,10 +1,9 @@
-// Package the host architecture. CI uses a matching Rust target and Node runtime for each installer.
+// Package the host architecture. CI uses a matching Rust target for each installer.
 import { rustNotices } from './rust-notices.mjs'
 import { execFileSync } from 'node:child_process'
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const desktop = fileURLToPath(new URL('../', import.meta.url))
@@ -24,27 +23,6 @@ const copy = async (src, dest) => {
   await copyFile(src, dest)
 }
 async function resources(dir) {
-  await copy(join(desktop, 'dist', 'outpost-helper.cjs'), join(dir, 'outpost-helper.cjs'))
-  await copy(process.execPath, join(dir, basename(process.execPath)))
-  const prefix = dirname(process.execPath)
-  const nodeLicense = [join(prefix, 'LICENSE'), join(prefix, '..', 'LICENSE'), join(prefix, 'LICENSE.txt')].find(
-    existsSync,
-  )
-  if (!nodeLicense) throw Error('Package with an official Node.js distribution containing its LICENSE.')
-  await copy(nodeLicense, join(dir, 'licenses', 'Node.txt'))
-  for (const [folder, file] of [
-    ['ws', 'LICENSE'],
-    ['@xterm/headless', 'LICENSE'],
-    ['@xterm/addon-serialize', 'LICENSE'],
-    ['typebox', 'license'],
-  ]) {
-    const modules = join(desktop, 'node_modules', folder)
-    const source =
-      [file, 'LICENSE', 'LICENSE.txt', 'license', 'license.md'].map(v => join(modules, v)).find(existsSync) ??
-      (folder.startsWith('@xterm/') ? join(desktop, 'packaging', 'licenses', 'xterm.txt') : undefined)
-    if (!source) throw Error('Missing license for ' + folder)
-    await copy(source, join(dir, 'licenses', folder.replaceAll('/', '-') + '.txt'))
-  }
   await copy(join(root, 'THIRD_PARTY_NOTICES.md'), join(dir, 'licenses', 'Outpost notices.md'))
   await copy(join(root, 'LICENSE'), join(dir, 'licenses', 'Outpost.txt'))
   await rustNotices(desktop, join(dir, 'licenses', 'rust'))
@@ -57,7 +35,6 @@ try {
     await resources(res)
     await copy(bin, join(contents, 'MacOS', 'Outpost'))
     await chmod(join(contents, 'MacOS', 'Outpost'), 0o755)
-    await chmod(join(res, 'node'), 0o755)
     const png = await readFile(join(root, 'public', 'outpost.png')),
       head = Buffer.alloc(16)
     head.write('icns')
@@ -67,7 +44,6 @@ try {
     await writeFile(join(res, 'outpost.icns'), Buffer.concat([head, png]))
     const plist = await readFile(join(desktop, 'packaging', 'Info.plist'), 'utf8')
     await writeFile(join(contents, 'Info.plist'), plist.replaceAll('@VERSION@', version))
-    run('codesign', ['--force', '--sign', '-', join(res, 'node')])
     run('codesign', ['--force', '--sign', '-', app])
     const base = join(output, `Outpost-${version}-mac-${process.arch}`)
     run('ditto', ['-c', '-k', '--keepParent', app, base + '.zip'])

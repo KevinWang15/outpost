@@ -2,6 +2,7 @@
 
 Outpost Desktop connects to sessions on your machines and opens local shells alongside them in tabs and split panes.
 
+- Outpost Desktop is one native program: it no longer bundles Node.js, and its installer is about half the size.
 - Each split pane has a drag handle, a zoom or restore button, an actions menu and a close button. The menu can move a live pane to a tab or another window. Double-click a divider to make its panes equal again.
 - Windows uses a single title bar with native minimize, maximize, restore and close controls. The installed application and shortcuts use the Outpost icon. The Windows package includes its C runtime.
 - Local shells and managed terminals open at their pane's measured size, including in split panes.

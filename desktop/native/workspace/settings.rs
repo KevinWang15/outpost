@@ -644,7 +644,7 @@ impl Workspace {
                 ("Switch session", &["Ctrl", "Shift", "P"]),
                 ("Outpost sessions", &["Ctrl", "Shift", "O"]),
                 ("Next / previous tab", &["Ctrl", "Tab"]),
-                ("Go to tab 1–8 / last", &["Alt", "1–9"]),
+                ("Go to tab 1–8 / last", &["Ctrl", "1–9"]),
                 ("Move tab left / right", &["Ctrl", "Shift", "PgUp/Dn"]),
                 ("Split side by side", &["Ctrl", "Shift", "D"]),
                 ("Split top & bottom", &["Ctrl", "Alt", "D"]),

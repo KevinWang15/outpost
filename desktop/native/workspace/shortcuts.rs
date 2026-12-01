@@ -266,7 +266,9 @@ impl Workspace {
             self.cycle_tab(if matches!(key, "]" | "}") { 1 } else { -1 }, w, cx);
         } else if ctrl_shift && matches!(key, "pageup" | "pagedown") && !self.tabs.is_empty() {
             self.move_tab(if key == "pageup" { -1 } else { 1 }, cx);
-        } else if (if mac { cmd } else { alt })
+        // Tab 1 to 8, and 9 for the last tab, as in browsers: Ctrl on Windows and Linux
+        // (Alt as well), Cmd on macOS.
+        } else if (if mac { cmd } else { ctrl || alt })
             && matches!(key, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9")
             && !self.tabs.is_empty()
         {

@@ -545,6 +545,7 @@ ends its shell. A managed session continues running on its machine.
 | --- | --- | --- |
 | New local terminal | ⌘T | Ctrl+Shift+T |
 | Next or previous tab | Ctrl+Tab or Ctrl+Shift+Tab | Ctrl+Tab or Ctrl+Shift+Tab |
+| Go to tab 1–8, or the last tab | ⌘1–⌘8, ⌘9 | Ctrl+1–Ctrl+8, Ctrl+9 (Alt works too) |
 | Split side by side | ⌘D | Ctrl+Shift+D |
 | Split top and bottom | ⌘Shift+D | Ctrl+Alt+D |
 | Focus another pane | ⌘Option+Right | Ctrl+Alt+Right |

@@ -2233,6 +2233,17 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             assert_eq!(ws.read(cx).current, 0);
             dispatch_key(w, cx, tab_last.clone(), false);
             assert_eq!(ws.read(cx).current, 2);
+            if !mac {
+                // As in browsers, Ctrl+1–8 picks a tab and Ctrl+9 the last; Alt still works.
+                dispatch_key(w, cx, Keystroke::parse("ctrl-2").unwrap(), false);
+                assert_eq!(ws.read(cx).current, 1);
+                dispatch_key(w, cx, Keystroke::parse("ctrl-1").unwrap(), false);
+                assert_eq!(ws.read(cx).current, 0);
+                dispatch_key(w, cx, Keystroke::parse("ctrl-9").unwrap(), false);
+                assert_eq!(ws.read(cx).current, 2);
+                dispatch_key(w, cx, Keystroke::parse("ctrl-8").unwrap(), false);
+                assert_eq!(ws.read(cx).current, 2, "a tab number past the last does nothing");
+            }
             dispatch_key(w, cx, Keystroke::parse("ctrl-tab").unwrap(), false);
             assert_eq!(ws.read(cx).current, 0);
             dispatch_key(w, cx, Keystroke::parse("ctrl-shift-tab").unwrap(), false);

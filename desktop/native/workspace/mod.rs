@@ -12,6 +12,7 @@ mod session_form;
 mod settings;
 mod shortcuts;
 mod ui;
+mod uploads;
 #[cfg(feature = "ui-tests")]
 mod onboarding_screenshots;
 #[cfg(feature = "ui-tests")]
@@ -67,6 +68,8 @@ enum OverlayMenu {
     BarOverflow,
     /// The title bar's own menu, from a right-click where there are no tabs.
     TitleBar(Point<Pixels>),
+    /// Files dropped on an Outpost session: paste their paths here, or upload them.
+    Dropped(Id, Point<Pixels>),
     Pane(Id),
     Context(Id, Point<Pixels>),
     Split(Id, Axis, Point<Pixels>),
@@ -167,7 +170,7 @@ enum CloseScope {
 }
 
 pub struct Workspace {
-    watches: HashMap<Id, ([Subscription; 7], SnapshotSource)>,
+    watches: HashMap<Id, ([Subscription; 8], SnapshotSource)>,
     drag: DragState,
     active_order: usize,
     handle: AnyWindowHandle,
@@ -198,6 +201,8 @@ pub struct Workspace {
     error_showing: Option<(String, String)>,
     /// Tabs from last session that are being reopened.
     reopening: last_session::Reopening,
+    /// The files of the last drop on an Outpost session, for its menu.
+    dropped: Vec<std::path::PathBuf>,
     accounts: Value,
     prefs: Preferences,
     address: Entity<InputState>,
@@ -419,6 +424,7 @@ impl Workspace {
             errors: VecDeque::new(),
             error_showing: None,
             reopening: Default::default(),
+            dropped: Vec::new(),
             accounts,
             prefs: hub_prefs.unwrap_or_default(),
             address,
@@ -725,10 +731,16 @@ impl Workspace {
                 "paneServer": pane_server,
             }));
         });
+        let dropped = cx.subscribe_in(p, w, move |s, _, e: &crate::terminal::PaneDropped, w, cx| {
+            s.select(id, w, cx);
+            s.dropped = e.paths.clone();
+            s.overlay = Some(OverlayMenu::Dropped(id, e.position));
+            cx.notify();
+        });
         self.watches.insert(
             id,
             (
-                [sub, menu, paste_error, notice, ready, open_image, open_session],
+                [sub, menu, paste_error, notice, ready, open_image, open_session, dropped],
                 SnapshotSource::new(),
             ),
         );
@@ -1601,6 +1613,7 @@ impl Workspace {
                         )
                     })
                     .children(status)
+                    .children(pane.upload.as_ref().map(|upload| self.upload_chip(id, upload, cx)))
                     .children(badge.map(|badge| {
                         let moved = self.files_offsets.get(&id).copied().unwrap_or_default();
                         div()
@@ -1792,6 +1805,7 @@ impl Render for Workspace {
             .child(self.context_menu_overlay(cx))
             .child(self.tab_context_menu_overlay(cx))
             .child(self.title_bar_menu_overlay(cx))
+            .child(self.dropped_menu_overlay(cx))
             .child(self.split_menu_overlay(cx))
             .children(self.tab_rename_overlay(cx))
             .children(self.drag_overlay(w))

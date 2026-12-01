@@ -33,7 +33,7 @@ fn supported(file: &Value) -> bool {
         Some("image/png" | "image/jpeg" | "image/webp" | "image/gif")
     )
 }
-fn size_label(bytes: u64) -> String {
+pub(super) fn size_label(bytes: u64) -> String {
     if bytes < 1024 {
         format!("{bytes} B")
     } else if bytes < 1024 * 1024 {
@@ -296,6 +296,30 @@ impl Workspace {
                 ),
             )
     }
+    /// Remove every file the panel lists from the session, once confirmed.
+    pub(super) fn remove_all_files(&mut self, id: Id, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(p) = self.panes.get(&id).cloned() else {
+            return;
+        };
+        let all: Vec<Value> = items(&p.read(cx).files).to_vec();
+        if all.is_empty() {
+            return;
+        }
+        let title = if all.len() == 1 {
+            "Remove the session file?".to_owned()
+        } else {
+            format!("Remove all {} session files?", all.len())
+        };
+        confirm(
+            &title,
+            "They are deleted from the session's machine. Copies you saved elsewhere stay.",
+            ["Cancel", "Remove all"],
+            w,
+            cx,
+            move |_, _, cx| p.read(cx).command("deleteFiles", json!({ "files": all })),
+        );
+    }
+
     pub(super) fn prefetch_thumbnail(&self, cx: &mut Context<Self>) {
         let Some(OverlayMenu::Files(id)) = self.overlay else {
             return;
@@ -400,6 +424,12 @@ impl Workspace {
             .child(text("Session files", 14., TEXT).font_weight(FontWeight::SEMIBOLD))
             .child(text(files.len().to_string(), 12., MUTED))
             .child(div().flex_1())
+            .when(!files.is_empty(), |header| {
+                header.child(
+                    action("remove-all-files", LucideIcon::Trash, "Remove all session files")
+                        .on_click(cx.listener(move |s, _, w, cx| s.remove_all_files(id, w, cx))),
+                )
+            })
             .child(
                 action("refresh-files", LucideIcon::RefreshCw, "Refresh files").on_click(
                     cx.listener(move |s, _, _, cx| {

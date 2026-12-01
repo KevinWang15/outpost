@@ -282,8 +282,12 @@ function actionTitle(c: HelperCommand): string | undefined {
       return 'Could not list the session files'
     case 'saveFile':
       return 'Could not save the file'
+    case 'upload':
+      return c.files.length > 1 ? 'Could not upload the files' : 'Could not upload the file'
     case 'deleteFile':
       return 'Could not delete the file'
+    case 'deleteFiles':
+      return 'Could not remove the session files'
     case 'reconnect':
       return 'Could not reconnect'
     default:

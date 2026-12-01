@@ -155,6 +155,23 @@ test(
       assert.deepEqual(await readFile(path), data)
     })
 
+    await t.test('a dropped file uploads through the relay and its path pastes on the machine', async () => {
+      const data = Buffer.alloc(3 * 64 * 1024 + 9, 0x5a)
+      const { path, file } = await client.uploadFile('Quarterly report.csv', data)
+      assert.equal(file.source, 'uploaded')
+      assert.equal(file.size, data.length)
+      assert.deepEqual(await readFile(path), data)
+      // Viewers learn the session has a new file, as Files does.
+      assert.deepEqual((await client.take('signal')).signal, { type: 'files.changed', payload: {} })
+      const before = await readFile(join(project, 'input.bin'))
+      client.send({ type: 'paste', id: 'upload-paste', data: `'${path}' ` })
+      assert.equal((await client.take('result')).ok, true)
+      await client.until(
+        async () => (await readFile(join(project, 'input.bin'))).subarray(before.length).toString().includes(path),
+        'pasted upload path',
+      )
+    })
+
     await t.test('browser links from the session reach the attached client', async () => {
       const helper = execute(join(home, '.outpost', 'bin', 'outpost-browser'), ['https://example.com/docs'], {
         env: {

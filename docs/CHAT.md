@@ -199,7 +199,8 @@ message, and the activity log records which session started it.
   restart.
 
 **Files.** Both directions use the session's file store on its machine
-(`~/.outpost/files/<session>`, at most 100 files and 256 MiB, 32 MiB each);
+(`~/.outpost/files/<session>`, at most 100 files and 2 GiB, 32 MiB each, or
+512 MiB for files uploaded from a terminal);
 files stay until removed. The session header's Files panel lists all of them.
 Pages read files over HTTP with their chat grant
 (`/api/chat/files/:target/:session`).

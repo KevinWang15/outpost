@@ -3310,6 +3310,139 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         second.update(|_, w, _| w.remove_window());
         prompts.run_until_parked();
     }
+    // Files dropped on an Outpost session open a menu: paste their paths on this computer,
+    // or upload them to the session's machine, with progress in the pane and Cancel.
+    {
+        let (bridge, commands) = Bridge::recording();
+        let mut window = prompts.open_window(move |w, cx| {
+            let mut s = Workspace::new(false, w, cx);
+            s.bridge = Some(bridge);
+            s
+        });
+        let pane = window.update(|s, w, cx| {
+            s.event(
+                json!({"event":"opened","pane":31,"title":"Docs · build-01","server":"https://example.com","sessionKey":"docs"}),
+                w,
+                cx,
+            );
+            s.event(
+                json!({"event":"connection","pane":31,"state":{"kind":"connected"}}),
+                w,
+                cx,
+            );
+            s.tabs[s.current].active
+        });
+        let dir = std::env::temp_dir().join(format!("outpost-drop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let notes = dir.join("notes.txt");
+        let report = dir.join("My Report.pdf");
+        std::fs::write(&notes, b"hello").unwrap();
+        std::fs::write(&report, vec![7u8; 3000]).unwrap();
+        let drop_files = |window: &mut gpui::TestAppWindow<Workspace>, files: Vec<std::path::PathBuf>| {
+            window.draw();
+            let centre = window.read(|s, _| s.watches[&pane].1.bounds().unwrap().center());
+            window.simulate_event(gpui::FileDropEvent::Entered {
+                position: centre,
+                paths: gpui::ExternalPaths(files.into()),
+            });
+            window.draw();
+            window.simulate_event(gpui::FileDropEvent::Pending { position: centre });
+            window.draw();
+            window.simulate_event(gpui::FileDropEvent::Submit { position: centre });
+        };
+        let sent = |op: &str| -> Vec<Value> {
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .filter(|c| c["op"] == op && c["pane"] == 31)
+                .collect()
+        };
+        // A drop asks first; Paste types this computer's paths.
+        drop_files(&mut window, vec![notes.clone(), report.clone()]);
+        window.read(|s, _| {
+            assert!(matches!(s.overlay, Some(OverlayMenu::Dropped(p, _)) if p == pane));
+            assert_eq!(s.dropped, vec![notes.clone(), report.clone()]);
+        });
+        let _ = sent("input");
+        window.update(|s, w, cx| s.paste_dropped(pane, w, cx));
+        let typed: String = sent("input")
+            .iter()
+            .filter_map(|c| STANDARD.decode(c["data"].as_str()?).ok())
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            .collect();
+        assert_eq!(
+            typed,
+            format!(
+                "{} '{}' ",
+                notes.display(),
+                report.display()
+            )
+        );
+        window.read(|s, _| assert!(s.overlay.is_none() && s.dropped.is_empty()));
+        // Upload sends the files to the helper and shows progress at once.
+        drop_files(&mut window, vec![notes.clone(), report.clone()]);
+        window.update(|s, w, cx| s.upload_dropped(pane, w, cx));
+        let uploads = sent("upload");
+        assert_eq!(uploads.len(), 1);
+        assert_eq!(
+            uploads[0]["files"],
+            json!([notes.display().to_string(), report.display().to_string()])
+        );
+        window.update(|s, w, cx| {
+            let upload = s.panes[&pane].read(cx).upload.clone().expect("progress shows at once");
+            assert_eq!((upload.count, upload.sent, upload.total), (2, 0, 3005));
+            s.event(
+                json!({"event":"upload","pane":31,"name":"My Report.pdf","index":1,"count":2,"sent":2005,"total":3005}),
+                w,
+                cx,
+            );
+            let upload = s.panes[&pane].read(cx).upload.clone().unwrap();
+            assert_eq!((upload.name.as_str(), upload.index, upload.sent), ("My Report.pdf", 1, 2005));
+        });
+        // While it runs, another drop cannot start a second upload.
+        drop_files(&mut window, vec![notes.clone()]);
+        window.read(|s, _| assert!(matches!(s.overlay, Some(OverlayMenu::Dropped(..)))));
+        window.update(|s, _, cx| {
+            s.overlay = None;
+            s.dropped.clear();
+            cx.notify();
+        });
+        // Cancel asks the helper to stop; its final report clears the progress.
+        window.update(|s, w, cx| {
+            s.cancel_upload(pane, cx);
+            s.event(json!({"event":"upload","pane":31,"done":true}), w, cx);
+            assert!(s.panes[&pane].read(cx).upload.is_none());
+        });
+        assert_eq!(sent("cancelUpload").len(), 1);
+        // Remove all asks first, then removes every file the panel lists.
+        let listed = json!([
+            {"id":"a".repeat(32),"name":"one.png","size":1,"createdAt":"2026-12-01T00:00:00.000Z","mediaType":"image/png","source":"uploaded"},
+            {"id":"b".repeat(32),"name":"two.txt","size":2,"createdAt":"2026-12-01T00:00:00.000Z","mediaType":"application/octet-stream","source":"published"}
+        ]);
+        window.update(|s, w, cx| {
+            s.event(json!({"event":"files","pane":31,"files":listed.clone()}), w, cx);
+            s.remove_all_files(pane, w, cx);
+        });
+        assert!(prompts.has_pending_prompt());
+        prompts.simulate_prompt_answer("Cancel");
+        prompts.run_until_parked();
+        assert!(sent("deleteFiles").is_empty(), "Cancel removes nothing");
+        window.update(|s, w, cx| s.remove_all_files(pane, w, cx));
+        prompts.simulate_prompt_answer("Remove all");
+        prompts.run_until_parked();
+        let removed = sent("deleteFiles");
+        assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0]["files"], listed);
+        // A folder cannot be uploaded; the menu says why.
+        drop_files(&mut window, vec![dir.clone()]);
+        window.read(|s, _| assert_eq!(s.dropped, vec![dir.clone()]));
+        assert_eq!(
+            super::uploads::upload_size(&[dir.clone()]),
+            Err("Folders cannot be uploaded, only files.".into())
+        );
+        assert_eq!(super::uploads::upload_size(&[notes.clone(), report.clone()]), Ok(3005));
+        std::fs::remove_dir_all(&dir).ok();
+        window.update(|_, w, _| w.remove_window());
+        prompts.run_until_parked();
+    }
     let mut workspace = prompts.open_window(|w, cx| Workspace::new(false, w, cx));
     let (left, right) = workspace.update(|s, w, cx| {
         s.open_local(OpenTarget::NewTab, None, w, cx);

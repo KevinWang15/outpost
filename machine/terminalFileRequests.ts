@@ -1,5 +1,6 @@
 import { sessionFileId } from '../shared/sessionFiles'
 import {
+  validFileEnd,
   validFileRead,
   validImagePaste,
   validInlineImageRead,
@@ -9,6 +10,7 @@ import {
 import { listFiles, readFileChunk, removeFile } from './files'
 import type { InlineImageStore } from './inlineImages'
 import { TerminalImages, type TerminalImage } from './terminalImages'
+import { TerminalUploads } from './terminalUploads'
 
 export interface TerminalClipboard {
   paste(image: TerminalImage, signal: AbortSignal, sendKey: () => void): Promise<boolean>
@@ -46,6 +48,7 @@ export async function pasteTerminalImage(
 /** File and clipboard requests have the same limits on every terminal attachment. */
 export class TerminalFileRequests {
   private images = new TerminalImages()
+  private uploads: TerminalUploads
   private lifetime = new AbortController()
   private reads = 0
   constructor(
@@ -58,11 +61,14 @@ export class TerminalFileRequests {
       signal: AbortSignal,
     ) => ImagePasteMode | void | Promise<ImagePasteMode | void>,
     private inline?: InlineImageStore,
-  ) {}
+  ) {
+    this.uploads = new TerminalUploads(session)
+  }
 
   close() {
     this.lifetime.abort()
     this.images.close()
+    this.uploads.close()
   }
 
   handle(message: Record<string, unknown>) {
@@ -92,6 +98,35 @@ export class TerminalFileRequests {
           )
         break
       }
+      case 'file-write':
+        try {
+          this.uploads.write(message)
+          ok()
+        } catch (error) {
+          fail((error as Error).message)
+        }
+        break
+      case 'file-commit':
+        if (!validFileEnd(message)) {
+          fail('Invalid upload.')
+          break
+        }
+        void this.uploads.commit(message.transfer).then(
+          ({ file, path }) => {
+            this.changed()
+            ok({ file, path })
+          },
+          error => fail((error as Error).message),
+        )
+        break
+      case 'file-cancel':
+        if (!validFileEnd(message)) {
+          fail('Invalid upload.')
+          break
+        }
+        this.uploads.cancel(message.transfer)
+        ok()
+        break
       case 'file-list':
         ok({ files: listFiles(this.session) })
         break

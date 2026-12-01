@@ -87,6 +87,21 @@ impl Workspace {
                     self.remote.insert(n, id);
                 }
             }
+            "upload" => {
+                if let Some(p) = self.remote.get(&n).and_then(|id| self.panes.get(id)) {
+                    let progress = (e["done"] != true).then(|| crate::terminal::UploadProgress {
+                        name: strval(&e, "name"),
+                        index: e["index"].as_u64().unwrap_or(0) as usize,
+                        count: e["count"].as_u64().unwrap_or(1) as usize,
+                        sent: e["sent"].as_u64().unwrap_or(0),
+                        total: e["total"].as_u64().unwrap_or(0),
+                    });
+                    p.update(cx, |p, cx| {
+                        p.upload = progress;
+                        cx.notify();
+                    });
+                }
+            }
             "reopened" => {
                 if let Some(slot) = e["slot"].as_u64() {
                     self.reopen_skipped(slot, w, cx);

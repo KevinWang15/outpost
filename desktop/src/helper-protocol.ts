@@ -26,6 +26,11 @@ export type PaneCommand =
   | { op: 'inlineImage'; pane: number; id: unknown }
   | { op: 'saveFile'; pane: number; file: unknown; path: string }
   | { op: 'deleteFile'; pane: number; file: unknown }
+  /** Remove all the session files the panel showed. */
+  | { op: 'deleteFiles'; pane: number; files: unknown[] }
+  /** Upload files dropped on the pane to its machine and paste their paths there. */
+  | { op: 'upload'; pane: number; files: string[] }
+  | { op: 'cancelUpload'; pane: number }
 
 /** A session form as the native app sends it: fields as typed, and its launch draft. */
 interface SessionForm {

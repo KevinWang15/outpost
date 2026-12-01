@@ -26,6 +26,7 @@ import { isAbsolute, join } from 'node:path'
 import {
   maxSessionFileBytes,
   maxSessionFiles,
+  maxUploadBytes,
   parseSessionFile,
   previewImage,
   sessionFileId,
@@ -37,7 +38,7 @@ import { imageExtensions, maxImageBytes } from '../shared/images'
 import { readRegistry, RegistryError, session as findSession } from './registry'
 import { locked, statePath, syncDirectory, writeFile } from './state'
 
-const maxTotalBytes = 256 * 1024 * 1024
+const maxTotalBytes = 2 * 1024 * 1024 * 1024
 
 export const filesDirectory = (session: string) => statePath('files', session)
 export const contentPath = (session: string, file: SessionFile) =>
@@ -86,7 +87,11 @@ export class StoredFile {
   }
   write(data: Buffer) {
     this.size += data.length
-    if (this.size > maxSessionFileBytes) throw new RegistryError('Files must be at most 32 MiB.', 413)
+    if (this.source === 'uploaded' ? this.size > maxUploadBytes : this.size > maxSessionFileBytes)
+      throw new RegistryError(
+        this.source === 'uploaded' ? 'Uploads must be at most 512 MiB.' : 'Files must be at most 32 MiB.',
+        413,
+      )
     if (this.prefix.length < 16) this.prefix = Buffer.concat([this.prefix, data.subarray(0, 16)])
     writeSync(this.descriptor, data)
   }
@@ -119,7 +124,7 @@ export class StoredFile {
           files.reduce((sum, item) => sum + item.size, 0) + file.size > maxTotalBytes
         )
           throw new RegistryError(
-            'Session file storage is full (100 files / 256 MiB). Remove files before adding more.',
+            'Session file storage is full (100 files / 2 GiB). Remove files in Files before adding more.',
           )
         renameSync(this.temporary, join(filesDirectory(this.session), file.id))
         syncDirectory(filesDirectory(this.session))

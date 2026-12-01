@@ -11,6 +11,7 @@ import { TerminalSocket } from '../../shared/terminal/socket'
 import { terminalSize, type Scrollback } from '../../shared/terminalService'
 import { errorMessage, type Emit, type PaneCommand } from './helper-protocol'
 import { NativeRendering } from './native-rendering'
+import { uploadFiles } from './pane-upload'
 
 interface Attachment {
   key: string
@@ -23,6 +24,8 @@ interface Attachment {
   drafting: boolean
   size?: { cols: number; rows: number }
   reconnecting?: AbortController
+  /** Files dropped on the pane, being uploaded to its machine. */
+  upload?: AbortController
 }
 
 export interface PaneHost {
@@ -199,6 +202,7 @@ export class PaneRegistry {
     this.panes.delete(id)
     pane.reconnecting?.abort()
     pane.reconnecting = undefined
+    pane.upload?.abort()
     this.teardownConnection(pane)
   }
 
@@ -335,6 +339,27 @@ export class PaneRegistry {
           })
         return
       }
+      case 'upload': {
+        if (p.upload) throw new Error('Wait for the current upload to finish, or cancel it.')
+        const controller = new AbortController()
+        p.upload = controller
+        const report = (progress: object) => {
+          if (this.panes.get(c.pane) === p) this.host.emit('upload', { pane: c.pane, ...progress })
+        }
+        try {
+          await uploadFiles(p.socket, c.files, controller.signal, report)
+        } catch (error) {
+          // Cancelling is not a failure.
+          if (!controller.signal.aborted) throw error
+        } finally {
+          p.upload = undefined
+          report({ done: true })
+        }
+        return
+      }
+      case 'cancelUpload':
+        p.upload?.abort()
+        return
       case 'files': {
         const filesCache = p.files
         const files = await p.socket.listFiles(AbortSignal.timeout(20000))
@@ -386,6 +411,22 @@ export class PaneRegistry {
         const blob = await p.files.read(file)
         await writeFile(c.path, Buffer.from(await blob.arrayBuffer()))
         this.host.emit('fileSaved', { pane: c.pane, path: c.path })
+        return
+      }
+      case 'deleteFiles': {
+        const files = (Array.isArray(c.files) ? c.files : []).map(parseSessionFile)
+        const socket = p.socket
+        const filesCache = p.files
+        let failed = 0
+        for (const file of files)
+          try {
+            await socket.removeFile(file.id, AbortSignal.timeout(120000))
+            if (p.files === filesCache) filesCache.remove(file.id)
+          } catch {
+            failed++
+          }
+        if (this.panes.get(c.pane) === p && p.socket === socket) await this.handle({ op: 'files', pane: c.pane })
+        if (failed) throw new Error(`${failed} of ${files.length} files could not be removed. Refresh and try again.`)
         return
       }
       case 'deleteFile': {

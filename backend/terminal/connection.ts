@@ -7,12 +7,14 @@ import { maxInputMessage, maxInputQueue, terminalConnectionPolicy } from '../../
 import { FrameDecoder, terminalControl, terminalFrame } from '../../shared/node/terminalFrames'
 import { keyIdRegex } from '../../shared/schemas'
 import { signalValidators } from '../../shared/signals'
-import { sessionFileId, maxSessionFiles } from '../../shared/sessionFiles'
+import { maxSessionFiles, parseSessionFile, sessionFileId } from '../../shared/sessionFiles'
 import {
   terminalFileChunk,
+  validFileEnd,
+  validFileRead,
+  validFileWrite,
   validImagePaste,
   validImageWrite,
-  validFileRead,
   validInlineImageRead,
 } from '../../shared/terminalFiles'
 import { imageMediaTypes } from '../../shared/images'
@@ -34,6 +36,22 @@ export const closedMessages: Record<'ended' | 'expired', string> = {
 
 /** One client socket attached to one terminal stream on the machine connection.
  * Closing either end ends both; the machine's terminal service keeps the session. */
+/** A committed upload's stored file and its path on the machine, when well formed. */
+function committedUpload(message: Record<string, unknown>) {
+  if (
+    message.ok !== true ||
+    typeof message.path !== 'string' ||
+    !message.path.startsWith('/') ||
+    message.path.length > 4096
+  )
+    return {}
+  try {
+    return { file: parseSessionFile(message.file), path: message.path }
+  } catch {
+    return {}
+  }
+}
+
 export class Connection {
   private stream: Stream | null = null
   private decoder = new FrameDecoder()
@@ -219,6 +237,7 @@ export class Connection {
         ...(transfer === 'image-paste' && (message.mode === 'attachment' || message.mode === 'path')
           ? { mode: message.mode }
           : {}),
+        ...(transfer === 'file-commit' ? committedUpload(message) : {}),
       })
     } else if (message.type === 'signal' && typeof message.id === 'string') {
       const reply = (ok: boolean, text?: string) =>
@@ -296,6 +315,9 @@ export class Connection {
       case 'file-remove':
       case 'image-write':
       case 'image-paste':
+      case 'file-write':
+      case 'file-commit':
+      case 'file-cancel':
       case 'image-read':
       case 'file-read': {
         if (
@@ -304,6 +326,8 @@ export class Connection {
           (message.type === 'image-read' && !validInlineImageRead(message)) ||
           (message.type === 'image-write' && !validImageWrite(message)) ||
           (message.type === 'image-paste' && !validImagePaste(message)) ||
+          (message.type === 'file-write' && !validFileWrite(message)) ||
+          ((message.type === 'file-commit' || message.type === 'file-cancel') && !validFileEnd(message)) ||
           (message.type === 'file-remove' && !sessionFileId(message.file))
         )
           return this.socket.close(1008, 'Invalid attachment request')

@@ -516,3 +516,91 @@ test('rapid resize bursts coalesce to the latest geometry and flush before focus
     { type: 'focus', active: true },
   ])
 })
+
+const storedFile = {
+  id: 'a'.repeat(32),
+  name: 'report.pdf',
+  size: 5 * 65536 + 3,
+  createdAt: '2026-12-01T00:00:00.000Z',
+  mediaType: 'application/octet-stream' as const,
+  source: 'uploaded' as const,
+}
+const turn = () => new Promise<void>(resolve => setImmediate(resolve))
+
+test('an upload sends its chunks in order, four at a time, then stores the file and answers with its path', async t => {
+  const { client, socket } = setup(t)
+  readyForImages(socket)
+  const bytes = Buffer.alloc(storedFile.size, 0x2a)
+  const progress: number[] = []
+  const uploaded = client.uploadFile('report.pdf', new Blob([bytes]), new AbortController().signal, sent =>
+    progress.push(sent),
+  )
+  const writes = () => socket.requests().filter(m => m.type === 'file-write')
+  for (let i = 0; i < 8; i++) await turn()
+  assert.equal(writes().length, 4, 'no more than four chunks wait for an answer')
+  const seen: Buffer[] = []
+  for (let answered = 0; answered < 6; answered++) {
+    for (let i = 0; i < 4 && writes().length <= answered; i++) await turn()
+    const write = writes()[answered]
+    assert.equal(write.offset, answered * 65536)
+    assert.equal(write.name, 'report.pdf')
+    seen.push(Buffer.from(write.chunk, 'base64'))
+    socket.message({ type: 'result', id: write.id, ok: true })
+    await settle()
+  }
+  for (let i = 0; i < 4; i++) await turn()
+  assert.deepEqual(Buffer.concat(seen), bytes)
+  assert.equal(new Set(writes().map(w => w.transfer)).size, 1)
+  const commit = socket.requests().find(m => m.type === 'file-commit')
+  assert.equal(commit.transfer, writes()[0].transfer)
+  socket.message({ type: 'result', id: commit.id, ok: true, file: storedFile, path: '/home/me/.outpost/files/x' })
+  assert.deepEqual(await uploaded, { file: storedFile, path: '/home/me/.outpost/files/x' })
+  assert.equal(progress.at(-1), bytes.length)
+})
+
+test('a cancelled or failed upload stops sending and asks the machine to delete it', async t => {
+  const { client, socket } = setup(t)
+  readyForImages(socket)
+  const controller = new AbortController()
+  const cancelled = client.uploadFile('big.bin', new Blob([Buffer.alloc(9 * 65536)]), controller.signal)
+  for (let i = 0; i < 8; i++) await turn()
+  const first = socket.requests().filter(m => m.type === 'file-write')
+  controller.abort(new Error('Cancelled'))
+  for (const write of first) socket.message({ type: 'result', id: write.id, ok: true })
+  await assert.rejects(cancelled, /Cancelled/)
+  await settle()
+  const cancel = socket.requests().filter(m => m.type === 'file-cancel')
+  assert.equal(cancel.length, 1)
+  assert.equal(cancel[0].transfer, first[0].transfer)
+  assert.ok(socket.requests().filter(m => m.type === 'file-write').length <= 5)
+  assert.equal(socket.requests().filter(m => m.type === 'file-commit').length, 0)
+
+  const failed = client.uploadFile('small.txt', new Blob(['hello']), new AbortController().signal)
+  for (let i = 0; i < 4; i++) await turn()
+  const write = socket
+    .requests()
+    .filter(m => m.type === 'file-write')
+    .at(-1)
+  assert.equal(write.name, 'small.txt')
+  socket.message({ type: 'result', id: write.id, ok: false, message: 'Uploads must be at most 512 MiB.' })
+  await assert.rejects(failed, /at most 512 MiB/)
+  await settle()
+  assert.equal(socket.requests().filter(m => m.type === 'file-cancel').length, 2)
+})
+
+test('an empty file uploads as one empty chunk', async t => {
+  const { client, socket } = setup(t)
+  readyForImages(socket)
+  const uploaded = client.uploadFile('empty.txt', new Blob([]), new AbortController().signal)
+  for (let i = 0; i < 4; i++) await turn()
+  const writes = socket.requests().filter(m => m.type === 'file-write')
+  assert.deepEqual(
+    writes.map(w => [w.offset, w.size, w.chunk]),
+    [[0, 0, '']],
+  )
+  socket.message({ type: 'result', id: writes[0].id, ok: true })
+  for (let i = 0; i < 4; i++) await turn()
+  const commit = socket.requests().find(m => m.type === 'file-commit')
+  socket.message({ type: 'result', id: commit.id, ok: true, file: { ...storedFile, size: 0 }, path: '/f/empty.txt' })
+  assert.equal((await uploaded).path, '/f/empty.txt')
+})

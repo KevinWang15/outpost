@@ -291,6 +291,16 @@ inserting its path.
 Local Desktop panes use normal text paste and forward the application's own
 clipboard key.
 
+Files dropped on an Outpost session in Outpost Desktop can be uploaded to its
+machine. `TerminalSocket.uploadFile` sends `file-write` chunks in order, up to
+four awaiting an answer, and the machine writes each to disk as it arrives
+(`machine/terminalUploads.ts`) through the session file store, up to 512 MiB.
+`file-commit` stores the file as a session file (`source: uploaded`) and answers
+with it and its path on the machine; Desktop then pastes the paths with a `paste`
+request. `file-cancel`, a minute without chunks, a new upload or the viewer
+disconnecting deletes the partial file. A batch of several files that fails or is
+cancelled removes the files it already stored.
+
 Published files travel in the other direction with `file-list` and offset-based
 `file-read` requests scoped to the attached session.
 
@@ -906,14 +916,15 @@ With no attached terminal, the helper fails with a clear message.
 
 `machine/files.ts` owns immutable session files in
 `~/.outpost/files/<session>/<file-id>/`, in both directions: files the agent
-publishes for the user (`source: published`) and files sent to the agent in a
-message (`source: received`). Each holds `metadata.json` beside
+publishes for the user (`source: published`), files sent to the agent in a
+message (`source: received`), and files uploaded from a terminal
+(`source: uploaded`). Each holds `metadata.json` beside
 `content/<name>`, so the agent's own tools see the real filename. Storing copies
 to a private temporary directory, checks the size (and, when publishing, that
 the source did not change), then publishes content and metadata together by
 atomic rename. Per-session locks serialize quota checks and removal without
 holding the session registry lock through file transfer. Limits are 32 MiB per
-file and 100 files / 256 MiB per managed session. File IDs are random
+file (512 MiB for uploads) and 100 files / 2 GiB per managed session. File IDs are random
 identifiers; clients never provide remote filesystem paths for download or
 removal. A `file-receive` stream stores exactly the declared number of bytes;
 a `file-read` stream sends one file's metadata, then its bytes. Removing a file

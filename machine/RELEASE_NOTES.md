@@ -1,7 +1,8 @@
 # Outpost machine service 3.0.5
 
-Linux builds are available for x64 and arm64 with glibc or musl. Machine nodes and native terminal workers use protocol 10. ACP chat hosts use protocol 3.
+Linux builds are available for x64 and arm64 with glibc or musl. Machine nodes and native terminal workers use protocol 11. ACP chat hosts use protocol 3.
 
+- Terminal viewers can upload files to their session, written to disk as they arrive, up to 512 MiB each. Outpost Desktop offers it when files are dropped on an Outpost session.
 - Managed native image paste uses an isolated clipboard. Codex, Claude Code and Kimi can attach screenshots on headless Linux machines with Xvfb and Python GTK 3 installed.
 - ACP terminal viewers can add or remove images in their own draft and send them with Enter. Paste image as file path is available explicitly.
 

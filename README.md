@@ -414,7 +414,8 @@ while you are away. Opening or reconnecting the terminal loads the file list, an
 a file fetches its contents. The same list holds files you attach in chat.
 Removing a file leaves the original alone. Deleting the managed session also
 deletes its files. Limits
-are **32 MiB per file**, **100 files**, and **256 MiB total per session**.
+are **32 MiB per file** (**512 MiB** for files uploaded by dropping them on an
+Outpost Desktop terminal), **100 files**, and **2 GiB total per session**.
 PNG, JPEG, GIF and WebP have previews; other formats are available to download.
 Local shell tabs do not have this session file list.
 

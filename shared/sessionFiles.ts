@@ -3,17 +3,20 @@ import { Value } from 'typebox/value'
 import { imageMediaTypes } from './images'
 
 /** Session files are immutable snapshots, owned by one managed session: files
- * its agent published, and files sent to it in a message. */
+ * its agent published, files sent to it in a message, and files uploaded to it
+ * from a terminal. */
 export const maxSessionFileBytes = 32 * 1024 * 1024
+/** A file uploaded from a terminal is written to disk as it arrives, so it may be larger. */
+export const maxUploadBytes = 512 * 1024 * 1024
 export const maxSessionFiles = 100
-const sessionFileSources = ['published', 'received'] as const
+const sessionFileSources = ['published', 'received', 'uploaded'] as const
 export const fileIdPattern = /^[a-f0-9]{32}$/
 export const sessionFileSchema = Type.Object(
   {
     id: Type.String({ pattern: fileIdPattern.source }),
     name: Type.String({ minLength: 1, maxLength: 240, pattern: '^(?!\\.{1,2}$)[^\\u0000-\\u001f\\u007f/\\\\]+$' }),
     createdAt: Type.String(),
-    size: Type.Integer({ minimum: 0, maximum: maxSessionFileBytes }),
+    size: Type.Integer({ minimum: 0, maximum: maxUploadBytes }),
     mediaType: Type.Enum(['application/octet-stream', ...imageMediaTypes]),
     source: Type.Enum(sessionFileSources),
   },

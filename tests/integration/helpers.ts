@@ -223,6 +223,32 @@ export class TerminalClient {
     }
     return transfer
   }
+  /** Upload a file as Outpost Desktop does after a drop, and answer with its stored path. */
+  async uploadFile(name: string, data: Buffer) {
+    const transfer = crypto.randomUUID()
+    for (let offset = 0; offset === 0 || offset < data.length; offset += terminalFileChunk) {
+      const id = crypto.randomUUID()
+      this.send({
+        type: 'file-write',
+        id,
+        transfer,
+        name,
+        size: data.length,
+        offset,
+        chunk: data.subarray(offset, offset + terminalFileChunk).toString('base64'),
+      })
+      const result = await this.take('result')
+      assert.equal(result.id, id)
+      assert.ok(result.ok, result.message ?? 'File upload failed')
+      if (data.length === 0) break
+    }
+    const id = crypto.randomUUID()
+    this.send({ type: 'file-commit', id, transfer })
+    const result = await this.take('result')
+    assert.equal(result.id, id)
+    assert.ok(result.ok && result.path && result.file, result.message ?? 'File commit failed')
+    return { path: result.path!, file: result.file! }
+  }
   async pasteImage(transfer: string, mode: 'attachment' | 'path' = 'attachment') {
     const id = crypto.randomUUID()
     this.send({ type: 'image-paste', id, transfer, mode })

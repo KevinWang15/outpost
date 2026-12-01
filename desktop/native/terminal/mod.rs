@@ -1,3 +1,4 @@
+mod dropped_paths;
 mod inline_image;
 pub use inline_image::OpenInlineImage;
 mod input;
@@ -143,6 +144,8 @@ pub struct Pane {
     pub restoring: bool,
     pub sound: bool,
     pub server: Option<String>,
+    /// Dropped files on their way to this session's machine.
+    pub upload: Option<UploadProgress>,
     pub session_key: Option<String>,
     pub files: serde_json::Value,
     pub file_previews: crate::workspace::files::FilePreviews,
@@ -174,6 +177,25 @@ pub struct Pane {
 impl EventEmitter<PaneOpenSession> for Pane {}
 impl EventEmitter<inline_image::OpenInlineImage> for Pane {}
 pub struct PasteError(pub String);
+/// Files dropped on an Outpost session: the workspace asks whether to paste their paths
+/// or upload them first. `position` is where they were dropped, in the window.
+pub struct PaneDropped {
+    pub paths: Vec<std::path::PathBuf>,
+    pub position: Point<Pixels>,
+}
+impl EventEmitter<PaneDropped> for Pane {}
+
+/// Files dropped on an Outpost session, being uploaded to its machine.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UploadProgress {
+    /// The file being sent, which of how many.
+    pub name: String,
+    pub index: usize,
+    pub count: usize,
+    /// Bytes of the whole batch.
+    pub sent: u64,
+    pub total: u64,
+}
 impl EventEmitter<PasteError> for Pane {}
 pub struct PaneNotice {
     pub message: String,
@@ -317,6 +339,7 @@ impl Pane {
             restoring: false,
             sound: true,
             server: None,
+            upload: None,
             session_key: None,
             files: serde_json::Value::Null,
             file_previews: Default::default(),
@@ -854,6 +877,38 @@ impl Pane {
         self.acknowledge_local_finished(cx);
         self.write(bytes, cx);
         cx.notify()
+    }
+
+    /// Files dropped on a local terminal type their paths, as in other terminals, quoted
+    /// as its shell reads them. On an Outpost session the workspace asks first whether to
+    /// paste the paths on this computer or to upload the files and paste theirs.
+    pub fn drop_paths(
+        &mut self,
+        paths: &[std::path::PathBuf],
+        position: Point<Pixels>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if paths.is_empty() {
+            return;
+        }
+        self.focus_terminal(w, cx);
+        match &self.transport {
+            Transport::Local { profile, .. } => {
+                let style = dropped_paths::PathStyle::for_shell(&profile.shell);
+                self.paste(dropped_paths::dropped_text(style, paths), cx);
+            }
+            Transport::Remote(..) => cx.emit(PaneDropped {
+                paths: paths.to_vec(),
+                position,
+            }),
+        }
+    }
+
+    /// Paste dropped files' paths on this computer, as this computer writes them.
+    pub fn paste_local_paths(&mut self, paths: &[std::path::PathBuf], cx: &mut Context<Self>) {
+        let style = dropped_paths::PathStyle::native();
+        self.paste(dropped_paths::dropped_text(style, paths), cx);
     }
 
     pub fn paste(&mut self, text: String, cx: &mut Context<Self>) {

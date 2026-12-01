@@ -683,6 +683,10 @@ impl Render for Pane {
                 }
             }))
             .on_key_down(cx.listener(|s, e, w, cx| s.key(e, w, cx)))
+            .on_drop(cx.listener(|s, dropped: &ExternalPaths, w, cx| {
+                let position = w.mouse_position();
+                s.drop_paths(dropped.paths(), position, w, cx)
+            }))
             .on_scroll(cx.listener(|s, e: &ScrollEvent, _, cx| {
                 let (n, up) =
                     accumulate_scroll_steps(&mut s.scroll_remainder, e.delta, s.cell.height);

@@ -77,6 +77,8 @@ enum OverlayMenu {
     TabRename(Id),
     Files(Id),
     RecentFilter,
+    /// Edit session: the conversations this session has had with the form's coding tool.
+    Remembered,
 }
 
 /// What the home page's Recent sessions list shows: every session, or those of

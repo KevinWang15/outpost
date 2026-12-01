@@ -14,6 +14,7 @@ import { WebSocketServer } from 'ws'
 import { checkpoint, writeHeadless } from '../../shared/terminalCheckpoint'
 import { desktopEntryUrl, type DesktopLaunch } from '../../shared/desktopAuth'
 import { scrollbackLines } from '../../shared/terminalService'
+import { previewStartCommand } from '../../shared/harnesses'
 import { protocolVersion, type ServerMessage } from '../../shared/protocol'
 import { Preferences } from '../src/preferences'
 import { ServerAccounts } from '../src/server-accounts'
@@ -855,3 +856,187 @@ test('Preferences.load defaults omitted fields and rejects invalid types or extr
     await assert.rejects(() => new Preferences(path).load(), /Invalid terminal preferences/)
   }
 })
+
+test(
+  "Edit session: the start command, Edit source both ways, and saving from source, worded as the web's",
+  { timeout: 20000 },
+  async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'outpost-edit-session-test-'))
+    t.after(() => rm(dir, { recursive: true, force: true }))
+    const sessionId = '33333333-4444-4555-8666-777777777777'
+    const credential = 'op_app_' + 'c'.repeat(43)
+    const login = { account: { id: 'account', name: 'Test', email: null }, expiresAt: Date.now() + 600000 }
+    const at = '2026-12-01T00:00:00.000Z'
+    let stored = {
+      id: sessionId,
+      name: 'Billing',
+      tool: 'claude',
+      rootDir: '/work/billing',
+      conversation: 'c2',
+      conversations: [
+        { id: 'c1', tool: 'claude', startedAt: at, movedTo: null },
+        { id: 'x9', tool: 'codex', startedAt: at, movedTo: null },
+        { id: 'c2', tool: 'claude', startedAt: at, movedTo: null },
+      ],
+      delivery: 'auto',
+      config: {
+        revision: 3,
+        instructions: null,
+        model: 'opus',
+        mode: null,
+        mcpServers: {},
+        args: '',
+        env: {},
+        proxy: null,
+      },
+      status: 'ready',
+      driver: 'terminal',
+      runningRevision: 3,
+      activity: { state: 'working', blockedKind: null, progress: null, summary: null, updatedAt: at },
+    }
+    const patches: unknown[] = []
+    const server = createServer(async (req, res) => {
+      if (req.headers.authorization !== 'Bearer ' + credential) return void res.writeHead(401).end()
+      res.setHeader('Content-Type', 'application/json')
+      if (req.url === '/api/desktop/account') return void res.end(JSON.stringify(login))
+      if (req.url === '/api/desktop/targets') return void res.end(JSON.stringify([{ id: 'machine-1', name: 'Devbox' }]))
+      const listed = [{ targetId: 'machine-1', sessionId, title: 'Billing', detail: 'ssh', tool: 'claude' }]
+      if (req.url === '/api/desktop/targets/machine-1/sessions') return void res.end(JSON.stringify(listed))
+      if (req.url === `/api/desktop/targets/machine-1/sessions/${sessionId}/connect` && req.method === 'POST') {
+        const launch: DesktopLaunch = {
+          title: 'Billing',
+          targetId: 'machine-1',
+          sessionId,
+          accountId: login.account.id,
+          loginId: 'desktop:' + randomUUID(),
+          server: origin,
+          token: 'fixture.grant',
+        }
+        return void res.end(JSON.stringify(launch))
+      }
+      if (req.url === `/api/desktop/targets/machine-1/sessions/${sessionId}`) {
+        if (req.method === 'PATCH') {
+          let body = ''
+          for await (const chunk of req) body += chunk.toString()
+          const update = JSON.parse(body)
+          patches.push(update)
+          const { revision: _, name, tool, rootDir, conversation, delivery, ...launch } = update
+          stored = {
+            ...stored,
+            ...(name !== undefined && { name }),
+            ...(tool !== undefined && { tool }),
+            ...(rootDir !== undefined && { rootDir }),
+            ...(conversation !== undefined && { conversation }),
+            ...(delivery !== undefined && { delivery }),
+            config: { ...stored.config, ...launch, revision: stored.config.revision + 1 },
+          }
+        }
+        return void res.end(JSON.stringify(stored))
+      }
+      res.writeHead(404).end()
+    })
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    t.after(() => server.close())
+    const address = server.address()
+    assert(address && typeof address === 'object')
+    const origin = 'http://127.0.0.1:' + address.port
+    await new ServerTrust(join(dir, 'server-trust.json'), async () => true).ensure(origin)
+    await new ServerLoginStore(join(dir, 'server-logins.json')).put({
+      origin,
+      token: credential,
+      account: login.account,
+      expiresAt: login.expiresAt,
+    })
+    const child = spawn(
+      process.execPath,
+      [fileURLToPath(new URL('../dist/outpost-helper.cjs', import.meta.url)), dir],
+      {
+        stdio: ['pipe', 'pipe', 'inherit'],
+      },
+    )
+    t.after(() => child.kill())
+    const events: Array<Record<string, unknown>> = []
+    const waiters: Array<() => void> = []
+    createInterface({ input: child.stdout }).on('line', line => {
+      events.push(JSON.parse(line))
+      for (const wake of waiters.splice(0)) wake()
+    })
+    const waitFor = async (predicate: (e: Record<string, unknown>) => boolean) => {
+      const deadline = Date.now() + 8000
+      while (true) {
+        const index = events.findIndex(predicate)
+        if (index !== -1) return events.splice(index, 1)[0]!
+        if (Date.now() > deadline) throw new Error(`Timed out waiting for event; seen: ${JSON.stringify(events)}`)
+        await new Promise<void>(resolve => {
+          waiters.push(resolve)
+          setTimeout(resolve, 100)
+        })
+      }
+    }
+    const send = (cmd: object) => child.stdin.write(JSON.stringify(cmd) + '\n')
+    await waitFor(e => e.event === 'accounts')
+    send({ op: 'openSession', window: 1, sessionId, origin, targetId: 'machine-1', name: 'Billing' })
+    const { pane } = (await waitFor(e => e.event === 'opened')) as { pane: number }
+
+    send({ op: 'editSession', pane })
+    const settings = await waitFor(e => e.event === 'sessionSettings')
+    assert.equal(settings.conversation, 'c2')
+    // Every conversation each tool has had here, newest first, as the web suggests them.
+    assert.deepEqual(settings.remembered, { claude: ['c2', 'c1'], codex: ['x9'] })
+
+    // The start command is the web's, for the form as it is; seq pairs answers with asks.
+    const draft = { instructions: '', model: 'opus', args: '--verbose' }
+    send({ op: 'startCommand', pane, seq: 7, tool: 'claude', conversation: ' c2 ', draft })
+    const started = await waitFor(e => e.event === 'startCommand')
+    assert.equal(started.seq, 7)
+    assert.equal(
+      started.command,
+      previewStartCommand('claude', { instructions: null, model: 'opus', args: '--verbose' }, 'c2').command,
+    )
+    assert.match(String(started.note), /resumes this conversation/)
+
+    // Edit source shows the form in the web's field order; reading it back fills the form.
+    const form = {
+      name: ' Billing ',
+      tool: 'claude',
+      rootDir: '/work/billing',
+      conversation: '',
+      delivery: 'manual',
+      draft: { instructions: '', model: 'opus', mode: '', servers: '', args: '', env: [], proxy: '' },
+    }
+    send({ op: 'sessionSource', pane, form })
+    const shown = JSON.parse(String((await waitFor(e => e.event === 'sessionSource')).source))
+    assert.deepEqual(Object.keys(shown).slice(0, 5), ['name', 'tool', 'rootDir', 'conversation', 'delivery'])
+    assert.equal(shown.name, 'Billing')
+    assert.equal(shown.conversation, null)
+    assert.equal(shown.proxy, null)
+    send({
+      op: 'readSessionSource',
+      pane,
+      source: JSON.stringify({ ...shown, model: 'sonnet', env: { MODE: 'fast' } }),
+    })
+    const read = await waitFor(e => e.event === 'sessionSourceRead')
+    assert.equal(read.delivery, 'manual')
+    assert.deepEqual((read.draft as { model: string; env: unknown }).model, 'sonnet')
+    assert.deepEqual((read.draft as { env: unknown }).env, [{ name: 'MODE', value: 'fast' }])
+    send({ op: 'readSessionSource', pane, source: '{ not json' })
+    const unread = await waitFor(e => e.event === 'error' && e.op === 'readSessionSource')
+    assert.equal(unread.title, 'Could not read the settings')
+    assert.match(String(unread.message), /not valid JSON/)
+
+    // Saving from source sends what the document says; a running session is asked to
+    // restart, with the command the restart runs and that it is working.
+    send({ op: 'saveSession', pane, form, source: JSON.stringify({ ...shown, model: 'sonnet' }) })
+    const saved = await waitFor(e => e.event === 'sessionSaved')
+    assert.deepEqual(patches, [{ revision: 3, conversation: null, delivery: 'manual', model: 'sonnet' }])
+    assert.equal(saved.restart, true)
+    assert.equal(saved.working, true)
+    assert.equal(saved.name, 'Billing')
+    assert.equal(saved.tool, 'Claude Code')
+    assert.equal(saved.command, previewStartCommand('claude', stored.config, null).command)
+
+    child.stdin.end()
+    await once(child, 'exit')
+  },
+)

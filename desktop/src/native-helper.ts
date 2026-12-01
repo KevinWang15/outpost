@@ -11,11 +11,20 @@ import {
   type DesktopSessionChoice,
   type DesktopSessionReference,
 } from '../../shared/desktopAuth'
-import { softwareLabel, type Session } from '../../shared/model'
+import { harnessIds, harnessLabel, previewStartCommand } from '../../shared/harnesses'
+import { softwareLabel, type Session, type SessionSettings } from '../../shared/model'
 import { uuidRegexCaseInsensitive } from '../../shared/schemas'
 import { serverOrigin } from '../../shared/serverOrigin'
-import { formSettings, launchDraft, newSessionInput, settingsChange } from '../../shared/sessionSettings'
-import { errorMessage, type HelperCommand } from './helper-protocol'
+import {
+  formSettings,
+  launchDraft,
+  newSessionInput,
+  parseSource,
+  readDraft,
+  settingsChange,
+  settingsOf,
+} from '../../shared/sessionSettings'
+import { errorMessage, type EditForm, type HelperCommand } from './helper-protocol'
 import { PaneRegistry } from './pane-session'
 import { Preferences } from './preferences'
 import { RecentSessions } from './recent-sessions'
@@ -74,6 +83,23 @@ const trimmed = <T extends { name: string; rootDir: string }>(fields: T) => ({
   name: fields.name.trim(),
   rootDir: fields.rootDir.trim(),
 })
+/** Edit session's fields as the settings take them; an empty conversation starts fresh. */
+const editFields = <T extends Omit<EditForm, 'draft'>>(fields: T) => ({
+  ...trimmed(fields),
+  conversation: fields.conversation.trim() || null,
+})
+/** Settings as Edit session's form shows them: its fields and launch draft. */
+function formOf(settings: SessionSettings) {
+  const { env, ...draft } = launchDraft(settings)
+  return {
+    name: settings.name,
+    tool: settings.tool,
+    rootDir: settings.rootDir,
+    conversation: settings.conversation ?? '',
+    delivery: settings.delivery,
+    draft: { ...draft, env: env.map(({ name, value }) => ({ name, value })) },
+  }
+}
 let listing: AbortController | undefined
 
 const ownsSession = (ref: DesktopSessionReference) => accounts.hasAccount(ref.server, ref.accountId)
@@ -273,6 +299,10 @@ function actionTitle(c: HelperCommand): string | undefined {
       return 'Could not save the session'
     case 'restartSession':
       return 'Could not restart the session'
+    case 'sessionSource':
+      return 'Could not show the settings source'
+    case 'readSessionSource':
+      return 'Could not read the settings'
     case 'submit':
     case 'deliver':
       return 'Could not send the message'
@@ -426,7 +456,9 @@ async function handle(c: HelperCommand) {
       const conversations: Record<string, string> = {}
       for (const item of session.conversations) if (!item.movedTo) conversations[item.tool] = item.id
       conversations[session.tool] = session.conversation ?? ''
-      const { env, ...draft } = launchDraft(session.config)
+      // Every conversation each tool has had here, newest first: the IDs the field suggests.
+      const remembered: Record<string, string[]> = {}
+      for (const item of [...session.conversations].reverse()) (remembered[item.tool] ??= []).push(item.id)
       // Names on this machine, for a fork's suggested name. Titles are "name · machine".
       const taken = catalogue
         .filter(
@@ -438,13 +470,9 @@ async function handle(c: HelperCommand) {
         origin: ref.server,
         accountId: ref.accountId,
         target: ref.targetId,
-        name: session.name,
-        tool: session.tool,
-        rootDir: session.rootDir,
-        conversation: session.conversation ?? '',
-        delivery: session.delivery,
-        draft: { ...draft, env: env.map(({ name, value }) => ({ name, value })) },
+        ...formOf(settingsOf(session)),
         conversations,
+        remembered,
         taken,
       })
       return
@@ -453,15 +481,45 @@ async function handle(c: HelperCommand) {
       const loaded = editing.get(c.pane)
       if (!loaded) throw new Error('Open Edit session again to save it.')
       const ref = panes.session(c.pane)
-      const { draft, ...fields } = c.form
-      const settings = formSettings({ ...trimmed(fields), conversation: fields.conversation.trim() || null }, draft)
+      const settings = c.source === undefined ? formSettings(editFields(c.form), c.form.draft) : parseSource(c.source)
       const { update, restart } = settingsChange(loaded, settings)
       const saved = update
         ? await accounts.sessionServer(ref.server, ref.accountId).update(ref.targetId, ref.sessionId, update)
         : loaded
       editing.delete(c.pane)
       emit('session', { pane: c.pane, title: saved.name, tool: saved.tool })
-      emit('sessionSaved', { pane: c.pane, restart: restart && saved.driver !== null })
+      // A running session asks whether to restart now, showing what the restart runs.
+      emit('sessionSaved', {
+        pane: c.pane,
+        restart: restart && saved.driver !== null,
+        name: saved.name,
+        tool: harnessLabel(saved.tool),
+        rootDir: saved.rootDir,
+        command: previewStartCommand(saved.tool, saved.config, saved.conversation).command,
+        working: ['working', 'waiting'].includes(saved.activity.state),
+      })
+      return
+    }
+    case 'startCommand': {
+      if (!harnessIds.includes(c.tool)) return
+      const { command, note } = previewStartCommand(
+        c.tool,
+        { instructions: c.draft.instructions.trim() || null, model: c.draft.model.trim() || null, args: c.draft.args },
+        c.conversation.trim() || null,
+      )
+      emit('startCommand', { pane: c.pane, seq: c.seq, command, note })
+      return
+    }
+    case 'sessionSource': {
+      // As the web's Edit source shows it: the form's settings, unchecked, in field order.
+      const { draft, ...fields } = c.form
+      const { name, tool, rootDir, conversation, delivery } = editFields(fields)
+      const settings = { name, tool, rootDir, conversation, delivery, ...readDraft(draft) }
+      emit('sessionSource', { pane: c.pane, source: JSON.stringify(settings, null, 2) })
+      return
+    }
+    case 'readSessionSource': {
+      emit('sessionSourceRead', { pane: c.pane, ...formOf(parseSource(c.source)) })
       return
     }
     case 'restartSession': {

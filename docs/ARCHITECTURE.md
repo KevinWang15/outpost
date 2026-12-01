@@ -1161,6 +1161,10 @@ It sends the form's fields to the helper, which checks and converts them with
 the web dialogs' code in `shared/sessionSettings.ts`. Edit session saves only
 the fields that changed against the revision it loaded, and asks to restart a
 running session when a changed setting applies at the next start. The helper
+also words what the form shows as the web does: the Start command
+(`previewStartCommand`, answered by request number so a late answer is dropped),
+the Edit source document and reading it back (`parseSource`), and the restart
+prompt's next start command. The helper
 uses `/api/desktop/targets/:t/sessions` and `/api/desktop/targets/:t/sessions/:s`
 (`GET`, `PATCH`, `POST …/terminate`), which run the web's session actions and
 record the same activity entries.

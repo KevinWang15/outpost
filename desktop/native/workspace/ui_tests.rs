@@ -3244,6 +3244,140 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         form.update(|_, w, _| w.remove_window());
         prompts.run_until_parked();
     }
+    // Edit session as the web's: remembered conversations and Start fresh, a Start command
+    // that follows the form, Edit source both ways, and a restart prompt.
+    {
+        let (bridge, commands) = Bridge::recording();
+        let mut form = prompts.open_window(move |w, cx| {
+            let mut s = Workspace::new(false, w, cx);
+            s.bridge = Some(bridge);
+            s
+        });
+        let origin = "https://example.com";
+        let asked = |op: &str| {
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .filter(|c| c["op"] == op)
+                .last()
+        };
+        form.update(|s, w, cx| {
+            s.event(json!({"event":"opened","pane":5,"title":"Billing","server":origin}), w, cx);
+            let id = s.remote[&5];
+            s.open_edit_session(id, w, cx);
+            s.event(
+                json!({
+                    "event": "sessionSettings", "pane": 5, "origin": origin, "accountId": "first",
+                    "target": "machine", "name": "Billing", "tool": "claude", "rootDir": "/work/billing",
+                    "conversation": "c2", "delivery": "auto",
+                    "draft": {"instructions": "", "model": "opus", "mode": "", "servers": "",
+                              "args": "", "env": [], "proxy": ""},
+                    "conversations": {"claude": "c2", "codex": "x9"},
+                    "remembered": {"claude": ["c2", "c1"], "codex": ["x9"]}
+                }),
+                w,
+                cx,
+            );
+            assert_eq!(s.form.remembered(), vec!["c2", "c1"], "newest first, for this tool");
+        });
+        let first = asked("startCommand").expect("the form asks for its Start command");
+        assert_eq!(first["pane"], 5);
+        assert_eq!(first["tool"], "claude");
+        assert_eq!(first["conversation"], "c2");
+        assert_eq!(first["draft"]["model"], "opus");
+        let seq = first["seq"].as_u64().unwrap();
+        form.update(|s, w, cx| {
+            s.event(
+                json!({"event":"startCommand","pane":5,"seq":seq,"command":"claude --resume c2","note":"Resumes it."}),
+                w,
+                cx,
+            );
+            assert_eq!(s.form.start_command, Some(("claude --resume c2".into(), "Resumes it.".into())));
+            // Choosing a remembered conversation asks again; the older answer no longer counts.
+            s.choose_conversation("c1", cx);
+            assert_eq!(s.form.conversation_value(cx), "c1");
+            s.event(json!({"event":"startCommand","pane":5,"seq":seq,"command":"stale","note":""}), w, cx);
+            assert_eq!(s.form.start_command.as_ref().unwrap().0, "claude --resume c2");
+            // Start fresh clears it.
+            s.choose_conversation("", cx);
+            assert_eq!(s.form.conversation_value(cx), "");
+        });
+        assert_eq!(asked("startCommand").unwrap()["conversation"], "");
+        // Typing in a field it is made of asks again.
+        form.update(|s, _, cx| s.form.args.update(cx, |a, cx| a.set_value("--verbose", cx)));
+        assert_eq!(asked("startCommand").unwrap()["draft"]["args"], "--verbose");
+        // Switching tool says what happens to the earlier tool's conversations.
+        form.update(|s, w, cx| {
+            s.event(
+                json!({"event":"options","origin":origin,"accountId":"first","target":"machine","tools":["claude","codex"],"missing":[]}),
+                w,
+                cx,
+            );
+            s.form.select_tool("codex", cx);
+        });
+        form.update(|s, _, cx| {
+            assert_eq!(s.form.tool, "codex");
+            assert_eq!(s.form.conversation_value(cx), "x9");
+            assert_eq!(s.form.remembered(), vec!["x9"]);
+        });
+        assert_eq!(asked("startCommand").unwrap()["tool"], "codex");
+
+        // Edit source: the helper words the form as JSON; reading it back fills the form.
+        form.update(|s, _, cx| s.toggle_source(cx));
+        let wanted = asked("sessionSource").expect("Edit source asks for the document");
+        assert_eq!(wanted["form"]["tool"], "codex");
+        assert_eq!(wanted["form"]["conversation"], "x9");
+        assert_eq!(wanted["form"]["delivery"], "auto");
+        let document = r#"{"name":"Billing","tool":"claude","rootDir":"/work/billing","conversation":null}"#;
+        form.update(|s, w, cx| {
+            s.event(json!({"event":"sessionSource","pane":5,"source":document}), w, cx);
+            assert!(s.form.source_open);
+            // Saving from Edit source sends the document.
+            s.submit(w, cx);
+        });
+        let saved = asked("saveSession").expect("Save sends the source");
+        assert_eq!(saved["source"], document);
+        form.update(|s, w, cx| {
+            s.event(json!({"event":"error","pane":5,"op":"saveSession","title":"Could not save the session","message":"name is missing","field":"name"}), w, cx);
+            assert!(s.form.field_error.is_none(), "the source shows no fields to mark");
+        });
+        prompts.simulate_prompt_answer("OK");
+        prompts.run_until_parked();
+        form.update(|s, _, cx| s.toggle_source(cx));
+        assert!(asked("readSessionSource").is_some());
+        form.update(|s, w, cx| {
+            s.event(
+                json!({
+                    "event": "sessionSourceRead", "pane": 5, "name": "Billing API", "tool": "claude",
+                    "rootDir": "/work/api", "conversation": "", "delivery": "manual",
+                    "draft": {"instructions": "", "model": "sonnet", "mode": "", "servers": "",
+                              "args": "", "env": [{"name": "MODE", "value": "fast"}], "proxy": ""}
+                }),
+                w,
+                cx,
+            );
+            assert!(!s.form.source_open);
+            assert_eq!(s.form.name.read(cx).value(), "Billing API");
+            assert_eq!(s.form.directory_value(cx), "/work/api");
+            assert_eq!(s.form.tool, "claude");
+            assert!(s.form.editing.is_some(), "still editing the same session");
+        });
+        assert_eq!(asked("startCommand").unwrap()["draft"]["model"], "sonnet");
+
+        // A running session asks to restart; the restart is the coding tool's.
+        form.update(|s, w, cx| {
+            s.event(
+                json!({"event":"sessionSaved","pane":5,"restart":true,"name":"Billing API","tool":"Claude Code",
+                       "rootDir":"/work/api","command":"claude --model sonnet","working":true}),
+                w,
+                cx,
+            )
+        });
+        assert!(prompts.has_pending_prompt(), "a running session asks to restart");
+        prompts.simulate_prompt_answer("Close and restart now");
+        prompts.run_until_parked();
+        assert!(asked("restartSession").is_some());
+        form.update(|_, w, _| w.remove_window());
+        prompts.run_until_parked();
+    }
     // Reopen all tabs from last session: the record keeps each tab's place, name and
     // splits and what each pane shows; reopening rebuilds the tabs in their order, each
     // once its Outpost sessions attached, and reports the sessions it could not reopen.

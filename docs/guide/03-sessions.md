@@ -36,7 +36,7 @@ Every session supports the same configuration:
 Open **Edit session** from a session's **…** menu to update any session parameter after creation:
 
 - **Name** and **Message delivery** take effect immediately.
-- **Coding harness**: switch the session to another installed coding tool on the same machine. Remembered conversation IDs from earlier harnesses are preserved on the session.
+- **Coding tool**: switch the session to another installed coding tool on the same machine. Remembered conversation IDs from earlier tools are preserved on the session.
 - **Project directory**: point the session at a different directory (with live path autocomplete).
 - **Resume conversation ID**: choose a remembered conversation, enter a native ID directly, or click **Start fresh** to clear it so the next start begins a new conversation.
 - **Launch settings & Edit source**: update instructions, model, mode, arguments, environment variables, MCP servers, or the proxy in the form or as a single JSON document via **Edit source**, with a live **Start command** preview.

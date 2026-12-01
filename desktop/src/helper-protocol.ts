@@ -39,6 +39,8 @@ interface SessionForm {
   rootDir: string
   draft: LaunchDraftValues
 }
+/** Edit session's form: a session form with its conversation and message delivery. */
+export type EditForm = SessionForm & { conversation: string; delivery: SessionSettings['delivery'] }
 
 export type HelperCommand =
   | PaneCommand
@@ -84,11 +86,22 @@ export type HelperCommand =
       /** `fork`: a new session from the session in that pane, optionally on a new Git branch. */
       form: SessionForm & { createDirectory: boolean; fork?: { pane: number; branch: string } }
     }
-  /** Edit session: read the pane's session for the form, save the form, restart its coding tool. */
+  /** Edit session: read the pane's session for the form, save the form (or, from Edit
+   * source, its settings as JSON), restart its coding tool. */
   | { op: 'editSession'; pane: number }
-  | {
-      op: 'saveSession'
-      pane: number
-      form: SessionForm & { conversation: string; delivery: SessionSettings['delivery'] }
-    }
+  | { op: 'saveSession'; pane: number; form: EditForm; source?: string }
   | { op: 'restartSession'; pane: number }
+  /** The command the session's next start runs, with the form as it is now. Answered as
+   * `startCommand` with the same `seq`, so a slower answer never replaces a newer one. */
+  | {
+      op: 'startCommand'
+      pane: number
+      seq: number
+      tool: HarnessId
+      conversation: string
+      draft: Pick<LaunchDraftValues, 'instructions' | 'model' | 'args'>
+    }
+  /** Edit source: the form as one JSON document (`sessionSource`), and the document
+   * read back into the form (`sessionSourceRead`). */
+  | { op: 'sessionSource'; pane: number; form: EditForm }
+  | { op: 'readSessionSource'; pane: number; source: string }

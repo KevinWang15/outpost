@@ -301,6 +301,8 @@ pub(super) struct Editing {
     tool: String,
     /// The conversation each coding tool would resume in this session, for switching tools.
     conversations: Value,
+    /// Every conversation ID each coding tool has had in this session, newest first.
+    remembered: Value,
 }
 
 /// One form for New session and Edit session, as the web's two dialogs share their fields.
@@ -346,7 +348,14 @@ pub(super) struct SessionForm {
     pub(super) reveal: FieldReveal,
     /// Loading the server's machines, or the machine's coding tools, failed.
     pub(super) lookup_failed: bool,
-    _subscriptions: [Subscription; 7],
+    /// Edit source: the settings as one JSON document, shown in place of the fields.
+    source: Entity<TextBoxState>,
+    pub(super) source_open: bool,
+    /// Edit session's Start command and its note, as the helper words them, and the
+    /// number of the latest request, so an older answer never replaces a newer one.
+    pub(super) start_command: Option<(String, String)>,
+    start_command_seq: u64,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl SessionForm {
@@ -423,6 +432,7 @@ impl SessionForm {
                     if s.form.tool != next {
                         s.form.tool = next;
                         s.form.follow_tool_conversation(cx);
+                        s.request_start_command(cx);
                         cx.notify();
                     }
                 }
@@ -549,6 +559,26 @@ impl SessionForm {
                 .placeholder(r#"{ "docs": { "type": "http", "url": "https://example.com/mcp" } }"#)
                 .auto_grow(2, 14)
         });
+        let source = cx.new(|cx| TextBoxState::new(cx).auto_grow(16, 40));
+        // The Start command follows what it is made of: tool, conversation, instructions,
+        // model and arguments.
+        let follow = |s: &mut Workspace, _, event: &InputEvent, cx: &mut Context<Workspace>| {
+            if matches!(event, InputEvent::Change(_)) {
+                s.request_start_command(cx);
+            }
+        };
+        let mut follows: Vec<Subscription> = [&conversation, &model, &args]
+            .into_iter()
+            .map(|input| cx.subscribe(input, follow))
+            .collect();
+        follows.push(cx.subscribe(
+            &instructions,
+            |s: &mut Workspace, _, event: &TextBoxEvent, cx| {
+                if matches!(event, TextBoxEvent::Change(_)) {
+                    s.request_start_command(cx);
+                }
+            },
+        ));
 
         Self {
             origin: String::new(),
@@ -584,7 +614,14 @@ impl SessionForm {
             field_error: None,
             reveal: FieldReveal::default(),
             lookup_failed: false,
-            _subscriptions: [name_sub, server_sub, machine_sub, tool_sub, dir_sub, branch_sub, proxy_sub],
+            source,
+            source_open: false,
+            start_command: None,
+            start_command_seq: 0,
+            _subscriptions: [name_sub, server_sub, machine_sub, tool_sub, dir_sub, branch_sub, proxy_sub]
+                .into_iter()
+                .chain(follows)
+                .collect(),
         }
     }
 
@@ -643,6 +680,9 @@ impl SessionForm {
         self.branch.update(cx, |b, cx| b.set_value_silent("", cx));
         self.fork_directory.clear();
         self.reset_inputs(cx);
+        self.source.update(cx, |t, cx| t.set_value_silent("", cx));
+        self.source_open = false;
+        self.start_command = None;
     }
 
     /// Fill the form with a session's settings, as the helper sends them (`sessionSettings`).
@@ -650,9 +690,21 @@ impl SessionForm {
         self.origin = strval(e, "origin");
         self.account_id = strval(e, "accountId");
         self.target = strval(e, "target");
-        self.tool = strval(e, "tool");
         self.options = Value::Null;
         self.clear(cx);
+        self.fill(e, cx);
+        if let Some(editing) = self.editing.as_mut() {
+            editing.loaded = true;
+            editing.tool = self.tool.clone();
+            editing.conversations = e["conversations"].clone();
+            editing.remembered = e["remembered"].clone();
+        }
+    }
+
+    /// Set the fields to settings as the helper words them for the form: name, tool,
+    /// directory, conversation, delivery and launch draft.
+    fn fill(&mut self, e: &Value, cx: &mut Context<Workspace>) {
+        self.tool = strval(e, "tool");
         let set = |input: &Entity<InputState>, value: &Value, cx: &mut App| {
             let value = value.as_str().unwrap_or_default().to_owned();
             input.update(cx, |i, cx| i.set_value_silent(value, cx));
@@ -680,11 +732,26 @@ impl SessionForm {
         self.delivery_auto = e["delivery"] != "manual";
         // Open when something in it is set, as the web's disclosure does.
         self.launch_open = self.configured_launch_summary(cx).is_some();
-        if let Some(editing) = self.editing.as_mut() {
-            editing.loaded = true;
-            editing.tool = self.tool.clone();
-            editing.conversations = e["conversations"].clone();
-        }
+    }
+
+    /// The conversation IDs this session has had with the form's coding tool, newest first.
+    pub(super) fn remembered(&self) -> Vec<String> {
+        self.editing
+            .as_ref()
+            .map(|e| {
+                items(&e.remembered[self.tool.as_str()])
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub(super) fn set_conversation(&self, value: &str, cx: &mut App) {
+        let value = value.to_owned();
+        self.conversation
+            .update(cx, |c, cx| c.set_value_silent(value, cx));
     }
 
     /// Switching coding tool in Edit session resumes what that tool last had in this session.
@@ -720,6 +787,15 @@ impl SessionForm {
                 "proxy": self.proxy,
             },
         })
+    }
+
+    /// Edit session's form as the helper reads it (`EditForm`): the session form, with
+    /// its conversation and message delivery.
+    fn edit_wire(&self, cx: &App) -> Value {
+        let mut form = self.wire(cx);
+        form["conversation"] = json!(self.conversation.read(cx).value());
+        form["delivery"] = json!(if self.delivery_auto { "auto" } else { "manual" });
+        form
     }
 
     /// What a field holds, as the helper receives it, to tell when it was edited.
@@ -1167,7 +1243,6 @@ impl Workspace {
         if !self.form_ready() {
             return;
         }
-        let mut form = self.form.wire(cx);
         if let Some(editing) = &self.form.editing {
             let Some(pane) = self.panes.get(&editing.pane) else {
                 self.show_error(
@@ -1178,15 +1253,14 @@ impl Workspace {
                 );
                 return;
             };
-            form["conversation"] = json!(self.form.conversation.read(cx).value());
-            form["delivery"] = json!(if self.form.delivery_auto {
-                "auto"
-            } else {
-                "manual"
-            });
-            pane.read(cx)
-                .command("saveSession", json!({ "form": form }));
+            let mut save = json!({ "form": self.form.edit_wire(cx) });
+            // From Edit source, the document is what is saved.
+            if self.form.source_open {
+                save["source"] = json!(self.form.source.read(cx).value());
+            }
+            pane.read(cx).command("saveSession", save);
         } else {
+            let mut form = self.form.wire(cx);
             // Only a directory the user confirmed is new is created, and only by this request.
             form["createDirectory"] = json!(std::mem::take(&mut self.form.create_directory));
             if let Some(Fork::Of { remote, .. }) = &self.form.forking {
@@ -1310,6 +1384,7 @@ impl Workspace {
             loaded: false,
             tool: String::new(),
             conversations: Value::Null,
+            remembered: Value::Null,
         });
         self.split_at = None;
         self.show(Page::SessionForm, w, cx);
@@ -1338,6 +1413,7 @@ impl Workspace {
         self.message.clear();
         self.form.cancel_directory_lookups(false, cx);
         self.sync_tool_select(cx);
+        self.request_start_command(cx);
         // The same check New session makes, so uninstalled tools show as such.
         self.form.lookup_failed = false;
         self.call(json!({
@@ -1348,11 +1424,12 @@ impl Workspace {
         }));
     }
 
-    /// Edit session saved. A running session asks to restart when its next start would differ.
+    /// Edit session saved. A running session asks to restart when its next start would
+    /// differ, showing what the restart runs, as the web asks.
     pub(super) fn handle_session_saved(
         &mut self,
         id: Id,
-        restart: bool,
+        e: &Value,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1370,14 +1447,25 @@ impl Workspace {
         if self.page == Page::SessionForm {
             self.select(id, w, cx);
         }
-        if !restart {
+        if e["restart"] != true {
             self.show_toast(Some(id), "Session saved".into(), false, cx);
             return;
         }
+        let working = if e["working"] == true {
+            "This session is working right now; restarting will interrupt the current turn.\n\n"
+        } else {
+            ""
+        };
+        let detail = format!(
+            "Your changes have been saved. This session is still running with its previous settings. Close and restart it now so the changes take effect?\n\n{working}Next start command:\n{}\n{} in {}",
+            strval(e, "command"),
+            strval(e, "tool"),
+            strval(e, "rootDir"),
+        );
         confirm(
-            "Restart the coding tool now?",
-            "Your changes are saved. The session keeps running with its previous settings until its coding tool restarts; restarting interrupts a turn in progress.",
-            ["Later", "Restart now"],
+            &format!("Restart {}?", strval(e, "name")),
+            &detail,
+            ["Later", "Close and restart now"],
             w,
             cx,
             move |s, _, cx| {
@@ -1386,6 +1474,95 @@ impl Workspace {
                 }
             },
         );
+    }
+
+    /// Ask for Edit session's Start command with the form as it is now.
+    pub(super) fn request_start_command(&mut self, cx: &mut Context<Self>) {
+        let Some(editing) = self.form.editing.as_ref().filter(|e| e.loaded) else {
+            return;
+        };
+        let Some(pane) = self.panes.get(&editing.pane) else {
+            return;
+        };
+        if self.form.tool.is_empty() {
+            return;
+        }
+        self.form.start_command_seq += 1;
+        pane.read(cx).command(
+            "startCommand",
+            json!({
+                "seq": self.form.start_command_seq,
+                "tool": self.form.tool,
+                "conversation": self.form.conversation.read(cx).value(),
+                "draft": {
+                    "instructions": self.form.instructions.read(cx).value(),
+                    "model": self.form.model.read(cx).value(),
+                    "args": self.form.args.read(cx).value(),
+                },
+            }),
+        );
+    }
+
+    pub(super) fn handle_start_command(&mut self, id: Id, e: &Value, cx: &mut Context<Self>) {
+        let current = self.form.editing.as_ref().is_some_and(|editing| editing.pane == id);
+        if current && e["seq"].as_u64() == Some(self.form.start_command_seq) {
+            self.form.start_command = Some((strval(e, "command"), strval(e, "note")));
+            cx.notify();
+        }
+    }
+
+    /// Edit source, and back to the form. The helper words the document and reads it,
+    /// as the web does; a document it cannot read stays open as typed.
+    pub(super) fn toggle_source(&mut self, cx: &mut Context<Self>) {
+        let Some(pane) = self
+            .form
+            .editing
+            .as_ref()
+            .and_then(|editing| self.panes.get(&editing.pane))
+        else {
+            return;
+        };
+        if self.form.source_open {
+            let source = self.form.source.read(cx).value().to_owned();
+            pane.read(cx)
+                .command("readSessionSource", json!({ "source": source }));
+        } else {
+            pane.read(cx)
+                .command("sessionSource", json!({ "form": self.form.edit_wire(cx) }));
+        }
+    }
+
+    pub(super) fn handle_session_source(&mut self, id: Id, e: &Value, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.form.editing.as_ref().is_some_and(|editing| editing.pane == id) {
+            return;
+        }
+        let source = strval(e, "source");
+        self.form.source.update(cx, |t, cx| t.set_value_silent(source, cx));
+        self.form.source_open = true;
+        self.form.field_error = None;
+        self.form.close_all(cx);
+        self.form.source.read(cx).focus_handle(cx).focus(w, cx);
+        cx.notify();
+    }
+
+    pub(super) fn handle_session_source_read(&mut self, id: Id, e: &Value, cx: &mut Context<Self>) {
+        if !self.form.editing.as_ref().is_some_and(|editing| editing.pane == id) {
+            return;
+        }
+        self.form.reset_inputs(cx);
+        self.form.fill(e, cx);
+        self.form.source_open = false;
+        self.form.field_error = None;
+        self.sync_tool_select(cx);
+        self.request_start_command(cx);
+        cx.notify();
+    }
+
+    /// Resume one of the conversations this session has had with the form's tool.
+    pub(super) fn choose_conversation(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.form.set_conversation(id, cx);
+        self.request_start_command(cx);
+        cx.notify();
     }
 
     pub(super) fn session_form_view(&self, cx: &Context<Self>) -> Div {
@@ -1566,6 +1743,16 @@ impl Workspace {
                 .child(label_row)
                 .child(marked(styled_select(&self.form.tool_select), &problem))
                 .children(problem.map(|m| field_problem_note(m, &self.form.reveal)));
+            if let Some(e) = editing.filter(|e| e.loaded && !e.tool.is_empty() && e.tool != self.form.tool) {
+                let before = harness_label(&e.tool);
+                body = body.child(text(
+                    format!(
+                        "Switching from {before} to {tool_name} preserves earlier {before} conversation IDs on this session."
+                    ),
+                    11.5,
+                    0x7e7e7e,
+                ));
+            }
 
             if !creating {
                 // The session exists: only the tools matter, not whether a new one could start.
@@ -1607,7 +1794,7 @@ impl Workspace {
         }
         target_card = target_card.child(tool_section);
 
-        // Card 2: Session details (Name + live-autocompleting Working directory)
+        // Card 2: Session details (Name + live-autocompleting Project directory)
         let directory_hint = text("Live machine suggestions · Tab to complete", 11.5, 0x7e7e7e);
         let reveal = &self.form.reveal;
         let name_problem = self.form.field_problem("name", cx);
@@ -1617,16 +1804,23 @@ impl Workspace {
                 col()
                     .gap(px(7.))
                     .p(px(16.))
-                    .child(field_label("Session name"))
+                    .child(field_label("Name"))
                     .child(marked(field(&self.form.name), &name_problem))
-                    .children(name_problem.map(|m| field_problem_note(m, reveal))),
+                    .children(name_problem.map(|m| field_problem_note(m, reveal)))
+                    .when(!creating, |c| {
+                        c.child(text(
+                            "Yours to choose; it also sets the session’s @handle in chat.",
+                            11.5,
+                            0x7e7e7e,
+                        ))
+                    }),
             )
             .child(card_divider())
             .child(
                 col()
                     .gap(px(8.))
                     .p(px(16.))
-                    .child(field_label("Working directory"))
+                    .child(field_label("Project directory"))
                     .child(marked(
                         path_input(&self.form.directory).rounded(px(8.)),
                         &directory_problem,
@@ -1681,20 +1875,57 @@ impl Workspace {
         );
         if !creating {
             let conversation_problem = self.form.field_problem("conversation", cx);
+            let conversation = self.form.conversation_value(cx);
+            let mut actions = row().gap(px(6.));
+            let remembered = self.form.remembered();
+            if !remembered.is_empty() {
+                actions = actions.child(self.remembered_menu(&remembered, conversation.trim(), cx));
+            }
+            if !conversation.trim().is_empty() {
+                actions = actions.child(subtle_action(
+                    "start-fresh",
+                    LucideIcon::X,
+                    "Start fresh",
+                    false,
+                    cx,
+                    |s, _, cx| s.choose_conversation("", cx),
+                ));
+            }
+            let mut preview = col()
+                .gap(px(4.))
+                .p(px(10.))
+                .rounded(px(8.))
+                .bg(rgb(0x121212))
+                .border_1()
+                .border_color(rgb(0x262626))
+                .child(text("START COMMAND", 10., 0x808080).font_weight(FontWeight::SEMIBOLD));
+            if let Some((command, note)) = &self.form.start_command {
+                preview = preview
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(0xd4d4d4))
+                            .font_family(crate::terminal::FAMILY)
+                            .child(command.clone()),
+                    )
+                    .child(text(note.clone(), 11.5, 0x7e7e7e));
+            }
             details_card = details_card
                 .child(card_divider())
                 .child(
                     col()
                         .gap(px(7.))
                         .p(px(16.))
-                        .child(field_label("Resume conversation ID"))
+                        .child(
+                            row()
+                                .w_full()
+                                .justify_between()
+                                .child(field_label("Resume conversation ID"))
+                                .child(actions),
+                        )
                         .child(marked(mono_field(&self.form.conversation), &conversation_problem))
                         .children(conversation_problem.map(|m| field_problem_note(m, reveal)))
-                        .child(text(
-                            format!("The {tool_name} conversation this session continues. Clear it to start a fresh one."),
-                            11.5,
-                            0x7e7e7e,
-                        )),
+                        .child(preview),
                 )
                 .child(card_divider())
                 .child(
@@ -1714,7 +1945,7 @@ impl Workspace {
                 );
         }
 
-        // Card 3: Collapsible Launch options (Program arguments & Environment variables)
+        // Card 3: Collapsible Launch options (Arguments & Environment variables)
         let launch_summary = self.form.configured_launch_summary(cx);
         let launch_open = self.form.launch_open;
         let launch_header = div()
@@ -1937,7 +2168,7 @@ impl Workspace {
                     col()
                         .gap(px(7.))
                         .p(px(16.))
-                        .child(field_label("Program arguments"))
+                        .child(field_label("Arguments"))
                         .child(marked(mono_field(&self.form.args), &args_problem))
                         .children(args_problem.map(|m| field_problem_note(m, reveal)))
                         .child(text(
@@ -2005,16 +2236,107 @@ impl Workspace {
             })
             .when_some(disabled_reason, |r, reason| {
                 r.child(text(reason, 12., 0x808080))
+            })
+            .when(!creating, |r| {
+                let (icon, label) = if self.form.source_open {
+                    (LucideIcon::ListChecks, "Edit as form")
+                } else {
+                    (LucideIcon::Braces, "Edit source")
+                };
+                r.child(div().flex_1()).child(
+                    Button::new("toggle-session-source")
+                        .secondary()
+                        .leading_icon(icon)
+                        .label(label)
+                        .disabled(self.form.busy || editing.is_some_and(|e| !e.loaded))
+                        .on_click(cx.listener(|s, _, _, cx| s.toggle_source(cx))),
+                )
             });
 
-        col()
-            .w_full()
-            .gap(px(16.))
-            .child(header)
-            .child(target_card)
+        let page = col().w_full().gap(px(16.)).child(header);
+        if self.form.source_open {
+            // Edit source: the settings as one document, in place of the fields.
+            let source = card().child(
+                col()
+                    .gap(px(7.))
+                    .p(px(16.))
+                    .child(field_label("Settings"))
+                    .child(
+                        text_area(&self.form.source)
+                            .w_full()
+                            .font_family(crate::terminal::FAMILY),
+                    )
+                    .child(text(
+                        r#"JSON with name, tool, rootDir, conversation (or null), delivery ("auto" or "manual"), instructions, model, mode, mcpServers, args, env and proxy (or null)."#,
+                        11.5,
+                        0x7e7e7e,
+                    )),
+            );
+            return page.child(source).child(footer);
+        }
+        page.child(target_card)
             .child(details_card)
             .child(launch_card)
             .child(footer)
+    }
+
+    /// The conversations this session has had with the form's tool, to resume one.
+    fn remembered_menu(&self, remembered: &[String], current: &str, cx: &Context<Self>) -> AnyElement {
+        let open = self.overlay == Some(OverlayMenu::Remembered);
+        let entries = remembered
+            .iter()
+            .map(|id| {
+                let chosen = id.clone();
+                MenuEntry::checkbox_item(
+                    id.clone(),
+                    id == current,
+                    cx.listener(move |s, _: &ClickEvent, _, cx| {
+                        s.overlay = None;
+                        s.choose_conversation(&chosen, cx);
+                    }),
+                )
+            })
+            .collect::<Vec<_>>();
+        let trigger = div()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |s, _: &MouseDownEvent, _, cx| {
+                    s.overlay = (!open).then_some(OverlayMenu::Remembered);
+                    cx.notify();
+                }),
+            )
+            .child(
+                row()
+                    .id("remembered-conversations")
+                    .gap(px(5.))
+                    .px(px(9.))
+                    .py(px(4.))
+                    .rounded(px(7.))
+                    .border_1()
+                    .border_color(rgb(0x2e2e2e))
+                    .bg(rgb(if open { 0x222222 } else { 0x161616 }))
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(0xd4d4d4))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(0x222222)))
+                    .child(lucide_icon(LucideIcon::RotateCcwClock).size(px(12.)))
+                    .child("Remembered")
+                    .child(lucide_icon(LucideIcon::ChevronDown).size(px(11.))),
+            );
+        dropdown_menu("remembered-conversations-menu", open)
+            .trigger(trigger)
+            .min_width(px(260.))
+            .max_width(px(420.))
+            .max_height(px(320.))
+            .on_close(cx.listener(|s, _, _, cx| {
+                if s.overlay == Some(OverlayMenu::Remembered) {
+                    s.overlay = None;
+                    cx.notify();
+                }
+            }))
+            .entries(entries)
+            .into_any_element()
     }
 }
 

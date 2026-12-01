@@ -186,7 +186,11 @@ impl Workspace {
                     if matches!(e["op"].as_str(), Some("targets" | "options")) {
                         self.form.lookup_failed = true;
                     }
-                    if matches!(e["op"].as_str(), Some("create" | "saveSession")) {
+                    // A field the error names is marked, unless Edit source shows a
+                    // document in place of the fields.
+                    if matches!(e["op"].as_str(), Some("create" | "saveSession" | "sessionSource"))
+                        && !self.form.source_open
+                    {
                         self.form.mark_field(e["field"].as_str(), &error_message, cx);
                     }
                     self.sync_machine_select(cx);
@@ -244,7 +248,23 @@ impl Workspace {
             }
             "sessionSaved" => {
                 if let Some(&id) = self.remote.get(&n) {
-                    self.handle_session_saved(id, e["restart"] == true, w, cx);
+                    self.handle_session_saved(id, &e, w, cx);
+                }
+            }
+            "startCommand" => {
+                if let Some(&id) = self.remote.get(&n) {
+                    self.handle_start_command(id, &e, cx);
+                }
+                return;
+            }
+            "sessionSource" => {
+                if let Some(&id) = self.remote.get(&n) {
+                    self.handle_session_source(id, &e, w, cx);
+                }
+            }
+            "sessionSourceRead" => {
+                if let Some(&id) = self.remote.get(&n) {
+                    self.handle_session_source_read(id, &e, cx);
                 }
             }
             "submitted" => {

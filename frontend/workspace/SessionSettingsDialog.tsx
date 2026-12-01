@@ -232,7 +232,7 @@ export default function SessionSettingsDialog({
               <small>Yours to choose; it also sets the session’s @handle in chat.</small>
             </label>
             <fieldset className="field" data-error-field="tool">
-              <legend className="label">Coding harness</legend>
+              <legend className="label">Coding tool</legend>
               <div className="toggle-group">
                 {selectableTools.map(value => (
                   <label key={value} className="toggle">
@@ -359,7 +359,7 @@ export default function SessionSettingsDialog({
             />
             <small>
               JSON with name, tool, rootDir, conversation (or null), delivery ("auto" or "manual"), instructions, model,
-              mode, mcpServers, args and env.
+              mode, mcpServers, args, env and proxy (or null).
             </small>
           </label>
         )}

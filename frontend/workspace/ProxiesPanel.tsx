@@ -4,10 +4,13 @@ import { useId, useState, type FormEvent } from 'react'
 import { ChevronDown, Globe, Pencil, Plug, Plus, Trash2 } from 'lucide-react'
 import {
   defaultNoProxy,
+  proxyDefaultPorts,
+  proxyFormInput,
   proxyProblem,
+  proxySummary,
+  proxyTestMessage,
   proxyTypeLabels,
   proxyTypes,
-  type ProxyInput,
   type ProxyTestResult,
   type ProxyType,
   type ProxyView,
@@ -17,12 +20,6 @@ import { Confirm, Dialog } from '../ui/Dialog'
 import { useShowError } from '../ui/error-context'
 import { useToast } from '../ui/toast-context'
 import type { useProxies } from './useProxies'
-
-/** The port each type usually listens on. */
-const defaultPorts: Record<ProxyType, number> = { http: 3128, socks5: 1080 }
-
-const address = (proxy: ProxyView) =>
-  `${proxy.type === 'socks5' ? 'socks5' : proxy.tls ? 'https' : 'http'}://${proxy.host}:${proxy.port}`
 
 export function ProxiesPanel({ targetId, state }: { targetId: string; state: ReturnType<typeof useProxies> }) {
   const { proxies, error, refresh } = state
@@ -36,12 +33,8 @@ export function ProxiesPanel({ targetId, state }: { targetId: string; state: Ret
   async function test(proxy: ProxyView) {
     setTesting(proxy.id)
     try {
-      const result = await api<ProxyTestResult>(`/targets/${targetId}/proxies/${proxy.id}/test`, 'POST')
-      const host = new URL(result.url).hostname
       toast(
-        result.direct
-          ? `Reached ${host} directly in ${result.milliseconds} ms: it is in ${proxy.name}’s No proxy list`
-          : `Reached ${host} through ${proxy.name} in ${result.milliseconds} ms`,
+        proxyTestMessage(proxy, await api<ProxyTestResult>(`/targets/${targetId}/proxies/${proxy.id}/test`, 'POST')),
       )
     } catch (problem) {
       showError('Could not reach the network through the proxy', problem)
@@ -96,11 +89,7 @@ export function ProxiesPanel({ targetId, state }: { targetId: string; state: Ret
                 <li key={proxy.id} className="proxy-row">
                   <span className="proxy-name">
                     <strong>{proxy.name}</strong>
-                    <small>
-                      {address(proxy)}
-                      {proxy.username ? ` · signs in as ${proxy.username}` : ''}
-                      {proxy.skipTlsVerify ? ' · certificate not checked' : ''}
-                    </small>
+                    <small>{proxySummary(proxy)}</small>
                   </span>
                   <button
                     className="button small"
@@ -175,31 +164,29 @@ function ProxyDialog({
   const id = useId()
   const [type, setType] = useState<ProxyType>(proxy?.type ?? 'http')
   const [tls, setTls] = useState(proxy?.tls ?? false)
-  const [port, setPort] = useState(String(proxy?.port ?? defaultPorts.http))
+  const [port, setPort] = useState(String(proxy?.port ?? proxyDefaultPorts.http))
   const [busy, setBusy] = useState(false)
   const [clearPassword, setClearPassword] = useState(false)
   const failure = proxy ? 'Could not save the proxy' : 'Could not add the proxy'
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const data = new FormData(event.currentTarget)
-    const text = (name: string) => String(data.get(name) ?? '').trim()
-    const username = text('username') || null
-    // An empty field keeps a stored password (undefined), and a new proxy has none.
-    const typed = String(data.get('password') ?? '') || (proxy ? undefined : null)
-    const password = clearPassword || username === null ? null : typed
-    const input: ProxyInput = {
-      name: text('name'),
-      type,
-      host: text('host'),
-      port: Number(port),
-      username,
-      ...(password === undefined ? {} : { password }),
-      tls: type === 'http' && tls,
-      skipTlsVerify: type === 'http' && tls && data.get('skipTlsVerify') === 'on',
-      noProxy: text('noProxy')
-        .split(/[\s,]+/)
-        .filter(Boolean),
-    }
+    const text = (name: string) => String(data.get(name) ?? '')
+    const input = proxyFormInput(
+      {
+        name: text('name'),
+        type,
+        host: text('host'),
+        port,
+        username: text('username'),
+        password: text('password'),
+        clearPassword,
+        tls,
+        skipTlsVerify: data.get('skipTlsVerify') === 'on',
+        noProxy: text('noProxy'),
+      },
+      proxy !== null,
+    )
     const problem = proxyProblem(input)
     if (problem) return showError(failure, problem)
     setBusy(true)
@@ -244,7 +231,7 @@ function ProxyDialog({
                   checked={type === value}
                   onChange={() => {
                     // A port left at the other type's usual one follows the type.
-                    if (port === String(defaultPorts[type])) setPort(String(defaultPorts[value]))
+                    if (port === String(proxyDefaultPorts[type])) setPort(String(proxyDefaultPorts[value]))
                     setType(value)
                   }}
                 />

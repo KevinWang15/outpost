@@ -8,7 +8,17 @@ impl Workspace {
             .mx_auto()
             .gap(px(11.))
             .py(px(55.));
-        if !self.tabs.is_empty() {
+        // Manage proxies returns to the session form it came from.
+        let back = if page == Page::Proxies {
+            Some(if self.form.editing.is_some() {
+                "Back to Edit session"
+            } else {
+                "Back to New session"
+            })
+        } else {
+            (!self.tabs.is_empty()).then_some("Back to terminal")
+        };
+        if let Some(back) = back {
             content = content.child(
                 row().child(
                     div()
@@ -29,9 +39,15 @@ impl Workspace {
                         .text_size(px(13.))
                         .text_color(rgb(MUTED))
                         .hover(|s| s.bg(rgb(0x1a1a1a)).text_color(rgb(0xffffff)))
-                        .on_click(cx.listener(|s, _, w, cx| s.show(Page::Terminal, w, cx)))
+                        .on_click(cx.listener(|s, _, w, cx| {
+                            if s.page == Page::Proxies {
+                                s.close_proxies(w, cx)
+                            } else {
+                                s.show(Page::Terminal, w, cx)
+                            }
+                        }))
                         .child(lucide_icon(LucideIcon::ArrowLeft).size(px(14.)))
-                        .child("Back to terminal")
+                        .child(back)
                         .child(kbd("Esc").ml(px(4.)).bg(rgb(0x161616))),
                 ),
             );
@@ -46,6 +62,9 @@ impl Workspace {
             Page::Choose | Page::Switch => {}
             Page::SessionForm => {
                 content = content.child(self.session_form_view(cx));
+            }
+            Page::Proxies => {
+                content = content.child(self.proxies_view(cx));
             }
             Page::Compose => {}
             Page::Terminal => {}

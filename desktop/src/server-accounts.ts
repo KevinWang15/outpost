@@ -128,7 +128,7 @@ export class ServerAccounts {
   private async request(
     entry: SavedServerLogin,
     path: string,
-    options: { signal?: AbortSignal; method?: string; body?: unknown } = {},
+    options: { signal?: AbortSignal; method?: string; body?: unknown; timeoutMs?: number } = {},
   ) {
     this.require(entry)
     const signal = options.signal ? AbortSignal.any([options.signal, this.lifetime.signal]) : this.lifetime.signal

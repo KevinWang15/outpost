@@ -1040,3 +1040,176 @@ test(
     await once(child, 'exit')
   },
 )
+
+test("Manage proxies: a machine's proxies on one server account, worded as the web's", { timeout: 20000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'outpost-proxies-test-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const credential = 'op_app_' + 'd'.repeat(43)
+  const login = { account: { id: 'account', name: 'Test', email: null }, expiresAt: Date.now() + 600000 }
+  const office = 'b'.repeat(32)
+  let proxies: Array<Record<string, unknown>> = []
+  const requests: Array<{ method: string; url: string; body: unknown }> = []
+  const server = createServer(async (req, res) => {
+    if (req.headers.authorization !== 'Bearer ' + credential) return void res.writeHead(401).end()
+    res.setHeader('Content-Type', 'application/json')
+    if (req.url === '/api/desktop/account') return void res.end(JSON.stringify(login))
+    if (req.url === '/api/desktop/targets') return void res.end(JSON.stringify([{ id: 'machine-1', name: 'Devbox' }]))
+    if (req.url === '/api/desktop/targets/machine-1/sessions') return void res.end('[]')
+    if (!req.url?.startsWith('/api/desktop/targets/machine-1/proxies')) return void res.writeHead(404).end()
+    let text = ''
+    for await (const chunk of req) text += chunk.toString()
+    const body = text ? JSON.parse(text) : undefined
+    requests.push({ method: req.method!, url: req.url, body })
+    const view = (input: Record<string, unknown>, id: string) => {
+      const { password, ...rest } = input
+      return { id, ...rest, hasPassword: Boolean(password) }
+    }
+    if (req.method === 'GET') return void res.end(JSON.stringify(proxies))
+    if (req.method === 'POST' && req.url.endsWith('/test')) {
+      if (req.url.includes(office))
+        return void res.end(
+          JSON.stringify({ url: 'http://captive.apple.com/hotspot-detect.html', milliseconds: 80, direct: false }),
+        )
+      res.writeHead(502)
+      return void res.end(
+        JSON.stringify({ message: 'Could not reach captive.apple.com:80 through Home: connect ECONNREFUSED.' }),
+      )
+    }
+    if (req.method === 'POST') {
+      proxies.push(view(body, office))
+      res.writeHead(201)
+      return void res.end(JSON.stringify(proxies.at(-1)))
+    }
+    if (req.method === 'PUT') {
+      proxies = proxies.map(item => (item.id === office ? view(body, office) : item))
+      return void res.end(JSON.stringify(proxies[0]))
+    }
+    if (req.method === 'DELETE') {
+      proxies = []
+      return void res.writeHead(204).end()
+    }
+    res.writeHead(404).end()
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const address = server.address()
+  assert(address && typeof address === 'object')
+  const origin = 'http://127.0.0.1:' + address.port
+  await new ServerTrust(join(dir, 'server-trust.json'), async () => true).ensure(origin)
+  await new ServerLoginStore(join(dir, 'server-logins.json')).put({
+    origin,
+    token: credential,
+    account: login.account,
+    expiresAt: login.expiresAt,
+  })
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../dist/outpost-helper.cjs', import.meta.url)), dir], {
+    stdio: ['pipe', 'pipe', 'inherit'],
+  })
+  t.after(() => child.kill())
+  const events: Array<Record<string, unknown>> = []
+  const waiters: Array<() => void> = []
+  createInterface({ input: child.stdout }).on('line', line => {
+    events.push(JSON.parse(line))
+    for (const wake of waiters.splice(0)) wake()
+  })
+  const waitFor = async (predicate: (e: Record<string, unknown>) => boolean) => {
+    const deadline = Date.now() + 8000
+    while (true) {
+      const index = events.findIndex(predicate)
+      if (index !== -1) return events.splice(index, 1)[0]!
+      if (Date.now() > deadline) throw new Error(`Timed out waiting for event; seen: ${JSON.stringify(events)}`)
+      await new Promise<void>(resolve => {
+        waiters.push(resolve)
+        setTimeout(resolve, 100)
+      })
+    }
+  }
+  const scope = { window: 1, origin, accountId: 'account', target: 'machine-1' }
+  const send = (cmd: object) => child.stdin.write(JSON.stringify({ ...scope, ...cmd }) + '\n')
+  await waitFor(e => e.event === 'accounts')
+
+  send({ op: 'proxies' })
+  const empty = await waitFor(e => e.event === 'proxies')
+  assert.deepEqual(empty.proxies, [])
+  assert.deepEqual(empty.defaults, { noProxy: ['localhost', '127.0.0.1', '::1'], ports: { http: 3128, socks5: 1080 } })
+  assert.equal(empty.target, 'machine-1')
+
+  // The form as typed becomes the web's input: trimmed, the port a number, No proxy a list.
+  const form = {
+    name: ' Office ',
+    type: 'http',
+    host: 'proxy.example.com ',
+    port: '8443',
+    username: 'me',
+    password: 'secret',
+    clearPassword: false,
+    tls: true,
+    skipTlsVerify: true,
+    noProxy: 'localhost, .corp.example\n10.0.0.0/8',
+  }
+  send({ op: 'saveProxy', form })
+  assert.deepEqual(await waitFor(e => e.event === 'proxySaved'), {
+    event: 'proxySaved',
+    ...scope,
+    id: office,
+    added: true,
+  })
+  const listed = await waitFor(e => e.event === 'proxies')
+  assert.equal(
+    (listed.proxies as Array<{ summary: string }>)[0]!.summary,
+    'https://proxy.example.com:8443 · signs in as me · certificate not checked',
+  )
+  assert.deepEqual(requests.at(-2), {
+    method: 'POST',
+    url: '/api/desktop/targets/machine-1/proxies',
+    body: {
+      name: 'Office',
+      type: 'http',
+      host: 'proxy.example.com',
+      port: 8443,
+      username: 'me',
+      password: 'secret',
+      tls: true,
+      skipTlsVerify: true,
+      noProxy: ['localhost', '.corp.example', '10.0.0.0/8'],
+    },
+  })
+
+  // An edit with the password left empty keeps it: the field is left out.
+  send({ op: 'saveProxy', id: office, form: { ...form, password: '', type: 'socks5' } })
+  assert.equal((await waitFor(e => e.event === 'proxySaved')).added, false)
+  await waitFor(e => e.event === 'proxies')
+  const put = [...requests].reverse().find(item => item.method === 'PUT')!
+  assert.equal(put.url, `/api/desktop/targets/machine-1/proxies/${office}`)
+  assert.equal('password' in (put.body as object), false)
+  assert.equal((put.body as { tls: boolean }).tls, false, 'TLS is for HTTP proxies only')
+
+  // A form the web would refuse is refused before it reaches the server.
+  const sent = requests.length
+  send({ op: 'saveProxy', form: { ...form, name: 'Other', port: '' } })
+  const refused = await waitFor(e => e.event === 'error' && e.op === 'saveProxy')
+  assert.equal(refused.title, 'Could not add the proxy')
+  assert.match(String(refused.message), /port from 1 to 65535/)
+  assert.equal(requests.length, sent)
+
+  send({ op: 'testProxy', id: office, name: 'Office' })
+  assert.equal(
+    (await waitFor(e => e.event === 'proxyTested')).message,
+    'Reached captive.apple.com through Office in 80 ms',
+  )
+  send({ op: 'testProxy', id: 'c'.repeat(32), name: 'Home' })
+  const failed = await waitFor(e => e.event === 'error' && e.op === 'testProxy')
+  assert.equal(failed.title, 'Could not reach the network through the proxy')
+  assert.match(String(failed.message), /ECONNREFUSED/)
+
+  send({ op: 'removeProxy', id: office })
+  assert.deepEqual((await waitFor(e => e.event === 'proxies')).proxies, [])
+  assert.equal(
+    [...requests].reverse().find(item => item.method === 'DELETE')!.url,
+    `/api/desktop/targets/machine-1/proxies/${office}`,
+  )
+
+  child.stdin.end()
+  await once(child, 'exit')
+})

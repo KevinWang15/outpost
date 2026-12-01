@@ -71,6 +71,63 @@ export interface ProxyTestResult {
 
 export const proxyView = ({ password, ...proxy }: Proxy): ProxyView => ({ ...proxy, hasPassword: password !== null })
 
+/** The port each type usually listens on, a new proxy's default. */
+export const proxyDefaultPorts: Record<ProxyType, number> = { http: 3128, socks5: 1080 }
+
+/** Add or Edit proxy as typed, in the web's dialog and Outpost Desktop's form alike. */
+export interface ProxyForm {
+  name: string
+  type: ProxyType
+  host: string
+  port: string
+  username: string
+  password: string
+  /** Edit: remove the stored password. */
+  clearPassword: boolean
+  tls: boolean
+  skipTlsVerify: boolean
+  /** Separated by commas, spaces or lines. */
+  noProxy: string
+}
+
+/** What a proxy form saves. On an edit, an empty password field keeps the stored
+ * password (left out); a new proxy without one has none. */
+export function proxyFormInput(form: ProxyForm, editing: boolean): ProxyInput {
+  const username = form.username.trim() || null
+  const typed = form.password || (editing ? undefined : null)
+  const password = form.clearPassword || username === null ? null : typed
+  const tls = form.type === 'http' && form.tls
+  return {
+    name: form.name.trim(),
+    type: form.type,
+    host: form.host.trim(),
+    port: Number(form.port.trim() || NaN),
+    username,
+    ...(password === undefined ? {} : { password }),
+    tls,
+    skipTlsVerify: tls && form.skipTlsVerify,
+    noProxy: form.noProxy.split(/[\s,]+/).filter(Boolean),
+  }
+}
+
+/** A proxy in one line, as both apps list it: its address, then how it signs in. */
+export function proxySummary(proxy: ProxyView) {
+  const scheme = proxy.type === 'socks5' ? 'socks5' : proxy.tls ? 'https' : 'http'
+  return [
+    `${scheme}://${proxy.host}:${proxy.port}`,
+    ...(proxy.username ? [`signs in as ${proxy.username}`] : []),
+    ...(proxy.skipTlsVerify ? ['certificate not checked'] : []),
+  ].join(' · ')
+}
+
+/** What a passed Test says, for the proxy it tested. */
+export function proxyTestMessage(proxy: Pick<ProxyView, 'name'>, result: ProxyTestResult) {
+  const host = new URL(result.url).hostname
+  return result.direct
+    ? `Reached ${host} directly in ${result.milliseconds} ms: it is in ${proxy.name}’s No proxy list`
+    : `Reached ${host} through ${proxy.name} in ${result.milliseconds} ms`
+}
+
 /** What is wrong with a proxy input, in words, or null. */
 export function proxyProblem(value: unknown): string | null {
   if (Value.Check(proxyInputSchema, value)) {

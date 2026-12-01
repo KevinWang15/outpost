@@ -1,5 +1,6 @@
 import type { HarnessId } from '../../shared/harnesses'
 import type { SessionSettings } from '../../shared/model'
+import type { ProxyForm } from '../../shared/proxies'
 import type { LaunchDraftValues } from '../../shared/sessionSettings'
 import type { ImagePasteMode } from '../../shared/terminalFiles'
 
@@ -38,6 +39,13 @@ interface SessionForm {
   tool: HarnessId
   rootDir: string
   draft: LaunchDraftValues
+}
+/** The machine on a server account whose proxies a form manages. */
+interface ProxyScope {
+  window: number
+  origin: string
+  accountId: string
+  target: string
 }
 /** Edit session's form: a session form with its conversation and message delivery. */
 export type EditForm = SessionForm & { conversation: string; delivery: SessionSettings['delivery'] }
@@ -105,3 +113,9 @@ export type HelperCommand =
    * read back into the form (`sessionSourceRead`). */
   | { op: 'sessionSource'; pane: number; form: EditForm }
   | { op: 'readSessionSource'; pane: number; source: string }
+  /** A machine's proxies, managed from the session form's Proxy field. Each answers
+   * with the machine's list (`proxies`); a save also says which proxy it saved. */
+  | ({ op: 'proxies' } & ProxyScope)
+  | ({ op: 'saveProxy'; id?: string; form: ProxyForm } & ProxyScope)
+  | ({ op: 'removeProxy'; id: string } & ProxyScope)
+  | ({ op: 'testProxy'; id: string; name: string } & ProxyScope)

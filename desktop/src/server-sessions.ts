@@ -9,11 +9,21 @@ import type { DirectorySuggestions, Session, SessionInput, SessionUpdate } from 
 import { harnessIds } from '../../shared/harnesses'
 import { softwareIds } from '../../shared/schemas'
 import type { SessionFormOptions } from '../../shared/sessionCreation'
-import { maxProxies, proxyIdPattern } from '../../shared/proxies'
+import {
+  maxProxies,
+  proxyIdPattern,
+  proxyTypes,
+  type ProxyInput,
+  type ProxyTestResult,
+  type ProxyView,
+} from '../../shared/proxies'
 import { parseServerTargets } from './server-targets'
 import { ServerApiError } from './server-api'
 
-type Request = (path: string, options?: { signal?: AbortSignal; body?: unknown; method?: string }) => Promise<unknown>
+type Request = (
+  path: string,
+  options?: { signal?: AbortSignal; body?: unknown; method?: string; timeoutMs?: number },
+) => Promise<unknown>
 
 /** Creating and editing sessions, bound to one saved login. ServerAccounts rechecks that
  * login before and after every request; the forms never select a credential. */
@@ -25,6 +35,34 @@ export function sessionServer(summary: { origin: string; account: DesktopAccount
   const sessionPath = (targetId: string, sessionId: string) => {
     if (!validDesktopId(sessionId)) throw new Error('Choose a session.')
     return `${path(targetId)}/sessions/${encodeURIComponent(sessionId)}`
+  }
+  const proxyPath = (targetId: string, proxyId?: string) => {
+    if (proxyId !== undefined && !proxyIdPattern.test(proxyId)) throw new Error('Choose a proxy.')
+    return `${path(targetId)}/proxies${proxyId === undefined ? '' : `/${proxyId}`}`
+  }
+  /** A proxy as the server describes it, checked before the native app shows it. */
+  const proxy = (value: unknown): ProxyView => {
+    const item = value as ProxyView
+    const text = (field: unknown, max: number) => typeof field === 'string' && field.length > 0 && field.length <= max
+    if (
+      !item ||
+      typeof item !== 'object' ||
+      !proxyIdPattern.test(String(item.id)) ||
+      !text(item.name, 80) ||
+      !proxyTypes.includes(item.type) ||
+      !text(item.host, 253) ||
+      !Number.isInteger(item.port) ||
+      !(item.username === null || text(item.username, 255)) ||
+      typeof item.tls !== 'boolean' ||
+      typeof item.skipTlsVerify !== 'boolean' ||
+      typeof item.hasPassword !== 'boolean' ||
+      !Array.isArray(item.noProxy) ||
+      item.noProxy.length > 64 ||
+      !item.noProxy.every(entry => text(entry, 253))
+    )
+      throw new Error('Invalid proxy response.')
+    const { id, name, type, host, port, username, tls, skipTlsVerify, noProxy, hasPassword } = item
+    return { id, name, type, host, port, username, tls, skipTlsVerify, noProxy, hasPassword }
   }
   /** A session as the server describes it; its fields are checked where they are used. */
   const session = (value: unknown, sessionId: string) => {
@@ -66,6 +104,31 @@ export function sessionServer(summary: { origin: string; account: DesktopAccount
         missing: result.missing,
         proxies: result.proxies.map(({ id, name }) => ({ id, name: name.slice(0, 80) })),
       }
+    },
+    async proxies(targetId: string, signal?: AbortSignal): Promise<ProxyView[]> {
+      const result = await request(proxyPath(targetId), { signal })
+      if (!Array.isArray(result) || result.length > maxProxies) throw new Error('Invalid proxy response.')
+      return result.map(proxy)
+    },
+    /** Add a proxy, or change the one with `id`. */
+    async saveProxy(targetId: string, input: ProxyInput, id?: string) {
+      return proxy(await request(proxyPath(targetId, id), { method: id === undefined ? 'POST' : 'PUT', body: input }))
+    },
+    async removeProxy(targetId: string, id: string) {
+      await request(proxyPath(targetId, id), { method: 'DELETE' })
+    },
+    async testProxy(targetId: string, id: string): Promise<ProxyTestResult> {
+      // The machine allows curl 30 seconds, and the server 45.
+      const result = (await request(`${proxyPath(targetId, id)}/test`, { method: 'POST', timeoutMs: 50_000 })) as
+        ProxyTestResult | undefined
+      if (
+        !result ||
+        typeof result.url !== 'string' ||
+        !Number.isFinite(result.milliseconds) ||
+        typeof result.direct !== 'boolean'
+      )
+        throw new Error('Invalid proxy test response.')
+      return { url: result.url, milliseconds: result.milliseconds, direct: result.direct }
     },
     async directories(targetId: string, prefix: string, signal: AbortSignal): Promise<DirectorySuggestions> {
       const result = (await request(`${path(targetId)}/directories?path=${encodeURIComponent(prefix)}`, {

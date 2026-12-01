@@ -8,6 +8,7 @@ mod image_view;
 mod last_session;
 mod panes;
 mod picker;
+mod proxies;
 mod session_form;
 mod settings;
 mod shortcuts;
@@ -59,6 +60,8 @@ enum Page {
     Choose,
     Settings,
     SessionForm,
+    /// Manage proxies, from the session form's Proxy field.
+    Proxies,
     Compose,
 }
 
@@ -215,6 +218,7 @@ pub struct Workspace {
     bounds: HashMap<Id, Bounds<Pixels>>,
     resizing: Option<(Id, Axis)>,
     form: SessionForm,
+    proxies: proxies::ProxyManager,
     picker: PickerState,
     files: FilesState,
     /// How far each pane's session files button was dragged from its corner, for
@@ -386,6 +390,7 @@ impl Workspace {
         cx.on_focus_lost(w, |s, w, cx| s.restore_focus(w, cx))
             .detach();
         let form = SessionForm::new(w, cx);
+        let proxies = proxies::ProxyManager::new(cx);
         Self {
             watches: HashMap::new(),
             drag: DragState::default(),
@@ -437,6 +442,7 @@ impl Workspace {
             bounds: Default::default(),
             resizing: None,
             form,
+            proxies,
             picker: PickerState {
                 index: 0,
                 scroll: ScrollHandle::new(),
@@ -1293,6 +1299,7 @@ impl Workspace {
 
     fn submit(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         match self.page {
+            Page::Proxies => self.save_proxy(cx),
             Page::Home => {
                 self.call(json!({"op":"login","origin":self.address.read(cx).value().trim()}))
             }
@@ -1354,6 +1361,16 @@ impl Workspace {
     }
 
     fn dismiss_page(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        // Manage proxies goes back a step: from a proxy's form to the list, and from
+        // the list to the session form.
+        if self.page == Page::Proxies {
+            if self.proxies.editor.take().is_some() {
+                cx.notify();
+            } else {
+                self.close_proxies(w, cx);
+            }
+            return;
+        }
         self.split_at = None;
         let next = if self.tabs.is_empty() {
             Page::Home

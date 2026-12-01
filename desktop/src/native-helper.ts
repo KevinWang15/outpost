@@ -12,6 +12,14 @@ import {
   type DesktopSessionReference,
 } from '../../shared/desktopAuth'
 import { harnessIds, harnessLabel, previewStartCommand } from '../../shared/harnesses'
+import {
+  defaultNoProxy,
+  proxyDefaultPorts,
+  proxyFormInput,
+  proxyProblem,
+  proxySummary,
+  proxyTestMessage,
+} from '../../shared/proxies'
 import { softwareLabel, type Session, type SessionSettings } from '../../shared/model'
 import { uuidRegexCaseInsensitive } from '../../shared/schemas'
 import { serverOrigin } from '../../shared/serverOrigin'
@@ -303,6 +311,14 @@ function actionTitle(c: HelperCommand): string | undefined {
       return 'Could not show the settings source'
     case 'readSessionSource':
       return 'Could not read the settings'
+    case 'proxies':
+      return 'Could not load the proxies'
+    case 'saveProxy':
+      return c.id === undefined ? 'Could not add the proxy' : 'Could not save the proxy'
+    case 'removeProxy':
+      return 'Could not remove the proxy'
+    case 'testProxy':
+      return 'Could not reach the network through the proxy'
     case 'submit':
     case 'deliver':
       return 'Could not send the message'
@@ -459,12 +475,14 @@ async function handle(c: HelperCommand) {
       // Every conversation each tool has had here, newest first: the IDs the field suggests.
       const remembered: Record<string, string[]> = {}
       for (const item of [...session.conversations].reverse()) (remembered[item.tool] ??= []).push(item.id)
-      // Names on this machine, for a fork's suggested name. Titles are "name · machine".
-      const taken = catalogue
-        .filter(
-          item => item.server === ref.server && item.accountId === ref.accountId && item.targetId === ref.targetId,
-        )
-        .map(item => item.title.slice(0, Math.max(0, item.title.lastIndexOf(' · '))) || item.title)
+      // Names on this machine, for a fork's suggested name, and the machine's own name,
+      // for Manage proxies. Titles are "name · machine".
+      const here = catalogue.filter(
+        item => item.server === ref.server && item.accountId === ref.accountId && item.targetId === ref.targetId,
+      )
+      const taken = here.map(item => item.title.slice(0, Math.max(0, item.title.lastIndexOf(' · '))) || item.title)
+      const titled = here.find(item => item.title.includes(' · '))?.title ?? ''
+      const machine = titled.slice(titled.lastIndexOf(' · ') + 3)
       emit('sessionSettings', {
         pane: c.pane,
         origin: ref.server,
@@ -474,6 +492,7 @@ async function handle(c: HelperCommand) {
         conversations,
         remembered,
         taken,
+        machine,
       })
       return
     }
@@ -520,6 +539,33 @@ async function handle(c: HelperCommand) {
     }
     case 'readSessionSource': {
       emit('sessionSourceRead', { pane: c.pane, ...formOf(parseSource(c.source)) })
+      return
+    }
+    case 'proxies':
+    case 'saveProxy':
+    case 'removeProxy':
+    case 'testProxy': {
+      const scope = { window: c.window, origin: c.origin, accountId: c.accountId, target: c.target }
+      const server = accounts.sessionServer(c.origin, c.accountId)
+      if (c.op === 'testProxy') {
+        const result = await server.testProxy(c.target, c.id)
+        emit('proxyTested', { ...scope, id: c.id, message: proxyTestMessage({ name: c.name }, result) })
+        return
+      }
+      if (c.op === 'saveProxy') {
+        const input = proxyFormInput(c.form, c.id !== undefined)
+        const problem = proxyProblem(input)
+        if (problem) throw new Error(problem)
+        const saved = await server.saveProxy(c.target, input, c.id)
+        emit('proxySaved', { ...scope, id: saved.id, added: c.id === undefined })
+      }
+      if (c.op === 'removeProxy') await server.removeProxy(c.target, c.id)
+      const list = await server.proxies(c.target)
+      emit('proxies', {
+        ...scope,
+        proxies: list.map(item => ({ ...item, summary: proxySummary(item) })),
+        defaults: { noProxy: defaultNoProxy, ports: proxyDefaultPorts },
+      })
       return
     }
     case 'restartSession': {

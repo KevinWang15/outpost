@@ -10,6 +10,8 @@ import type { Services } from '../services'
 import type { SessionCreationRequest, SessionUpdate } from '../../shared/model'
 import { desktopSessionCreationInput, directoryQuery, sessionUpdate } from '../../shared/schemas'
 import type { TargetContext } from '../sessions'
+import { proxyInputSchema, type ProxyInput } from '../../shared/proxies'
+import { listProxies, proxyParams, removeProxy, saveProxy, testProxy } from '../proxy-actions'
 import {
   createSession,
   desktopSession,
@@ -23,6 +25,7 @@ const proof = Type.String({ pattern: desktopProofPattern })
 const strict = { additionalProperties: false }
 type TargetParams = { targetId: string }
 type SessionParams = TargetParams & { sessionId: string }
+type ProxyParams = TargetParams & { proxyId: string }
 
 /** App bearers can browse, create and edit sessions and issue scoped terminal launches.
  * Browser credentials alone can approve access; app credentials cannot approve themselves. */
@@ -103,6 +106,33 @@ export function desktopRoutes(app: FastifyInstance, services: Services, access: 
   })
   app.get<{ Params: TargetParams }>('/api/desktop/targets/:targetId/session-options', async (request, reply) =>
     withRequestSignal(reply, signal => asApp(request, context => sessionFormOptions(services, context, signal))),
+  )
+  // The machine's proxies, managed from the session form's Proxy field.
+  app.get<{ Params: TargetParams }>('/api/desktop/targets/:targetId/proxies', async (request, reply) =>
+    withRequestSignal(reply, signal => asApp(request, context => listProxies(context, signal))),
+  )
+  app.post<{ Params: TargetParams; Body: ProxyInput }>(
+    '/api/desktop/targets/:targetId/proxies',
+    { schema: { body: proxyInputSchema } },
+    async (request, reply) => reply.code(201).send(await asApp(request, context => saveProxy(context, request.body))),
+  )
+  app.put<{ Params: ProxyParams; Body: ProxyInput }>(
+    '/api/desktop/targets/:targetId/proxies/:proxyId',
+    { schema: { params: proxyParams, body: proxyInputSchema } },
+    async request => asApp(request, context => saveProxy(context, request.body, request.params.proxyId)),
+  )
+  app.delete<{ Params: ProxyParams }>(
+    '/api/desktop/targets/:targetId/proxies/:proxyId',
+    { schema: { params: proxyParams } },
+    async (request, reply) => {
+      await asApp(request, context => removeProxy(context, request.params.proxyId))
+      return reply.code(204).send()
+    },
+  )
+  app.post<{ Params: ProxyParams }>(
+    '/api/desktop/targets/:targetId/proxies/:proxyId/test',
+    { schema: { params: proxyParams } },
+    async request => asApp(request, context => testProxy(context, request.params.proxyId)),
   )
   app.get<{ Params: TargetParams; Querystring: { path: string } }>(
     '/api/desktop/targets/:targetId/directories',

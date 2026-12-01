@@ -3378,6 +3378,125 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         form.update(|_, w, _| w.remove_window());
         prompts.run_until_parked();
     }
+    // Manage proxies, from the session form's Proxy field: the form's machine on the
+    // form's server account. Adding one returns to the form with it chosen.
+    {
+        let (bridge, commands) = Bridge::recording();
+        let mut form = prompts.open_window(move |w, cx| {
+            let mut s = Workspace::new(false, w, cx);
+            s.bridge = Some(bridge);
+            s
+        });
+        let origin = "https://example.com";
+        let asked = |op: &str| {
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .filter(|c| c["op"] == op)
+                .last()
+        };
+        let office = "b".repeat(32);
+        let defaults = json!({"noProxy": ["localhost", "127.0.0.1", "::1"], "ports": {"http": 3128, "socks5": 1080}});
+        form.update(|s, w, cx| {
+            s.create_form(origin.into(), "first".into(), w, cx);
+            s.event(
+                json!({"event":"targets","origin":origin,"accountId":"first","targets":[{"id":"machine","name":"dev-box"}]}),
+                w,
+                cx,
+            );
+            s.event(
+                json!({"event":"options","origin":origin,"accountId":"first","target":"machine","tools":["claude"],"missing":[],"proxies":[]}),
+                w,
+                cx,
+            );
+            s.open_proxies(w, cx);
+            assert!(s.page == Page::Proxies);
+            assert_eq!(s.proxies.machine, "dev-box");
+        });
+        let listed = asked("proxies").expect("the page loads the machine's proxies");
+        assert_eq!((listed["origin"].as_str(), listed["accountId"].as_str(), listed["target"].as_str()), (Some(origin), Some("first"), Some("machine")));
+        form.update(|s, w, cx| {
+            // Another machine's list is not this page's.
+            s.event(json!({"event":"proxies","origin":origin,"accountId":"first","target":"other","proxies":[{"id":"x"}],"defaults":defaults}), w, cx);
+            assert!(s.proxies.list.is_null());
+            s.event(json!({"event":"proxies","origin":origin,"accountId":"first","target":"machine","proxies":[],"defaults":defaults}), w, cx);
+            s.add_proxy(w, cx);
+            assert_eq!(s.proxies.port.read(cx).value(), "3128");
+            assert_eq!(s.proxies.no_proxy.read(cx).value(), "localhost, 127.0.0.1, ::1");
+            // A port left at the usual one follows the type.
+            s.set_proxy_kind("socks5", cx);
+            assert_eq!(s.proxies.port.read(cx).value(), "1080");
+            s.proxies.name.update(cx, |i, cx| i.set_value_silent("Office", cx));
+            s.proxies.host.update(cx, |i, cx| i.set_value_silent("proxy.example.com", cx));
+            s.proxies.username.update(cx, |i, cx| i.set_value_silent("me", cx));
+            s.proxies.password.update(cx, |i, cx| i.set_value_silent("secret", cx));
+            // Enter saves, as the form's Save does.
+            s.submit(w, cx);
+            assert!(s.proxies.busy);
+        });
+        let saved = asked("saveProxy").expect("Add proxy saves the form");
+        assert!(saved.get("id").is_none(), "a new proxy");
+        assert_eq!(saved["target"], "machine");
+        assert_eq!(
+            saved["form"],
+            json!({"name":"Office","type":"socks5","host":"proxy.example.com","port":"1080","username":"me",
+                   "password":"secret","clearPassword":false,"tls":false,"skipTlsVerify":false,
+                   "noProxy":"localhost, 127.0.0.1, ::1"})
+        );
+        let row = json!({"id":office,"name":"Office","type":"socks5","host":"proxy.example.com","port":1080,
+                         "username":"me","tls":false,"skipTlsVerify":false,"noProxy":["localhost"],
+                         "hasPassword":true,"summary":"socks5://proxy.example.com:1080 · signs in as me"});
+        form.update(|s, w, cx| {
+            s.event(json!({"event":"proxySaved","origin":origin,"accountId":"first","target":"machine","id":office,"added":true}), w, cx);
+            assert!(s.proxies.editor.is_none());
+            s.event(json!({"event":"proxies","origin":origin,"accountId":"first","target":"machine","proxies":[row.clone()],"defaults":defaults}), w, cx);
+            assert!(!s.proxies.busy);
+            assert_eq!(s.form.options["proxies"], json!([{"id":office,"name":"Office"}]), "the form offers it at once");
+            // Edit keeps a stored password unless it is removed.
+            s.edit_proxy(&row, w, cx);
+            assert_eq!(s.proxies.host.read(cx).value(), "proxy.example.com");
+            assert_eq!(s.proxies.password.read(cx).value(), "");
+            s.proxies.editor.as_mut().unwrap().clear_password = true;
+            s.save_proxy(cx);
+        });
+        let edited = asked("saveProxy").unwrap();
+        assert_eq!(edited["id"], office);
+        assert_eq!(edited["form"]["clearPassword"], true);
+        // A failed save leaves the form open to fix it; the error window says why.
+        form.update(|s, w, cx| {
+            s.event(json!({"event":"error","op":"saveProxy","title":"Could not save the proxy","message":"Enter a port from 1 to 65535."}), w, cx);
+            assert!(!s.proxies.busy);
+            assert!(s.proxies.editor.is_some());
+        });
+        prompts.simulate_prompt_answer("OK");
+        prompts.run_until_parked();
+        form.update(|s, w, cx| {
+            // Esc closes the proxy's form first.
+            s.dismiss_page(w, cx);
+            assert!(s.proxies.editor.is_none());
+            assert!(s.page == Page::Proxies);
+            s.test_proxy(office.clone(), "Office".into(), cx);
+            assert_eq!(s.proxies.testing.as_deref(), Some(office.as_str()));
+        });
+        let tested = asked("testProxy").unwrap();
+        assert_eq!((tested["id"].as_str(), tested["name"].as_str()), (Some(office.as_str()), Some("Office")));
+        form.update(|s, w, cx| {
+            s.event(json!({"event":"proxyTested","origin":origin,"accountId":"first","target":"machine","id":office,"message":"Reached captive.apple.com through Office in 80 ms"}), w, cx);
+            assert!(s.proxies.testing.is_none());
+            s.remove_proxy("c".repeat(32), "Home".into(), w, cx);
+        });
+        assert!(prompts.has_pending_prompt(), "removing asks first");
+        prompts.simulate_prompt_answer("Remove proxy");
+        prompts.run_until_parked();
+        assert_eq!(asked("removeProxy").unwrap()["id"], "c".repeat(32));
+        form.update(|s, w, cx| {
+            s.event(json!({"event":"proxies","origin":origin,"accountId":"first","target":"machine","proxies":[row.clone()],"defaults":defaults}), w, cx);
+            // Back to the session form, with the proxy added here chosen.
+            s.dismiss_page(w, cx);
+            assert!(s.page == Page::SessionForm);
+            assert_eq!(s.form.proxy, office);
+        });
+        form.update(|_, w, _| w.remove_window());
+        prompts.run_until_parked();
+    }
     // Reopen all tabs from last session: the record keeps each tab's place, name and
     // splits and what each pane shows; reopening rebuilds the tabs in their order, each
     // once its Outpost sessions attached, and reports the sessions it could not reopen.

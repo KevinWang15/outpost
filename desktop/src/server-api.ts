@@ -17,9 +17,9 @@ export class ServerApiError extends Error {
 export async function serverRequest(
   origin: string,
   path: string,
-  options: { token?: string; body?: unknown; signal?: AbortSignal; method?: string } = {},
+  options: { token?: string; body?: unknown; signal?: AbortSignal; method?: string; timeoutMs?: number } = {},
 ): Promise<unknown> {
-  const timeout = AbortSignal.timeout(30_000)
+  const timeout = AbortSignal.timeout(options.timeoutMs ?? 30_000)
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
   const response = await fetch(`${origin}/api/desktop${path}`, {
     method: options.method ?? (options.body === undefined ? 'GET' : 'POST'),

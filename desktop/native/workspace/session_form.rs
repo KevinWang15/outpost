@@ -44,7 +44,7 @@ fn valid_remote_dir_query(path: &str) -> bool {
         && !path.chars().any(|c| (c as u32) < 32 || c as u32 == 127)
 }
 
-fn field_label(label: &'static str) -> Div {
+pub(super) fn field_label(label: &'static str) -> Div {
     div()
         .text_size(px(12.5))
         .font_weight(FontWeight::MEDIUM)
@@ -52,7 +52,7 @@ fn field_label(label: &'static str) -> Div {
         .child(label)
 }
 
-fn subtle_action(
+pub(super) fn subtle_action(
     id: impl Into<ElementId>,
     symbol: LucideIcon,
     label: &'static str,
@@ -132,7 +132,7 @@ fn styled_select<T: Clone + PartialEq + 'static>(state: &Entity<ComboBoxState<T>
     combo_box(state).rounded(px(8.))
 }
 
-fn mono_field(state: &Entity<InputState>) -> Input {
+pub(super) fn mono_field(state: &Entity<InputState>) -> Input {
     field(state)
         .font_family(crate::terminal::FAMILY)
         .text_size(px(12.5))
@@ -303,6 +303,8 @@ pub(super) struct Editing {
     conversations: Value,
     /// Every conversation ID each coding tool has had in this session, newest first.
     remembered: Value,
+    /// The session's machine, by name.
+    machine: String,
 }
 
 /// One form for New session and Edit session, as the web's two dialogs share their fields.
@@ -698,6 +700,7 @@ impl SessionForm {
             editing.tool = self.tool.clone();
             editing.conversations = e["conversations"].clone();
             editing.remembered = e["remembered"].clone();
+            editing.machine = strval(e, "machine");
         }
     }
 
@@ -732,6 +735,18 @@ impl SessionForm {
         self.delivery_auto = e["delivery"] != "manual";
         // Open when something in it is set, as the web's disclosure does.
         self.launch_open = self.configured_launch_summary(cx).is_some();
+    }
+
+    /// The form's machine, by name: the session's, or the one chosen from the server's.
+    pub(super) fn machine_name(&self) -> String {
+        match &self.editing {
+            Some(editing) => editing.machine.clone(),
+            None => items(&self.targets)
+                .iter()
+                .find(|t| t["id"].as_str() == Some(self.target.as_str()))
+                .map(|t| strval(t, "name"))
+                .unwrap_or_default(),
+        }
     }
 
     /// The conversation IDs this session has had with the form's coding tool, newest first.
@@ -1385,6 +1400,7 @@ impl Workspace {
             tool: String::new(),
             conversations: Value::Null,
             remembered: Value::Null,
+            machine: String::new(),
         });
         self.split_at = None;
         self.show(Page::SessionForm, w, cx);
@@ -1858,17 +1874,28 @@ impl Workspace {
         }
         let proxy_problem = self.form.field_problem("proxy", cx);
         let proxy_hint = if items(&self.form.options["proxies"]).is_empty() && !self.form.options.is_null() {
-            "Add proxies under Proxies on the machine page.".to_owned()
+            "This machine has no proxies yet. Add one with Manage proxies.".to_owned()
         } else if self.form.proxy.is_empty() {
             format!("{tool_name} connects to the network directly.")
         } else {
             format!("{tool_name} reaches the network through this proxy.")
         };
+        let mut proxy_label = row().w_full().justify_between().child(field_label("Proxy"));
+        if !self.form.target.is_empty() && (self.form.options.is_object() || editing.is_some_and(|e| e.loaded)) {
+            proxy_label = proxy_label.child(subtle_action(
+                "manage-proxies",
+                LucideIcon::SlidersHorizontal,
+                "Manage proxies",
+                false,
+                cx,
+                |s, w, cx| s.open_proxies(w, cx),
+            ));
+        }
         details_card = details_card.child(card_divider()).child(
             col()
                 .gap(px(7.))
                 .p(px(16.))
-                .child(field_label("Proxy"))
+                .child(proxy_label)
                 .child(marked(styled_select(&self.form.proxy_select), &proxy_problem))
                 .children(proxy_problem.map(|m| field_problem_note(m, &self.form.reveal)))
                 .child(text(proxy_hint, 11.5, 0x7e7e7e)),

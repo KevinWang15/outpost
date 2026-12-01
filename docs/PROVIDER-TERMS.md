@@ -1,0 +1,58 @@
+# Coding tools and their providers' terms
+
+Outpost runs coding tools that sign in to Anthropic, OpenAI and Google
+accounts. This page records how it runs them, and why that stays within those
+providers' terms. It was last checked against the terms in December 2026.
+
+## How Outpost runs a coding tool
+
+- **The official binary, unmodified.** Outpost starts the tool you installed
+  (`claude`, `codex`, `agy` and the others) as its publisher ships it. It never
+  patches, wraps or injects code into it.
+- **Only supported interfaces.** Terminals use each tool's documented flags,
+  hooks, plugins and MCP configuration. Chat uses the Agent Client Protocol
+  (ACP), through the tool's own ACP mode or its official adapter.
+- **Your own sign-in, untouched.** Each tool signs in with its own flow and keeps
+  its own credentials. Outpost never reads, copies, stores or forwards them, and
+  never calls a provider's API itself.
+- **No interception.** Outpost never redirects, proxies or decrypts a tool's
+  traffic. A session proxy ([Proxies](../README.md#proxies)) is a CONNECT
+  tunnel that passes bytes through unread, so each tool's TLS runs end to end to
+  its provider.
+- **Local state only.** Where Outpost works with a tool's own files, such as
+  reading its transcripts for history or reserving a Codex conversation ID so
+  `codex resume` finds it, it stays on the machine.
+
+## By provider
+
+| Provider | Terminals | Chat |
+| --- | --- | --- |
+| Anthropic | `claude`, with its flags, hooks and MCP configuration | `claude-agent-acp`, the ACP adapter built on the Claude Agent SDK, running the machine's own `claude` |
+| OpenAI | `codex` | `codex-acp`, which drives Codex's documented `codex app-server` |
+| Google | `agy` | `agy acp`, Antigravity CLI's own ACP mode |
+
+- **Anthropic** permits signing in to the unmodified Claude Code binary with your
+  own subscription. Its legal page also says products built on the Agent SDK
+  should use API keys. Chat's adapter is the one Zed ships for its Claude Code
+  agent, and Anthropic has kept ACP use working with subscriptions. To run Chat
+  on an API key instead, set `ANTHROPIC_API_KEY` in the session's environment
+  variables.
+- **OpenAI** supports using a ChatGPT plan in third-party apps and documents
+  `codex app-server` for integrations.
+- **Google**'s Antigravity terms permit running the unmodified Antigravity
+  harness through its supported interfaces, including "wrapping it with a
+  third-party UI (e.g., via agent client protocol)".
+
+## If the terms change
+
+Chat's ACP path is the part most likely to be affected, starting with Claude Code
+through `claude-agent-acp`. Terminals run each tool exactly as its publisher
+intends.
+
+## Sources
+
+- [Claude Code: legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)
+- [What Anthropic's new Claude billing means for Zed users](https://zed.dev/blog/anthropic-subscription-changes)
+- [Using your ChatGPT plan in other apps and sites](https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites)
+- [Codex app-server: Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server)
+- [Google updates Antigravity terms to avoid account bans](https://9to5google.com/2026/11/30/google-antigravity-terms-account-bans/)

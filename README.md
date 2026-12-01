@@ -663,6 +663,8 @@ The **Outpost machine service** GitHub Actions workflow is manual. Enable **Publ
 to create the versioned release the installer downloads. See
 [machine/RELEASE_NOTES.md](machine/RELEASE_NOTES.md) for what it contains, and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the
 protocol and ownership model.
+[docs/PROVIDER-TERMS.md](docs/PROVIDER-TERMS.md) records how Outpost runs the
+coding tools within their providers' terms.
 
 ## Development
 

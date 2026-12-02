@@ -438,6 +438,7 @@ impl Pane {
     }
 
     fn down(&mut self, e: &MouseDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        self.link_press = None;
         self.focus.focus(w, cx);
         self.observe_interaction(w, cx);
         if e.button == MouseButton::Right {
@@ -483,10 +484,13 @@ impl Pane {
             cx.notify();
             return;
         }
+        // A link opens when the click completes on it, as Windows Terminal does.
+        // Opened on the press, the release that follows goes to Outpost, and on
+        // Windows that input takes the browser's right to come to the front.
         if e.button == MouseButton::Left && (e.modifiers.platform || e.modifiers.control) {
             let point = self.point(e.position);
             if let Some(url) = self.hyperlink_at(point) {
-                cx.open_url(&url);
+                self.link_press = Some(url);
                 return;
             }
         }
@@ -637,6 +641,14 @@ impl Pane {
     }
 
     fn up(&mut self, e: &MouseUpEvent, cx: &mut Context<Self>) {
+        if e.button == MouseButton::Left
+            && let Some(url) = self.link_press.take()
+        {
+            if self.hyperlink_at(self.point(e.position)).as_ref() == Some(&url) {
+                cx.open_url(&url);
+            }
+            return;
+        }
         if e.button == MouseButton::Left && self.scrollbar.drag.is_some() {
             self.scrollbar.drag = None;
             let still_over = self.scrollbar_hit_contains(e.position);
@@ -747,7 +759,7 @@ impl Render for Pane {
                         if phase == DispatchPhase::Capture {
                             let _ = up_target.update(cx, |s, cx| {
                                 if (e.button == MouseButton::Left
-                                    && (s.dragging || s.scrollbar.drag.is_some()))
+                                    && (s.dragging || s.scrollbar.drag.is_some() || s.link_press.is_some()))
                                     || s.mouse_reported_button == Some(e.button)
                                 {
                                     s.up(e, cx);

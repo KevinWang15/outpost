@@ -169,6 +169,8 @@ pub struct Pane {
     inline_images: inline_image::InlineImages,
     /// A plain press on an inline image: releasing it there opens the viewer.
     image_press: Option<CellPoint>,
+    /// A Ctrl or Cmd press on a link: releasing it on the same link opens it.
+    link_press: Option<String>,
     ssh_bridge: SshBridgePane,
     ssh_paste_timeout: Option<Task<()>>,
     last_open_session: Option<(String, Instant)>,
@@ -362,6 +364,7 @@ impl Pane {
             osc7501_scanner: Osc7501Scanner::default(),
             inline_images: Default::default(),
             image_press: None,
+            link_press: None,
             ssh_bridge: SshBridgePane::default(),
             ssh_paste_timeout: None,
             last_open_session: None,

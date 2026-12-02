@@ -51,6 +51,8 @@ const closedTitles: Record<CloseReason, string> = {
 
 type Props = {
   token: string
+  /** The session this terminal shows, for its files' preview pages. */
+  session: { targetId: string; sessionId: string }
   title: string
   onClose: () => void
 }
@@ -65,7 +67,7 @@ function savedToolbar() {
   }
 }
 
-export default function TerminalView({ token, title, onClose }: Props) {
+export default function TerminalView({ token, session: shown, title, onClose }: Props) {
   const container = useRef<HTMLDivElement>(null)
   useTerminalViewport(container)
   const surface = useRef<HTMLDivElement>(null),
@@ -372,6 +374,7 @@ export default function TerminalView({ token, title, onClose }: Props) {
           <TerminalFiles
             key={token}
             connection={connection.socket}
+            session={shown}
             connected={connected}
             revision={filesRevision}
             restoreFocus={restoreTerminalFocus}

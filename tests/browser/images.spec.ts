@@ -258,3 +258,32 @@ test('an inline image a program shows can be opened in the image viewer', async 
   await page.mouse.up()
   await expect(viewer).toBeHidden()
 })
+
+test('an uploaded page and Markdown file preview in the session file viewer', async ({ page }) => {
+  await openSession(page)
+  const upload = async (name: string, type: string, text: string) => {
+    await gesture(page, 'drop', [{ name, type, data: [...Buffer.from(text)] }])
+    await page.getByRole('menuitem', { name: /^Upload to .+ and paste its path/ }).click()
+    await expect(page.getByRole('status', { name: 'Upload progress' })).toBeHidden()
+  }
+  await upload('notes.md', 'text/markdown', '# Release notes\n\n- **Faster** previews\n')
+  await upload(
+    'report.html',
+    'text/html',
+    '<!doctype html><title>Report</title><h1>Quarterly</h1><p id="storage"></p>' +
+      '<script>try { localStorage.length; storage.textContent = "readable" } catch { storage.textContent = "isolated" }</script>',
+  )
+  await page.getByRole('button', { name: 'Session files (2)' }).click()
+  await page.getByTitle('View notes.md').click()
+  const viewer = page.getByRole('dialog', { name: 'Session file viewer' })
+  await expect(viewer.getByRole('heading', { name: 'Release notes' })).toBeVisible()
+  await expect(viewer.locator('.file-viewer-markdown strong')).toHaveText('Faster')
+  await viewer.getByRole('button', { name: 'Next file' }).click()
+  await expect(viewer).toContainText('report.html')
+  // The page runs its scripts with an opaque origin: Outpost's storage is out of its reach.
+  const frame = viewer.frameLocator('iframe.file-viewer-page')
+  await expect(frame.getByRole('heading', { name: 'Quarterly' })).toBeVisible()
+  await expect(frame.locator('#storage')).toHaveText('isolated')
+  const loaded = page.frames().find(f => f.url().includes('/api/file-views/'))!
+  expect(await loaded.evaluate(() => [self.origin, document.querySelector('base')?.target])).toEqual(['null', '_blank'])
+})

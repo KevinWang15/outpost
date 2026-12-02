@@ -427,6 +427,84 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         })?;
         test.run_until_parked();
     }
+    // The file viewer lays out Markdown and text itself and asks the system's web view
+    // for HTML and PDF. The test window has no web view, so the page says why.
+    {
+        let viewer = test.open_window(size(px(1000.), px(700.)), |w, cx| {
+            cx.new(|cx| Workspace::new(false, w, cx))
+        })?;
+        let documents = [
+            (
+                "notes",
+                "notes.md",
+                files::DocumentContent::Markdown(
+                    "# Release notes\n\n- **Faster** previews\n- [Guide](https://example.com)\n\n```rust\nfn main() {}\n```\n"
+                        .into(),
+                ),
+            ),
+            (
+                "log",
+                "build.txt",
+                files::DocumentContent::Text("compiling outpost\nfinished in 3.2s\n".into()),
+            ),
+            (
+                "page",
+                "report.html",
+                files::DocumentContent::Page(
+                    page_view::PageKind::Html,
+                    Arc::new(b"<h1>Report</h1>".to_vec()),
+                ),
+            ),
+        ];
+        for (id, name, content) in documents {
+            test.update_window(viewer.into(), |root, w, cx| {
+                root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                    if s.active().is_none() {
+                        s.local(None, w, cx);
+                    }
+                    s.active().unwrap().update(cx, |p, _| {
+                        p.files = json!([{"id": id, "name": name, "mediaType": "application/octet-stream",
+                            "size": 64, "createdAt": "2026-12-02T12:00:00.000Z"}]);
+                    });
+                    s.files.preview_id = Some(id.into());
+                    s.set_preview(None);
+                    s.show_document(content, cx);
+                });
+            })?;
+            // The first frame lays a page out and asks for its web view after it.
+            for _ in 0..2 {
+                test.run_until_parked();
+                test.update_window(viewer.into(), |_, w, cx| w.draw(cx).clear(cx))?;
+            }
+            if let Some(dir) = std::env::var_os("OUTPOST_TEST_SCREENSHOTS") {
+                test.capture_screenshot(viewer.into())?
+                    .save(PathBuf::from(&dir).join(format!("file-viewer-{id}.png")))?;
+            }
+            test.update_window(viewer.into(), |root, _, cx| {
+                let s = root.downcast::<Workspace>().unwrap().read(cx);
+                match (id, &s.files.document) {
+                    ("notes", Some(files::Document::Markdown(text))) => {
+                        assert!(text.starts_with("# Release notes"))
+                    }
+                    ("log", Some(files::Document::Text(state))) => {
+                        assert_eq!(state.read(cx).text().as_ref(), "compiling outpost\nfinished in 3.2s\n")
+                    }
+                    ("page", Some(files::Document::Page(page))) => {
+                        assert!(page.failure().is_some(), "the test window has no web view")
+                    }
+                    _ => panic!("{name} is not shown as a document"),
+                }
+            })?;
+        }
+        test.update_window(viewer.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.close_viewer(w, cx);
+                assert!(s.files.document.is_none(), "closing the viewer drops its document");
+            });
+            w.remove_window();
+        })?;
+        test.run_until_parked();
+    }
     // Drive remote panes through the same focus and window activation callbacks as the app.
     let (bridge, commands) = Bridge::recording();
     let remote_window = test.open_window(size(px(700.), px(500.)), |w, cx| {

@@ -18,6 +18,7 @@ Outpost Desktop connects to sessions on your machines and opens local shells alo
 - **Edit session…** and **Fork Outpost session…** are in every Outpost session's tab menu, terminal right-click menu and pane actions menu.
 - **Manage proxies** beside the session form's **Proxy** field adds, edits and removes the proxies of the form's machine.
 - Drop files on an Outpost session to paste their paths on this computer, or to upload them to the session's machine and paste their paths there.
+- The file viewer previews Markdown and text files, and PDF and HTML files in the system's web view. An HTML page runs sandboxed, and its links open in your browser.
 - Drag a tab to move its entire layout, or drag a pane header to move one terminal. Drop at a pane edge to split, on a tab strip to insert, or outside the workspace to open a window. Drag its tab to dock it again. Dragging empty title-bar space moves the window. Escape cancels the drag.
 - Click **+** in the title bar to choose a local shell or an Outpost session. You can connect a server from the same menu. ⌘T on macOS and Ctrl+Shift+T on Windows open the default local shell directly.
 - **Machines:** choose **Machines ↗** next to a signed-in server to manage its machines in your browser. Chat is available in that workspace’s sidebar.

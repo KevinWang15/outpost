@@ -33,6 +33,8 @@ import { machineConnector, type ChatConnector } from './chat/links'
 import { ChatServer } from './chat/socket'
 import { ChatTokens } from './chat/tokens'
 import { chatRoutes } from './routes/chat'
+import { fileViewRoutes } from './routes/fileViews'
+import { FileViews } from './fileViews'
 import { HistoryHub, type HistoryOptions } from './history/hub'
 import { MachineConnectionError, Machines } from './machines'
 import { ActivityLog, logViewerMount } from './logs/activity'
@@ -226,7 +228,9 @@ export async function createApp(options: AppOptions) {
   sessionRoutes(app, services, hub)
   proxyRoutes(app, services)
   terminalRoutes(app, services)
-  chatRoutes(app, services, chat)
+  const views = new FileViews(deployment.secret)
+  chatRoutes(app, services, chat, views)
+  fileViewRoutes(app, services, chat, views)
   logRoutes(app, services)
   await app.register(async viewer => {
     // The viewer reads its own request bodies.

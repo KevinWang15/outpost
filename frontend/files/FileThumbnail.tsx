@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { File, Image } from 'lucide-react'
-import { previewImage, type SessionFile } from '../../shared/sessionFiles'
+import { File, FileText, Image } from 'lucide-react'
+import { previewImage, previewKind, type SessionFile } from '../../shared/sessionFiles'
 import type { SessionFiles } from './sessionFiles'
 import { useFileImage } from './useFileImage'
 
@@ -27,7 +27,15 @@ export function FileThumbnail({
   }, [])
   return (
     <span ref={element} className={className}>
-      {url ? <img src={url} alt="" /> : previewImage(file) ? <Image size={23} /> : <File size={23} />}
+      {url ? (
+        <img src={url} alt="" />
+      ) : previewImage(file) ? (
+        <Image size={23} />
+      ) : previewKind(file) ? (
+        <FileText size={23} />
+      ) : (
+        <File size={23} />
+      )}
     </span>
   )
 }

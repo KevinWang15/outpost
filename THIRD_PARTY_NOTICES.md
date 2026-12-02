@@ -58,5 +58,8 @@ The desktop workspace uses the KevinWang15 GPUI fork and Alacritty's terminal
 library (Apache-2.0), and portable-pty (MIT). Its checkpoint serializer
 (`desktop/native/service/panes/serialize.rs`) is ported from xterm.js's
 `@xterm/addon-serialize` (MIT); the license is in
-`desktop/packaging/licenses/xterm.txt`. Desktop packages include a `licenses`
-directory with that license and the Rust dependency notices.
+`desktop/packaging/licenses/xterm.txt`. HTML and PDF previews use the system's
+web view through wry (Apache-2.0 or MIT), and on Windows the Microsoft WebView2
+SDK's loader (BSD-3-Clause, `desktop/packaging/licenses/webview2.txt`). Desktop
+packages include a `licenses` directory with those licenses and the Rust
+dependency notices.

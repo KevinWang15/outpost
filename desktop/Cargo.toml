@@ -55,6 +55,10 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 [dev-dependencies]
 tempfile = "3"
 
+# The system's web view, for HTML and PDF previews (the `web_view` cfg in build.rs).
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+wry = { version = "0.58", default-features = false }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSPasteboard"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSData", "NSString"] }

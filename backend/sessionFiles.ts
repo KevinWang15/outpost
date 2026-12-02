@@ -18,12 +18,14 @@ export class SessionFileClient {
     const stream = await machine.open('file-receive', { session: id, name, size: data.length }, signal)
     return parseSessionFile(await upload(stream, data, signal))
   }
-  async read({ machine }: TargetContext, id: string, fileId: string, signal: AbortSignal) {
+  /** A file's bytes, refused before they arrive when it is larger than `limit`. */
+  async read({ machine }: TargetContext, id: string, fileId: string, signal: AbortSignal, limit = Infinity) {
     const stream = await machine.open('file-read', { session: id, file: fileId }, signal)
     const listeners = new AbortController()
     try {
       signal.throwIfAborted()
       const file = parseSessionFile(stream.opened)
+      if (file.size > limit) throw new AppError('This file is too large to preview.', 413)
       const parts: Buffer[] = []
       let size = 0
       await new Promise<void>((resolve, reject) => {

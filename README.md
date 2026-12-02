@@ -425,7 +425,12 @@ Removing a file leaves the original alone. Deleting the managed session also
 deletes its files. Limits
 are **32 MiB per file** (**512 MiB** for files uploaded by dropping them on a
 web or Outpost Desktop terminal), **100 files**, and **2 GiB total per session**.
-PNG, JPEG, GIF and WebP have previews; other formats are available to download.
+The viewer previews PNG, JPEG, GIF and WebP images, Markdown (`.md`) and text
+(`.txt`) files up to 2 MiB, and PDF and HTML (`.pdf`, `.html`) files up to
+32 MiB. Other formats are available to download. An HTML file runs as a web page
+in a sandboxed frame, isolated from Outpost's own pages: its scripts and the
+resources it loads work, and its links open a browser tab. Outpost Desktop shows
+PDF and HTML files in the system's web view, which it has on macOS and Windows.
 Local shell tabs do not have this session file list.
 
 Outpost's MCP server is part of Outpost machine service, and every managed agent gets
@@ -548,8 +553,8 @@ again in their profile.
 
 Right-click a tab or the terminal to open terminal actions. You can search
 scrollback, change its limit in **Terminal settings**, compose a multiline message, clear the screen, copy a selection or
-paste text. Managed panes can attach clipboard images, list session files, preview raster
-images and save files through a native file dialog. In the preview, the mouse wheel, a
+paste text. Managed panes can attach clipboard images, list session files, preview
+images, Markdown, text, PDF and HTML files, and save files through a native file dialog. In the preview, the mouse wheel, a
 pinch or + and − zoom where you point, a drag moves a zoomed image, a double-click or the
 percentage switches between fit and actual size, and 0 fits it again. Closing a local terminal
 ends its shell. A managed session continues running on its machine.

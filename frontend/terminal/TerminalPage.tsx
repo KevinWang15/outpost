@@ -53,6 +53,7 @@ export default function TerminalPage() {
     return (
       <TerminalView
         token={token}
+        session={{ targetId: target!, sessionId: session! }}
         title={title}
         onClose={() => {
           if (!standaloneBrowser()) window.close()

@@ -17,3 +17,23 @@ export class RateLimit {
     this.buckets.set(key, bucket)
   }
 }
+
+/** Bounded concurrent transfer slots (per account and globally) so buffered transfers cannot exhaust memory. */
+export function transferLimiter(perUser: number, globalLimit: number, message: string) {
+  const counts = new Map<string, number>()
+  let total = 0
+  return (userId: string) => {
+    if ((counts.get(userId) ?? 0) >= perUser || total >= globalLimit) throw new AppError(message, 429)
+    counts.set(userId, (counts.get(userId) ?? 0) + 1)
+    total++
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      total--
+      const remaining = (counts.get(userId) ?? 1) - 1
+      if (remaining) counts.set(userId, remaining)
+      else counts.delete(userId)
+    }
+  }
+}

@@ -1114,9 +1114,30 @@ download/removal actions for the browser dropdown and viewer. `FileViewer`
 is shared UI: a window-filling modal with filename, timestamp and size, download
 and remove actions, previous/next buttons, arrow-key cycling and Escape to close.
 It follows file identity across refreshes; removing the selected file advances
-to its neighbor. Only signature-detected PNG/JPEG/GIF/WebP files are rendered in
-an image element. Other formats show an unsupported-preview message with the
-same actions. No file content is interpreted as HTML or executable code.
+to its neighbor. `previewKind` (`shared/sessionFiles.ts`) chooses the preview:
+signature-detected PNG/JPEG/GIF/WebP files as images, and by name Markdown and
+text files (up to 2 MiB) and PDF and HTML files (up to 32 MiB), with the
+extensions and limits in `shared/filePreviews.json`, which Desktop reads too. A
+file's stored media type stays its bytes' own. Other formats show an
+unsupported-preview message with the same actions. Markdown renders through the
+app's Markdown component, which shows raw HTML as text and fetches no images.
+
+A frame cannot send the page's sign-in, so the viewer asks for a view URL, which
+the web terminal does with its cookie
+(`POST /api/targets/:t/sessions/:s/files/:f/view`) and Chat with its grant
+(`…/view` under its file routes). The URL carries a signed grant for one owner and
+file, valid for 10 minutes (`backend/fileViews.ts`). `GET /api/file-views/:token`
+serves the file with its own headers instead of the app's: an HTML file with
+`Content-Security-Policy: sandbox allow-scripts allow-forms allow-modals
+allow-popups allow-popups-to-escape-sandbox; frame-ancestors 'self'`, so it runs
+with an opaque origin, cannot read Outpost's cookies or storage and cannot
+navigate the page around it, and a `<base target="_blank">` after its doctype,
+so links open a browser tab. A PDF is served without a sandbox, which browsers'
+PDF viewers refuse. Outpost Desktop serves both from the custom protocol of a
+wry web view instead (`desktop/native/workspace/page_view.rs`), an HTML file in
+a frame with the same sandbox, and hands new windows and a PDF's links to the
+system browser. Its web view keeps no data, takes no downloads and grants no
+permissions.
 
 `SessionFileCache` is a session-scoped LRU with a 64 MiB original-byte budget.
 Pending reads are deduplicated and serialized; errors are evicted for retry.

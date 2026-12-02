@@ -1,5 +1,6 @@
 use super::*;
-use gpui::components::Button;
+use crate::service::panes::PreviewKind;
+use gpui::components::{Button, SelectableTextState, markdown, selectable_text};
 use std::io::Cursor;
 
 #[derive(Default)]
@@ -7,7 +8,24 @@ pub(crate) struct FilePreviews {
     entries: HashMap<String, PreviewState>,
     /// The last full image decoded, with its size in pixels.
     most_recent: Option<(String, Arc<Image>, (u32, u32))>,
+    /// The last document read, for showing it again without another read.
+    most_recent_document: Option<(String, DocumentContent)>,
     pub(crate) badge: SnapshotSource,
+}
+
+/// A document a preview read: text to lay out, or a page for the web view.
+#[derive(Clone)]
+pub(crate) enum DocumentContent {
+    Markdown(SharedString),
+    Text(SharedString),
+    Page(page_view::PageKind, Arc<Vec<u8>>),
+}
+
+/// The document the viewer shows.
+pub(super) enum Document {
+    Markdown(SharedString),
+    Text(Entity<SelectableTextState>),
+    Page(page_view::PageView),
 }
 enum PreviewState {
     Loading(u64),
@@ -25,13 +43,28 @@ impl FilePreviews {
         {
             self.most_recent = None;
         }
+        if self
+            .most_recent_document
+            .as_ref()
+            .is_some_and(|(id, _)| !files.iter().any(|f| f["id"] == *id))
+        {
+            self.most_recent_document = None;
+        }
     }
 }
-fn supported(file: &Value) -> bool {
-    matches!(
-        file["mediaType"].as_str(),
-        Some("image/png" | "image/jpeg" | "image/webp" | "image/gif")
+/// How the viewer shows a file (`previewKind`), or None when it has no preview.
+fn kind(file: &Value) -> Option<PreviewKind> {
+    PreviewKind::of(
+        file["name"].as_str().unwrap_or(""),
+        file["mediaType"].as_str().unwrap_or(""),
     )
+}
+fn is_image(file: &Value) -> bool {
+    kind(file) == Some(PreviewKind::Image)
+}
+/// Whether the viewer reads the file: it has a preview, and is small enough for it.
+fn readable(file: &Value) -> bool {
+    kind(file).is_some_and(|kind| file["size"].as_u64().unwrap_or(u64::MAX) <= kind.limit())
 }
 pub(super) fn size_label(bytes: u64) -> String {
     if bytes < 1024 {
@@ -89,19 +122,45 @@ impl Workspace {
     fn view_file(&mut self, id: Id, file: &Value, cx: &mut Context<Self>) {
         self.overlay = None;
         self.files.preview_id = Some(strval(file, "id"));
-        let ready = self.panes[&id]
-            .read(cx)
-            .file_previews
+        let previews = &self.panes[&id].read(cx).file_previews;
+        let ready = previews
             .most_recent
             .as_ref()
             .filter(|(key, ..)| file["id"] == *key)
             .map(|(_, image, size)| (image.clone(), *size));
+        let document = previews
+            .most_recent_document
+            .as_ref()
+            .filter(|(key, _)| file["id"] == *key)
+            .map(|(_, content)| content.clone());
         self.set_preview(ready);
         self.message.clear();
-        if self.files.preview.is_none() && supported(file) {
+        if let Some(content) = document {
+            self.show_document(content, cx);
+        } else if self.files.preview.is_none() && readable(file) {
             self.request_preview(id, file, cx);
         }
         cx.notify();
+    }
+    /// Show a document the viewer's file read.
+    pub(super) fn show_document(&mut self, content: DocumentContent, cx: &mut Context<Self>) {
+        self.files.document = Some(match content {
+            DocumentContent::Markdown(text) => Document::Markdown(text),
+            DocumentContent::Text(text) => Document::Text(cx.new(|cx| {
+                SelectableTextState::new(cx).default_value(text)
+            })),
+            DocumentContent::Page(kind, bytes) => {
+                // The page's links open in the system browser, one at a time.
+                let (open, links) = async_channel::bounded::<String>(4);
+                cx.spawn(async move |_, cx| {
+                    while let Ok(url) = links.recv().await {
+                        cx.update(|cx| cx.open_url(&url));
+                    }
+                })
+                .detach();
+                Document::Page(page_view::PageView::new(kind, bytes, open))
+            }
+        });
     }
     fn request_preview(&self, pane: Id, file: &Value, cx: &mut Context<Self>) {
         let Some(p) = self.panes.get(&pane) else {
@@ -146,6 +205,42 @@ impl Workspace {
                         .entries
                         .insert(file, PreviewState::Failed(strval(&e, "message")));
                 });
+            }
+            Some("preview") if e["kind"] != "image" => {
+                let work = cx.background_spawn(async move {
+                    let bytes = STANDARD.decode(e["data"].as_str().unwrap_or(""))?;
+                    let text = || SharedString::from(String::from_utf8_lossy(&bytes).into_owned());
+                    Ok::<_, anyhow::Error>(match e["kind"].as_str() {
+                        Some("markdown") => DocumentContent::Markdown(text()),
+                        Some("text") => DocumentContent::Text(text()),
+                        Some("pdf") => DocumentContent::Page(page_view::PageKind::Pdf, Arc::new(bytes)),
+                        Some("html") => DocumentContent::Page(page_view::PageKind::Html, Arc::new(bytes)),
+                        _ => anyhow::bail!("Preview not supported."),
+                    })
+                });
+                let pane = pane.downgrade();
+                cx.spawn(async move |_, cx| {
+                    let result = work.await;
+                    let _ = pane.update(cx, |p, cx| {
+                        if !p.file_previews.entries.contains_key(&file) {
+                            return;
+                        }
+                        match result {
+                            Ok(content) => {
+                                p.file_previews.entries.remove(&file);
+                                p.file_previews.most_recent_document = Some((file.clone(), content.clone()));
+                                cx.emit(DocumentReady { file, content });
+                            }
+                            Err(error) => {
+                                p.file_previews
+                                    .entries
+                                    .insert(file, PreviewState::Failed(error.to_string()));
+                            }
+                        }
+                        cx.emit(PaneChanged);
+                    });
+                })
+                .detach();
             }
             Some("preview") => {
                 // Decode off the UI thread. Only a small thumbnail is retained for
@@ -342,7 +437,7 @@ impl Workspace {
             .iter()
             .take(6)
             .find(|f| {
-                supported(f)
+                is_image(f)
                     && !pane
                         .file_previews
                         .entries
@@ -449,10 +544,10 @@ impl Workspace {
                     .size(px(38.))
                     .object_fit(ObjectFit::Cover)
                     .into_any_element(),
-                _ => lucide_icon(if supported(file) {
-                    LucideIcon::Image
-                } else {
-                    LucideIcon::File
+                _ => lucide_icon(match kind(file) {
+                    Some(PreviewKind::Image) => LucideIcon::Image,
+                    Some(_) => LucideIcon::FileText,
+                    None => LucideIcon::File,
                 })
                 .size(px(19.))
                 .into_any_element(),
@@ -510,8 +605,14 @@ impl Workspace {
         let file = &files[idx];
         let stage = if let (Some(image), Some(view)) = (&self.files.preview, self.files.view) {
             self.image_stage(image.clone(), view, cx)
-        } else if !supported(file) {
+        } else if let Some(document) = &self.files.document {
+            document_stage(key, document)
+        } else if kind(file).is_none() {
             empty_state(LucideIcon::File, "Preview not supported")
+                .description("Save this file to open it locally.")
+                .into_any_element()
+        } else if !readable(file) {
+            empty_state(LucideIcon::File, "Too large to preview")
                 .description("Save this file to open it locally.")
                 .into_any_element()
         } else if let Some(PreviewState::Failed(reason)) = pane.file_previews.entries.get(key) {
@@ -535,10 +636,12 @@ impl Workspace {
                 .w(px(220.))
                 .gap(px(10.))
                 .child(text(
-                    if n >= size {
+                    if n < size {
+                        "Loading preview…"
+                    } else if is_image(file) {
                         "Preparing image…"
                     } else {
-                        "Loading preview…"
+                        "Preparing preview…"
                     },
                     14.,
                     TEXT,
@@ -627,6 +730,8 @@ fn stage_size(bounds: Bounds<Pixels>) -> Size<f32> {
 impl Workspace {
     /// Show `ready` (an image and its size in pixels), at its fit, or nothing.
     pub(super) fn set_preview(&mut self, ready: Option<(Arc<Image>, (u32, u32))>) {
+        // A page's web view leaves the window with it.
+        self.files.document = None;
         // The window may have resized since the viewer last measured its stage.
         self.files.stage = None;
         self.files.view = ready
@@ -1076,6 +1181,43 @@ impl Workspace {
 }
 
 /// The viewer key prefix for an image the terminal shows inline, not a session file.
+/// A document on the viewer's stage: it fills the stage and scrolls itself.
+fn document_stage(key: &str, document: &Document) -> AnyElement {
+    let sheet = || {
+        div()
+            .size_full()
+            .rounded(px(6.))
+            .bg(rgb(0x191919))
+    };
+    match document {
+        Document::Markdown(text) => sheet()
+            .id("markdown-document")
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .max_w(px(860.))
+                    .mx_auto()
+                    .px(px(28.))
+                    .py(px(20.))
+                    .child(markdown(SharedString::from(format!("file-{key}")), text.clone())),
+            )
+            .into_any_element(),
+        Document::Text(state) => sheet()
+            .px(px(16.))
+            .py(px(12.))
+            .font_family(crate::terminal::FAMILY)
+            .text_size(px(13.))
+            .child(selectable_text(state).size_full())
+            .into_any_element(),
+        Document::Page(page) => match page.failure() {
+            Some(reason) => empty_state(LucideIcon::File, "Could not show this page")
+                .description(format!("{reason} Save this file to open it locally."))
+                .into_any_element(),
+            None => sheet().overflow_hidden().child(page.element()).into_any_element(),
+        },
+    }
+}
+
 const INLINE_IMAGE: &str = "inline-image:";
 
 /// Whether the viewer shows an inline image rather than a session file.
@@ -1090,6 +1232,12 @@ pub(crate) struct PreviewReady {
     pub size: (u32, u32),
 }
 impl gpui::EventEmitter<PreviewReady> for Pane {}
+
+pub(crate) struct DocumentReady {
+    pub file: String,
+    pub content: DocumentContent,
+}
+impl gpui::EventEmitter<DocumentReady> for Pane {}
 
 #[cfg(test)]
 mod tests {

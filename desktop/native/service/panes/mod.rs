@@ -19,7 +19,7 @@ mod socket;
 #[cfg(test)]
 mod tests;
 
-pub use protocol::valid_terminal_token;
+pub use protocol::{PreviewKind, valid_terminal_token};
 
 use super::{
     Outbox, ServiceError,

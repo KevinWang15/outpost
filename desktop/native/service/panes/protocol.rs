@@ -4,7 +4,7 @@
 use crate::service::{ServiceError, types::Scrollback};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::time::Duration;
+use std::{collections::HashMap, sync::LazyLock, time::Duration};
 
 /// Clients send `?protocol=`; a server closes any other version as `outdated`.
 pub const PROTOCOL_VERSION: u32 = 21;
@@ -211,9 +211,50 @@ pub struct SessionFile {
 }
 
 impl SessionFile {
-    /// Whether the files panel previews it: only passive raster images.
+    /// Whether it is a raster image, which the files panel shows a thumbnail of.
     pub fn previewable(&self) -> bool {
         IMAGE_MEDIA_TYPES.contains(&self.media_type.as_str())
+    }
+}
+
+/// How the file viewer shows a file (`previewKind` in shared/sessionFiles.ts): an
+/// image by its stored type, a document by its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PreviewKind {
+    Image,
+    Markdown,
+    Text,
+    Pdf,
+    Html,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Previews {
+    extensions: HashMap<String, PreviewKind>,
+    max_text_bytes: u64,
+    max_page_bytes: u64,
+}
+static PREVIEWS: LazyLock<Previews> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../../shared/filePreviews.json")).expect("shared/filePreviews.json")
+});
+
+impl PreviewKind {
+    pub fn of(name: &str, media_type: &str) -> Option<Self> {
+        if IMAGE_MEDIA_TYPES.contains(&media_type) {
+            return Some(Self::Image);
+        }
+        let (_, extension) = name.rsplit_once('.')?;
+        PREVIEWS.extensions.get(&extension.to_ascii_lowercase()).copied()
+    }
+    /// The largest file of this kind the viewer reads. Images are limited by their pixels.
+    pub fn limit(self) -> u64 {
+        match self {
+            Self::Image => MAX_UPLOAD_BYTES,
+            Self::Markdown | Self::Text => PREVIEWS.max_text_bytes,
+            Self::Pdf | Self::Html => PREVIEWS.max_page_bytes,
+        }
     }
 }
 
@@ -422,6 +463,21 @@ mod tests {
         let mut idle = waiting.clone();
         idle["state"] = json!("idle");
         assert!(parse_activity(&idle).is_none(), "only a waiting turn says what it needs");
+    }
+
+    #[test]
+    fn a_preview_kind_comes_from_the_image_type_or_the_document_name() {
+        let kind = PreviewKind::of;
+        assert_eq!(kind("chart.bin", "image/webp"), Some(PreviewKind::Image));
+        assert_eq!(kind("notes.MD", "application/octet-stream"), Some(PreviewKind::Markdown));
+        assert_eq!(kind("log.txt", "application/octet-stream"), Some(PreviewKind::Text));
+        assert_eq!(kind("report.pdf", "application/octet-stream"), Some(PreviewKind::Pdf));
+        assert_eq!(kind("page.htm", "application/octet-stream"), Some(PreviewKind::Html));
+        for name in ["archive.zip", "README", "trailing.", "constructor"] {
+            assert_eq!(kind(name, "application/octet-stream"), None, "{name}");
+        }
+        assert_eq!(PreviewKind::Text.limit(), 2 * 1024 * 1024);
+        assert_eq!(PreviewKind::Html.limit(), 32 * 1024 * 1024);
     }
 
     #[test]

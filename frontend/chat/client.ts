@@ -111,6 +111,10 @@ export class ChatClient {
         removeFile: async (id, signal) => {
           await fileRequest(auth(), '/' + id, signal, 'DELETE')
         },
+        viewFile: async file => {
+          const response = await fileRequest(auth(), `/${file.id}/view`, AbortSignal.timeout(30_000), 'POST')
+          return ((await response.json()) as { url: string }).url
+        },
       })
       this.sessionFiles.set(key, files)
     }

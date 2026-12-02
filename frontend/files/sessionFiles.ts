@@ -5,6 +5,8 @@ interface SessionFileSource {
   readFile(file: SessionFile, signal: AbortSignal): Promise<Blob>
   listFiles(signal: AbortSignal): Promise<SessionFile[]>
   removeFile(id: string, signal: AbortSignal): Promise<void>
+  /** A short-lived URL a preview frame loads an HTML or PDF file from. */
+  viewFile(file: SessionFile): Promise<string>
 }
 
 export function fileSize(bytes: number) {
@@ -18,10 +20,12 @@ export class SessionFiles {
   readonly thumbnails: SessionFileCache
   readonly list: (signal: AbortSignal) => Promise<SessionFile[]>
   readonly remove: (id: string, signal: AbortSignal) => Promise<void>
+  readonly view: (file: SessionFile) => Promise<string>
 
   constructor(source: SessionFileSource) {
     this.originals = new SessionFileCache(source.readFile)
     this.list = source.listFiles
+    this.view = file => source.viewFile(file)
     this.remove = async (id, signal) => {
       await source.removeFile(id, signal)
       this.originals.remove(id)

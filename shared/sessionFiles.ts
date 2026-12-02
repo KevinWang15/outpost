@@ -1,5 +1,6 @@
 import Type, { type Static } from 'typebox'
 import { Value } from 'typebox/value'
+import previews from './filePreviews.json' with { type: 'json' }
 import { imageMediaTypes } from './images'
 
 /** Session files are immutable snapshots, owned by one managed session: files
@@ -37,6 +38,19 @@ export function sniffMediaType(prefix: Uint8Array) {
   return 'application/octet-stream'
 }
 export const previewImage = (file: SessionFile) => (imageMediaTypes as readonly string[]).includes(file.mediaType)
+
+/** How the file viewer shows a file: a raster image by its stored type, a document
+ * by its name. The stored type stays the bytes' own; previews never change it. */
+export type PreviewKind = 'image' | 'markdown' | 'text' | 'pdf' | 'html'
+const extensions = previews.extensions as Record<string, Exclude<PreviewKind, 'image'>>
+export function previewKind(file: Pick<SessionFile, 'name' | 'mediaType'>): PreviewKind | null {
+  if ((imageMediaTypes as readonly string[]).includes(file.mediaType)) return 'image'
+  const extension = /\.([^.]+)$/.exec(file.name)?.[1]?.toLowerCase()
+  return extension && Object.hasOwn(extensions, extension) ? extensions[extension] : null
+}
+/** Text is laid out in the viewer; pages render in the system's web view. */
+export const previewLimit = (kind: Exclude<PreviewKind, 'image'>) =>
+  kind === 'markdown' || kind === 'text' ? previews.maxTextBytes : previews.maxPageBytes
 
 /** A filename the target store accepts: no directories or control characters. */
 export const sessionFileName = (name: unknown): name is string =>

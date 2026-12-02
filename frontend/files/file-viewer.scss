@@ -139,3 +139,146 @@
   font-size: 13px;
   overflow-wrap: anywhere;
 }
+/* Text and Markdown scroll inside the stage; pages fill it. */
+.file-viewer-document {
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--viewer-header);
+  &:focus-visible {
+    outline: 2px solid var(--viewer-focus);
+    outline-offset: -2px;
+  }
+}
+.file-viewer-text {
+  margin: 0;
+  padding: 16px 20px;
+  color: var(--viewer-ink);
+  font:
+    13px/1.55 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.file-viewer-markdown {
+  display: grid;
+  gap: 12px;
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 20px 28px 32px;
+  color: var(--viewer-ink);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  > * {
+    margin: 0;
+  }
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    margin-top: 8px;
+    line-height: 1.3;
+  }
+  h1 {
+    font-size: 26px;
+  }
+  h2 {
+    font-size: 21px;
+  }
+  h3 {
+    font-size: 17px;
+  }
+  h4,
+  h5,
+  h6 {
+    font-size: 15px;
+  }
+  ul,
+  ol {
+    display: grid;
+    gap: 4px;
+    padding-left: 24px;
+  }
+  li.task {
+    list-style: none;
+    margin-left: -20px;
+    input {
+      margin-right: 6px;
+    }
+  }
+  blockquote {
+    padding-left: 12px;
+    border-left: 3px solid var(--viewer-border);
+    color: var(--viewer-text);
+  }
+  hr {
+    width: 100%;
+    border: 0;
+    border-top: 1px solid var(--viewer-line);
+  }
+  a {
+    color: var(--viewer-focus);
+  }
+  :not(pre) > code {
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--viewer-raised);
+    font-size: 0.9em;
+  }
+  .code-block {
+    overflow: hidden;
+    border: 1px solid var(--viewer-line);
+    border-radius: 8px;
+    background: var(--viewer-bg);
+    pre {
+      margin: 0;
+      padding: 10px 12px;
+      overflow-x: auto;
+      line-height: 1.5;
+    }
+  }
+  .code-block-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 28px;
+    padding: 0 4px 0 12px;
+    border-bottom: 1px solid var(--viewer-line);
+    color: var(--viewer-muted);
+    font-size: 11.5px;
+    .icon-button {
+      width: 24px;
+      height: 24px;
+    }
+  }
+  .table-scroll {
+    overflow-x: auto;
+  }
+  table {
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  th,
+  td {
+    padding: 5px 10px;
+    border: 1px solid var(--viewer-line);
+    text-align: left;
+  }
+  th {
+    background: var(--viewer-raised);
+    font-weight: 600;
+  }
+}
+.file-viewer-page {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 6px;
+  background: #fff;
+}

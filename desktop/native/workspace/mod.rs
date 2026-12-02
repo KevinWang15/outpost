@@ -5,6 +5,7 @@ pub(crate) mod files;
 mod find;
 mod home;
 mod image_view;
+mod page_view;
 mod last_session;
 mod panes;
 mod picker;
@@ -124,6 +125,8 @@ struct PickerState {
 struct FilesState {
     preview_id: Option<String>,
     preview: Option<Arc<Image>>,
+    /// The previewed document, when the file is Markdown, text, HTML or PDF.
+    document: Option<files::Document>,
     /// How the previewed image is zoomed and panned.
     view: Option<image_view::ImageView>,
     /// The viewer's stage, as last laid out.
@@ -175,7 +178,7 @@ enum CloseScope {
 }
 
 pub struct Workspace {
-    watches: HashMap<Id, ([Subscription; 8], SnapshotSource)>,
+    watches: HashMap<Id, ([Subscription; 9], SnapshotSource)>,
     drag: DragState,
     active_order: usize,
     handle: AnyWindowHandle,
@@ -712,6 +715,15 @@ impl Workspace {
                 cx.notify();
             }
         });
+        let document = cx.subscribe(p, move |s, p, e: &files::DocumentReady, cx| {
+            if s.active().as_ref() == Some(&p)
+                && s.files.preview_id.as_deref() == Some(&e.file)
+                && s.files.document.is_none()
+            {
+                s.show_document(e.content.clone(), cx);
+                cx.notify();
+            }
+        });
         let open_image = cx.subscribe_in(p, w, move |s, p, e: &crate::terminal::OpenInlineImage, w, cx| {
             if s.active().as_ref() == Some(p) {
                 s.view_inline_image(e, w, cx);
@@ -748,7 +760,7 @@ impl Workspace {
         self.watches.insert(
             id,
             (
-                [sub, menu, paste_error, notice, ready, open_image, open_session, dropped],
+                [sub, menu, paste_error, notice, ready, document, open_image, open_session, dropped],
                 SnapshotSource::new(),
             ),
         );

@@ -63,6 +63,7 @@ test('Outpost Chat: talk to a session, approve a step, and work with sessions in
   await card.getByRole('button', { name: /View report\.txt/ }).click()
   const viewer = page.getByRole('dialog', { name: 'Session file viewer' })
   await expect(viewer).toContainText('report.txt')
+  await expect(viewer.locator('.file-viewer-text')).toContainText('Fixture file report.txt')
   await viewer.getByRole('button', { name: 'Close viewer' }).click()
   await files.getByRole('button', { name: 'Remove report.txt' }).click()
   await expect(card).toContainText('Removed')
@@ -84,6 +85,14 @@ test('Outpost Chat: talk to a session, approve a step, and work with sessions in
   const summary = page.locator('.reply .markdown').last()
   await expect(summary).toContainText('(1 image) (read notes.txt: Ship on Friday) (read dot.png')
   await expect(page.getByRole('button', { name: 'Files (2)' })).toBeVisible()
+
+  // A page loads in a frame from a view URL that Chat's grant asks for.
+  await composer.fill('publish page.html')
+  await composer.press('Enter')
+  const pageCard = page.locator('.reply .file-card').filter({ hasText: 'page.html' })
+  await pageCard.getByRole('button', { name: /View page\.html/ }).click()
+  await expect(viewer.frameLocator('iframe.file-viewer-page').locator('body')).toContainText('Fixture file page.html')
+  await viewer.getByRole('button', { name: 'Close viewer' }).click()
 
   await newSession(page, 'Writer', '~/chat-writer')
   await page.getByRole('button', { name: 'New channel' }).click()

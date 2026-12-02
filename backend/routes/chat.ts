@@ -4,6 +4,8 @@ import { maxSessionFileBytes, sessionFileId, sessionFileName, type SessionFile }
 import type { ChatServer } from '../chat/socket'
 import type { Owner } from '../deployment'
 import { AppError } from '../errors'
+import type { FileViews } from '../fileViews'
+import { transferLimiter } from '../rate-limit'
 import { withRequestSignal } from '../request'
 import type { Services } from '../services'
 
@@ -17,27 +19,7 @@ const sendAttachment = (reply: FastifyReply, file: SessionFile, bytes: Buffer) =
     .type(file.mediaType)
     .send(bytes)
 
-/** Bounded concurrent transfer slots (per account and globally) so buffered transfers cannot exhaust memory. */
-function transferLimiter(perUser: number, globalLimit: number, message: string) {
-  const counts = new Map<string, number>()
-  let total = 0
-  return (userId: string) => {
-    if ((counts.get(userId) ?? 0) >= perUser || total >= globalLimit) throw new AppError(message, 429)
-    counts.set(userId, (counts.get(userId) ?? 0) + 1)
-    total++
-    let released = false
-    return () => {
-      if (released) return
-      released = true
-      total--
-      const remaining = (counts.get(userId) ?? 1) - 1
-      if (remaining) counts.set(userId, remaining)
-      else counts.delete(userId)
-    }
-  }
-}
-
-export function chatRoutes(app: FastifyInstance, services: Services, chat: ChatServer) {
+export function chatRoutes(app: FastifyInstance, services: Services, chat: ChatServer, views: FileViews) {
   /** The page's chat grant, as for image uploads; resolving the target checks ownership. */
   const owner = (authorization: string | undefined) => {
     const match = /^Bearer ([A-Za-z0-9_.-]{1,4096})$/.exec(authorization ?? '')
@@ -84,6 +66,14 @@ export function chatRoutes(app: FastifyInstance, services: Services, chat: ChatS
       }
     }),
   )
+  // A page for a preview frame, which cannot send the chat grant itself.
+  app.post<{ Params: FileParams }>('/api/chat/files/:targetId/:sessionId/:fileId/view', async request => {
+    const who = owner(request.headers.authorization)
+    const { targetId, fileId } = request.params
+    if (!sessionFileId(fileId)) throw new AppError('Invalid session file ID.')
+    await services.resolve(who, targetId)
+    return views.url(who, { targetId, sessionId: session(request.params), fileId })
+  })
   app.delete<{ Params: FileParams }>('/api/chat/files/:targetId/:sessionId/:fileId', async (request, reply) => {
     const who = owner(request.headers.authorization)
     if (!sessionFileId(request.params.fileId)) throw new AppError('Invalid session file ID.')
@@ -156,6 +146,14 @@ export function chatRoutes(app: FastifyInstance, services: Services, chat: ChatS
       const who = owner(request.headers.authorization)
       const { file, bytes } = await chat.hub.readChannelFile(who, channel(request.params), request.params.fileId)
       return sendAttachment(reply, file, bytes)
+    },
+  )
+  app.post<{ Params: { channelId: string; fileId: string } }>(
+    '/api/chat/channels/:channelId/files/:fileId/view',
+    async request => {
+      const who = owner(request.headers.authorization)
+      if (!sessionFileId(request.params.fileId)) throw new AppError('Invalid session file ID.')
+      return views.url(who, { channelId: channel(request.params), fileId: request.params.fileId })
     },
   )
 }

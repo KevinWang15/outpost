@@ -55,6 +55,8 @@ try {
   } else if (process.platform === 'win32') {
     const app = join(staging, 'Outpost')
     await resources(join(app, 'resources'))
+    // The MSVC build links the WebView2 loader statically, for HTML and PDF previews.
+    await copy(join(desktop, 'packaging', 'licenses', 'webview2.txt'), join(app, 'resources', 'licenses', 'webview2.txt'))
     await copy(bin, join(app, 'Outpost.exe'))
     const icon = join(desktop, 'packaging', 'outpost.ico')
     run(process.env.MAKENSIS || 'makensis', [

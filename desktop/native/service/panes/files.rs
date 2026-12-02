@@ -5,7 +5,7 @@
 use super::{
     Answer, Guard, Link, Work,
     protocol::{
-        FILE_CHUNK, IMAGE_MEDIA_TYPES, MAX_IMAGE_BYTES, MAX_SESSION_FILES, MAX_UPLOAD_BYTES, REQUEST_TIMEOUT,
+        FILE_CHUNK, IMAGE_MEDIA_TYPES, MAX_IMAGE_BYTES, MAX_SESSION_FILES, MAX_UPLOAD_BYTES, PreviewKind, REQUEST_TIMEOUT,
         SessionFile, image_problem, inline_image_id, integer, parse_session_file, shell_word, upload_problem,
         uuid,
     },
@@ -269,17 +269,22 @@ pub fn preview(link: Link, cache: &Arc<FileCache>, file: Value) -> Work {
         Ok(file) => file,
         Err(error) => return Box::pin(std::future::ready(Err(error))),
     };
-    let read = file.previewable().then(|| cache.read(file.clone()));
+    let kind = PreviewKind::of(&file.name, &file.media_type);
+    let read = match kind {
+        Some(kind) if file.size <= kind.limit() => Ok(cache.read(file.clone())),
+        Some(_) => Err(ServiceError::new("This file is too large to preview.")),
+        None => Err(ServiceError::new("Preview not supported.")),
+    };
     Box::pin(async move {
         let bytes = match read {
-            Some(read) => read.await,
-            None => Err(ServiceError::new("Preview not supported.")),
+            Ok(read) => read.await,
+            Err(error) => Err(error),
         };
         if link.current() {
             match bytes {
                 Ok(bytes) => link.emit(
                     "preview",
-                    json!({ "id": file.id, "mime": file.media_type, "data": STANDARD.encode(&*bytes) }),
+                    json!({ "id": file.id, "kind": kind, "mime": file.media_type, "data": STANDARD.encode(&*bytes) }),
                 ),
                 Err(error) => link.emit("previewFailed", json!({ "id": file.id, "message": error.message })),
             }

@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { TerminalSocket } from '../../shared/terminal/socket'
+import { api } from '../api'
 import { Files, RefreshCw, X } from 'lucide-react'
 import { FileThumbnail } from '../files/FileThumbnail'
 import { FileViewer } from '../files/FileViewer'
@@ -10,16 +11,32 @@ import { useSessionFiles } from '../files/useSessionFiles'
 /** Overlay UI: list and viewer never participate in xterm's geometry. */
 export default function TerminalFiles({
   connection,
+  session: { targetId, sessionId },
   connected,
   revision,
   restoreFocus,
 }: {
   connection: TerminalSocket
+  session: { targetId: string; sessionId: string }
   connected: boolean
   revision: number
   restoreFocus(): void
 }) {
-  const access = useMemo(() => new SessionFiles(connection), [connection])
+  const access = useMemo(
+    () =>
+      new SessionFiles({
+        readFile: connection.readFile,
+        listFiles: connection.listFiles,
+        removeFile: connection.removeFile,
+        viewFile: file =>
+          api<{ url: string }>(
+            `/targets/${encodeURIComponent(targetId)}/sessions/${encodeURIComponent(sessionId)}/files/${file.id}/view`,
+            'POST',
+            {},
+          ).then(view => view.url),
+      }),
+    [connection, targetId, sessionId],
+  )
   const state = useSessionFiles(access, connected, revision, true)
   const { files, error } = state
   const [open, setOpen] = useState(false)

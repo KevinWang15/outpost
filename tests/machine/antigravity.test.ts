@@ -1,7 +1,7 @@
 // Antigravity CLI stores: SQLite summaries, brain transcripts, subagent
 // attribution, `<USER_REQUEST>` unwrapping, plugin setup and confinement.
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test, { type TestContext } from 'node:test'
@@ -202,7 +202,10 @@ test('the Outpost plugin is additive, idempotent, and rejects malformed plugins.
   )
   const { adapter, launch } = await prepare(created, 'terminal')
   await adapter.mcp(launch)
+  const rulesPath = statePath('integrations', 'antigravity', 'outpost', 'rules', 'AGENTS.md')
+  const firstRulesMtime = statSync(rulesPath).mtimeMs
   await adapter.mcp(launch)
+  assert.equal(statSync(rulesPath).mtimeMs, firstRulesMtime, 'unchanged plugin rules are not rewritten')
   const saved = JSON.parse(readFileSync(pluginsPath, 'utf8'))
   assert.deepEqual(saved.inherits, [{ path: '/shared/plugins.json' }])
   assert.deepEqual(saved.entries, [
@@ -211,6 +214,10 @@ test('the Outpost plugin is additive, idempotent, and rejects malformed plugins.
   ])
   const mcpConfig = readFileSync(statePath('integrations', 'antigravity', 'outpost', 'mcp_config.json'), 'utf8')
   assert.ok(!mcpConfig.includes(created.id), 'plugin holds no session ID')
+  const rules = readFileSync(rulesPath, 'utf8')
+  assert.ok(!rules.includes(created.id), 'plugin rules hold no session ID')
+  assert.match(rules, /outpost_outpost/)
+  assert.match(rules, /search_history/)
   const hooksConfig = JSON.parse(
     readFileSync(statePath('integrations', 'antigravity', 'outpost', 'hooks.json'), 'utf8'),
   )

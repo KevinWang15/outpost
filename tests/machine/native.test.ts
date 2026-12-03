@@ -397,6 +397,10 @@ test(
     await until(model.requested, 'the model request')
     model.release()
     await until(() => model.bodies.some(body => body.includes('search_history')), 'MCP tools reaching the model')
+    assert.ok(
+      model.bodies.some(body => body.includes('enrolled machines and coding tools')),
+      'plugin rules reaching the model',
+    )
 
     // ACP wrapper pins `--gemini-dir`, maps `systemPrompt` append, and advertises HTTP MCP support.
     model.state.fail = false

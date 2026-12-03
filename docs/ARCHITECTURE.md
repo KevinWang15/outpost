@@ -1073,8 +1073,10 @@ never construct Outpost's server:
   tools. Chat passes Outpost's and the session's servers over ACP, where Nex shows
   them to the model through its single `MCP` tool.
 - **Antigravity CLI:** one Outpost plugin in `~/.outpost/integrations/antigravity/outpost/`
-  registered in `.gemini/config/plugins.json` declares activity hooks and
-  Outpost's server for terminal launches (`agy acp` does not load plugin MCP
+  registered in `.gemini/config/plugins.json` declares activity hooks,
+  Outpost's server and a `rules/AGENTS.md` prompt hint for terminal launches
+  (Antigravity lazy-loads plugin MCP schemas and writes server instructions to
+  disk rather than the system prompt; `agy acp` does not load plugin MCP
   servers, so chat passes Outpost's server and the session's `stdio` and `http`
   servers over ACP). `outpost-terminal agent antigravity` pins `--gemini-dir`
   and maps ACP `systemPrompt` append onto `_meta.antigravity.systemPrompt`.

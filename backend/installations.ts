@@ -53,6 +53,26 @@ export class Installations {
   hasRunning(owner: Owner, targetId: string) {
     return (this.jobs.get(key(owner, targetId)) ?? []).some(job => job.installation.status === 'running')
   }
+  /** Dismiss a finished installation, or all failed installations for a target when no ID is given. */
+  dismiss(owner: Owner, targetId: string, installationId?: string) {
+    const id = key(owner, targetId)
+    return this.serialize(id, async () => {
+      const existing = this.jobs.get(id)
+      if (!existing?.length) return
+      let next: Job[]
+      if (installationId) {
+        const match = existing.find(job => job.installation.id === installationId)
+        if (!match) return
+        if (match.installation.status === 'running')
+          throw new AppError('Cannot dismiss a setup while it is still running.', 409)
+        next = existing.filter(job => job.installation.id !== installationId)
+      } else {
+        next = existing.filter(job => job.installation.status !== 'failed')
+      }
+      if (next.length) this.jobs.set(id, next)
+      else this.jobs.delete(id)
+    })
+  }
   private serialize<T>(id: string, operation: () => Promise<T>): Promise<T> {
     const result = (this.queues.get(id) ?? Promise.resolve()).then(operation)
     const finished = result.then(

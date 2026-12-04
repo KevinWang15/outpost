@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
-import { Check, ChevronDown, CircleDashed, Download, LoaderCircle, RefreshCw, TriangleAlert } from 'lucide-react'
+import { Check, ChevronDown, CircleDashed, Download, LoaderCircle, RefreshCw, TriangleAlert, X } from 'lucide-react'
 import { harnesses } from '../../shared/harnesses'
 import {
   coreSoftware,
@@ -49,7 +49,7 @@ export default function SoftwarePanel({
   state: ReturnType<typeof useSoftware>
   onInstalled: () => void
 }) {
-  const { report, checking, error, refresh, jobs, setup } = state
+  const { report, checking, error, refresh, jobs, setup, dismiss } = state
   const [expanded, setExpanded] = useState<boolean | null>(null)
   const [logJobId, setLogJobId] = useState<string | null>(null)
   const software = report?.software ?? []
@@ -70,14 +70,14 @@ export default function SoftwarePanel({
   const running = runningJobs.length > 0
   const coreRunning = runningJobs.some(item => item.software.some(id => coreSoftware.includes(id)))
   const coreJob = jobs.find(item => item.software.some(id => coreSoftware.includes(id))) ?? null
-  const coreFailed = coreJob?.status === 'failed' ? coreJob : null
-  const hasFailedTool = orderedHarnesses.some(({ harness, item }) => {
+  const coreFailed = coreMissing.length > 0 && coreJob?.status === 'failed' ? coreJob : null
+  const failedToolCount = orderedHarnesses.filter(({ harness, item }) => {
     if (item.status !== 'installed') return latestJobFor(jobs, harness.id)?.status === 'failed'
     if (harness.id === 'claude' && claudeAdapter && claudeAdapter.status !== 'installed')
       return latestJobFor(jobs, 'claude-agent-acp')?.status === 'failed'
     return false
-  })
-  const hasFailure = Boolean(coreFailed) || hasFailedTool
+  }).length
+  const hasFailure = Boolean(coreFailed) || failedToolCount > 0
   const latestFinishedJob = jobs.find(item => item.status !== 'running') ?? null
   const activeLogJob = logJobId ? (jobs.find(item => item.id === logJobId) ?? null) : null
   // Setup installs only what the execution account can; the rest is the machine's.
@@ -91,21 +91,36 @@ export default function SoftwarePanel({
     prevRunningIds.current = new Set(jobs.filter(item => item.status === 'running').map(item => item.id))
     if (succeededNow) notifyInstalled()
   }, [jobs])
-  const ready =
-    !running && !error && !hasFailure && !!report && coreMissing.length === 0 && availableHarnesses.length > 0
+  const machineReady = !error && !!report && coreMissing.length === 0 && availableHarnesses.length > 0
+  const ready = !running && !hasFailure && machineReady
+  // Only auto-expand on initial load when setup is running or the machine cannot run sessions yet.
   const open =
     expanded ??
-    (running || !!error || coreMissing.length > 0 || (report !== null && availableHarnesses.length === 0) || hasFailure)
+    (running ||
+      !!error ||
+      coreMissing.length > 0 ||
+      (report !== null && availableHarnesses.length === 0) ||
+      Boolean(coreFailed))
 
   const summary = running
     ? summarizeRunning(runningJobs)
     : checking
       ? 'Checking…'
-      : error || coreMissing.length > 0 || hasFailure
+      : error || coreMissing.length > 0 || Boolean(coreFailed)
         ? 'Needs attention'
         : availableHarnesses.length === 0
-          ? 'No coding tools installed'
-          : `Ready · ${availableHarnesses.length} of ${harnesses.length} coding tools available`
+          ? failedToolCount > 0
+            ? 'Needs attention'
+            : 'No coding tools installed'
+          : failedToolCount > 0
+            ? `Ready · ${availableHarnesses.length} of ${harnesses.length} coding tools available · ${failedToolCount} failed`
+            : `Ready · ${availableHarnesses.length} of ${harnesses.length} coding tools available`
+
+  function dismissJob(id?: string) {
+    if (id && logJobId === id) setLogJobId(null)
+    if (!id && activeLogJob?.status === 'failed') setLogJobId(null)
+    void dismiss(id)
+  }
 
   return (
     <section className={`card software ${ready ? 'ready' : 'attention'}`} aria-label="Software">
@@ -156,7 +171,14 @@ export default function SoftwarePanel({
           )}
           {!!orderedHarnesses.length && (
             <div className="software-group">
-              <h3 className="software-heading">Coding tools</h3>
+              <div className="software-group-header">
+                <h3 className="software-heading">Coding tools</h3>
+                {failedToolCount > 0 && (
+                  <button className="link" onClick={() => dismissJob()}>
+                    Dismiss failed
+                  </button>
+                )}
+              </div>
               <ul>
                 {orderedHarnesses.map(({ harness, item }) => {
                   const installed = item.status === 'installed'
@@ -244,6 +266,16 @@ export default function SoftwarePanel({
                                   </>
                                 )}
                               </button>
+                              {adapterFailed && adapterJob && (
+                                <button
+                                  className="icon-button"
+                                  aria-label="Dismiss error for Claude Code chat adapter"
+                                  title="Dismiss"
+                                  onClick={() => dismissJob(adapterJob.id)}
+                                >
+                                  <X size={14} />
+                                </button>
+                              )}
                             </>
                           ) : (
                             <span className="software-status available">Available</span>
@@ -277,6 +309,16 @@ export default function SoftwarePanel({
                                 </>
                               )}
                             </button>
+                            {toolFailed && toolJob && (
+                              <button
+                                className="icon-button"
+                                aria-label={`Dismiss error for ${harness.label}`}
+                                title="Dismiss"
+                                onClick={() => dismissJob(toolJob.id)}
+                              >
+                                <X size={14} />
+                              </button>
+                            )}
                           </>
                         )}
                       </div>

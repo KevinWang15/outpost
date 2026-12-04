@@ -241,3 +241,66 @@ test('installations run disjoint tool setups concurrently, dedupe retries, and r
   await installations.close()
   assert.deepEqual(calls, [['codex'], ['claude', 'claude-agent-acp'], undefined])
 })
+
+test('installations dismiss finished or failed setups without disturbing running ones', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'outpost-install-dismiss-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const workspace = new Workspace(directory)
+  const machine = await workspace.add(target())
+  let releaseRunning!: () => void
+  const software: SoftwareService = {
+    async inspect() {
+      return {
+        environment: { home: '/home/dev', username: 'dev', uid: 1000, shell: '/bin/bash' },
+        checkedAt: new Date().toISOString(),
+        software: [],
+      }
+    },
+    async setup(_context, _output, signal, requested) {
+      if (requested?.[0] === 'codex') {
+        await new Promise<void>(resolve => {
+          signal.addEventListener('abort', () => resolve(), { once: true })
+          releaseRunning = resolve
+        })
+        return
+      }
+      throw new Error(`failed ${requested?.[0]}`)
+    },
+  }
+  const installations = new Installations(software)
+  t.after(() => installations.close())
+  const owner = { userId: 'local', loginId: 'local' }
+  const context = { owner, target: machine, workspace } as TargetContext
+
+  const running = await installations.start(context, ['codex'])
+  const failedPi = await installations.start(context, ['pi'])
+  const failedOmp = await installations.start(context, ['omp'])
+  // Wait for the two failing setups to settle.
+  await new Promise<void>(resolve => installations.events(owner, machine.id, failedPi.id).resume().once('end', resolve))
+  await new Promise<void>(resolve =>
+    installations.events(owner, machine.id, failedOmp.id).resume().once('end', resolve),
+  )
+
+  // Cannot dismiss a running job.
+  await assert.rejects(
+    installations.dismiss(owner, machine.id, running.id),
+    (error: unknown) => (error as { statusCode?: number }).statusCode === 409,
+  )
+
+  // Dismissing a single failed job removes only that job.
+  await installations.dismiss(owner, machine.id, failedPi.id)
+  assert.deepEqual(
+    installations.list(owner, machine.id).map(item => item.id),
+    [failedOmp.id, running.id],
+  )
+
+  // Bulk dismiss clears remaining failed jobs while leaving running jobs intact.
+  await installations.dismiss(owner, machine.id)
+  assert.deepEqual(
+    installations.list(owner, machine.id).map(item => item.id),
+    [running.id],
+  )
+
+  releaseRunning()
+  await installations.close()
+})

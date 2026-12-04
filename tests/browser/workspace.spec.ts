@@ -218,7 +218,18 @@ test('Software panel installs multiple coding tools concurrently with per-tool l
       jobs.unshift(job)
       return route.fulfill({ status: 202, json: job })
     }
+    if (route.request().method() === 'DELETE') {
+      for (let i = jobs.length - 1; i >= 0; i--) if (jobs[i].status === 'failed') jobs.splice(i, 1)
+      return route.fulfill({ status: 204 })
+    }
     return route.fulfill({ json: { installation: jobs[0] ?? null, installations: jobs } })
+  })
+  await page.route(api + '/installations/*', async route => {
+    if (route.request().method() !== 'DELETE') return route.fallback()
+    const id = route.request().url().split('/installations/')[1]
+    const index = jobs.findIndex(item => item.id === id)
+    if (index >= 0) jobs.splice(index, 1)
+    return route.fulfill({ status: 204 })
   })
   await page.route(api + '/installations/*/events', async route => {
     const id = route.request().url().split('/installations/')[1]?.split('/')[0]
@@ -282,6 +293,20 @@ test('Software panel installs multiple coding tools concurrently with per-tool l
   installed.add('kimi')
   await page.clock.fastForward('00:03')
   await expect(softwarePanel).toContainText('3 of 8 coding tools available')
+
+  // Simulate two failed optional tool installs and verify per-row and bulk dismiss restore Ready state.
+  await softwarePanel.getByRole('button', { name: 'Set up Claude Code' }).click()
+  const claudeJob = jobs.find(item => item.software.includes('claude'))!
+  claudeJob.status = 'failed'
+  claudeJob.exitCode = 1
+  claudeJob.finishedAt = new Date().toISOString()
+  claudeJob.error = 'Installation failed for Claude Code.'
+  await page.clock.fastForward('00:03')
+  await expect(softwarePanel).toContainText('Ready · 3 of 8 coding tools available · 1 failed')
+  await softwarePanel.getByRole('button', { name: 'Dismiss error for Claude Code' }).click()
+  await expect(softwarePanel).toContainText('Ready · 3 of 8 coding tools available')
+  await expect(softwarePanel).not.toContainText('1 failed')
+  await expect(softwarePanel).toHaveClass(/ready/)
 })
 
 test('add a machine, create a session, and work in the web terminal', async ({ page }) => {

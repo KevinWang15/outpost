@@ -92,5 +92,18 @@ export function useSoftware(targetId: string, enabled = true) {
       showError('Could not start the setup', problem)
     }
   }
-  return { report, checking, error, refresh, setup, jobs, job: jobs[0] ?? null }
+  async function dismiss(installationId?: string) {
+    setJobs(current =>
+      installationId
+        ? current.filter(item => item.id !== installationId)
+        : current.filter(item => item.status !== 'failed'),
+    )
+    try {
+      await api(installationId ? `${base}/installations/${installationId}` : `${base}/installations`, 'DELETE')
+    } catch (problem) {
+      showError('Could not dismiss the setup error', problem)
+      void refresh()
+    }
+  }
+  return { report, checking, error, refresh, setup, dismiss, jobs, job: jobs[0] ?? null }
 }

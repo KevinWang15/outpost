@@ -103,6 +103,19 @@ export function workspaceRoutes(
       installations: installations.list(owner, target.id),
     }
   })
+  app.delete<{ Params: Params }>('/api/targets/:targetId/installations', async (request, reply) => {
+    const { owner, target } = await services.context(request, request.params.targetId)
+    await installations.dismiss(owner, target.id)
+    return reply.code(204).send()
+  })
+  app.delete<{ Params: Params & { installationId: string } }>(
+    '/api/targets/:targetId/installations/:installationId',
+    async (request, reply) => {
+      const { owner, target } = await services.context(request, request.params.targetId)
+      await installations.dismiss(owner, target.id, request.params.installationId)
+      return reply.code(204).send()
+    },
+  )
   app.get<{ Params: Params & { installationId: string } }>(
     '/api/targets/:targetId/installations/:installationId/events',
     async (request, reply) => {

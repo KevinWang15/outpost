@@ -180,6 +180,110 @@ test('Machines detects installed coding tools, offers auto-setup for unavailable
   await expect(page.getByRole('dialog', { name: 'Remove Build host?' })).toContainText('outpost-terminal unenroll')
 })
 
+test('Software panel installs multiple coding tools concurrently with per-tool logs and progressive completion', async ({
+  page,
+  request,
+}) => {
+  const response = await request.post('/api/targets', {
+    headers: { 'x-outpost-request': '1' },
+    data: { kind: 'outbound', name: 'Concurrent host' },
+  })
+  expect(response.status()).toBe(201)
+  const target: Target = await response.json()
+  const api = '**/api/targets/' + target.id
+  const installed = new Set(['bash', 'outpost-terminal', 'deepseek'])
+  const jobs: {
+    id: string
+    software: string[]
+    status: 'running' | 'succeeded' | 'failed'
+    startedAt: string
+    finishedAt: string | null
+    exitCode: number | null
+    error: string | null
+  }[] = []
+  await page.route(api + '/enrollment', route => route.fulfill({ json: { enrolled: true, connected: true } }))
+  await page.route(api + '/sessions', route => route.fulfill({ json: { sessions: [] } }))
+  await page.route(api + '/installations', async route => {
+    if (route.request().method() === 'POST') {
+      const body = route.request().postDataJSON() as { software?: string[] }
+      const job = {
+        id: crypto.randomUUID(),
+        software: body.software ?? ['bash', 'outpost-terminal'],
+        status: 'running' as const,
+        startedAt: new Date().toISOString(),
+        finishedAt: null,
+        exitCode: null,
+        error: null,
+      }
+      jobs.unshift(job)
+      return route.fulfill({ status: 202, json: job })
+    }
+    return route.fulfill({ json: { installation: jobs[0] ?? null, installations: jobs } })
+  })
+  await page.route(api + '/installations/*/events', async route => {
+    const id = route.request().url().split('/installations/')[1]?.split('/')[0]
+    const job = jobs.find(item => item.id === id)
+    const body =
+      JSON.stringify({ type: 'output', text: `Installing ${job?.software.join(', ')}\n` }) +
+      '\n' +
+      JSON.stringify({ type: 'complete', installation: job }) +
+      '\n'
+    return route.fulfill({ status: 200, contentType: 'application/x-ndjson', body })
+  })
+  await page.route(api + '/software', route =>
+    route.fulfill({
+      json: {
+        software: ['bash', 'outpost-terminal', 'claude', 'codex', 'kimi', 'deepseek', 'claude-agent-acp'].map(id => ({
+          id,
+          status: installed.has(id) ? 'installed' : 'missing',
+          path: installed.has(id) ? `/usr/bin/${id}` : null,
+          version: installed.has(id) ? '1.0.0' : null,
+          detail: installed.has(id) ? null : 'Not found on the interactive login PATH.',
+        })),
+      },
+    }),
+  )
+  await page.clock.install()
+  await page.goto('/')
+  const softwarePanel = page.getByRole('region', { name: 'Software' })
+  await expect(softwarePanel).toContainText('1 of 8 coding tools available')
+  await softwarePanel.getByRole('button', { name: /Software/ }).click()
+
+  // Start Codex, then immediately start Kimi Code without waiting for Codex to finish.
+  await softwarePanel.getByRole('button', { name: 'Set up Codex' }).click()
+  await expect(softwarePanel.getByRole('button', { name: 'Set up Codex' })).toBeDisabled()
+  await expect(softwarePanel.getByRole('button', { name: 'Set up Kimi Code' })).toBeEnabled()
+  await softwarePanel.getByRole('button', { name: 'Set up Kimi Code' }).click()
+  await expect(softwarePanel.getByRole('button', { name: 'Set up Kimi Code' })).toBeDisabled()
+  await expect(softwarePanel).toContainText('2 running')
+
+  // Open the log for Codex while Kimi Code is also running.
+  await softwarePanel.getByRole('button', { name: 'View setup log for Codex' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Machine setup log' })
+  await expect(dialog).toContainText('Installing codex')
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+
+  // Complete Codex while Kimi Code keeps running; Codex flips to Available right away.
+  const codexJob = jobs.find(item => item.software.includes('codex'))!
+  codexJob.status = 'succeeded'
+  codexJob.exitCode = 0
+  codexJob.finishedAt = new Date().toISOString()
+  installed.add('codex')
+  await page.clock.fastForward('00:03')
+  const codexRow = softwarePanel.locator('li', { hasText: 'Codex' })
+  await expect(codexRow).toContainText('Available')
+  await expect(softwarePanel.getByRole('button', { name: 'Set up Kimi Code' })).toBeDisabled()
+
+  // Complete Kimi Code.
+  const kimiJob = jobs.find(item => item.software.includes('kimi'))!
+  kimiJob.status = 'succeeded'
+  kimiJob.exitCode = 0
+  kimiJob.finishedAt = new Date().toISOString()
+  installed.add('kimi')
+  await page.clock.fastForward('00:03')
+  await expect(softwarePanel).toContainText('3 of 8 coding tools available')
+})
+
 test('add a machine, create a session, and work in the web terminal', async ({ page }) => {
   await addMachine(page, 'Browser box')
   await createSession(page, 'Browser session', '~/browser-project')

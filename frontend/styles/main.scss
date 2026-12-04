@@ -1152,9 +1152,29 @@ textarea.code,
     &.missing > span {
       color: var(--muted);
     }
+    &.installing > svg {
+      color: var(--accent);
+    }
+    &.failed {
+      > svg {
+        color: var(--danger);
+      }
+      > code {
+        display: none;
+      }
+      > span {
+        grid-column: 3 / 5;
+      }
+    }
     &.broken > svg,
     &.broken > span {
       color: var(--warning);
+    }
+    .software-row-error {
+      overflow: hidden;
+      color: var(--danger);
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     code {
       overflow: hidden;
@@ -2048,7 +2068,8 @@ textarea.code,
     code {
       display: none;
     }
-    > span {
+    > span,
+    &.failed > span {
       grid-column: 2;
     }
     .software-row-action {

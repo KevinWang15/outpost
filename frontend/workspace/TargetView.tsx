@@ -10,7 +10,7 @@ import {
   type Target,
   type TargetUpdate,
 } from '../../shared/model'
-import { harnesses, harnessLabel, supportsTerminal } from '../../shared/harnesses'
+import { harnesses, harnessLabel, supportsTerminal, type HarnessId } from '../../shared/harnesses'
 import { ToolIcon } from '../ui/ToolIcon'
 import { api } from '../api'
 import { navigate } from '../router'
@@ -210,8 +210,14 @@ export default function TargetView({
           target={target}
           tools={ready ? tools : []}
           unavailableTools={available && missing.length === 0 ? unavailableTools : []}
-          settingUpTools={software.job?.status === 'running' ? software.job.software : []}
-          setupError={software.job?.status === 'failed' ? software.job.error : software.error || null}
+          settingUpTools={software.jobs.filter(item => item.status === 'running').flatMap(item => item.software)}
+          setupError={
+            software.jobs.find(
+              item => item.status === 'failed' && item.software.some(id => unavailableTools.includes(id as HarnessId)),
+            )?.error ||
+            software.error ||
+            null
+          }
           onSetupTool={tool => void software.setup(harnessSoftware(tool))}
           beforeFields={!available && <p className="warning">Reconnect this machine to create a session.</p>}
           fork={

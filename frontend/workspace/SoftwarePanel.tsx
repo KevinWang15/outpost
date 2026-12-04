@@ -7,6 +7,7 @@ import {
   machineSoftware,
   softwareLabel,
   visibleSoftware,
+  type Installation,
   type SoftwareId,
   type SoftwareStatus,
   type Target,
@@ -17,9 +18,26 @@ import InstallDialog from './InstallDialog'
 import { shortVersion } from './labels'
 
 function describeSetup(ids: readonly SoftwareId[]) {
-  const visible = visibleSoftware(ids)
+  const unique = [...new Set(ids)]
+  const visible = visibleSoftware(unique)
   if (!visible.length || visible.every(id => coreSoftware.includes(id))) return 'machine software'
   return visible.map(softwareLabel).join(', ')
+}
+
+function summarizeRunning(runningJobs: readonly Installation[]) {
+  if (runningJobs.some(item => item.software.some(id => coreSoftware.includes(id))))
+    return 'Setting up machine software…'
+  const ids = [...new Set(visibleSoftware(runningJobs.flatMap(item => item.software)))]
+  if (ids.length <= 2) return `Setting up ${ids.map(softwareLabel).join(', ')}…`
+  return `Setting up ${ids.length} coding tools…`
+}
+
+function latestJobFor(jobs: readonly Installation[], id: SoftwareId) {
+  return (
+    jobs.find(item => item.status === 'running' && item.software.includes(id)) ??
+    jobs.find(item => item.software.includes(id)) ??
+    null
+  )
 }
 
 export default function SoftwarePanel({
@@ -31,9 +49,9 @@ export default function SoftwarePanel({
   state: ReturnType<typeof useSoftware>
   onInstalled: () => void
 }) {
-  const { report, checking, error, refresh, job, setup } = state
+  const { report, checking, error, refresh, jobs, setup } = state
   const [expanded, setExpanded] = useState<boolean | null>(null)
-  const [showLog, setShowLog] = useState(false)
+  const [logJobId, setLogJobId] = useState<string | null>(null)
   const software = report?.software ?? []
   const byId = new Map<SoftwareId, SoftwareStatus>(software.map(item => [item.id, item]))
   const coreItems = coreSoftware.map(id => byId.get(id)).filter((item): item is SoftwareStatus => Boolean(item))
@@ -48,31 +66,42 @@ export default function SoftwarePanel({
   const unavailableHarnesses = harnessRows.filter(entry => entry.item.status !== 'installed')
   const orderedHarnesses = [...availableHarnesses, ...unavailableHarnesses]
   const claudeAdapter = byId.get('claude-agent-acp')
-  const running = job?.status === 'running'
+  const runningJobs = jobs.filter(item => item.status === 'running')
+  const running = runningJobs.length > 0
+  const coreRunning = runningJobs.some(item => item.software.some(id => coreSoftware.includes(id)))
+  const coreJob = jobs.find(item => item.software.some(id => coreSoftware.includes(id))) ?? null
+  const coreFailed = coreJob?.status === 'failed' ? coreJob : null
+  const hasFailedTool = orderedHarnesses.some(({ harness, item }) => {
+    if (item.status !== 'installed') return latestJobFor(jobs, harness.id)?.status === 'failed'
+    if (harness.id === 'claude' && claudeAdapter && claudeAdapter.status !== 'installed')
+      return latestJobFor(jobs, 'claude-agent-acp')?.status === 'failed'
+    return false
+  })
+  const hasFailure = Boolean(coreFailed) || hasFailedTool
+  const latestFinishedJob = jobs.find(item => item.status !== 'running') ?? null
+  const activeLogJob = logJobId ? (jobs.find(item => item.id === logJobId) ?? null) : null
   // Setup installs only what the execution account can; the rest is the machine's.
   const needsCoreSetup =
     coreMissing.some(item => !machineSoftware.includes(item.id)) || (!!error && !report && target.kind !== 'outbound')
-  const prevJobStatus = useRef(job?.status)
+  const prevRunningIds = useRef<Set<string>>(new Set())
   const notifyInstalled = useEffectEvent(onInstalled)
   useEffect(() => {
-    const previous = prevJobStatus.current
-    prevJobStatus.current = job?.status
-    if (previous === 'running' && job?.status === 'succeeded') notifyInstalled()
-  }, [job?.status])
-  const ready = !running && !error && !!report && coreMissing.length === 0 && availableHarnesses.length > 0
+    const previous = prevRunningIds.current
+    const succeededNow = jobs.some(item => item.status === 'succeeded' && previous.has(item.id))
+    prevRunningIds.current = new Set(jobs.filter(item => item.status === 'running').map(item => item.id))
+    if (succeededNow) notifyInstalled()
+  }, [jobs])
+  const ready =
+    !running && !error && !hasFailure && !!report && coreMissing.length === 0 && availableHarnesses.length > 0
   const open =
     expanded ??
-    (running ||
-      !!error ||
-      coreMissing.length > 0 ||
-      (report !== null && availableHarnesses.length === 0) ||
-      job?.status === 'failed')
+    (running || !!error || coreMissing.length > 0 || (report !== null && availableHarnesses.length === 0) || hasFailure)
 
   const summary = running
-    ? `Setting up ${describeSetup(job.software)}…`
+    ? summarizeRunning(runningJobs)
     : checking
       ? 'Checking…'
-      : error || coreMissing.length > 0 || job?.status === 'failed'
+      : error || coreMissing.length > 0 || hasFailure
         ? 'Needs attention'
         : availableHarnesses.length === 0
           ? 'No coding tools installed'
@@ -97,7 +126,7 @@ export default function SoftwarePanel({
           className="icon-button"
           aria-label="Check software again"
           disabled={checking}
-          onClick={() => void refresh()}
+          onClick={() => void refresh(true)}
         >
           <RefreshCw size={15} />
         </button>
@@ -109,14 +138,20 @@ export default function SoftwarePanel({
               {error}
             </p>
           )}
-          {job?.error && <p className="error">{job.error}</p>}
+          {coreFailed?.error && <p className="error">{coreFailed.error}</p>}
           {running && (
             <div className="software-banner" role="status">
               <LoaderCircle className="spin" size={15} />
-              <span>Setting up {describeSetup(job.software)}…</span>
-              <button className="link" onClick={() => setShowLog(true)}>
-                View setup log
-              </button>
+              <span>
+                {runningJobs.length === 1
+                  ? `Setting up ${describeSetup(runningJobs[0].software)}…`
+                  : `Setting up ${describeSetup(runningJobs.flatMap(item => item.software))} (${runningJobs.length} running)…`}
+              </span>
+              {runningJobs.length === 1 && (
+                <button className="link" onClick={() => setLogJobId(runningJobs[0].id)}>
+                  View setup log
+                </button>
+              )}
             </div>
           )}
           {!!orderedHarnesses.length && (
@@ -125,15 +160,28 @@ export default function SoftwarePanel({
               <ul>
                 {orderedHarnesses.map(({ harness, item }) => {
                   const installed = item.status === 'installed'
-                  const settingUpTool = running && job.software.includes(harness.id)
+                  const toolJob = latestJobFor(jobs, harness.id)
+                  const settingUpTool = !installed && toolJob?.status === 'running'
+                  const toolFailed = !installed && toolJob?.status === 'failed'
                   const adapterMissing =
                     harness.id === 'claude' && installed && claudeAdapter && claudeAdapter.status !== 'installed'
-                  const settingUpAdapter = running && job.software.includes('claude-agent-acp') && !settingUpTool
+                  const adapterJob = adapterMissing ? latestJobFor(jobs, 'claude-agent-acp') : null
+                  const settingUpAdapter = Boolean(adapterMissing && adapterJob?.status === 'running')
+                  const adapterFailed = Boolean(adapterMissing && adapterJob?.status === 'failed')
+                  const rowClass = installed
+                    ? 'installed'
+                    : settingUpTool
+                      ? 'installing'
+                      : toolFailed
+                        ? 'failed'
+                        : item.status
                   return (
-                    <li key={harness.id} className={item.status}>
+                    <li key={harness.id} className={rowClass}>
                       {installed ? (
                         <Check size={15} />
-                      ) : item.status === 'broken' ? (
+                      ) : settingUpTool ? (
+                        <LoaderCircle className="spin" size={15} />
+                      ) : toolFailed || item.status === 'broken' ? (
                         <TriangleAlert size={15} />
                       ) : (
                         <CircleDashed size={15} />
@@ -142,24 +190,82 @@ export default function SoftwarePanel({
                         <ToolIcon tool={harness.id} size={14} />
                         {harness.label}
                       </strong>
-                      <span>
+                      <span
+                        className={toolFailed || adapterFailed ? 'software-row-error' : undefined}
+                        title={
+                          toolFailed
+                            ? (toolJob?.error ?? undefined)
+                            : adapterFailed
+                              ? (adapterJob?.error ?? undefined)
+                              : undefined
+                        }
+                      >
                         {installed
-                          ? shortVersion(item.version) || 'Installed'
-                          : item.status === 'broken'
-                            ? item.detail
-                            : 'Not installed'}
+                          ? adapterFailed
+                            ? adapterJob?.error || 'Chat adapter setup failed'
+                            : shortVersion(item.version) || 'Installed'
+                          : settingUpTool
+                            ? 'Setting up…'
+                            : toolFailed
+                              ? toolJob?.error || 'Installation failed'
+                              : item.status === 'broken'
+                                ? item.detail
+                                : 'Not installed'}
                       </span>
                       <code title={item.path ?? ''}>{item.path ?? ''}</code>
                       <div className="software-row-action">
                         {installed ? (
                           adapterMissing ? (
+                            <>
+                              {(settingUpAdapter || adapterFailed) && adapterJob && (
+                                <button
+                                  className="link"
+                                  aria-label="View setup log for Claude Code chat adapter"
+                                  onClick={() => setLogJobId(adapterJob.id)}
+                                >
+                                  Log
+                                </button>
+                              )}
+                              <button
+                                className="button small"
+                                disabled={settingUpAdapter || coreRunning}
+                                title={claudeAdapter.detail ?? 'Needed for Claude Code sessions in Chat'}
+                                onClick={() => void setup(['claude-agent-acp'])}
+                              >
+                                {settingUpAdapter ? (
+                                  <>
+                                    <LoaderCircle className="spin" size={13} />
+                                    Setting up…
+                                  </>
+                                ) : (
+                                  <>
+                                    <Download size={13} />
+                                    {adapterFailed ? 'Retry chat adapter' : 'Set up chat adapter'}
+                                  </>
+                                )}
+                              </button>
+                            </>
+                          ) : (
+                            <span className="software-status available">Available</span>
+                          )
+                        ) : (
+                          <>
+                            {(settingUpTool || toolFailed) && toolJob && (
+                              <button
+                                className="link"
+                                aria-label={`View setup log for ${harness.label}`}
+                                onClick={() => setLogJobId(toolJob.id)}
+                              >
+                                Log
+                              </button>
+                            )}
                             <button
                               className="button small"
-                              disabled={running}
-                              title={claudeAdapter.detail ?? 'Needed for Claude Code sessions in Chat'}
-                              onClick={() => void setup(['claude-agent-acp'])}
+                              aria-label={`Set up ${harness.label}`}
+                              disabled={settingUpTool || coreRunning}
+                              onClick={() => void setup(harnessSoftware(harness.id))}
                             >
-                              {settingUpAdapter ? (
+                              {settingUpTool ? (
                                 <>
                                   <LoaderCircle className="spin" size={13} />
                                   Setting up…
@@ -167,32 +273,11 @@ export default function SoftwarePanel({
                               ) : (
                                 <>
                                   <Download size={13} />
-                                  Set up chat adapter
+                                  {toolFailed ? 'Retry' : 'Set up'}
                                 </>
                               )}
                             </button>
-                          ) : (
-                            <span className="software-status available">Available</span>
-                          )
-                        ) : (
-                          <button
-                            className="button small"
-                            aria-label={`Set up ${harness.label}`}
-                            disabled={running}
-                            onClick={() => void setup(harnessSoftware(harness.id))}
-                          >
-                            {settingUpTool ? (
-                              <>
-                                <LoaderCircle className="spin" size={13} />
-                                Setting up…
-                              </>
-                            ) : (
-                              <>
-                                <Download size={13} />
-                                Set up
-                              </>
-                            )}
-                          </button>
+                          </>
                         )}
                       </div>
                     </li>
@@ -219,15 +304,15 @@ export default function SoftwarePanel({
               </ul>
             </div>
           )}
-          {((job && !running) || (!running && needsCoreSetup)) && (
+          {((latestFinishedJob && !running) || (!running && needsCoreSetup)) && (
             <div className="software-actions">
               {!running && needsCoreSetup && (
                 <button className="button primary small" onClick={() => void setup()}>
                   Set up machine software
                 </button>
               )}
-              {job && !running && (
-                <button className="link" onClick={() => setShowLog(true)}>
+              {latestFinishedJob && !running && (
+                <button className="link" onClick={() => setLogJobId(latestFinishedJob.id)}>
                   View setup log
                 </button>
               )}
@@ -235,13 +320,14 @@ export default function SoftwarePanel({
           )}
         </div>
       )}
-      {showLog && job && (
+      {activeLogJob && (
         <InstallDialog
+          key={activeLogJob.id}
           targetId={target.id}
-          installation={job}
+          installation={activeLogJob}
           onClose={() => {
-            setShowLog(false)
-            void refresh()
+            setLogJobId(null)
+            void refresh(true)
           }}
         />
       )}

@@ -15,6 +15,7 @@ import type { TargetContext } from './sessions'
 import type { SoftwareService } from './software'
 
 const logLimit = 256 * 1024
+const finishedHistoryLimit = 16
 interface Job {
   installation: Installation
   output: string
@@ -26,13 +27,17 @@ interface Job {
 const key = (owner: Owner, targetId: string) => JSON.stringify([owner.userId, targetId])
 const sameSoftware = (a: readonly SoftwareId[], b: readonly SoftwareId[]) =>
   a.length === b.length && a.every(id => b.includes(id))
+const overlapsSoftware = (a: readonly SoftwareId[], b: readonly SoftwareId[]) => a.some(id => b.includes(id))
+const includesCore = (ids: readonly SoftwareId[]) => ids.some(id => coreSoftware.includes(id))
 const describeSoftware = (ids: readonly SoftwareId[]) => visibleSoftware(ids).map(softwareLabel).join(', ')
 
-/** A job belongs to the server process, not to an HTTP stream or dialog. Only
- * the latest bounded log per target is kept; software status is never cached.
- * Starting a job and removing its target share one critical section. */
+/** Jobs belong to the server process, not to an HTTP stream or dialog. Disjoint
+ * tool setups may run concurrently on a target, while core machine setup is
+ * exclusive. Bounded logs are kept for active and recent jobs per target;
+ * software status is never cached. Starting a job and removing its target share
+ * one critical section. */
 export class Installations {
-  private jobs = new Map<string, Job>()
+  private jobs = new Map<string, Job[]>()
   private queues = new Map<string, Promise<void>>()
   private closed = false
   constructor(
@@ -40,7 +45,13 @@ export class Installations {
     private log: (owner: Owner, input: LogInput) => void = () => {},
   ) {}
   latest(owner: Owner, targetId: string) {
-    return this.jobs.get(key(owner, targetId))?.installation ?? null
+    return this.jobs.get(key(owner, targetId))?.[0]?.installation ?? null
+  }
+  list(owner: Owner, targetId: string) {
+    return (this.jobs.get(key(owner, targetId)) ?? []).map(job => job.installation)
+  }
+  hasRunning(owner: Owner, targetId: string) {
+    return (this.jobs.get(key(owner, targetId)) ?? []).some(job => job.installation.status === 'running')
   }
   private serialize<T>(id: string, operation: () => Promise<T>): Promise<T> {
     const result = (this.queues.get(id) ?? Promise.resolve()).then(operation)
@@ -54,15 +65,14 @@ export class Installations {
     })
     return result
   }
-  /** Cancel the target’s in-flight setup before releasing its workspace entry. */
+  /** Cancel all in-flight setups for the target before releasing its workspace entry. */
   removeTarget(owner: Owner, targetId: string, remove: () => Promise<void>) {
     const id = key(owner, targetId)
     return this.serialize(id, async () => {
-      const job = this.jobs.get(id)
-      if (job?.installation.status === 'running') {
-        job.controller.abort()
-        await job.completion
-      }
+      const targetJobs = this.jobs.get(id) ?? []
+      const running = targetJobs.filter(job => job.installation.status === 'running')
+      for (const job of running) job.controller.abort()
+      await Promise.all(running.map(job => job.completion))
       await remove()
       this.jobs.delete(id)
     })
@@ -71,15 +81,25 @@ export class Installations {
     const id = key(context.owner, context.target.id)
     const software: SoftwareId[] = requested?.length ? [...new Set(requested)] : [...coreSoftware]
     const specific = Boolean(requested?.length)
+    const isCore = includesCore(software)
     const subject = specific ? describeSoftware(software) : null
     return this.serialize(id, async () => {
       if (this.closed) throw new AppError('Outpost is shutting down. No new installations can start.', 503)
       const target = await context.workspace.get(context.target.id)
-      const running = this.jobs.get(id)?.installation
-      if (running?.status === 'running') {
-        if (sameSoftware(running.software, software)) return running
-        throw new AppError('Another setup is already running on this machine. Wait for it to finish first.', 409)
+      const existing = this.jobs.get(id) ?? []
+      const running = existing.filter(job => job.installation.status === 'running').map(job => job.installation)
+      for (const active of running) {
+        if (sameSoftware(active.software, software)) return active
       }
+      if (running.some(active => includesCore(active.software)))
+        throw new AppError(
+          'Machine software setup is already running on this machine. Wait for it to finish first.',
+          409,
+        )
+      if (isCore && running.length > 0)
+        throw new AppError('Another setup is already running on this machine. Wait for it to finish first.', 409)
+      if (running.some(active => overlapsSoftware(active.software, software)))
+        throw new AppError('A setup for this software is already running on this machine.', 409)
       const installation: Installation = {
         id: randomUUID(),
         software,
@@ -97,7 +117,12 @@ export class Installations {
         controller: new AbortController(),
         completion: Promise.resolve(),
       }
-      this.jobs.set(id, job)
+      // Keep all running jobs plus recent finished jobs, replacing any prior finished run for the same software set.
+      const keptRunning = existing.filter(item => item.installation.status === 'running')
+      const keptFinished = existing
+        .filter(item => item.installation.status !== 'running' && !sameSoftware(item.installation.software, software))
+        .slice(0, finishedHistoryLimit)
+      this.jobs.set(id, [job, ...keptRunning, ...keptFinished])
       const machine = { id: context.target.id, name: context.target.name }
       this.log(context.owner, {
         kind: 'machine',
@@ -149,9 +174,8 @@ export class Installations {
     })
   }
   events(owner: Owner, targetId: string, installationId: string) {
-    const job = this.jobs.get(key(owner, targetId))
-    if (!job || job.installation.id !== installationId)
-      throw new AppError('Installation log is no longer available', 404)
+    const job = (this.jobs.get(key(owner, targetId)) ?? []).find(item => item.installation.id === installationId)
+    if (!job) throw new AppError('Installation log is no longer available', 404)
     const stream = new PassThrough({ highWaterMark: 1024 * 1024 })
     const send = (event: InstallationEvent) => stream.write(`${JSON.stringify(event)}\n`)
     if (job.output) send({ type: 'output', text: `${job.omitted ? '[Earlier output omitted]\n' : ''}${job.output}` })
@@ -164,8 +188,9 @@ export class Installations {
   }
   async close() {
     this.closed = true
-    for (const job of this.jobs.values()) job.controller.abort()
-    await Promise.all([...this.jobs.values()].map(job => job.completion))
+    const all = [...this.jobs.values()].flat()
+    for (const job of all) job.controller.abort()
+    await Promise.all(all.map(job => job.completion))
     this.jobs.clear()
   }
 }

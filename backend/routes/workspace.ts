@@ -98,7 +98,10 @@ export function workspaceRoutes(
   )
   app.get<{ Params: Params }>('/api/targets/:targetId/installations', async request => {
     const { owner, target } = await services.context(request, request.params.targetId)
-    return { installation: installations.latest(owner, target.id) }
+    return {
+      installation: installations.latest(owner, target.id),
+      installations: installations.list(owner, target.id),
+    }
   })
   app.get<{ Params: Params & { installationId: string } }>(
     '/api/targets/:targetId/installations/:installationId/events',

@@ -15,7 +15,7 @@ export function inspectSoftware(ids: readonly SoftwareId[], marker: string) {
 }
 
 export function installTool(id: SoftwareId) {
-  return locked('software-install', () =>
+  return locked(`software-install-${id}`, () =>
     runCommand(
       { executable: 'sh', args: ['-c', loginShell('noninteractive')], label: 'Software installation' },
       toolInstaller(id),

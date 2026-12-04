@@ -177,7 +177,7 @@ export function enrollmentRoutes(app: FastifyInstance, services: Services) {
           return ws.close()
         ws.send(JSON.stringify({ socket: context.machine.socket }))
         context.machine.register(createWebSocketStream(ws), () => {
-          if (!context.target.environment && services.installations.latest(owner, saved.targetId)?.status !== 'running')
+          if (!context.target.environment && !services.installations.hasRunning(owner, saved.targetId))
             void services.installations.start(context).catch(error => app.log.error(error))
         })
         let alive = true

@@ -29,6 +29,7 @@ export interface SoftwareService {
 }
 
 export class SoftwareClient implements SoftwareService {
+  private serviceInstalls = new Map<string, Promise<CommandResult>>()
   constructor(
     private assets: MachineAssets,
     private env: NodeJS.ProcessEnv = process.env,
@@ -92,13 +93,28 @@ export class SoftwareClient implements SoftwareService {
       let result: CommandResult
       if (id === 'outpost-terminal') {
         if (!transport) throw new AppError('Run the machine setup command again to update the outbound service.', 409)
-        const asset = await this.assets.service(platform)
-        result = await runCommand(
-          transport.shell(sshServiceInstaller(machine.socket, asset.sha256)),
-          createReadStream(asset.path),
-          options,
-        )
-        if (result.code === 0) machine.restart()
+        const lockKey = `${context.owner.userId}:${context.target.id}`
+        const inFlight = this.serviceInstalls.get(lockKey)
+        if (inFlight) {
+          result = await inFlight
+        } else {
+          const run = (async () => {
+            const asset = await this.assets.service(platform)
+            const installed = await runCommand(
+              transport.shell(sshServiceInstaller(machine.socket, asset.sha256)),
+              createReadStream(asset.path),
+              options,
+            )
+            if (installed.code === 0) machine.restart()
+            return installed
+          })()
+          this.serviceInstalls.set(lockKey, run)
+          try {
+            result = await run
+          } finally {
+            if (this.serviceInstalls.get(lockKey) === run) this.serviceInstalls.delete(lockKey)
+          }
+        }
       } else if (transport) {
         const asset = await this.assets.approvedTool(platform, id)
         result = asset

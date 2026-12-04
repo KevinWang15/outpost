@@ -143,16 +143,14 @@ test('sessionCreationOptions auto-detects installed harnesses and separates core
   assert.deepEqual(setupTargets(harnessSoftware('claude')), ['bash', 'outpost-terminal', 'claude', 'claude-agent-acp'])
 })
 
-test('installations run targeted harness setup, dedupe identical retries, and reject overlapping setups', async t => {
+test('installations run disjoint tool setups concurrently, dedupe retries, and reject overlapping or core conflicts', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'outpost-install-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const workspace = new Workspace(directory)
   const machine = await workspace.add(target())
   const calls: (readonly SoftwareId[] | undefined)[] = []
-  let release!: () => void
-  const gate = new Promise<void>(resolve => {
-    release = resolve
-  })
+  const gates = new Map<string, () => void>()
+  const keyFor = (requested?: readonly SoftwareId[]) => (requested?.length ? requested.join(',') : 'core')
   const software: SoftwareService = {
     async inspect() {
       return {
@@ -161,31 +159,85 @@ test('installations run targeted harness setup, dedupe identical retries, and re
         software: [],
       }
     },
-    async setup(_context, output, _signal, requested) {
+    async setup(_context, output, signal, requested) {
       calls.push(requested)
-      output('installing\n')
-      await gate
+      const label = keyFor(requested)
+      output(`installing ${label}\n`)
+      await new Promise<void>(resolve => {
+        if (signal.aborted) {
+          resolve()
+          return
+        }
+        const onAbort = () => resolve()
+        signal.addEventListener('abort', onAbort, { once: true })
+        gates.set(label, () => {
+          signal.removeEventListener('abort', onAbort)
+          resolve()
+        })
+      })
     },
   }
   const installations = new Installations(software)
   t.after(() => installations.close())
-  const context = {
-    owner: { userId: 'local', loginId: 'local' },
-    target: machine,
-    workspace,
-  } as TargetContext
+  const owner = { userId: 'local', loginId: 'local' }
+  const context = { owner, target: machine, workspace } as TargetContext
 
-  const first = await installations.start(context, ['codex'])
-  assert.deepEqual(first.software, ['codex'])
-  // Same request while running is idempotent.
+  // Disjoint tool setups run concurrently.
+  const codex = await installations.start(context, ['codex'])
+  const claude = await installations.start(context, ['claude', 'claude-agent-acp'])
+  assert.deepEqual(codex.software, ['codex'])
+  assert.deepEqual(claude.software, ['claude', 'claude-agent-acp'])
+  assert.notEqual(codex.id, claude.id)
+  assert.equal(installations.list(owner, machine.id).length, 2)
+  assert.equal(installations.hasRunning(owner, machine.id), true)
+
+  // Identical request while running is idempotent.
   const retry = await installations.start(context, ['codex'])
-  assert.equal(retry.id, first.id)
-  // Different software while running returns 409 conflict.
+  assert.equal(retry.id, codex.id)
+
+  // Overlapping software or core setup while tools are running returns 409 conflict.
+  await assert.rejects(
+    installations.start(context, ['claude-agent-acp']),
+    (error: unknown) => (error as { statusCode?: number }).statusCode === 409,
+  )
+  await assert.rejects(
+    installations.start(context),
+    (error: unknown) => (error as { statusCode?: number }).statusCode === 409,
+  )
+
+  // Each concurrent job exposes its own event stream.
+  const codexStream = installations.events(owner, machine.id, codex.id)
+  const claudeStream = installations.events(owner, machine.id, claude.id)
+  let codexText = ''
+  let claudeText = ''
+  codexStream.on('data', chunk => {
+    codexText += String(chunk)
+  })
+  claudeStream.on('data', chunk => {
+    claudeText += String(chunk)
+  })
+
+  // Finish codex while claude stays running.
+  gates.get('codex')?.()
+  await new Promise<void>(resolve => codexStream.once('end', resolve))
+  assert.match(codexText, /installing codex/)
+  assert.equal(installations.hasRunning(owner, machine.id), true)
+  assert.equal(installations.list(owner, machine.id).find(item => item.id === codex.id)?.status, 'succeeded')
+  assert.equal(installations.list(owner, machine.id).find(item => item.id === claude.id)?.status, 'running')
+
+  // Finish claude, then verify core setup blocks concurrent tool setups.
+  gates.get('claude,claude-agent-acp')?.()
+  await new Promise<void>(resolve => claudeStream.once('end', resolve))
+  assert.match(claudeText, /installing claude,claude-agent-acp/)
+  assert.equal(installations.hasRunning(owner, machine.id), false)
+
+  const core = await installations.start(context)
+  assert.deepEqual(core.software, ['bash', 'outpost-terminal'])
   await assert.rejects(
     installations.start(context, ['kimi']),
     (error: unknown) => (error as { statusCode?: number }).statusCode === 409,
   )
-  release()
+  gates.get('core')?.()
   await installations.close()
-  assert.deepEqual(calls, [['codex']])
+  assert.deepEqual(calls, [['codex'], ['claude', 'claude-agent-acp'], undefined])
 })

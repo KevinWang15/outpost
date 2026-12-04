@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Download, LoaderCircle } from 'lucide-react'
-import type { Session, SessionInput, SoftwareId, Target } from '../../shared/model'
+import { coreSoftware, type Session, type SessionInput, type SoftwareId, type Target } from '../../shared/model'
 import { harnessLabel, type HarnessId } from '../../shared/harnesses'
 import { ToolIcon } from '../ui/ToolIcon'
 import { Confirm, Dialog } from '../ui/Dialog'
@@ -88,7 +88,7 @@ export default function SessionDialog({
   const [copied, setCopied] = useState('')
   const copyId = useId()
   const available = target && Boolean(tool)
-  const setupRunning = settingUpTools.length > 0
+  const coreSetupRunning = settingUpTools.some(id => coreSoftware.includes(id))
   const installable = onSetupTool ? unavailableTools : []
 
   // A new session's directory is created only once the user confirms it is new.
@@ -221,7 +221,7 @@ export default function SessionDialog({
                             key={id}
                             type="button"
                             className="button small unavailable-tool"
-                            disabled={setupRunning}
+                            disabled={installing || coreSetupRunning}
                             onClick={() => {
                               setTool(id)
                               onSetupTool(id)

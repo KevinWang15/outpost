@@ -1,4 +1,4 @@
-# Outpost machine service 3.0.5
+# Outpost machine service 3.0.6
 
 Linux builds are available for x64 and arm64 with glibc or musl. Machine nodes and native terminal workers use protocol 11. ACP chat hosts use protocol 3.
 

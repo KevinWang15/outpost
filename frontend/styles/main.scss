@@ -493,6 +493,18 @@ kbd {
     font-size: 13px;
   }
 }
+.machine-path-local {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  .machine-route {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.4fr);
+    gap: 8px;
+    > svg {
+      color: var(--accent);
+    }
+  }
+}
 .machine-route {
   display: flex;
   align-items: center;
@@ -514,31 +526,6 @@ kbd {
   }
   > svg {
     width: 16px;
-    color: var(--muted);
-    flex-shrink: 0;
-  }
-}
-.machine-local-option {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface-muted);
-  .button {
-    flex-shrink: 0;
-  }
-}
-.machine-local-copy {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 13px;
-  color: var(--text);
-  svg {
     color: var(--muted);
     flex-shrink: 0;
   }
@@ -581,14 +568,6 @@ kbd {
   }
   .machine-guide-panel h3 {
     font-size: 18px;
-  }
-  .machine-local-option {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 10px;
-    .button {
-      width: 100%;
-    }
   }
 }
 .disclosure {

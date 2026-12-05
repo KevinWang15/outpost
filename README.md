@@ -2,7 +2,7 @@
 
 ![Outpost running coding sessions on a Linux workstation.](docs/images/banner.png)
 
-Outpost runs coding agents on your Linux machines. Open **Machines** to choose
+Outpost runs coding agents on your own machines. Open **Machines** to choose
 a machine, start a session in a project directory, or reconnect to a running
 agent. Claude Code, Codex, Kimi Code, Antigravity CLI, Pi, omp and Nex offer persistent
 terminals in the browser and Outpost Desktop. DeepSeek Harness opens the same
@@ -24,7 +24,7 @@ conversation in Chat or either terminal.
 
 | Where | What you need |
 | --- | --- |
-| Machines (where sessions run) | Linux (including WSL) with Bash and `setsid` (util-linux), and any account on it: Outpost installs the machine service and the coding tools in that account and never needs administrator rights. Choose a connection setup below. |
+| Machines (where sessions run) | Bash on macOS with **Add local machine**, or Bash and `setsid` (util-linux) on Linux, including WSL. Outpost installs the machine service and coding tools in the execution account. |
 | Outpost server | Node.js 24+ and OpenSSH, on Linux, WSL or macOS. |
 | Web terminal | Any current browser, including on phones. |
 | Outpost Desktop | macOS (Apple silicon or Intel) or Windows x64. Native GPUI terminal with local shells and managed Outpost sessions. |
@@ -53,12 +53,13 @@ That instance opens SSH connections to its enrolled machines from the computer w
 
 ## Start a session on a machine
 
-Open **Machines → Add a machine**. Choose the method based on whether the
-computer running Outpost can SSH to the Linux account that will run the coding agent.
+Open **Machines → Add a machine**. Choose a method based on where your sessions
+will run and how Outpost can reach that machine.
 
 | Choose | When to use it | What happens |
 | --- | --- | --- |
-| **Connect over SSH** (default) | Outpost can log in to that account, directly or through an SSH bastion. | Outpost installs the machine service over SSH and detects installed coding tools automatically. It uses SSH again when you start or reattach to a session. The machine service opens no connection back to Outpost. |
+| **Add local machine** (default when available) | Outpost runs in local mode and this machine is missing from Machines. | Outpost adds the computer that runs the server. Sessions use the account running Outpost. |
+| **Connect over SSH** | Outpost can log in to that account, directly or through an SSH bastion. | Outpost installs the machine service over SSH and detects installed coding tools automatically. It uses SSH again when you start or reattach to a session. The machine service opens no connection back to Outpost. |
 | **Run setup on the machine** | Outpost cannot SSH to the machine, and the machine is allowed to connect out to Outpost. | Run the wizard’s one-time `curl` command in a shell on the machine. It installs the service and enables a persistent, authenticated outbound connection to that Outpost instance. |
 
 In local mode SSH starts on your computer, with your OpenSSH config, keys and jump hosts.

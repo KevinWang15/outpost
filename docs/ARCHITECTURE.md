@@ -457,8 +457,8 @@ stream on behalf of a channel, schedule or another session while the terminal cl
 
 #### Installing and removing a machine
 
-Choose the connection method in **Machines → Add a machine**. Both methods install the same
-executable for one Linux execution account. Outpost never uses administrator rights on a
+Choose the connection method in **Machines → Add a machine**. Each method installs the same
+machine service for its execution account. Outpost never uses administrator rights on a
 machine: no `sudo`, nothing installed outside the account's home, no system services or packages.
 A system command setup needs and the account lacks (Bash, `curl`, `tar`) stops setup with
 its name, for an administrator to install. A private
@@ -466,7 +466,9 @@ record in that account's `~/.outpost/installation/machine.json` binds it to its 
 and workspace owner, beside its session data under `~/.outpost`. Each account enrolls on its
 own: two accounts on one host are two machines.
 
-- **Connect over SSH** is the default. On first connection Outpost checks the platform and
+- **Add local machine** is selected when a local Outpost server is missing from the workspace.
+  The server starts `outpost-terminal node` directly under its own execution account and uses stdin and stdout.
+- **Connect over SSH** is the default for remote machines. On first connection Outpost checks the platform and
   installed software, transfers the matching service and release checksum over SSH, and
   verifies the service before atomic installation. Installed coding tools are detected
   automatically, and unavailable coding tools or required ACP adapters can be set up on demand.

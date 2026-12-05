@@ -18,7 +18,12 @@ work=$(mktemp -d "$HOME/.outpost/bin/.setup.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM`
 
-const verify = `(cd "$work" && printf '%s  machine\\n' "$checksum" | sha256sum -c -)
+const checksumCommand = `check_sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum -c -; else shasum -a 256 -c -; fi
+}`
+
+const verify = `${checksumCommand}
+(cd "$work" && printf '%s  machine\\n' "$checksum" | check_sha256)
 chmod 700 "$work/machine"
 [ "$("$work/machine" --version)" = 'outpost-terminal ${terminalService.version} protocol ${terminalService.protocol}' ] ||
   { echo 'Unexpected machine service build. Check system libraries and the release.' >&2; exit 1; }`
@@ -40,7 +45,8 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 cd "$work"
 cat > tool.tar.gz
-printf '%s  tool.tar.gz\\n' ${quote(sha256)} | sha256sum -c -
+${checksumCommand}
+printf '%s  tool.tar.gz\\n' ${quote(sha256)} | check_sha256
 mkdir tool
 tar -xzf tool.tar.gz -C tool
 cd tool

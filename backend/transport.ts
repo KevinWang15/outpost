@@ -3,7 +3,6 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { machineSetupLabels, type Target } from '../shared/model'
 import type { Command, CommandResult } from '../shared/node/process'
-import { AppError } from './errors'
 import { quote, shellJoin, supportingPath } from '../shared/shell'
 import { loginShell, type LoginMode } from '../shared/node/loginShell'
 
@@ -179,9 +178,7 @@ class SshTransport implements Transport {
 /** The same commands as SSH, run as the Outpost server's own user. */
 class LocalTransport implements Transport {
   readonly label = machineSetupLabels.local
-  constructor(private target: Extract<Target, { kind: 'local' }>) {
-    if (process.platform !== 'linux') throw new AppError('Running sessions on the Outpost server requires Linux.', 409)
-  }
+  constructor(private target: Extract<Target, { kind: 'local' }>) {}
   shell(script: string): Command {
     return { executable: 'sh', args: ['-c', script], label: this.label }
   }

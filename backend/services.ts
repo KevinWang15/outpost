@@ -40,6 +40,7 @@ export function targetResolver(deployment: Deployment, machines: Machines, multi
       scope: owner.userId,
       ...(sharing ? { multiplex: directory } : {}),
     })
-    return { owner, target, workspace, transport, machine: machines.get(owner, target.id, transport) }
+    const nodeId = target.kind === 'local' ? await workspace.localNodeId(target.id) : target.id
+    return { owner, target, workspace, transport, machine: machines.get(owner, target.id, transport, nodeId) }
   }
 }

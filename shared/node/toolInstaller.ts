@@ -19,32 +19,41 @@ set -eu
 # Outpost runs it with this machine's own claude, so its bundled copy is removed.
 ${requirements}
 require_command curl curl
-require_command tar tar
-[ "$(uname -s)" = Linux ] || { echo 'The adapter requires Linux.' >&2; exit 1; }
 case "$(uname -m)" in
   x86_64) arch=x64 ;;
   aarch64|arm64) arch=arm64 ;;
-  *) echo 'Supported Linux architectures: x86_64 and aarch64.' >&2; exit 1 ;;
+  *) echo 'The adapter requires x86_64 or arm64.' >&2; exit 1 ;;
 esac
-suffix=''
-if ldd --version 2>&1 | grep -qi musl; then
-  suffix=-musl
-  [ -e /usr/lib/libstdc++.so.6 ] || {
-    echo 'The adapter needs libstdc++, which is missing on this machine. Outpost installs nothing with administrator rights: ask an administrator to install libstdc++ and libgcc, then set up again.' >&2
-    exit 1
-  }
-fi
+case "$(uname -s)" in
+  Darwin)
+    require_command unzip unzip
+    asset="claude-agent-acp-darwin-$arch.zip" ;;
+  Linux)
+    require_command tar tar
+    suffix=''
+    if ldd --version 2>&1 | grep -qi musl; then
+      suffix=-musl
+      [ -e /usr/lib/libstdc++.so.6 ] || {
+        echo 'The adapter needs libstdc++, which is missing on this machine. Outpost installs nothing with administrator rights: ask an administrator to install libstdc++ and libgcc, then set up again.' >&2
+        exit 1
+      }
+    fi
+    asset="claude-agent-acp-linux-$arch$suffix.tar.gz" ;;
+  *) echo 'The adapter requires macOS or Linux.' >&2; exit 1 ;;
+esac
 version='${chatAgents.claude.version}'
-asset="claude-agent-acp-linux-$arch$suffix.tar.gz"
 umask 077
 mkdir -p "$HOME/.outpost/bin" "$HOME/.outpost/agents"
 work=$(mktemp -d "$HOME/.outpost/agents/.install.XXXXXX")
 trap 'rm -rf "$work"' EXIT HUP INT TERM
-echo "Downloading the Claude Code ACP adapter $version ($arch$suffix, about 200 MB)..."
+echo "Downloading the Claude Code ACP adapter $version ($asset)..."
 curl --proto '=https' --tlsv1.2 -fSL --connect-timeout 15 --max-time 900 \
   "https://github.com/${chatAgents.claude.repository}/releases/download/v$version/$asset" -o "$work/$asset"
 mkdir "$work/unpacked"
-tar -xzf "$work/$asset" -C "$work/unpacked"
+case "$asset" in
+  *.zip) unzip -q "$work/$asset" -d "$work/unpacked" ;;
+  *) tar -xzf "$work/$asset" -C "$work/unpacked" ;;
+esac
 rm -f "$work/$asset" "$work/unpacked/claude"
 chmod 700 "$work/unpacked/claude-agent-acp"
 [ "$("$work/unpacked/claude-agent-acp" --version)" = "$version" ] || { echo 'Unexpected adapter version.' >&2; exit 1; }

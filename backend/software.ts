@@ -78,7 +78,9 @@ export class SoftwareClient implements SoftwareService {
     const missing = initial.software.filter(item => targets.includes(item.id) && item.status !== 'installed')
     const options = { env: this.env, signal, timeoutMs: 15 * 60_000, onOutput: output }
     let platform = ''
-    if (transport && missing.length) {
+    if (transport && missing.length && context.target.kind === 'local' && process.platform === 'darwin') {
+      platform = platformName(`darwin-${process.arch}`)
+    } else if (transport && missing.length) {
       const result = await runCommand(transport.shell(detectPlatform + '\nprintf "%s" "$platform"'), '', {
         env: this.env,
         signal,

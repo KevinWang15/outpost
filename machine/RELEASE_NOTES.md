@@ -1,6 +1,6 @@
-# Outpost machine service 3.0.6
+# Outpost machine service 3.0.7
 
-Linux builds are available for x64 and arm64 with glibc or musl. Machine nodes and native terminal workers use protocol 11. ACP chat hosts use protocol 3.
+Linux builds are available for x64 and arm64 with glibc or musl. macOS builds are available for local Outpost on Apple silicon and Intel. Machine nodes and native terminal workers use protocol 11. ACP chat hosts use protocol 3.
 
 - Machines store proxies for their sessions' coding tools: HTTP CONNECT, optionally over TLS, or SOCKS5. A session set to one gets `HTTPS_PROXY` and related variables for a CONNECT listener on `127.0.0.1` that its terminal service or chat host opens for its lifetime. Tunnels pass bytes through unread.
 - Terminal viewers can upload files to their session, written to disk as they arrive, up to 512 MiB each. Outpost Desktop and the web terminal offer it when files are dropped on an Outpost session.

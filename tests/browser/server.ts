@@ -1,7 +1,7 @@
 // Backend for browser tests: a real local-mode server whose "this computer"
 // target is a disposable home with fixture coding tools.
 import { execFileSync } from 'node:child_process'
-import { cp, mkdir, rename, symlink, writeFile } from 'node:fs/promises'
+import { cp, mkdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createApp } from '../../backend/app'
 import { LocalDeployment } from '../../backend/deployment'
@@ -61,13 +61,16 @@ app.addHook('preSerialization', async (request, reply, payload) => {
     if (target.kind === 'local') {
       const fixture = await fixtureHome('outpost-browser-node-')
       hosts.push(fixture)
-      const socket = machineSocket(deployment.secret, deployment.owner(), target.id)
+      const nodeId = await deployment.workspace().localNodeId(target.id)
+      const socket = machineSocket(deployment.secret, deployment.owner(), nodeId)
       provisionMachine(fixture.home, socket)
       await cp(project, join(fixture.home, 'fork-project'), { recursive: true })
       const shared = join(fixture.home, 'shared-terminal')
       await mkdir(shared)
       await Promise.all(['capture-input', 'answer-prompts'].map(file => writeFile(join(shared, file), '')))
-      await symlink(fixture.home, join(nodes, socket.slice('run/'.length)))
+      const nodeHome = join(nodes, socket.slice('run/'.length))
+      await rm(nodeHome, { force: true })
+      await symlink(fixture.home, nodeHome)
     }
   }
   return payload

@@ -26,8 +26,8 @@ export function useSoftware(targetId: string, enabled = true) {
   const [error, setError] = useState('')
   const showError = useShowError()
   const pending = useRef<AbortController | null>(null)
-  const runningIds = useRef<Set<string>>(new Set())
-  const hasReport = useRef(Boolean(cached))
+  // Only acknowledge finished jobs once their software report has been fetched.
+  const inspectedJobs = useRef<string | null>(null)
   const base = '/targets/' + targetId
   const refresh = useCallback(
     async (forceSoftware = false) => {
@@ -37,39 +37,36 @@ export function useSoftware(targetId: string, enabled = true) {
       pending.current = controller
       if (!getCachedSoftware(accountKey, targetId)) setChecking(true)
       setError('')
+      let nextJobs: Installation[] | undefined
       try {
         const data = await api<InstallationsResponse>(base + '/installations', 'GET', undefined, controller.signal)
         if (controller.signal.aborted) return
-        const nextJobs = normalizeInstallations(data)
-        setJobs(nextJobs)
-        const nextRunning = new Set(nextJobs.filter(item => item.status === 'running').map(item => item.id))
-        let completedSinceLast = false
-        for (const id of runningIds.current) {
-          if (!nextRunning.has(id)) completedSinceLast = true
-        }
-        runningIds.current = nextRunning
-        const coreRunning = nextJobs.some(
-          item => item.status === 'running' && item.software.some(id => coreSoftware.includes(id)),
-        )
+        nextJobs = normalizeInstallations(data)
+        const running = nextJobs.filter(item => item.status === 'running')
+        const finished = JSON.stringify(nextJobs.filter(item => item.status !== 'running').map(item => item.id))
+        const coreRunning = running.some(item => item.software.some(id => coreSoftware.includes(id)))
         if (coreRunning && !forceSoftware) return
-        if (nextRunning.size > 0 && !completedSinceLast && !forceSoftware && hasReport.current) return
+        if (!forceSoftware && running.length > 0 && finished === inspectedJobs.current) return
         const result = await api<SoftwareReport>(base + '/software', 'GET', undefined, controller.signal)
         if (!controller.signal.aborted) {
           setCachedSoftware(accountKey, targetId, result)
-          hasReport.current = true
+          inspectedJobs.current = finished
           setReport(result)
         }
       } catch (problem) {
         if (!controller.signal.aborted) setError((problem as Error).message)
       } finally {
-        if (!controller.signal.aborted) setChecking(false)
+        if (pending.current === controller) pending.current = null
+        if (!controller.signal.aborted) {
+          if (nextJobs) setJobs(nextJobs)
+          setChecking(false)
+        }
       }
     },
     [accountKey, base, enabled, targetId],
   )
   useEffect(() => {
-    hasReport.current = Boolean(getCachedSoftware(accountKey, targetId))
-    runningIds.current = new Set()
+    inspectedJobs.current = null
     const timer = setTimeout(() => void refresh(), 0)
     return () => {
       clearTimeout(timer)
@@ -79,14 +76,15 @@ export function useSoftware(targetId: string, enabled = true) {
   const anyRunning = jobs.some(item => item.status === 'running')
   useEffect(() => {
     if (!anyRunning) return
-    const timer = setInterval(() => void refresh(), 2000)
+    const timer = setInterval(() => {
+      if (!pending.current) void refresh()
+    }, 2000)
     return () => clearInterval(timer)
   }, [anyRunning, refresh])
   async function setup(software?: readonly SoftwareId[]) {
     try {
       const started = await api<Installation>(base + '/installations', 'POST', software?.length ? { software } : {})
       setJobs(current => [started, ...current.filter(item => item.id !== started.id)])
-      if (started.status === 'running') runningIds.current.add(started.id)
       void refresh(started.status !== 'running')
     } catch (problem) {
       showError('Could not start the setup', problem)

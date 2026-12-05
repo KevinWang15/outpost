@@ -9,7 +9,6 @@ import type { CommandResult } from './process'
 export function inspectionScript(ids: readonly SoftwareId[], marker: string, machineSocket?: string) {
   return `set -eu
 ${supportingPath}
-[ "$(uname -s)" = Linux ] || { echo "Outpost machines must run Linux." >&2; exit 1; }
 shell="\${SHELL:-/bin/bash}"
 case "\${shell##*/}" in bash|zsh) ;; *) shell=$(command -v bash || printf /bin/bash) ;; esac
 printf '\\000%s\\000%s\\000%s\\000%s\\000%s\\000' ${quote(marker)} "$HOME" "$(id -u)" "$(id -un)" "$shell"

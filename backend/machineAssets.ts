@@ -8,9 +8,9 @@ import type { SoftwareId } from '../shared/model'
 import { terminalService } from '../shared/terminalService'
 import { AppError } from './errors'
 
-const platformPattern = /^(x64|arm64)-(glibc|musl)$/
+const platformPattern = /^(?:(x64|arm64)-(glibc|musl)|darwin-(x64|arm64))$/
 export function platformName(value: string) {
-  if (!platformPattern.test(value)) throw new AppError('Unsupported Linux machine architecture or libc.', 400)
+  if (!platformPattern.test(value)) throw new AppError('Unsupported machine operating system or architecture.', 400)
   return value
 }
 interface Asset {
@@ -26,7 +26,7 @@ function checksum(manifest: string, name: string) {
   return matches[0]![1]
 }
 
-/** Only the four immutable service builds are public. Operator-provided tool
+/** Only the immutable service builds are public. Operator-provided tool
  * packages are private to the server and travel to selected machines over SSH. */
 export class MachineAssets {
   private pending = new Map<string, Promise<Asset>>()
@@ -35,7 +35,8 @@ export class MachineAssets {
     private env: NodeJS.ProcessEnv = process.env,
   ) {}
   service(platform: string): Promise<Asset> {
-    const file = 'outpost-terminal-linux-' + platformName(platform)
+    const platformId = platformName(platform)
+    const file = `outpost-terminal-${platformId.startsWith('darwin-') ? platformId : `linux-${platformId}`}`
     const current = this.pending.get(file)
     if (current) return current
     const work = this.load(file).catch(error => {

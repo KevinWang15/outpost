@@ -3,7 +3,7 @@ import { access, chmod, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ExecutionEnvironment, Target, TargetUpdate } from '../shared/model'
 import Type from 'typebox'
-import { targetRecord } from '../shared/schemas'
+import { targetIdSchema, targetRecord } from '../shared/schemas'
 import { AppError } from './errors'
 import { readStateFile } from './stateFile'
 import { compileSchema } from './validate'
@@ -12,10 +12,14 @@ import { writeJsonFile } from '../shared/node/jsonFile'
 interface WorkspaceFile {
   version: 3
   targets: Target[]
+  localNodeId?: string
 }
 const validTarget = compileSchema(targetRecord)
 const validFile = compileSchema(
-  Type.Object({ version: Type.Literal(3), targets: Type.Array(targetRecord) }, { additionalProperties: false }),
+  Type.Object(
+    { version: Type.Literal(3), targets: Type.Array(targetRecord), localNodeId: Type.Optional(targetIdSchema) },
+    { additionalProperties: false },
+  ),
 )
 
 function validateSettings(target: Target) {
@@ -77,6 +81,11 @@ export class Workspace {
     if (!target) throw new AppError('Machine not found', 404)
     return target
   }
+  /** The local node's enrollment stays with this workspace when its entry is removed. */
+  async localNodeId(targetId: string) {
+    await this.queue
+    return (await this.read()).localNodeId ?? targetId
+  }
   add(target: Target) {
     return this.transaction(data => {
       validateSettings(target)
@@ -99,7 +108,9 @@ export class Workspace {
   }
   remove(id: string) {
     return this.transaction(data => {
-      if (!data.targets.some(item => item.id === id)) throw new AppError('Machine not found', 404)
+      const target = data.targets.find(item => item.id === id)
+      if (!target) throw new AppError('Machine not found', 404)
+      if (target.kind === 'local') data.localNodeId ??= target.id
       data.targets = data.targets.filter(item => item.id !== id)
     })
   }

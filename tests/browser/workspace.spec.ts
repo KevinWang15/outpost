@@ -11,18 +11,62 @@ async function addMachine(page: Page, name: string) {
   await page.goto('/')
   await page.getByRole('button', { name: 'Add a machine' }).first().click()
   const dialog = page.getByRole('dialog', { name: 'Add a machine' })
-  await dialog.getByRole('button', { name: 'Run sessions on this computer' }).click()
+  const local = dialog.getByRole('tab', { name: 'Add local machine' })
+  const ssh = dialog.getByRole('tab', { name: 'Connect over SSH' })
+  const next = dialog.getByRole('button', { name: 'Continue' })
+  await expect(dialog.getByRole('tab').first()).toHaveText('Add local machine')
+  await expect(local).toHaveAttribute('aria-selected', 'true')
+  await expect(local).toBeFocused()
+  await next.click()
+  await expect(dialog.getByLabel('Name')).toHaveValue('This computer')
+  await dialog.getByLabel('Name').fill(name)
   await dialog.getByRole('button', { name: 'Back' }).click()
-  await expect(dialog.getByRole('tab', { name: 'Connect over SSH' })).toBeFocused()
-  await dialog.getByRole('button', { name: 'Continue' }).click()
+  await expect(local).toBeFocused()
+  await ssh.click()
+  await next.click()
   await expect(dialog.getByLabel('Host', { exact: true })).toBeVisible()
   await dialog.getByRole('button', { name: 'Back' }).click()
-  await dialog.getByRole('button', { name: 'Run sessions on this computer' }).click()
-  await dialog.getByLabel('Name').fill(name)
+  await local.click()
+  await next.click()
+  await expect(dialog.getByLabel('Name')).toHaveValue(name)
   await dialog.getByRole('button', { name: 'Add machine' }).click()
   await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Software' })).toContainText('Ready')
 }
+
+test('the wizard hides local setup after the local machine is added', async ({ page }) => {
+  await addMachine(page, 'Local workstation')
+  await page.getByRole('button', { name: 'Add a machine' }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'Add a machine' })
+  await expect(dialog.getByRole('tab')).toHaveText(['Connect over SSH', 'Run setup on the machine'])
+  await expect(dialog.getByRole('tab', { name: 'Connect over SSH' })).toHaveAttribute('aria-selected', 'true')
+})
+
+test('a late local availability check preserves a chosen connection method', async ({ page }) => {
+  let release = () => {}
+  const pending = new Promise<void>(resolve => {
+    release = resolve
+  })
+  await page.route('**/api/environment', async route => {
+    await pending
+    await route.continue()
+  })
+  await page.goto('/')
+  const dialog = page.getByRole('dialog', { name: 'Add a machine' })
+  const outbound = dialog.getByRole('tab', { name: 'Run setup on the machine' })
+  const next = dialog.getByRole('button', { name: 'Continue' })
+  try {
+    await page.getByRole('button', { name: 'Add a machine' }).first().click()
+    await expect(next).toBeDisabled()
+    await outbound.click()
+  } finally {
+    release()
+  }
+  await expect(dialog.getByRole('tab').first()).toHaveText('Add local machine')
+  await expect(outbound).toHaveAttribute('aria-selected', 'true')
+  await next.click()
+  await expect(dialog.getByText('Step 2 of 2 · Run setup on the machine details')).toBeVisible()
+})
 
 /** A new directory is created after its confirmation; an existing one needs none. */
 async function createSession(page: Page, name: string, directory: string, existing = false) {
@@ -44,7 +88,7 @@ test('remote setup offers SSH with a bastion or one outbound install command wit
   await page.getByRole('button', { name: 'Add a machine' }).first().click()
   const dialog = page.getByRole('dialog', { name: 'Add a machine' })
   const next = dialog.getByRole('button', { name: 'Continue' })
-  await expect(dialog.getByRole('tab', { name: 'Connect over SSH' })).toBeFocused()
+  await dialog.getByRole('tab', { name: 'Connect over SSH' }).click()
   await next.click()
   await dialog.getByLabel('Host', { exact: true }).fill('build.example.test')
   await dialog.getByText('Use an SSH bastion').click()
@@ -192,6 +236,7 @@ test('Software panel installs multiple coding tools concurrently with per-tool l
   const target: Target = await response.json()
   const api = '**/api/targets/' + target.id
   const installed = new Set(['bash', 'outpost-terminal', 'deepseek'])
+  let inspection = Promise.resolve()
   const jobs: {
     id: string
     software: string[]
@@ -241,10 +286,20 @@ test('Software panel installs multiple coding tools concurrently with per-tool l
       '\n'
     return route.fulfill({ status: 200, contentType: 'application/x-ndjson', body })
   })
-  await page.route(api + '/software', route =>
-    route.fulfill({
+  await page.route(api + '/software', async route => {
+    await inspection
+    await route.fulfill({
       json: {
-        software: ['bash', 'outpost-terminal', 'claude', 'codex', 'kimi', 'deepseek', 'claude-agent-acp'].map(id => ({
+        software: [
+          'bash',
+          'outpost-terminal',
+          'claude',
+          'codex',
+          'kimi',
+          'deepseek',
+          'antigravity',
+          'claude-agent-acp',
+        ].map(id => ({
           id,
           status: installed.has(id) ? 'installed' : 'missing',
           path: installed.has(id) ? `/usr/bin/${id}` : null,
@@ -252,8 +307,8 @@ test('Software panel installs multiple coding tools concurrently with per-tool l
           detail: installed.has(id) ? null : 'Not found on the interactive login PATH.',
         })),
       },
-    }),
-  )
+    })
+  })
   await page.clock.install()
   await page.goto('/')
   const softwarePanel = page.getByRole('region', { name: 'Software' })
@@ -307,6 +362,37 @@ test('Software panel installs multiple coding tools concurrently with per-tool l
   await expect(softwarePanel).toContainText('Ready · 3 of 8 coding tools available')
   await expect(softwarePanel).not.toContainText('1 failed')
   await expect(softwarePanel).toHaveClass(/ready/)
+
+  // A fresh inspection can outlast a poll while an independent setup keeps running.
+  installed.add('claude')
+  await softwarePanel.getByRole('button', { name: 'Check software again' }).click()
+  const claudeRow = softwarePanel.getByRole('listitem').filter({ hasText: 'Claude Code' })
+  await claudeRow.getByRole('button', { name: 'Set up chat adapter' }).click()
+  const antigravity = softwarePanel.getByRole('button', { name: 'Set up Antigravity CLI' })
+  await antigravity.click()
+  await expect(antigravity).toBeDisabled()
+
+  const adapter = jobs.find(item => item.software[0] === 'claude-agent-acp')!
+  adapter.status = 'succeeded'
+  adapter.exitCode = 0
+  adapter.finishedAt = new Date().toISOString()
+  installed.add('claude-agent-acp')
+  let finishInspection = () => {}
+  inspection = new Promise<void>(resolve => {
+    finishInspection = resolve
+  })
+  try {
+    const probe = page.waitForRequest(request => request.url().endsWith(`/targets/${target.id}/software`))
+    await page.clock.fastForward('00:03')
+    await probe
+    await page.clock.fastForward('00:03')
+    await expect(claudeRow.getByRole('button', { name: 'Setting up…' })).toBeDisabled()
+  } finally {
+    finishInspection()
+  }
+  await expect(claudeRow).toContainText('Available')
+  await expect(claudeRow.getByRole('button', { name: 'Set up chat adapter' })).toHaveCount(0)
+  await expect(antigravity).toBeDisabled()
 })
 
 test('add a machine, create a session, and work in the web terminal', async ({ page }) => {

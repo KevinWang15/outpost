@@ -6,7 +6,6 @@ import type { IncomingHttpHeaders } from 'node:http'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import type { DesktopAccount } from '../shared/desktopAuth'
 import { isLoopbackAddress, isLoopbackName, parseHostHeader, parseOriginHeader } from './loopback'
-import { AppError } from './errors'
 import type { SshIdentity } from './transport'
 import { Workspace } from './workspace'
 
@@ -70,7 +69,7 @@ async function serverSecret(directory: string) {
 /** Local tool: one user, loopback only, the user's own OpenSSH configuration. */
 export class LocalDeployment implements Deployment {
   readonly mode = 'local'
-  readonly localTargets = process.platform === 'linux'
+  readonly localTargets = true
   private store: Workspace
   private static readonly owner: Owner = { userId: 'local', loginId: 'local' }
   private constructor(
@@ -78,10 +77,7 @@ export class LocalDeployment implements Deployment {
     readonly secret: string,
     readonly machineOrigin?: string,
   ) {
-    this.store = new Workspace(directory, target => {
-      if (target.kind === 'local' && !this.localTargets)
-        throw new AppError('Running sessions on the Outpost server requires Linux, including WSL.', 400)
-    })
+    this.store = new Workspace(directory)
   }
   static async open(directory: string, machineOrigin?: string, options?: { seedLocal?: boolean; hostname?: string }) {
     if (machineOrigin) {
@@ -90,7 +86,7 @@ export class LocalDeployment implements Deployment {
         throw new Error('OUTPOST_MACHINE_ORIGIN must be an HTTPS origin for a machine-only reverse proxy.')
     }
     const deployment = new LocalDeployment(directory, await serverSecret(directory), machineOrigin)
-    if (options?.seedLocal && deployment.localTargets) {
+    if (options?.seedLocal) {
       await deployment.store.seedLocalIfNew(options.hostname ?? osHostname())
     }
     return deployment

@@ -196,7 +196,13 @@ export async function serveTerminal() {
     else return false
     return true
   })
-  const child = Bun.spawn(launch.command, { cwd: launch.cwd, env: agentEnv, terminal: pty })
+  const child = Bun.spawn(launch.command, {
+    cwd: launch.cwd,
+    env: agentEnv,
+    terminal: pty,
+    // A worker starts detached. On macOS its PTY child needs a new session to acquire a controlling terminal.
+    detached: process.platform === 'darwin',
+  })
   if (child.pid) void activity.watchConversation(child.pid, () => !childExited)
 
   // Messages from other sessions, channels and schedules.

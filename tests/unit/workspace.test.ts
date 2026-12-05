@@ -52,8 +52,12 @@ test('one co-located machine per workspace and outbound machines rename cleanly'
   )
   assert.equal(local.filter(item => item.status === 'fulfilled').length, 1)
   const [saved] = await workspace.list()
+  assert.equal(await workspace.localNodeId(saved.id), saved.id)
   await workspace.remove(saved.id)
-  await workspace.add({ ...base, id: crypto.randomUUID(), name: 'Replacement', kind: 'local' })
+  const reopened = new Workspace(directory)
+  const replacement = await reopened.add({ ...base, id: crypto.randomUUID(), name: 'Replacement', kind: 'local' })
+  assert.notEqual(replacement.id, saved.id)
+  assert.equal(await reopened.localNodeId(replacement.id), saved.id)
   const remote = await workspace.add({ ...base, id: crypto.randomUUID(), name: 'Remote', kind: 'outbound' })
   assert.equal((await workspace.edit(remote.id, { name: 'Build box' })).name, 'Build box')
 })
@@ -84,21 +88,18 @@ test('seedLocalIfNew adds this computer once on fresh local workspaces and respe
   const fallback = await new Workspace(fallbackDir).seedLocalIfNew('   \x00 ')
   assert.equal(fallback?.name, 'This computer')
 
-  // LocalDeployment.open seeds automatically when seedLocal is enabled on Linux, and respects removal on reopen.
+  // LocalDeployment.open seeds automatically when enabled and respects removal on reopen.
   const deployDir = await mkdtemp(join(tmpdir(), 'outpost-seed-deploy-'))
   t.after(() => rm(deployDir, { recursive: true, force: true }))
   const first = await LocalDeployment.open(deployDir, undefined, { seedLocal: true, hostname: 'my-linux-box' })
   const initialTargets = await first.workspace().list()
-  if (first.localTargets) {
-    assert.equal(initialTargets.length, 1)
-    assert.equal(initialTargets[0].kind, 'local')
-    assert.equal(initialTargets[0].name, 'my-linux-box')
-    await first.workspace().remove(initialTargets[0].id)
-    const reopened = await LocalDeployment.open(deployDir, undefined, { seedLocal: true, hostname: 'my-linux-box' })
-    assert.deepEqual(await reopened.workspace().list(), [])
-  } else {
-    assert.deepEqual(initialTargets, [])
-  }
+  assert.equal(first.localTargets, true)
+  assert.equal(initialTargets.length, 1)
+  assert.equal(initialTargets[0].kind, 'local')
+  assert.equal(initialTargets[0].name, 'my-linux-box')
+  await first.workspace().remove(initialTargets[0].id)
+  const reopened = await LocalDeployment.open(deployDir, undefined, { seedLocal: true, hostname: 'my-linux-box' })
+  assert.deepEqual(await reopened.workspace().list(), [])
 })
 
 test('sessionCreationOptions auto-detects installed harnesses and separates core software requirements', () => {

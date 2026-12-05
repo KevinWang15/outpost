@@ -92,13 +92,13 @@ test(
       ...(fixture ? {} : { software: fakeSoftware }),
       history: false,
     })
-    let dropEnrollmentReply = true
+    let dropEnrollmentReply: 'once' | 'always' | null = 'once'
     let acceptedRequests = 0
     app.addHook('onSend', async (request, reply, payload) => {
       if (request.url === '/api/machine/enroll' && reply.statusCode === 200) {
         acceptedRequests++
         if (dropEnrollmentReply) {
-          dropEnrollmentReply = false
+          if (dropEnrollmentReply === 'once') dropEnrollmentReply = null
           reply.hijack()
           reply.raw.destroy()
         }
@@ -239,8 +239,10 @@ test(
     )
     const enrollment = '/targets/' + abandoned.id + '/enrollment'
     const fresh = await call<{ code: string }>('POST', enrollment)
-    dropEnrollmentReply = true
+    // Keep the confirmation unavailable for the whole attempt, including transport retries.
+    dropEnrollmentReply = 'always'
     assert.equal(await enroll(abandoned.id, fresh.code), 1)
+    dropEnrollmentReply = null
     assert.equal((await call<{ enrolled: boolean }>('GET', enrollment)).enrolled, true)
     assert.equal((await once(run('unenroll'), 'close'))[0], 0)
     assert.equal((await call<{ enrolled: boolean }>('GET', enrollment)).enrolled, false)

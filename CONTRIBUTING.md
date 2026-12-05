@@ -109,10 +109,10 @@ without it where possible. The SSH and outbound container tests run as an accoun
 without administrator rights.
 
 For a self-hosted release, `OUTPOST_TERMINAL_RELEASE_BASE` can point to an HTTPS
-directory containing the four version-matched Linux executables and their `SHA256SUMS`.
-The Outpost instance supplies the matching executable and checksum
-over SSH, or the operator’s outbound setup command fetches the installer from Outpost.
-Both methods must verify the checksum and service version before installation.
+directory containing the version-matched executables and their `SHA256SUMS`.
+Publish four Linux builds and two macOS builds. Local and SSH setup receive the
+matching executable from the server. Outbound setup downloads it from the server.
+Every method verifies the checksum and service version before installing.
 For a bundled Apple silicon installer, set `VITE_OUTPOST_MAC_ARM64_INSTALLER` at web
 build time to its public download path.
 

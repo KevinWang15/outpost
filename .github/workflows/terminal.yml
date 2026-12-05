@@ -47,6 +47,8 @@ jobs:
       - run: npm run build:terminal -- arm64-glibc
       - run: npm run build:terminal -- x64-musl
       - run: npm run build:terminal -- arm64-musl
+      - run: npm run build:terminal -- darwin-x64
+      - run: npm run build:terminal -- darwin-arm64
       - name: Record checksums
         working-directory: machine/dist
         run: sha256sum outpost-terminal-* > SHA256SUMS

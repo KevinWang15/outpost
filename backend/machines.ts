@@ -477,12 +477,12 @@ export class Machines {
     if (handlers.events) this.onEvents = handlers.events
   }
 
-  get(owner: Owner, targetId: string, transport: Transport | null) {
+  get(owner: Owner, targetId: string, transport: Transport | null, nodeId = targetId) {
     const key = `${owner.userId}\0${targetId}`
     let connection = this.connections.get(key)
     if (!connection) {
       // This stable node identity is pinned by the machine installation.
-      const socket = machineSocket(this.secret, owner, targetId)
+      const socket = machineSocket(this.secret, owner, nodeId)
       connection = new MachineConnection(socket, transport, {
         env: this.env,
         agent: call => this.onAgent(owner, targetId, call),

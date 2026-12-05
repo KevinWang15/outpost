@@ -19,8 +19,9 @@ import { Machines, type Stream } from '../../backend/machines'
 import type { TargetContext } from '../../backend/sessions'
 import { transportFor } from '../../backend/transport'
 
+const fixturePlatform = process.platform === 'darwin' ? `darwin-${process.arch}` : `linux-${process.arch}-glibc`
 export const terminalBinary = fileURLToPath(
-  new URL(`../../machine/dist/outpost-terminal-linux-${process.arch}-glibc`, import.meta.url),
+  new URL(`../../machine/dist/outpost-terminal-${fixturePlatform}`, import.meta.url),
 )
 
 export function provisionMachine(home: string, socket: string) {

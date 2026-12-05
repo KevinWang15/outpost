@@ -1,10 +1,10 @@
 // Talking to a session's running driver over its private socket, and ending
 // process trees. Sockets live in owner-only directories of the state directory.
-import { readFileSync, readdirSync, rmSync } from 'node:fs'
+import { rmSync } from 'node:fs'
 import { connect } from 'node:net'
 import type { SessionActivity } from '../shared/activity'
 import { FrameDecoder, terminalControl } from '../shared/node/terminalFrames'
-import { processStat, type ProcessStat } from './processes'
+import { allProcessStats, isDriverProcess, processStat, type ProcessStat } from './processes'
 import { chatSocket, machineExecutable, socketAddress, statePath, terminalSocket } from './state'
 
 interface DriverStatus {
@@ -84,10 +84,7 @@ const same = (process: ProcessStat) => processStat(process.pid)?.start === proce
 export async function endTree(root: number) {
   const first = processStat(root)
   if (!first) return
-  const all = readdirSync('/proc')
-    .filter(name => /^\d+$/.test(name))
-    .map(name => processStat(Number(name)))
-    .filter((item): item is ProcessStat => item !== null)
+  const all = allProcessStats()
   const tree = [first]
   for (let index = 0; index < tree.length; index++)
     for (const item of all)
@@ -130,19 +127,11 @@ export async function stopDriver(session: string) {
       continue
     }
     const stopped = await request(socket, { type: 'stop' }, 10_000).catch(() => null)
-    if (!stopped || (await probeDriver(socket).catch(() => null))) {
-      let command: string[] = []
-      try {
-        command = readFileSync(`/proc/${status.pid}/cmdline`, 'utf8').split('\0')
-      } catch {
-        /* It exited meanwhile. */
-      }
-      if (
-        command.includes(role) &&
-        command.some(part => part === machineExecutable() || part.endsWith('outpost-terminal'))
-      )
-        await endTree(status.pid)
-    }
+    if (
+      (!stopped || (await probeDriver(socket).catch(() => null))) &&
+      isDriverProcess(status.pid, machineExecutable(), role)
+    )
+      await endTree(status.pid)
     rmSync(statePath(socket), { force: true })
   }
 }

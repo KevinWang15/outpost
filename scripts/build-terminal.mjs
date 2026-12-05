@@ -9,12 +9,17 @@ const targets = {
   'arm64-glibc': 'bun-linux-arm64',
   'x64-musl': 'bun-linux-x64-musl-baseline',
   'arm64-musl': 'bun-linux-arm64-musl',
+  'darwin-x64': 'bun-darwin-x64',
+  'darwin-arm64': 'bun-darwin-arm64',
 }
-const requested = process.argv[2] ?? `${process.arch}-glibc`
+const requested =
+  process.argv[2] ?? (process.platform === 'darwin' ? `darwin-${process.arch}` : `${process.arch}-glibc`)
 if (!(requested in targets)) throw new Error(`Unknown build target: ${requested}`)
 await import('./vendor-agents.mjs')
 await mkdir('machine/dist', { recursive: true })
-const output = resolve(`machine/dist/outpost-terminal-linux-${requested}`)
+const output = resolve(
+  `machine/dist/outpost-terminal-${requested.startsWith('darwin-') ? requested : `linux-${requested}`}`,
+)
 const result = spawnSync(
   'bun',
   ['build', '--compile', `--target=${targets[requested]}`, '--minify', 'machine/main.ts', '--outfile', output],

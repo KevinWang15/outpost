@@ -200,9 +200,14 @@ export async function startTerminal(session: SessionRecord, cols: number, rows: 
     throw new RegistryError('This coding tool has no terminal interface. Open this session in Outpost Chat.')
   const bash = which('bash', launch.environment.PATH)
   if (!bash) throw new RegistryError('Bash is missing on this machine. Ask an administrator to install it.')
-  // The PTY child needs its own session and the PTY as controlling terminal.
-  const setsid = which('setsid', launch.environment.PATH)
-  if (!setsid) throw new RegistryError('setsid is missing on this machine. Ask an administrator to install util-linux.')
+  // The macOS worker creates the child's session when it attaches the PTY. Linux needs the setsid wrapper.
+  const terminalPrefix: string[] = []
+  if (process.platform === 'linux') {
+    const setsid = which('setsid', launch.environment.PATH)
+    if (!setsid)
+      throw new RegistryError('setsid is missing on this machine. Ask an administrator to install util-linux.')
+    terminalPrefix.push(setsid, '-c')
+  }
   if (validateBashArgs(session.config.args, bash))
     throw new RegistryError('The session arguments are not valid Bash syntax. Edit the session to fix them.')
   const options = [...(await adapter.mcp(launch)), ...adapter.settings(launch)]
@@ -229,7 +234,7 @@ export async function startTerminal(session: SessionRecord, cols: number, rows: 
       session: session.id,
       revision: session.config.revision,
       conversation: launch.conversation,
-      command: [setsid, '-c', bash, '-c', launchScript(launch, options)],
+      command: [...terminalPrefix, bash, '-c', launchScript(launch, options)],
       cwd: session.rootDir,
       env: environment,
       cols,

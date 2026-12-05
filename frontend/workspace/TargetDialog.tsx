@@ -25,8 +25,11 @@ export default function TargetDialog({
   onClose: () => void
 }) {
   const hosted = useAuth().mode === 'hosted'
-  const [environment, setEnvironment] = useState<Environment | null>(null)
-  const [kind, setKind] = useState<Target['kind']>(target?.kind ?? 'ssh')
+  const [localAvailability, setLocalAvailability] = useState<boolean | null>(null)
+  const [selectedKind, setSelectedKind] = useState<Target['kind'] | null>(null)
+  const localAvailable = !hosted && localAvailability === true
+  const kind = target?.kind ?? selectedKind ?? (localAvailable ? 'local' : 'ssh')
+  const checkingDefault = !hosted && localAvailability === null && selectedKind === null
   const [choosing, setChoosing] = useState(!target)
   const [draft, setDraft] = useState<Record<string, string>>({})
   const form = useRef<HTMLFormElement>(null)
@@ -37,23 +40,34 @@ export default function TargetDialog({
     else form.current?.querySelector<HTMLInputElement>('input[name="name"]')?.focus()
   }, [choosing])
 
+  useEffect(() => {
+    const tablist = guide.current?.querySelector('[role="tablist"]')
+    if (choosing && tablist?.contains(document.activeElement)) {
+      tablist.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus()
+    }
+  }, [choosing, kind])
+
   function back() {
     if (form.current) {
       const fields = Object.fromEntries(new FormData(form.current)) as Record<string, string>
-      setDraft(previous => ({ ...previous, ...fields }))
+      setDraft(previous => ({ ...previous, ...(kind === 'local' ? { localName: fields.name } : fields) }))
     }
-    if (kind === 'local') setKind('ssh')
     setChoosing(true)
   }
 
   const [busy, setBusy] = useState(false)
   const showError = useShowError()
   useEffect(() => {
-    if (target) return
+    if (target || hosted) return
     const controller = new AbortController()
-    api<Environment>('/environment', 'GET', undefined, controller.signal).then(setEnvironment, () => {})
+    api<Environment>('/environment', 'GET', undefined, controller.signal).then(
+      environment => setLocalAvailability(environment.mode === 'local' && environment.localTargets),
+      () => {
+        if (!controller.signal.aborted) setLocalAvailability(false)
+      },
+    )
     return () => controller.abort()
-  }, [target])
+  }, [hosted, target])
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -98,7 +112,9 @@ export default function TargetDialog({
           ? undefined
           : choosing
             ? 'Step 1 of 2 · Choose a connection method'
-            : `Step 2 of 2 · ${machineSetupLabels[kind]} details`
+            : kind === 'local'
+              ? 'Step 2 of 2 · Name this machine'
+              : `Step 2 of 2 · ${machineSetupLabels[kind]} details`
       }
       footer={
         <>
@@ -118,7 +134,16 @@ export default function TargetDialog({
             )}
           </button>
           {choosing ? (
-            <button key="continue" className="button primary" type="button" onClick={() => setChoosing(false)}>
+            <button
+              key="continue"
+              className="button primary"
+              type="button"
+              disabled={checkingDefault}
+              onClick={() => {
+                setSelectedKind(kind)
+                setChoosing(false)
+              }}
+            >
               Continue <ArrowRight size={15} />
             </button>
           ) : (
@@ -131,16 +156,7 @@ export default function TargetDialog({
     >
       {choosing ? (
         <div ref={guide}>
-          <MachineSetupGuide
-            kind={kind}
-            localAvailable={Boolean(environment?.localTargets)}
-            hosted={hosted}
-            onSelect={setKind}
-            onLocal={() => {
-              setKind('local')
-              setChoosing(false)
-            }}
-          />
+          <MachineSetupGuide kind={kind} localAvailable={localAvailable} hosted={hosted} onSelect={setSelectedKind} />
         </div>
       ) : (
         <form ref={form} id="target-form" className="form" onSubmit={submit}>
@@ -150,8 +166,8 @@ export default function TargetDialog({
               name="name"
               required
               maxLength={80}
-              defaultValue={draft.name ?? target?.name}
-              placeholder={kind === 'local' ? machineSetupLabels.local : 'dev-box'}
+              defaultValue={target?.name ?? (kind === 'local' ? (draft.localName ?? 'This computer') : draft.name)}
+              placeholder={kind === 'local' ? 'This computer' : 'dev-box'}
             />
           </label>
           {!target && kind === 'ssh' && (

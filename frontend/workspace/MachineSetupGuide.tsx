@@ -1,5 +1,5 @@
 import { useId, type KeyboardEvent } from 'react'
-import { ArrowLeft, ArrowRight, Cable, HardDrive, Laptop, Server, SquareTerminal } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Cable, HardDrive, Laptop, Monitor, Server, SquareTerminal } from 'lucide-react'
 import { machineSetupLabels, type Target } from '../../shared/model'
 
 type Kind = Target['kind']
@@ -9,39 +9,44 @@ export default function MachineSetupGuide({
   localAvailable,
   hosted,
   onSelect,
-  onLocal,
 }: {
   kind: Kind
   localAvailable: boolean
   hosted: boolean
   onSelect: (kind: Kind) => void
-  onLocal: () => void
 }) {
   const id = useId()
-  const options = ['ssh', 'outbound'] as const
+  const options: Kind[] = localAvailable ? ['local', 'ssh', 'outbound'] : ['ssh', 'outbound']
   const tabs = {
+    local: { label: 'Add local machine', icon: Monitor },
     ssh: { label: machineSetupLabels.ssh, icon: SquareTerminal },
     outbound: { label: machineSetupLabels.outbound, icon: Cable },
   }
-  const method = kind === 'outbound' ? kind : 'ssh'
-  const description =
-    method === 'ssh'
-      ? {
-          title: 'Outpost can SSH to this machine',
-          when: hosted
-            ? 'The hosted server opens SSH with your account key. A bastion must be reachable from that server.'
-            : 'This computer opens SSH with your OpenSSH configuration, keys and jump hosts.',
-          needs: 'The Linux execution account, host and SSH port. This machine never connects back to Outpost.',
-          next: 'Outpost checks installed software and sets up the machine service over SSH. Coding tools already on the machine are detected automatically, and you can set up more from the machine page.',
-        }
-      : {
-          title: 'The machine can reach Outpost',
-          when: 'Choose this when Outpost cannot open SSH to the machine. Running the setup command explicitly allows a persistent outbound connection.',
-          needs: hosted
-            ? 'A shell on the Linux machine and access to this Outpost server.'
-            : 'A shell on the Linux machine and a reachable address for this instance. A remote machine cannot reach the default workstation loopback address.',
-          next: 'Run the one-time command on the machine as the user who will own its sessions. The service reconnects to this Outpost instance after logout or reboot.',
-        }
+  const method = options.includes(kind) ? kind : 'ssh'
+  const description = {
+    local: {
+      title: 'Run sessions on this machine',
+      when: 'Use the machine that runs Outpost to work with its projects and coding tools directly.',
+      needs: 'Bash on this machine. Sessions use the account running Outpost.',
+      next: 'Outpost detects the coding tools already installed. Open Software on the machine page to set up anything missing.',
+    },
+    ssh: {
+      title: 'Outpost can SSH to this machine',
+      when: hosted
+        ? 'The hosted server opens SSH with your account key. A bastion must be reachable from that server.'
+        : 'This computer opens SSH with your OpenSSH configuration, keys and jump hosts.',
+      needs: 'The Linux execution account, host and SSH port. This machine never connects back to Outpost.',
+      next: 'Outpost checks installed software and sets up the machine service over SSH. Coding tools already on the machine are detected automatically, and you can set up more from the machine page.',
+    },
+    outbound: {
+      title: 'The machine can reach Outpost',
+      when: 'Choose this when Outpost cannot open SSH to the machine. Running the setup command explicitly allows a persistent outbound connection.',
+      needs: hosted
+        ? 'A shell on the Linux machine and access to this Outpost server.'
+        : 'A shell on the Linux machine and a reachable address for this instance. A remote machine cannot reach the default workstation loopback address.',
+      next: 'Run the one-time command on the machine as the user who will own its sessions. The service reconnects to this Outpost instance after logout or reboot.',
+    },
+  }[method]
 
   function navigate(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const next = {
@@ -75,7 +80,7 @@ export default function MachineSetupGuide({
               onClick={() => onSelect(option)}
               onKeyDown={event => navigate(event, index)}
             >
-              <Icon size={17} />
+              <Icon size={17} aria-hidden="true" />
               {label}
             </button>
           )
@@ -90,22 +95,31 @@ export default function MachineSetupGuide({
       >
         <h3>{description.title}</h3>
         <p>{description.when}</p>
-        <div className="machine-path">
+        <div className={`machine-path${method === 'local' ? ' machine-path-local' : ''}`}>
           <div className="machine-route" aria-hidden="true">
             <span>
               <Laptop size={18} />
               Your browser
             </span>
             <ArrowRight size={15} />
-            <span>
-              <Server size={18} />
-              {hosted ? 'Hosted Outpost' : 'Local Outpost'}
-            </span>
-            {method === 'outbound' ? <ArrowLeft size={15} /> : <ArrowRight size={15} />}
-            <span>
-              <HardDrive size={18} />
-              Linux machine
-            </span>
+            {method === 'local' ? (
+              <span>
+                <Monitor size={18} />
+                Outpost and sessions on this machine
+              </span>
+            ) : (
+              <>
+                <span>
+                  <Server size={18} />
+                  {hosted ? 'Hosted Outpost' : 'Local Outpost'}
+                </span>
+                {method === 'outbound' ? <ArrowLeft size={15} /> : <ArrowRight size={15} />}
+                <span>
+                  <HardDrive size={18} />
+                  Linux machine
+                </span>
+              </>
+            )}
           </div>
         </div>
         <dl>
@@ -119,17 +133,6 @@ export default function MachineSetupGuide({
           </div>
         </dl>
       </section>
-      {localAvailable && (
-        <div className="machine-local-option">
-          <div className="machine-local-copy">
-            <Laptop size={16} aria-hidden="true" />
-            <span>Want to run sessions directly on this Linux machine?</span>
-          </div>
-          <button type="button" className="button" onClick={onLocal}>
-            Run sessions on this computer
-          </button>
-        </div>
-      )}
     </div>
   )
 }

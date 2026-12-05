@@ -5,7 +5,7 @@ use std::os::windows::process::CommandExt;
 use std::{
     fs::{self, File},
     io::Read,
-    net::{Ipv4Addr, SocketAddr, TcpStream},
+    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -37,6 +37,26 @@ impl Probe {
         let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 6620));
         match TcpStream::connect_timeout(&addr, Duration::from_millis(500)) {
             Err(err) if err.kind() == std::io::ErrorKind::ConnectionRefused => return Ok(false),
+            // Windows can time out before delivering WSAECONNREFUSED on loopback.
+            // Ask the OS whether the address is available before launching anything.
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                ) =>
+            {
+                if TcpListener::bind(addr).is_ok() {
+                    return Ok(false);
+                }
+                // A recently closed connection can also prevent an immediate bind.
+                match TcpStream::connect_timeout(&addr, Duration::from_secs(5)) {
+                    Ok(_) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
+                        return Ok(false);
+                    }
+                    Err(e) => return Err(e).context("Port 6620 is unavailable"),
+                }
+            }
             Err(err) => return Err(err.into()),
             Ok(_) => {}
         }
@@ -71,15 +91,10 @@ fn server_command(exe: &Path) -> Result<Command> {
     {
         let resources = bin.join("resources/local-server");
         let mut cmd = Command::new("wsl.exe");
-        // Pass the path as an argument so quotes and spaces never become shell syntax.
-        cmd.args([
-            "--exec",
-            "/bin/sh",
-            "-c",
-            r#"r=$(wslpath -u "$1") || exit 1; exec /bin/sh "$r/start-server.sh" "$r""#,
-            "outpost",
-        ])
-        .arg(resources);
+        // WSL translates the Windows working directory, including spaces and Unicode.
+        cmd.arg("--cd")
+            .arg(resources)
+            .args(["--exec", "/bin/sh", "./start-server.sh", "."]);
         Ok(cmd)
     }
 }

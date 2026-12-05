@@ -1,11 +1,15 @@
 #!/bin/sh
-# The OS file lock covers this supervisor and its child. Each launch reuses an
-# occupied port. After a crash, allow another server to take over before retrying.
+# The OS lock covers this supervisor and its child. The server owns the final
+# bind to port 6620 when another process starts between detection and launch.
 set -u
-while ./node -e 'const s=require("node:net").connect(6620,"127.0.0.1");s.once("connect",()=>{s.end();process.exitCode=1});s.once("error",e=>{process.exitCode=e.code==="ECONNREFUSED"?0:1})'; do
+if ! ./node --version >/dev/null; then
+  echo 'The bundled Node.js runtime could not execute. Windows requires an x64 WSL 2 distribution.' >&2
+  exit 1
+fi
+while :; do
   started=$(date +%s)
   ./node dist/server/server.js >/dev/null && exit 0
-  # Surface configuration and WSL setup failures to Desktop on first launch.
+  # Surface setup errors immediately. Restart a server that failed after startup.
   [ $(( $(date +%s) - started )) -ge 10 ] || exit 1
   sleep 3
 done

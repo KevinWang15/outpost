@@ -129,7 +129,7 @@ fn ensure() -> Result<()> {
             && status.code() != Some(75)
         {
             bail!(
-                "Local server setup failed. On Windows, check that your default WSL distribution is installed. See {}",
+                "Local server setup failed. On Windows, check that your default distribution is x64 WSL 2 (for example, Ubuntu). See {}",
                 log.display()
             );
         }

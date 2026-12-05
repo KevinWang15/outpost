@@ -161,7 +161,7 @@ def windows(binary, env):
             'case "$(tr "\\000" " " < "$f" 2>/dev/null)" in '
             '"./node dist/server/server.js "*) p=${f#/proc/}; echo "${p%/cmdline}";; esac; done'
         )
-        return int(subprocess.check_output(["wsl.exe", "--exec", "/bin/sh", "-c", script]))
+        return int(subprocess.check_output(["wsl.exe", "--exec", "/bin/sh", "-s"], input=script.encode(), timeout=15))
     pid = listener()
     subprocess.run(args, env=env, check=True, timeout=15)
     assert healthy() and listener() == pid

@@ -73,7 +73,7 @@ jobs:
         with:
           node-version-file: .nvmrc
       - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: runtime-${{ matrix.target }}
           path: ${{ runner.temp }}/runtime
@@ -111,7 +111,7 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.build_run || github.run_id }}
@@ -154,7 +154,7 @@ jobs:
           fi
           git fetch origin "refs/tags/$tag:refs/tags/$tag"
           test "$(git rev-parse "$tag^{commit}")" = "$source"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
           run-id: ${{ env.BUILD_RUN }}

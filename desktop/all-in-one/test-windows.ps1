@@ -22,7 +22,7 @@ try {
     }
     $setup = Start-Process -Wait -PassThru -FilePath $Installer -ArgumentList '/S'
     if ($setup.ExitCode) { throw "Installer exited with $($setup.ExitCode)" }
-    python "$PSScriptRoot/smoke.py" windows "$env:LOCALAPPDATA\Programs\Outpost All-in-One\Outpost.exe"
+    python "$PSScriptRoot/smoke.py" windows "$env:LOCALAPPDATA\Outpost\App\Outpost.exe"
 } catch {
     # Inspect the disposable distribution before unregistering it.
     wsl.exe --cd $PSScriptRoot --exec /bin/sh ./runtime-diagnostics.sh

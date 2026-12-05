@@ -1,4 +1,4 @@
-name: Outpost All-in-One
+name: Outpost installers
 
 on:
   workflow_call:
@@ -78,6 +78,8 @@ jobs:
           name: runtime-${{ matrix.target }}
           path: ${{ runner.temp }}/runtime
       - run: cargo build --manifest-path desktop/Cargo.toml --locked --release --features all-in-one --bins
+      - if: runner.os == 'macOS'
+        run: pipx install dmgbuild==1.6.7
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -88,8 +90,14 @@ jobs:
           OUTPOST_BUNDLE_RUNTIME: ${{ runner.temp }}/runtime
       - if: runner.os == 'macOS'
         run: |
-          codesign --verify --deep --strict "desktop/release/all-in-one/Outpost All-in-One.app"
-          python3 desktop/all-in-one/smoke.py mac "desktop/release/all-in-one/Outpost All-in-One.app/Contents/MacOS/Outpost" desktop/target/release/outpost
+          mount=$(mktemp -d)
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" desktop/release/all-in-one/*.dmg
+          trap 'hdiutil detach "$mount"' EXIT
+          test "$(readlink "$mount/Applications")" = /Applications
+          test -s "$mount/.DS_Store" && test -s "$mount/.background.tiff"
+          test "$(plutil -extract CFBundleDisplayName raw "$mount/Outpost.app/Contents/Info.plist")" = Outpost
+          codesign --verify --deep --strict "$mount/Outpost.app"
+          python3 desktop/all-in-one/smoke.py mac "$mount/Outpost.app/Contents/MacOS/Outpost" desktop/target/release/outpost
       - uses: actions/upload-artifact@v4
         with:
           name: outpost-all-in-one-${{ matrix.target }}
@@ -140,7 +148,7 @@ jobs:
           [[ "$BUILD_RUN" =~ ^[0-9]+$ ]]
           run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN")
           jq -e --arg branch "$DEFAULT_BRANCH" '.event == "workflow_dispatch" and .path == ".github/workflows/ci.yml"
-            and (.head_branch == $branch or (.head_branch | startswith("all-in-one-v")))' <<< "$run" >/dev/null
+            and (.head_branch == $branch or (.head_branch | startswith("outpost-v")))' <<< "$run" >/dev/null
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN/jobs?per_page=100" |
             jq -e '[.jobs[] | select(.name | startswith("all-in-one / package ("))] |
               length == 3 and all(.conclusion == "success")' >/dev/null
@@ -148,7 +156,7 @@ jobs:
           git fetch --depth 1 origin "$source"
           git checkout --detach "$source"
           version=$(cat desktop/all-in-one/VERSION)
-          tag="all-in-one-v$version"
+          tag="outpost-v$version"
           if ! git ls-remote --exit-code origin "refs/tags/$tag" >/dev/null; then
             git push origin "$source:refs/tags/$tag"
           fi
@@ -161,12 +169,12 @@ jobs:
           pattern: outpost-all-in-one-*
           path: installers
           merge-multiple: true
-      - name: Publish All-in-One installers
+      - name: Publish Outpost installers
         run: |
           version=$(cat desktop/all-in-one/VERSION)
-          base="Outpost-All-in-One-$version"
+          base="Outpost-$version"
           files=("$base"-mac-{arm64,x64}.{dmg,zip} "$base-windows-x64.exe")
           cd installers
           sha256sum "${files[@]}" > SHA256SUMS
-          gh release create "all-in-one-v$version" "${files[@]}" SHA256SUMS --verify-tag --prerelease --latest=false \
-            --title "Outpost All-in-One $version (unsigned preview)" --notes-file ../desktop/all-in-one/README.md
+          gh release create "outpost-v$version" "${files[@]}" SHA256SUMS --verify-tag --prerelease --latest=false \
+            --title "Outpost $version" --notes-file ../desktop/all-in-one/README.md

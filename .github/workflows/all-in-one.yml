@@ -3,6 +3,9 @@ name: Outpost All-in-One
 on:
   workflow_call:
     inputs:
+      build_run:
+        type: string
+        default: ''
       publish:
         type: boolean
         default: false
@@ -16,6 +19,7 @@ concurrency:
 
 jobs:
   runtime:
+    if: inputs.build_run == ''
     strategy:
       fail-fast: false
       matrix:
@@ -103,24 +107,46 @@ jobs:
             desktop/release/all-in-one/*.dmg
 
   publish:
-    if: inputs.publish
+    if: always() && inputs.publish && (needs.package.result == 'success' || (inputs.build_run != '' && needs.package.result == 'skipped'))
     needs: package
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUILD_RUN: ${{ inputs.build_run || github.run_id }}
     steps:
       - uses: actions/checkout@v7
+      - name: Identify the source that produced the installers
+        run: |
+          [[ "$BUILD_RUN" =~ ^[0-9]+$ ]]
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN")
+          jq -e '.event == "workflow_dispatch" and .path == ".github/workflows/ci.yml"
+            and (.head_branch == "v3" or (.head_branch | startswith("all-in-one-v")))' <<< "$run" >/dev/null
+          source=$(jq -r .head_sha <<< "$run")
+          git fetch --depth 1 origin "$source"
+          git checkout --detach "$source"
+          version=$(cat desktop/all-in-one/VERSION)
+          tag="all-in-one-v$version"
+          if ! git ls-remote --exit-code origin "refs/tags/$tag" >/dev/null; then
+            git push origin "$source:refs/tags/$tag"
+          fi
+          git fetch origin "refs/tags/$tag:refs/tags/$tag"
+          test "$(git rev-parse "$tag^{commit}")" = "$source"
       - uses: actions/download-artifact@v4
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.BUILD_RUN }}
           pattern: outpost-all-in-one-*
           path: installers
           merge-multiple: true
       - name: Publish All-in-One installers
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           version=$(cat desktop/all-in-one/VERSION)
           base="Outpost-All-in-One-$version"
-          (cd installers && sha256sum "$base"-mac-{arm64,x64}.{dmg,zip} "$base-windows-x64.exe" > SHA256SUMS)
-          gh release create "all-in-one-v$version" installers/* --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "Outpost All-in-One $version (unsigned preview)" --notes-file desktop/all-in-one/README.md
+          files=("$base"-mac-{arm64,x64}.{dmg,zip} "$base-windows-x64.exe")
+          cd installers
+          sha256sum "${files[@]}" > SHA256SUMS
+          gh release create "all-in-one-v$version" "${files[@]}" SHA256SUMS --verify-tag --prerelease --latest=false \
+            --title "Outpost All-in-One $version (unsigned preview)" --notes-file ../desktop/all-in-one/README.md

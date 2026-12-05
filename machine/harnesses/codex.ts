@@ -44,6 +44,12 @@ function injected(payload: Record<string, unknown>) {
 export class Codex extends Harness {
   readonly id = 'codex' as const
 
+  terminalEnvironment() {
+    // Desktop displays Codex's direct PNG previews. Advertise that transport
+    // even if the server was launched from a different terminal application.
+    return { TERM_PROGRAM: 'Outpost', KITTY_WINDOW_ID: '0' }
+  }
+
   private meta(path: string) {
     for (const { record } of lines(path)) {
       const payload = record?.type === 'session_meta' ? record.payload : null

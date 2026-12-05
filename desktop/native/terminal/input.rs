@@ -87,6 +87,13 @@ impl Pane {
         if !self.can_paste_image() {
             if let Some(text) = item.text() {
                 self.paste(text, cx);
+            } else if cfg!(target_os = "macos")
+                && !is_held
+                && crate::clipboard_image::has_image(&item)
+            {
+                // Local tools can read the system clipboard themselves. Codex
+                // and other CLI tools use Ctrl+V to read a clipboard image.
+                self.user_write(vec![0x16], cx);
             }
             return;
         }

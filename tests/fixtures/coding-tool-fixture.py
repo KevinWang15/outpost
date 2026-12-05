@@ -377,6 +377,14 @@ while True:
             # An iTerm2 inline image of the picture the test left here, as Kimi Code draws one.
             data = base64.b64encode(Path('inline.png').read_bytes()).decode()
             print('\r\n\r\n\x1b[2A\x1b]1337;File=inline=1;width=8:' + data + '\x07\r\nAFTER-IMAGE', flush=True)
+        if received(b'show-kitty\r') or received(b'show-kitty\n'):
+            data = base64.b64encode(Path('inline.png').read_bytes()).decode()
+            chunks = [data[i : i + 4096] for i in range(0, len(data), 4096)]
+            frames = [f'\x1b_Gm={int(i < len(chunks) - 1)},q=2;{chunk}\x1b\\' for i, chunk in enumerate(chunks)]
+            frames[0] = frames[0].replace('m=', 'a=T,t=d,f=100,c=8,r=3,i=19,C=1,m=', 1)
+            print('\x1b[?1049h\x1b[2;1H' + ''.join(frames) + '\x1b[6;1H[Image #1]', end='', flush=True)
+        if received(b'hide-kitty\r') or received(b'hide-kitty\n'):
+            print('\x1b_Ga=d,d=I,i=19,q=2\x1b\\\x1b[6;1H\x1b[2KREMOVED', end='', flush=True)
         if received(b'ring-bell\r') or received(b'ring-bell\n'):
             print('\x07', end='', flush=True)
         if received(b'OUTPOST_KEYS_END'):

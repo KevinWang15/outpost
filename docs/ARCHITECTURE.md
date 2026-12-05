@@ -845,15 +845,22 @@ too, without waiting for a later PTY write or scrolling to a result.
 
 ### Inline images
 
-Programs show images with iTerm2's inline image sequence (`OSC 1337 ; File=inline=1…`).
-Terminal launches set `PI_IMAGE_PROTOCOL=iterm2` (Kimi Code and Pi) and
-`PI_FORCE_IMAGE_PROTOCOL=iterm2` (omp), unless the session sets them itself.
-Pi and omp draw images only in their regular (non-fullscreen) mode.
+Managed Kimi Code and Pi terminals use iTerm2's inline image sequence (`OSC 1337 ; File=inline=1…`)
+through `PI_IMAGE_PROTOCOL=iterm2`. Managed omp terminals get the same format through
+`PI_FORCE_IMAGE_PROTOCOL=iterm2`. Session environment settings can override these defaults.
+Kimi Code, Pi and omp display iTerm2 images in regular mode. Kimi Code's fullscreen
+mode displays previews with `PI_IMAGE_PROTOCOL=kitty`.
+
+Codex's launch environment advertises direct Kitty PNG preview support. The terminal
+service assembles these previews and translates their placement and removal commands
+for both the web terminal and Desktop. Desktop also handles direct Kitty PNG previews
+in its standalone local shells.
 
 The terminal service turns each image into a placement before its own grid or a
-viewer sees it (`machine/inlineImages.ts`): `OSC 7502 ; ID ; COLUMNS ; ROWS`. It
-sizes the image once, as iTerm2 does (cells, pixels, percent or auto, keeping the
-shape, within the screen), assuming 9×18 pixel cells and reporting that size to
+viewer sees it (`machine/inlineImages.ts`). Kitty previews use the program's cell
+dimensions, preserve the cursor, and can be removed by ID. The service sizes iTerm2
+images once (cells, pixels, percent or auto, preserving their shape within the
+screen), assuming 9×18 pixel cells and reporting that size to
 programs that ask (`CSI 14 t`, `CSI 16 t`). When the image follows a cursor-up into
 rows the program reserved, the image takes those rows. The bytes stay in the
 service (96 MB per session; images no screen shows go first, then the least

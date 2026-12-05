@@ -1,10 +1,10 @@
-// Inline images (iTerm2's `OSC 1337 ; File=inline=1…`) in Outpost terminals.
+// Inline images in Outpost terminals.
 //
 // The machine turns each image into a placement, `OSC 7502 ; ID ; COLUMNS ; ROWS`,
 // with a size in cells it decides once. The machine's own grid and every viewer
 // apply the same placement: the image's cells carry an `outpost-image:` link
-// that names the tile they show, and the cursor moves to the image's last row as
-// iTerm2's does. Viewers fetch the image's bytes by ID, so a restored screen
+// that names the tile they show. iTerm2 placements move the cursor. Kitty previews
+// leave the cursor in place and can be removed by ID. Viewers fetch the bytes by ID, so a restored screen
 // shows its images again, and redraws that resend an image cost nothing more.
 import type { ImageMediaType } from './images'
 
@@ -16,21 +16,43 @@ export interface InlinePlacement {
   id: string
   cols: number
   rows: number
+  fixed?: true
 }
+
+export type InlineImageCommand = { kind: 'place'; placement: InlinePlacement } | { kind: 'remove'; id?: string }
 
 export const inlineImageId = (id: unknown): id is string => typeof id === 'string' && /^[0-9a-f]{32}$/.test(id)
 
 export function parsePlacement(data: string): InlinePlacement | null {
-  const [id, cols, rows, ...rest] = data.split(';')
+  const [id, cols, rows, mode, ...rest] = data.split(';')
   const columns = Number(cols),
     lines = Number(rows)
-  if (rest.length || !inlineImageId(id) || !/^\d{1,3}$/.test(cols ?? '') || !/^\d{1,3}$/.test(rows ?? '')) return null
+  if (
+    rest.length ||
+    (mode !== undefined && mode !== 'fixed') ||
+    !inlineImageId(id) ||
+    !/^\d{1,3}$/.test(cols ?? '') ||
+    !/^\d{1,3}$/.test(rows ?? '')
+  )
+    return null
   if (columns < 1 || lines < 1) return null
-  return { id, cols: columns, rows: lines }
+  return { id, cols: columns, rows: lines, ...(mode === 'fixed' ? { fixed: true } : {}) }
 }
 
-export const placementSequence = ({ id, cols, rows }: InlinePlacement) =>
-  `\x1b]${inlineImageOsc};${id};${cols};${rows}\x07`
+export function parseImageCommand(data: string): InlineImageCommand | null {
+  if (data === 'remove') return { kind: 'remove' }
+  if (data.startsWith('remove;')) {
+    const id = data.slice('remove;'.length)
+    return inlineImageId(id) ? { kind: 'remove', id } : null
+  }
+  const placement = parsePlacement(data)
+  return placement ? { kind: 'place', placement } : null
+}
+
+export const placementSequence = ({ id, cols, rows, fixed }: InlinePlacement) =>
+  `\x1b]${inlineImageOsc};${id};${cols};${rows}${fixed ? ';fixed' : ''}\x07`
+
+export const removeImageSequence = (id?: string) => `\x1b]${inlineImageOsc};remove${id ? `;${id}` : ''}\x07`
 
 /** One row of a placed image, as the link its cells carry. */
 export interface ImageTile {
@@ -41,16 +63,24 @@ export interface ImageTile {
   left: number
   cols: number
   rows: number
+  fixed?: true
 }
 
 export const tileUri = (tile: ImageTile) =>
-  `outpost-image:${tile.id}/${tile.row}/${tile.left}/${tile.cols}/${tile.rows}`
+  `outpost-image:${tile.id}/${tile.row}/${tile.left}/${tile.cols}/${tile.rows}${tile.fixed ? '/fixed' : ''}`
 
 export function parseTileUri(uri: string): ImageTile | null {
-  const match = /^outpost-image:([0-9a-f]{32})\/(\d{1,3})\/(\d{1,3})\/(\d{1,3})\/(\d{1,3})$/.exec(uri)
+  const match = /^outpost-image:([0-9a-f]{32})\/(\d{1,3})\/(\d{1,3})\/(\d{1,3})\/(\d{1,3})(\/fixed)?$/.exec(uri)
   if (!match) return null
-  const [, id, row, left, cols, rows] = match
-  const tile = { id, row: Number(row), left: Number(left), cols: Number(cols), rows: Number(rows) }
+  const [, id, row, left, cols, rows, fixed] = match
+  const tile: ImageTile = {
+    id,
+    row: Number(row),
+    left: Number(left),
+    cols: Number(cols),
+    rows: Number(rows),
+    ...(fixed ? { fixed: true } : {}),
+  }
   return tile.row < tile.rows && tile.cols > 0 ? tile : null
 }
 

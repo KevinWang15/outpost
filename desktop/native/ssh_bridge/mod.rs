@@ -343,12 +343,19 @@ fn ensure_bridge_files(dir: &Path) -> std::io::Result<()> {
 /// When the SSH bridge is enabled, injects the shell-appropriate `ssh` hook while
 /// preserving normal user shell initialization.
 pub fn build_local_command(shell: &str, args: &[String], dir: &Path) -> CommandBuilder {
-    let default_cmd = || {
+    let local_command = || {
         let mut command = CommandBuilder::new(shell);
-        command.args(args);
         command.cwd(dir);
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
+        // Codex selects direct PNG graphics when a Kitty window is advertised.
+        command.env("TERM_PROGRAM", "Outpost");
+        command.env("KITTY_WINDOW_ID", "0");
+        command
+    };
+    let default_cmd = || {
+        let mut command = local_command();
+        command.args(args);
         command
     };
     if !is_enabled() {
@@ -365,10 +372,7 @@ pub fn build_local_command(shell: &str, args: &[String], dir: &Path) -> CommandB
         .unwrap_or("")
         .to_ascii_lowercase();
 
-    let mut command = CommandBuilder::new(shell);
-    command.cwd(dir);
-    command.env("TERM", "xterm-256color");
-    command.env("COLORTERM", "truecolor");
+    let mut command = local_command();
 
     match name.as_str() {
         "bash" if args == ["-l"] => {

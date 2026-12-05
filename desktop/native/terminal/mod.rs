@@ -2,6 +2,7 @@ mod dropped_paths;
 mod inline_image;
 pub use inline_image::OpenInlineImage;
 mod input;
+mod kitty_image;
 mod osc7501;
 mod osc7770;
 mod render;
@@ -167,6 +168,7 @@ pub struct Pane {
     osc_scanner: Osc7770Scanner,
     osc7501_scanner: Osc7501Scanner,
     inline_images: inline_image::InlineImages,
+    kitty_images: kitty_image::Images,
     /// A plain press on an inline image: releasing it there opens the viewer.
     image_press: Option<CellPoint>,
     /// A Ctrl or Cmd press on a link: releasing it on the same link opens it.
@@ -363,6 +365,7 @@ impl Pane {
             osc_scanner: Osc7770Scanner::default(),
             osc7501_scanner: Osc7501Scanner::default(),
             inline_images: Default::default(),
+            kitty_images: Default::default(),
             image_press: None,
             link_press: None,
             ssh_bridge: SshBridgePane::default(),
@@ -573,26 +576,26 @@ impl Pane {
             (None, Vec::new())
         };
         let feed_bytes = filtered_7501.as_deref().unwrap_or(after_7770);
-        if local {
-            if !feed_bytes.is_empty() {
-                self.parser.advance(&mut self.term, feed_bytes);
-            }
-        } else {
-            // A session's inline images arrive as placements in its output.
-            for segment in self.inline_images.scanner.scan(feed_bytes) {
-                match segment {
-                    inline_image::Segment::Bytes(bytes) => {
-                        self.parser.advance(&mut self.term, &bytes)
+        for segment in self.inline_images.scanner.scan(feed_bytes) {
+            match segment {
+                inline_image::Segment::Bytes(bytes) => self.parser.advance(&mut self.term, &bytes),
+                inline_image::Segment::Place(placement) if !local => {
+                    // A synchronized update holds its output back until it ends.
+                    // Apply the buffered cursor movement before positioning an image.
+                    if self.parser.sync_bytes_count() > 0 {
+                        self.parser.stop_sync(&mut self.term);
                     }
-                    inline_image::Segment::Place(placement) => {
-                        // A synchronized update holds its output back until it ends;
-                        // apply it first, so the image goes where the program moved to.
-                        if self.parser.sync_bytes_count() > 0 {
-                            self.parser.stop_sync(&mut self.term);
-                        }
-                        self.place_image(&placement)
-                    }
+                    self.place_image(&placement);
                 }
+                inline_image::Segment::Place(_) => {}
+                inline_image::Segment::Remove(id) if !local => {
+                    if self.parser.sync_bytes_count() > 0 {
+                        self.parser.stop_sync(&mut self.term);
+                    }
+                    self.remove_images(id.as_deref());
+                }
+                inline_image::Segment::Remove(_) => {}
+                inline_image::Segment::Kitty(frame) => self.kitty_image(&frame, cx),
             }
         }
         if self.search.active {
@@ -731,6 +734,7 @@ impl Pane {
         self.osc7501_scanner.reset();
         self.inline_images.scanner.reset();
         self.inline_images.seen = false;
+        self.kitty_images.clear();
         self.inline_images
             .images
             .retain(|_, image| !matches!(image, inline_image::Loaded::Failed));
@@ -1080,32 +1084,84 @@ impl Pane {
         .detach();
     }
 
-    /// Apply a placement as the machine did: link each covered cell to its tile,
-    /// then leave the cursor on the image's last row, in its first column.
+    /// Apply a placement as the machine did. iTerm2 images advance the cursor;
+    /// Kitty previews preserve it.
     fn place_image(&mut self, placement: &inline_image::Placement) {
         use alacritty_terminal::{term::cell::Hyperlink, vte::ansi::Handler};
         let columns = self.term.columns();
         let left = self.term.grid().cursor.point.column.0.min(columns - 1);
         let width = placement.cols.min(columns - left);
-        for row in 0..placement.rows {
-            let line = self.term.grid().cursor.point.line;
-            let uri =
-                inline_image::tile_uri(&placement.id, row, left, placement.cols, placement.rows);
-            let link = Hyperlink::new(
-                Some(format!("outpost-image-{}-{row}-{left}", placement.id)),
-                uri,
+        let top = self.term.grid().cursor.point.line;
+        let rows = if placement.fixed {
+            placement.rows.min(self.term.screen_lines() - top.0 as usize)
+        } else {
+            placement.rows
+        };
+        for row in 0..rows {
+            let line = if placement.fixed {
+                top + row as i32
+            } else {
+                self.term.grid().cursor.point.line
+            };
+            let uri = inline_image::tile_uri(
+                &placement.id, row, left, placement.cols, placement.rows, placement.fixed,
             );
+            let link = Hyperlink::new(Some(uri.clone()), uri);
             for x in left..left + width {
                 self.term.grid_mut()[line][Column(x)].set_hyperlink(Some(link.clone()));
             }
-            if row + 1 < placement.rows {
+            if !placement.fixed && row + 1 < rows {
                 self.term.linefeed();
             }
         }
-        let cursor = &mut self.term.grid_mut().cursor;
-        cursor.point.column = Column(left);
-        cursor.input_needs_wrap = false;
+        if !placement.fixed {
+            let cursor = &mut self.term.grid_mut().cursor;
+            cursor.point.column = Column(left);
+            cursor.input_needs_wrap = false;
+        }
         self.inline_images.seen = true;
+    }
+
+    fn remove_images(&mut self, id: Option<&str>) {
+        if !self.inline_images.seen {
+            return;
+        }
+        let columns = self.term.columns();
+        for row in 0..self.term.screen_lines() {
+            let line = &mut self.term.grid_mut()[alacritty_terminal::index::Line(row as i32)];
+            for col in 0..columns {
+                let cell = &mut line[Column(col)];
+                if cell.hyperlink().is_some_and(|link| inline_image::is_preview(link.uri(), id)) {
+                    cell.set_hyperlink(None);
+                }
+            }
+        }
+    }
+
+    fn kitty_image(&mut self, frame: &[u8], cx: &mut Context<Self>) {
+        if self.parser.sync_bytes_count() > 0 {
+            self.parser.stop_sync(&mut self.term);
+        }
+        let cursor = self.term.grid().cursor.point;
+        let position = kitty_image::Position {
+            col: cursor.column.0,
+            row: cursor.line.0.max(0) as usize,
+            alternate: self.term.mode().contains(TermMode::ALT_SCREEN),
+        };
+        let Some(work) = self.kitty_images.feed(frame, position) else {
+            return;
+        };
+        let decoded = cx.background_spawn(async move {
+            kitty_image::load(work.encoded).unwrap_or(inline_image::Loaded::Failed)
+        });
+        cx.spawn(async move |pane, cx| {
+            let loaded = decoded.await;
+            let _ = pane.update(cx, |pane, cx| {
+                pane.kitty_images.decoded(work.id, work.revision, loaded);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// A session's image arrived, or could not be read.
@@ -1172,6 +1228,9 @@ impl Pane {
     fn inline_image_at(&self, point: CellPoint) -> Option<inline_image::OpenInlineImage> {
         let link = self.term.grid()[point].hyperlink()?;
         let tile = inline_image::parse_tile(link.uri())?;
+        if tile.fixed && self.term.grid().display_offset() != 0 {
+            return None;
+        }
         match self.inline_images.images.get(&tile.id)? {
             inline_image::Loaded::Ready {
                 original,

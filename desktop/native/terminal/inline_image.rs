@@ -3,7 +3,7 @@
 //! The machine turns a program's iTerm2 image into a placement,
 //! `ESC ] 7502 ; ID ; COLUMNS ; ROWS (BEL | ST)`. The pane applies it to the grid as
 //! the machine did: each covered cell links to its tile with an `outpost-image:`
-//! URI, and the cursor moves to the image's last row. Painting draws the tiles
+//! URI. Kitty previews keep the cursor in place and can be removed. Painting draws the tiles
 //! the visible cells still carry, so scrolling, overwriting and restored screens
 //! need nothing more. Image bytes come from the session by ID.
 
@@ -12,8 +12,11 @@ use image::{Frame, ImageFormat};
 use std::{collections::HashMap, sync::Arc};
 
 const PREFIX: &[u8] = b"\x1b]7502;";
+const KITTY_PREFIX: &[u8] = b"\x1b_G";
 /// A placement is short: an ID and two numbers.
 const MAX_SEQUENCE: usize = 96;
+// Kitty sends image data in chunks of at most 4096 base64 bytes.
+const MAX_KITTY_FRAME: usize = 8192;
 const MAX_PIXELS: u64 = 64 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,12 +24,15 @@ pub struct Placement {
     pub id: String,
     pub cols: usize,
     pub rows: usize,
+    pub fixed: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Segment {
     Bytes(Vec<u8>),
     Place(Placement),
+    Remove(Option<String>),
+    Kitty(Vec<u8>),
 }
 
 fn valid_id(id: &str) -> bool {
@@ -41,6 +47,7 @@ fn cells(text: &str) -> Option<usize> {
 }
 
 pub fn parse_placement(body: &str) -> Option<Placement> {
+    let (body, fixed) = body.strip_suffix(";fixed").map_or((body, false), |s| (s, true));
     let mut parts = body.split(';');
     let (id, cols, rows) = (parts.next()?, parts.next()?, parts.next()?);
     if parts.next().is_some() || !valid_id(id) {
@@ -50,7 +57,18 @@ pub fn parse_placement(body: &str) -> Option<Placement> {
         id: id.to_owned(),
         cols: cells(cols)?,
         rows: cells(rows)?,
+        fixed,
     })
+}
+
+fn parse_command(body: &str) -> Option<Segment> {
+    if body == "remove" {
+        return Some(Segment::Remove(None));
+    }
+    if let Some(id) = body.strip_prefix("remove;") {
+        return valid_id(id).then(|| Segment::Remove(Some(id.to_owned())));
+    }
+    parse_placement(body).map(Segment::Place)
 }
 
 /// Splits a byte stream into output and placements, across chunk boundaries.
@@ -77,6 +95,25 @@ impl PlacementScanner {
                 continue;
             }
             let rest = &input[i..];
+            if rest.len() < KITTY_PREFIX.len() && KITTY_PREFIX.starts_with(rest) {
+                self.pending = rest.to_vec();
+                break;
+            }
+            if let Some(body) = rest.strip_prefix(KITTY_PREFIX) {
+                let bounded = &body[..body.len().min(MAX_KITTY_FRAME + 2)];
+                if let Some(end) = bounded.windows(2).position(|pair| pair == b"\x1b\\") {
+                    if !text.is_empty() {
+                        out.push(Segment::Bytes(std::mem::take(&mut text)));
+                    }
+                    out.push(Segment::Kitty(body[..end].to_vec()));
+                    i += KITTY_PREFIX.len() + end + 2;
+                    continue;
+                }
+                if body.len() < MAX_KITTY_FRAME + 2 {
+                    self.pending = rest.to_vec();
+                    break;
+                }
+            }
             let shared = rest.len().min(PREFIX.len());
             if rest[..shared] != PREFIX[..shared] {
                 text.push(input[i]);
@@ -103,11 +140,8 @@ impl PlacementScanner {
                     if !text.is_empty() {
                         out.push(Segment::Bytes(std::mem::take(&mut text)));
                     }
-                    if let Some(placement) = std::str::from_utf8(&body[..n])
-                        .ok()
-                        .and_then(parse_placement)
-                    {
-                        out.push(Segment::Place(placement));
+                    if let Some(command) = std::str::from_utf8(&body[..n]).ok().and_then(parse_command) {
+                        out.push(command);
                     }
                     i += PREFIX.len() + n + terminator;
                 }
@@ -137,16 +171,25 @@ pub struct Tile {
     pub left: usize,
     pub cols: usize,
     pub rows: usize,
+    pub fixed: bool,
 }
 
 pub const TILE_SCHEME: &str = "outpost-image:";
 
-pub fn tile_uri(id: &str, row: usize, left: usize, cols: usize, rows: usize) -> String {
-    format!("{TILE_SCHEME}{id}/{row}/{left}/{cols}/{rows}")
+pub fn tile_uri(id: &str, row: usize, left: usize, cols: usize, rows: usize, fixed: bool) -> String {
+    let suffix = if fixed { "/fixed" } else { "" };
+    format!("{TILE_SCHEME}{id}/{row}/{left}/{cols}/{rows}{suffix}")
+}
+
+pub fn is_preview(uri: &str, id: Option<&str>) -> bool {
+    uri.strip_prefix(TILE_SCHEME).is_some_and(|rest| {
+        rest.ends_with("/fixed") && id.is_none_or(|id| rest.split('/').next() == Some(id))
+    })
 }
 
 pub fn parse_tile(uri: &str) -> Option<Tile> {
     let rest = uri.strip_prefix(TILE_SCHEME)?;
+    let (rest, fixed) = rest.strip_suffix("/fixed").map_or((rest, false), |s| (s, true));
     let mut parts = rest.split('/');
     let id = parts.next()?;
     let mut number = || -> Option<usize> {
@@ -165,6 +208,7 @@ pub fn parse_tile(uri: &str) -> Option<Tile> {
         left,
         cols,
         rows,
+        fixed,
     })
 }
 
@@ -246,20 +290,23 @@ mod tests {
 
     #[test]
     fn placements_are_found_across_chunks_and_others_pass_through() {
-        let stream = format!("a\x1b]7502;{ID};10;3\x07b\x1b]0;title\x07c\x1b]7502;{ID};2;1\x1b\\");
+        let stream = format!("a\x1b]7502;{ID};10;3\x07b\x1b]0;title\x07c\x1b]7502;{ID};2;1;fixed\x1b\\\x1b]7502;remove;{ID}\x07");
         let expected = vec![
             Segment::Bytes(b"a".to_vec()),
             Segment::Place(Placement {
                 id: ID.into(),
                 cols: 10,
                 rows: 3,
+                fixed: false,
             }),
             Segment::Bytes(b"b\x1b]0;title\x07c".to_vec()),
             Segment::Place(Placement {
                 id: ID.into(),
                 cols: 2,
                 rows: 1,
+                fixed: true,
             }),
+            Segment::Remove(Some(ID.into())),
         ];
         let bytes = stream.as_bytes();
         for split in 0..=bytes.len() {
@@ -288,8 +335,22 @@ mod tests {
     }
 
     #[test]
+    fn kitty_graphics_frames_are_found_across_chunks() {
+        let frame = b"a=T,t=d,f=100,i=9,c=6,r=3,C=1;YWJj";
+        let mut bytes = b"\x1b_G".to_vec();
+        bytes.extend_from_slice(frame);
+        bytes.extend_from_slice(b"\x1b\\");
+        for split in 0..=bytes.len() {
+            let mut scanner = PlacementScanner::default();
+            let mut segments = scanner.scan(&bytes[..split]);
+            segments.extend(scanner.scan(&bytes[split..]));
+            assert_eq!(segments, vec![Segment::Kitty(frame.to_vec())]);
+        }
+    }
+
+    #[test]
     fn tile_uris_round_trip_and_reject_others() {
-        let uri = tile_uri(ID, 2, 4, 10, 3);
+        let uri = tile_uri(ID, 2, 4, 10, 3, true);
         assert_eq!(
             parse_tile(&uri),
             Some(Tile {
@@ -297,10 +358,11 @@ mod tests {
                 row: 2,
                 left: 4,
                 cols: 10,
-                rows: 3
+                rows: 3,
+                fixed: true,
             })
         );
-        assert_eq!(parse_tile(&tile_uri(ID, 3, 4, 10, 3)), None);
+        assert_eq!(parse_tile(&tile_uri(ID, 3, 4, 10, 3, false)), None);
         assert_eq!(parse_tile("https://example.com"), None);
         assert_eq!(parse_tile(&format!("{TILE_SCHEME}{ID}/0/0/1/1/9")), None);
     }

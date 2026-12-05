@@ -192,20 +192,23 @@ const hasExtended = 0x10000000
 /** Place an inline image at the cursor, the same way in the machine's grid and in
  * each viewer: every cell it covers links to its tile, so text written over the
  * image or an erase removes that part, and its rows scroll and restore with the
- * cells. The cursor ends on the image's last row, in its first column. */
+ * cells. An iTerm2 image advances the cursor to its last row, in its first column. */
 export function placeImage(terminal: TerminalLike, placement: InlinePlacement) {
   const c = core(terminal)
   const buffer = c._bufferService.buffers.active
   const input = c._inputHandler
   const left = Math.min(buffer.x, terminal.cols - 1)
   const cols = Math.min(placement.cols, terminal.cols - left)
-  for (let row = 0; row < placement.rows; row++) {
-    const line = buffer.lines.get(buffer.ybase + buffer.y)
-    const tile: ImageTile = { id: placement.id, row, left, cols: placement.cols, rows: placement.rows }
+  const rows = placement.fixed ? Math.min(placement.rows, terminal.rows - buffer.y) : placement.rows
+  for (let row = 0; row < rows; row++) {
+    const y = buffer.y + (placement.fixed ? row : 0)
+    const line = buffer.lines.get(buffer.ybase + y)
+    const tile: ImageTile = { ...placement, row, left }
     const link = c._oscLinkService.registerLink({
-      id: `outpost-image-${placement.id}-${row}-${left}`,
+      id: tileUri(tile),
       uri: tileUri(tile),
     })
+    if (y !== buffer.y) c._oscLinkService.addLineToLink(link, buffer.ybase + y)
     for (let x = left; x < left + cols; x++) {
       const extended = line._data[x * 3 + 2] & hasExtended && line._extendedAttrs[x]
       const attr = extended ? extended.clone() : input._curAttrData.extended.clone()
@@ -214,10 +217,33 @@ export function placeImage(terminal: TerminalLike, placement: InlinePlacement) {
       line._extendedAttrs[x] = attr
       line._data[x * 3 + 2] |= hasExtended
     }
-    input._dirtyRowTracker.markDirty(buffer.y)
-    if (row < placement.rows - 1) input.lineFeed()
+    input._dirtyRowTracker.markDirty(y)
+    if (!placement.fixed && row + 1 < rows) input.lineFeed()
   }
-  buffer.x = left
+  if (!placement.fixed) buffer.x = left
+}
+
+/** Remove Kitty previews from the current screen, preserving text and styling. */
+export function removeImages(terminal: TerminalLike, id?: string) {
+  const c = core(terminal)
+  const buffer = c._bufferService.buffers.active
+  const links = c._oscLinkService._dataByLinkId
+  for (let row = 0; row < terminal.rows; row++) {
+    const line = buffer.lines.get(buffer.ybase + row)
+    for (const [key, attr] of Object.entries(line._extendedAttrs)) {
+      const uri = links.get(attr?.urlId)?.data.uri
+      if (!uri?.startsWith(`outpost-image:${id ? `${id}/` : ''}`) || !uri.endsWith('/fixed')) continue
+      const x = Number(key)
+      const replacement = attr.clone()
+      replacement.urlId = 0
+      if (replacement.ext) line._extendedAttrs[x] = replacement
+      else {
+        delete line._extendedAttrs[x]
+        line._data[x * 3 + 2] &= ~hasExtended
+      }
+      c._inputHandler._dirtyRowTracker.markDirty(row)
+    }
+  }
 }
 
 /** Image tiles by link ID, for the images any cell still shows. */
@@ -240,7 +266,7 @@ export function rowImageTiles(terminal: TerminalLike, row: number, links: Map<nu
     const x = Number(key)
     if (x >= terminal.cols || !(line._data[x * 3 + 2] & hasExtended)) continue
     const tile = attr && links.get(attr.urlId)
-    if (!tile) continue
+    if (!tile || (tile.fixed && buffer.ybase !== buffer.ydisp)) continue
     const last = runs.at(-1)
     if (last && last.tile === tile && last.end === x) last.end = x + 1
     else runs.push({ tile, start: x, end: x + 1 })

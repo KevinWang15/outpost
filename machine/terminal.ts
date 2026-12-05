@@ -12,9 +12,10 @@ import {
   headlessColors,
   imageLinks,
   placeImage,
+  removeImages,
   writeHeadless,
 } from '../shared/terminalCheckpoint'
-import { inlineImageOsc, parsePlacement, referenceCell } from '../shared/inlineImages'
+import { inlineImageOsc, parseImageCommand, referenceCell } from '../shared/inlineImages'
 import {
   terminalService,
   terminalSize,
@@ -121,8 +122,9 @@ export async function serveTerminal() {
   const inline = new InlineImageStore(() => new Set([...imageLinks(term).values()].map(tile => tile.id)))
   const inlineImages = new InlineImageRewriter(inline)
   term.parser.registerOscHandler(inlineImageOsc, data => {
-    const placement = parsePlacement(data)
-    if (placement) placeImage(term, placement)
+    const command = parseImageCommand(data)
+    if (command?.kind === 'place') placeImage(term, command.placement)
+    if (command?.kind === 'remove') removeImages(term, command.id)
     return true
   })
   // Attaching a smaller viewer or losing a connection must never discard another

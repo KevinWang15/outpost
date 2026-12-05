@@ -259,6 +259,38 @@ test('an inline image a program shows can be opened in the image viewer', async 
   await expect(viewer).toBeHidden()
 })
 
+test('a Kitty preview opens after reconnecting and disappears when the program removes it', async ({ page }) => {
+  const session = await openSession(page)
+  await writeFile(join(session.rootDir, 'inline.png'), readFileSync('public/outpost-256.png'))
+  const enter = async (command: string) => {
+    await page.locator('.xterm-helper-textarea').focus()
+    await page.keyboard.type(command)
+    await page.keyboard.press('Enter')
+  }
+  const overlay = page.locator('.terminal-inline-images')
+  const pixels = () =>
+    overlay.evaluate(canvas => {
+      const { width, height } = canvas as HTMLCanvasElement
+      return (canvas as HTMLCanvasElement).getContext('2d')!.getImageData(0, 0, width, height).data.some(Boolean)
+    })
+  await enter('show-kitty')
+  await expect(page.locator('.xterm-rows')).toContainText('[Image #1]')
+  await expect.poll(pixels).toBe(true)
+  await page.reload()
+  await expect(page.getByRole('status', { name: 'Connected', exact: true })).toBeVisible()
+  await expect(page.locator('.xterm-rows')).toContainText('[Image #1]')
+  await expect.poll(pixels).toBe(true)
+  const screen = (await page.locator('.xterm-screen').boundingBox())!
+  const cell = screen.height / (await page.locator('.xterm-rows > div').count())
+  await page.mouse.click(screen.x + 20, screen.y + 1.5 * cell)
+  const viewer = page.getByRole('dialog', { name: 'Image viewer' })
+  await expect(viewer).toContainText('256 × 256')
+  await page.keyboard.press('Escape')
+  await enter('hide-kitty')
+  await expect(page.locator('.xterm-rows')).toContainText('REMOVED')
+  await expect.poll(pixels).toBe(false)
+})
+
 test('an uploaded page and Markdown file preview in the session file viewer', async ({ page }) => {
   await openSession(page)
   const upload = async (name: string, type: string, text: string) => {

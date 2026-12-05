@@ -6,7 +6,7 @@ use crate::{box_glyphs, colors};
 use alacritty_terminal::{
     grid::Dimensions,
     index::{Line, Point as CellPoint},
-    term::{RenderableContent, cell::Flags},
+    term::{RenderableContent, TermMode, cell::Flags},
     vte::ansi::CursorShape,
 };
 use gpui::*;
@@ -361,7 +361,7 @@ impl Pane {
                         }
                         last.as_ref().and_then(|(_, tile)| tile.clone())
                     });
-                let Some(tile) = tile else { continue };
+                let Some(tile) = tile.filter(|tile| !tile.fixed || offset == 0) else { continue };
                 match runs.last_mut() {
                     Some((r, t, _, end)) if *r == row && *t == tile && *end == x => *end = x + 1,
                     _ => runs.push((row, tile, x, x + 1)),
@@ -419,6 +419,54 @@ impl Pane {
         }
     }
 
+    fn paint_kitty_images(&self, grid_origin: Point<Pixels>, w: &mut Window) {
+        use super::inline_image::{Loaded, fit};
+        if self.term.grid().display_offset() != 0 {
+            return;
+        }
+        let alternate = self.term.mode().contains(TermMode::ALT_SCREEN);
+        let (cw, ch) = (f32::from(self.cell.width), f32::from(self.cell.height));
+        let (cols, rows) = (self.term.columns(), self.term.screen_lines());
+        for (placement, loaded) in self.kitty_images.visible(alternate) {
+            let Loaded::Ready {
+                image,
+                width,
+                height,
+                ..
+            } = loaded
+            else {
+                continue;
+            };
+            let (col, row) = (placement.position.col, placement.position.row);
+            if col >= cols || row >= rows {
+                continue;
+            }
+            let origin = grid_origin + point(px(col as f32 * cw), px(row as f32 * ch));
+            let cells = Bounds::new(
+                origin,
+                size(
+                    px(placement.cols.min(cols - col) as f32 * cw),
+                    px(placement.rows.min(rows - row) as f32 * ch),
+                ),
+            );
+            let (wider, taller) = fit(
+                *width,
+                *height,
+                placement.cols as f32 * cw,
+                placement.rows as f32 * ch,
+            );
+            let image_bounds = Bounds::new(origin, size(px(wider), px(taller)));
+            let _ = w.paint_image(
+                cells,
+                image_bounds,
+                Corners::default(),
+                image.clone(),
+                0,
+                false,
+            );
+        }
+    }
+
     pub(crate) fn draw_at(&mut self, grid_origin: Point<Pixels>, w: &mut Window, cx: &mut App) {
         if !self.grid_visible {
             return;
@@ -453,6 +501,7 @@ impl Pane {
             glyph.paint(self, grid_origin, w, cx);
         }
         self.paint_inline_images(grid_origin, w);
+        self.paint_kitty_images(grid_origin, w);
         if cursor_row >= 0 && (cursor_row as usize) < self.term.screen_lines() {
             if cursor_shape != CursorShape::Hidden {
                 let cursor_cells = if cursor.line.0 >= -(self.term.history_size() as i32)

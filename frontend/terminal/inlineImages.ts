@@ -1,6 +1,6 @@
 import type { Terminal } from '@xterm/xterm'
-import { fitImage, inlineImageOsc, parsePlacement } from '../../shared/inlineImages'
-import { imageLinks, placeImage, rowImageTiles, terminalCellSize } from '../../shared/terminalCheckpoint'
+import { fitImage, inlineImageOsc, parseImageCommand } from '../../shared/inlineImages'
+import { imageLinks, placeImage, removeImages, rowImageTiles, terminalCellSize } from '../../shared/terminalCheckpoint'
 import type { ViewedImage } from '../files/ImageViewer'
 
 type Loaded =
@@ -97,8 +97,9 @@ export function attachInlineImages(
   }
 
   const osc = terminal.parser.registerOscHandler(inlineImageOsc, data => {
-    const placement = parsePlacement(data)
-    if (placement) placeImage(terminal, placement)
+    const command = parseImageCommand(data)
+    if (command?.kind === 'place') placeImage(terminal, command.placement)
+    if (command?.kind === 'remove') removeImages(terminal, command.id)
     schedule()
     return true
   })

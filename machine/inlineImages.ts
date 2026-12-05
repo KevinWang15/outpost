@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { maxImageBytes, type ImageMediaType } from '../shared/images'
 import { imageBox, imageHeader, placementSequence, type InlinePlacement } from '../shared/inlineImages'
 import { terminalFileChunk } from '../shared/terminalFiles'
+import { KittyImages } from './kittyImages'
 
 interface Stored {
   mime: ImageMediaType
@@ -20,8 +21,10 @@ export class InlineImageStore {
 
   constructor(private shown: () => Set<string>) {}
 
-  add(bytes: Buffer, mime: ImageMediaType) {
-    const id = createHash('sha256').update(bytes).digest('hex').slice(0, 32)
+  add(bytes: Buffer, mime: ImageMediaType, kittyId?: string) {
+    const hash = createHash('sha256')
+    if (kittyId) hash.update(`kitty:${kittyId}:`)
+    const id = hash.update(bytes).digest('hex').slice(0, 32)
     const known = this.images.get(id)
     if (known) {
       known.used = ++this.clock
@@ -67,36 +70,50 @@ export class InlineImageStore {
 }
 
 const imagePrefix = '\x1b]1337;File='
+const kittyPrefix = '\x1b_G'
 
-/** Turns each complete `OSC 1337 ; File=…` in the PTY's output into a placement
- * the machine's grid and the viewers apply alike. Other files and images Outpost
- * cannot show are removed, as iTerm2 ignores what it cannot display. */
+/** Rewrite complete iTerm2 and Kitty graphics commands into shared placements. */
 export class InlineImageRewriter {
   /** The end of the output already passed on: a large image arrives over many
    * reads, after the cursor movement that preceded it was sent. */
   private tail = ''
 
-  constructor(private store: InlineImageStore) {}
+  private kitty: KittyImages
+
+  constructor(private store: InlineImageStore) {
+    this.kitty = new KittyImages(store)
+  }
 
   rewrite(text: string, screen: { cols: number; rows: number }): string {
-    if (!text.includes(imagePrefix)) {
+    if (!text.includes(imagePrefix) && !text.includes(kittyPrefix)) {
       this.tail = (this.tail + text).slice(-32)
       return text
     }
     let out = ''
     let from = 0
-    for (let start = text.indexOf(imagePrefix); start >= 0; start = text.indexOf(imagePrefix, from)) {
-      const body = start + imagePrefix.length
-      const bel = text.indexOf('\x07', body)
-      const st = text.indexOf('\x1b\\', body)
-      const end = bel >= 0 && (st < 0 || bel < st) ? bel : st
-      if (end < 0) break
+    // eslint-disable-next-line no-control-regex -- VT control strings begin with ESC.
+    const prefixes = /\x1b(?:\]1337;File=|_G)/g
+    for (let match; (match = prefixes.exec(text));) {
+      const start = match.index
+      const body = prefixes.lastIndex
+      const kitty = match[0] === kittyPrefix
+      // eslint-disable-next-line no-control-regex -- Read VT terminators and cancellation bytes.
+      const terminators = kitty ? /[\x18\x1a\x1b\x9c]/g : /[\x07\x18\x1a\x1b\x9c]/g
+      terminators.lastIndex = body
+      const end = terminators.exec(text)
+      if (!end) break
+      const length = end[0] === '\x1b' ? (text[end.index + 1] === '\\' ? 2 : 0) : 1
+      if (!length || end[0] === '\x18' || end[0] === '\x1a') continue
       const before = text.slice(from, start)
       out += before
       const preceding = from === 0 ? (this.tail + before).slice(-32) : before
-      from = end + (end === bel ? 1 : 2)
-      const placement = inlineImage(text.slice(body, end), preceding, screen, this.store)
-      if (placement) out += placementSequence(placement)
+      from = end.index + length
+      prefixes.lastIndex = from
+      if (kitty) out += this.kitty.rewrite(text.slice(body, end.index))
+      else {
+        const placement = inlineImage(text.slice(body, end.index), preceding, screen, this.store)
+        if (placement) out += placementSequence(placement)
+      }
       this.tail = ''
     }
     out += text.slice(from)

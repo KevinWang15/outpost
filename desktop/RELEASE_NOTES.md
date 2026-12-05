@@ -9,6 +9,7 @@ Outpost Desktop connects to sessions on your machines and opens local shells alo
 - Windows uses a single title bar with native minimize, maximize, restore and close controls. The installed application and shortcuts use the Outpost icon. The Windows package includes its C runtime.
 - Local shells and managed terminals open at their pane's measured size, including in split panes.
 - Managed terminals attach screenshots to the current draft. Local shells use the system clipboard shortcut of the foreground program. On macOS, ⌘V pastes text and Ctrl+V reaches the program.
+- Codex displays a thumbnail above its pasted image marker. Outpost also supports iTerm2 previews from Kimi Code and direct Kitty previews in Kimi Code's fullscreen mode.
 - Terminal settings offers a line limit or unlimited scrollback for local shells and machine terminals. Running machine terminals keep recording while Desktop is disconnected.
 - Switching accounts on the same server closes the previous account’s panes and clears its recent sessions. Renewing the same login keeps its panes open.
 - The new-session form shows which tools a machine still needs and when a server account needs to sign in again.

@@ -1068,6 +1068,69 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             .unwrap()
             .update(cx, |s, cx| s.show(Page::Terminal, w, cx));
     })?;
+    // Codex puts a direct Kitty PNG above its prompt, and removes it when the draft changes.
+    let mut preview = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(8, 6, image::Rgba([217, 19, 143, 255]))
+        .write_to(&mut preview, image::ImageFormat::Png)?;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(preview.get_ref());
+    let (first, last) = encoded.split_at(encoded.len() / 2);
+    test.update_window(remote_window.into(), |root, _, cx| {
+        let pane = root.downcast::<Workspace>().unwrap().read(cx).active().unwrap();
+        pane.update(cx, |p, cx| {
+            p.feed(b"\x1b[?2026h\x1b[3;6H", cx);
+            p.feed(format!("\x1b_Ga=T,t=d,f=100,c=6,r=3,q=2,i=19,m=1,C=1;{first}\x1b\\").as_bytes(), cx);
+            p.feed(format!("\x1b_Gm=0,q=2;{last}\x1b\\").as_bytes(), cx);
+            assert_eq!(p.cursor_cell(), (2, 5), "Kitty C=1 keeps the cursor in place");
+            p.feed(b"\x1b[7;1H[Image #1]\x1b[?2026l", cx);
+        });
+    })?;
+    let preview_visible = |test: &mut HeadlessAppContext| -> anyhow::Result<bool> {
+        test.run_until_parked();
+        test.update_window(remote_window.into(), |_, w, cx| w.draw(cx).clear(cx))?;
+        let screenshot = test.capture_screenshot(remote_window.into())?;
+        Ok(screenshot.pixels().any(|p| p.0[..3] == [217, 19, 143]))
+    };
+    assert!(preview_visible(&mut test)?, "the Kitty preview is painted");
+    test.update_window(remote_window.into(), |root, _, cx| {
+        let pane = root.downcast::<Workspace>().unwrap().read(cx).active().unwrap();
+        pane.update(cx, |p, cx| {
+            p.feed(b"\x1b_Ga=d,d=I,i=19,q=2;\x1b\\", cx);
+            assert_eq!(p.cell_link(0, 2), Some(format!("outpost-image:{IMAGE}/0/2/4/3")));
+        });
+    })?;
+    assert!(!preview_visible(&mut test)?, "deleting the placement removes the preview");
+    // Managed terminals use the same fetch and paint path for both image formats.
+    const PREVIEW: &str = "1123456789abcdef0123456789abcdef";
+    test.update_window(remote_window.into(), |root, _, cx| {
+        let pane = root.downcast::<Workspace>().unwrap().read(cx).active().unwrap();
+        pane.update(cx, |p, cx| {
+            p.feed(b"\x1b[3;6H", cx);
+            p.feed(format!("\x1b]7502;{PREVIEW};6;3;fixed\x07").as_bytes(), cx);
+            assert_eq!(p.cursor_cell(), (2, 5));
+            assert_eq!(p.cell_link(4, 5), Some(format!("outpost-image:{PREVIEW}/2/5/6/3/fixed")));
+        });
+    })?;
+    test.update_window(remote_window.into(), |_, w, cx| w.draw(cx).clear(cx))?;
+    test.run_until_parked();
+    let requested = std::iter::from_fn(|| commands.try_recv().ok())
+        .find(|c| c["op"] == "inlineImage" && c["id"] == PREVIEW)
+        .expect("painting a managed Kitty preview must ask the session for its bytes");
+    test.update_window(remote_window.into(), |root, w, cx| {
+        root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+            s.event(json!({"event":"inlineImage","pane":requested["pane"],"id":PREVIEW,
+                           "mime":"image/png","data":encoded}), w, cx);
+        });
+    })?;
+    assert!(preview_visible(&mut test)?);
+    test.update_window(remote_window.into(), |root, _, cx| {
+        let pane = root.downcast::<Workspace>().unwrap().read(cx).active().unwrap();
+        pane.update(cx, |p, cx| {
+            p.feed(format!("\x1b]7502;remove;{PREVIEW}\x07").as_bytes(), cx);
+            assert_eq!(p.cell_link(4, 5), None);
+            assert_eq!(p.cell_link(0, 2), Some(format!("outpost-image:{IMAGE}/0/2/4/3")));
+        });
+    })?;
+    assert!(!preview_visible(&mut test)?);
     // A publication on a background tab must refresh that pane while Files is closed.
     test.update_window(remote_window.into(), |root, w, cx| {
         let ws = root.downcast::<Workspace>().unwrap();

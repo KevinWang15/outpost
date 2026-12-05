@@ -3,12 +3,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import headless from '@xterm/headless'
-import { imageBox, imageHeader, inlineImageOsc, parsePlacement, parseTileUri } from '../../shared/inlineImages'
+import { imageBox, imageHeader, inlineImageOsc, parseImageCommand, parseTileUri } from '../../shared/inlineImages'
 import {
   checkpoint,
   CheckpointReader,
   imageLinks,
   placeImage,
+  removeImages,
   rowImageTiles,
   writeHeadless,
 } from '../../shared/terminalCheckpoint'
@@ -26,12 +27,14 @@ function png(width: number, height: number) {
   return bytes
 }
 const iterm = (bytes: Buffer, options = 'inline=1') => `\x1b]1337;File=${options}:${bytes.toString('base64')}\x07`
+const kitty = (body: string) => `\x1b_G${body}\x1b\\`
 
 function terminal(cols = 40, rows = 12) {
   const term = new headless.Terminal({ cols, rows, scrollback: 1000, allowProposedApi: true, logLevel: 'off' })
   term.parser.registerOscHandler(inlineImageOsc, data => {
-    const placement = parsePlacement(data)
-    if (placement) placeImage(term, placement)
+    const command = parseImageCommand(data)
+    if (command?.kind === 'place') placeImage(term, command.placement)
+    if (command?.kind === 'remove') removeImages(term, command.id)
     return true
   })
   return term
@@ -153,4 +156,56 @@ test('a large image passes through the sequence framer intact and quickly', () =
   out += sequences.feed(Buffer.from('\x07done'))
   assert.equal(out, `\x1b]1337;File=inline=1:${body}\x07done`)
   assert.ok(performance.now() - started < 3000)
+})
+
+test('chunked Kitty previews preserve the cursor and reconnect with the same tiles and bytes', () => {
+  const term = terminal()
+  const store = new InlineImageStore(() => new Set())
+  const rewriter = new InlineImageRewriter(store)
+  const sequences = new Sequences()
+  const bytes = png(90, 54)
+  const data = bytes.toString('base64')
+  const tail = kitty(`m=0,q=2;${data.slice(16)}`)
+  const feed = (stream: string) => writeHeadless(term, rewriter.rewrite(sequences.feed(Buffer.from(stream)), term))
+  feed('\x1b[?1049h\x1b[2;5H\x1b[4mkeep\x1b[0m\x1b[2;5H')
+  feed(kitty(`a=T,t=d,f=100,c=10,r=3,q=2,i=57,m=1,C=1;${data.slice(0, 16)}`) + tail.slice(0, 13))
+  assert.equal(imageLinks(term).size, 0)
+  feed(tail.slice(13))
+  assert.deepEqual([term.buffer.active.cursorX, term.buffer.active.cursorY], [4, 1])
+  const runs = (target: headless.Terminal, row: number) => rowImageTiles(target, row, imageLinks(target))
+  const [{ tile }] = runs(term, 1)
+  assert.equal(tile.fixed, true)
+  assert.equal(runs(term, 3)[0].tile.row, 2)
+  assert.deepEqual(store.read(tile.id, 0)?.chunk, bytes)
+
+  const copy = terminal()
+  const reader = new CheckpointReader(copy)
+  for (const part of checkpoint(term)) reader.accept(JSON.parse(JSON.stringify(part)))
+  assert.deepEqual(runs(copy, 1), runs(term, 1))
+  assert.deepEqual(runs(copy, 3), runs(term, 3))
+
+  // Kimi uses no transport field, redraws with a deletion, and can omit the semicolon.
+  feed(`\x1b[7;5H${kitty(`a=T,f=100,C=1,c=10,r=3,i=58,m=0;${data}`)}`)
+  assert.notEqual(runs(term, 6)[0].tile.id, tile.id)
+  feed(`\x1b[10;1H${iterm(bytes, 'inline=1;width=8')}`)
+  feed(kitty('a=d,d=i,i=57,q=2'))
+  assert.equal(runs(term, 1).length, 0)
+  assert.equal(term.buffer.active.getLine(1)!.translateToString(true), '    keep')
+  assert.ok(term.buffer.active.getLine(1)!.getCell(4)!.isUnderline())
+  assert.equal(runs(term, 6).length, 1)
+  feed(kitty('a=d,d=a,q=2'))
+  assert.equal(runs(term, 6).length, 0)
+  assert.equal(runs(term, 9).length, 1)
+  feed(`\x1b[12;39H${kitty('a=p,i=57,q=2,C=1')}`)
+  assert.deepEqual([term.buffer.active.cursorX, term.buffer.active.cursorY], [38, 11])
+  assert.deepEqual(
+    runs(term, 11)
+      .filter(run => run.tile.fixed)
+      .map(run => [run.start, run.end]),
+    [[38, 40]],
+  )
+  feed(kitty('a=d,d=A,q=2') + kitty('a=p,i=57,q=2,C=1'))
+  assert.ok(runs(term, 11).every(run => !run.tile.fixed))
+  term.dispose()
+  copy.dispose()
 })

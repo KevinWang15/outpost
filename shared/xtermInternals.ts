@@ -93,6 +93,7 @@ export interface XtermCore {
     _entriesWithId: Map<string, XtermLink>
     _nextId: number
     registerLink(data: CheckpointLink[1]): number
+    addLineToLink(id: number, row: number): void
     _removeMarkerFromLink(entry: XtermLink, marker: Marker): void
   }
   writeSync(text: string): void

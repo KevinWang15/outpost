@@ -7,7 +7,8 @@ curl.exe -fsSL --retry 3 --output $rootfs https://cdimage.ubuntu.com/ubuntu-base
 $expected = '242cd8898b33ea806ef5f13b1076ed7c76f9f989d18384452f7166692438ff1a'
 if ((Get-FileHash -Algorithm SHA256 $rootfs).Hash -ne $expected) { throw 'Unexpected Ubuntu Base checksum' }
 
-wsl.exe --import OutpostTest (Join-Path $env:RUNNER_TEMP 'OutpostTest') $rootfs --version 1
+# WSL 1 stores Linux metadata on NTFS. The runner workspace can use ReFS.
+wsl.exe --import OutpostTest (Join-Path $env:LOCALAPPDATA 'OutpostTest') $rootfs --version 1
 try {
     wsl.exe --set-default OutpostTest
     wsl.exe --exec /bin/sh -ec 'command -v flock && command -v tar && command -v sha256sum'

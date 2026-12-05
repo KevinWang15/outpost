@@ -519,6 +519,9 @@ x64 for Intel) or Windows x64 installer from
 For a bundled local server and Node.js runtime, install
 [Outpost All-in-One](desktop/all-in-one/README.md). It has its own installers and release version.
 
+In GitHub Actions, dispatch **CI** with `suite=desktop` or `suite=all-in-one` to build the corresponding installers.
+For an All-in-One release, tag the source commit `all-in-one-v<version>` using `desktop/all-in-one/VERSION`, push the tag, then dispatch CI on that tag with `publish_preview=true`. This pins the source while the platform builds run.
+
 1. Drag Outpost into Applications on macOS or run the installer on Windows.
 2. Open Outpost once to register its links.
 3. Choose **Connect the installed app to this server** on the download page to

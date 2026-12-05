@@ -90,9 +90,7 @@ jobs:
         shell: pwsh
         run: |
           $installer = (Get-ChildItem desktop/release/all-in-one/*.exe).FullName
-          $p = Start-Process -Wait -PassThru -FilePath $installer -ArgumentList '/S'
-          if ($p.ExitCode) { exit $p.ExitCode }
-          python desktop/all-in-one/smoke.py windows "$env:LOCALAPPDATA\Programs\Outpost All-in-One\Outpost.exe"
+          ./desktop/all-in-one/test-windows.ps1 -Installer $installer
       - uses: actions/upload-artifact@v4
         with:
           name: outpost-all-in-one-${{ matrix.target }}

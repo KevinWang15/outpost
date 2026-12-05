@@ -134,13 +134,22 @@ def windows(binary, env):
     assert (resources / "runtime.tar.gz").stat().st_size > 0
     assert len((resources / "runtime.sha256").read_text().strip()) == 64
     probe_existing(binary, env)
-    if subprocess.run(["wsl.exe", "--exec", "/bin/true"], timeout=30).returncode == 0:
-        subprocess.run([binary, "--ensure-server"], env=env, check=True, timeout=240)
-        assert healthy()
-        subprocess.run([binary, "--ensure-server"], env=env, check=True, timeout=15)
-        print("Verified Windows to WSL startup and reuse")
-    else:
-        print("Runner has no configured WSL distribution. Verified installed resources, conflict and reuse.")
+    args = [binary, "--ensure-server"]
+    subprocess.run(args, env=env, check=True, timeout=240)
+    assert healthy() and b"<html" in get("/").lower()
+    # Locate the bundled Node process executing the server, including under WSL 1.
+    def listener():
+        script = (
+            'for f in /proc/[0-9]*/cmdline; do '
+            'case "$(tr "\\000" " " < "$f" 2>/dev/null)" in '
+            '"./node dist/server/server.js "*) p=${f#/proc/}; echo "${p%/cmdline}";; esac; done'
+        )
+        return int(subprocess.check_output(["wsl.exe", "--exec", "/bin/sh", "-c", script]))
+    pid = listener()
+    subprocess.run(args, env=env, check=True, timeout=15)
+    assert healthy() and listener() == pid
+    print(f"Verified Windows to WSL startup, background persistence and reuse of PID {pid}")
+
 
 
 if __name__ == "__main__":

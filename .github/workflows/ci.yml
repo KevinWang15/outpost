@@ -6,7 +6,7 @@ on:
       suite:
         description: Checks to run
         type: choice
-        options: [full, desktop, all-in-one, terminal]
+        options: [full, desktop, all-in-one, verify-all-in-one-windows, terminal]
         default: full
       publish_preview:
         description: Publish the selected product release
@@ -74,3 +74,20 @@ jobs:
     uses: ./.github/workflows/all-in-one.yml
     with:
       publish: ${{ inputs.publish_preview }}
+
+  verify-all-in-one-windows:
+    if: inputs.suite == 'verify-all-in-one-windows'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Verify the published Windows installer with WSL
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Get-Content desktop/all-in-one/VERSION).Trim()
+          $asset = "Outpost-All-in-One-$version-windows-x64.exe"
+          gh release download "all-in-one-v$version" --pattern $asset --dir "$env:RUNNER_TEMP"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./desktop/all-in-one/test-windows.ps1 -Installer (Join-Path $env:RUNNER_TEMP $asset)

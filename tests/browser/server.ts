@@ -49,31 +49,32 @@ exec ${quote(bin + '.real')} "$@"
 `,
   { mode: 0o700 },
 )
+// Prepare this target's simulated account before automatic setup can inspect it.
+const workspace = deployment.workspace()
+const add = workspace.add.bind(workspace)
+workspace.add = async input => {
+  const target = await add(input)
+  if (target.kind === 'local') {
+    const fixture = await fixtureHome('outpost-browser-node-')
+    hosts.push(fixture)
+    const nodeId = await deployment.workspace().localNodeId(target.id)
+    const socket = machineSocket(deployment.secret, deployment.owner(), nodeId)
+    provisionMachine(fixture.home, socket)
+    await cp(project, join(fixture.home, 'fork-project'), { recursive: true })
+    const shared = join(fixture.home, 'shared-terminal')
+    await mkdir(shared)
+    await Promise.all(['capture-input', 'answer-prompts'].map(file => writeFile(join(shared, file), '')))
+    const nodeHome = join(nodes, socket.slice('run/'.length))
+    await rm(nodeHome, { force: true })
+    await symlink(fixture.home, nodeHome)
+  }
+  return target
+}
 const app = await createApp({
   history: false,
   deployment,
   env,
   multiplex: false,
-})
-app.addHook('preSerialization', async (request, reply, payload) => {
-  if (request.method === 'POST' && request.routeOptions.url === '/api/targets' && reply.statusCode === 201) {
-    const target = payload as { kind: string; id: string }
-    if (target.kind === 'local') {
-      const fixture = await fixtureHome('outpost-browser-node-')
-      hosts.push(fixture)
-      const nodeId = await deployment.workspace().localNodeId(target.id)
-      const socket = machineSocket(deployment.secret, deployment.owner(), nodeId)
-      provisionMachine(fixture.home, socket)
-      await cp(project, join(fixture.home, 'fork-project'), { recursive: true })
-      const shared = join(fixture.home, 'shared-terminal')
-      await mkdir(shared)
-      await Promise.all(['capture-input', 'answer-prompts'].map(file => writeFile(join(shared, file), '')))
-      const nodeHome = join(nodes, socket.slice('run/'.length))
-      await rm(nodeHome, { force: true })
-      await symlink(fixture.home, nodeHome)
-    }
-  }
-  return payload
 })
 await app.listen({ host: '127.0.0.1', port: Number(process.env.PORT ?? 4179) })
 console.log(`browser test backend ready; home ${directory}`)

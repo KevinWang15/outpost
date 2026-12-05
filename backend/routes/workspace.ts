@@ -48,7 +48,7 @@ export function workspaceRoutes(
         address: added.kind === 'ssh' ? `${added.user}@${added.host}` : machineSetupLabels[added.kind],
       },
     })
-    if (added.kind === 'ssh') await installations.start(await services.resolve(owner, added.id))
+    if (added.kind !== 'outbound') await installations.start(await services.resolve(owner, added.id))
     return reply.code(201).send(added)
   })
   app.patch<{ Params: Params; Body: TargetUpdate }>(

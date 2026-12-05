@@ -53,6 +53,18 @@ export class Installations {
   hasRunning(owner: Owner, targetId: string) {
     return (this.jobs.get(key(owner, targetId)) ?? []).some(job => job.installation.status === 'running')
   }
+  async waitForCore(owner: Owner, targetId: string, signal: AbortSignal) {
+    signal.throwIfAborted()
+    const job = this.jobs
+      .get(key(owner, targetId))
+      ?.find(job => job.installation.status === 'running' && includesCore(job.installation.software))
+    if (!job) return
+    await new Promise<void>((resolve, reject) => {
+      const abort = () => reject(signal.reason)
+      signal.addEventListener('abort', abort, { once: true })
+      void job.completion.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
+    })
+  }
   /** Dismiss a finished installation, or all failed installations for a target when no ID is given. */
   dismiss(owner: Owner, targetId: string, installationId?: string) {
     const id = key(owner, targetId)

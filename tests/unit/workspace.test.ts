@@ -234,11 +234,19 @@ test('installations run disjoint tool setups concurrently, dedupe retries, and r
 
   const core = await installations.start(context)
   assert.deepEqual(core.software, ['bash', 'outpost-terminal'])
+  const closedForm = new AbortController()
+  const cancelled = installations.waitForCore(owner, machine.id, closedForm.signal)
+  closedForm.abort()
+  await assert.rejects(cancelled, { name: 'AbortError' })
+  assert.equal(core.status, 'running')
+  const ready = installations.waitForCore(owner, machine.id, AbortSignal.timeout(5000))
   await assert.rejects(
     installations.start(context, ['kimi']),
     (error: unknown) => (error as { statusCode?: number }).statusCode === 409,
   )
   gates.get('core')?.()
+  await ready
+  assert.equal(core.status, 'succeeded')
   await installations.close()
   assert.deepEqual(calls, [['codex'], ['claude', 'claude-agent-acp'], undefined])
 })

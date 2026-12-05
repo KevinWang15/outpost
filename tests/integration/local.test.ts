@@ -1,4 +1,3 @@
-import { machineSocket } from '../../backend/machines'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
@@ -10,7 +9,7 @@ import type { Session, SoftwareReport, Target } from '../../shared/model'
 import type { TerminalTicket } from '../../shared/protocol'
 import { createApp } from '../../backend/app'
 import { LocalDeployment } from '../../backend/deployment'
-import { api, provisionMachine, fixtureHome, removeHome, TerminalClient } from './helpers'
+import { api, waitForMachineSetup, localServerHome, removeHome, TerminalClient } from './helpers'
 import { connect as netConnect, createServer, type AddressInfo, type Socket } from 'node:net'
 import { createHash, randomBytes } from 'node:crypto'
 import { parseDesktopLoginCallback } from '../fixtures/desktop-login'
@@ -19,7 +18,7 @@ import { proxyTestUrl, type ProxyTestResult, type ProxyView } from '../../shared
 const execute = promisify(execFile)
 /** An Outpost server on loopback whose local target is a fixture home. */
 async function localApp(t: TestContext) {
-  const { directory, home, env } = await fixtureHome('outpost-local-')
+  const { directory, home, env } = await localServerHome('outpost-local-')
   const deployment = await LocalDeployment.open(join(directory, 'data'))
   const app = await createApp({ history: false, deployment, env, multiplex: false })
   await app.listen({ host: '127.0.0.1', port: 0 })
@@ -30,8 +29,7 @@ async function localApp(t: TestContext) {
     await app.close()
     await removeHome(directory, home)
   })
-  const provision = (id: string) => provisionMachine(home, machineSocket(deployment.secret, deployment.owner(), id))
-  return { provision, home, env, port, request: api(`http://127.0.0.1:${port}`), clients }
+  return { home, env, port, request: api(`http://127.0.0.1:${port}`), clients }
 }
 const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(64, 1)])
 
@@ -41,7 +39,7 @@ test(
     skip: !existsSync('/bin/zsh'),
   },
   async t => {
-    const { provision, home, env, port, request, clients } = await localApp(t)
+    const { home, env, port, request, clients } = await localApp(t)
     env.PATH = '/usr/bin:/bin:/usr/sbin:/sbin'
     env.SHELL = '/bin/zsh'
     env.ZDOTDIR = home
@@ -61,7 +59,7 @@ else if (process.argv[2] !== 'app-server') {
     )
 
     const target = await request<Target>('POST', '/targets', { kind: 'local', name: 'This computer' }, 201)
-    provision(target.id)
+    await waitForMachineSetup(request, target.id)
     const path = `/targets/${target.id}`
     const report = await request<SoftwareReport>('GET', path + '/software')
     const codex = report.software.find(item => item.id === 'codex')
@@ -88,10 +86,10 @@ test(
   'local target: create, connect from a web client, paste, signal, reconnect, detach, terminate',
   { timeout: 120_000, skip: process.platform !== 'linux' },
   async t => {
-    const { provision, home, env, port, request, clients } = await localApp(t)
+    const { home, env, port, request, clients } = await localApp(t)
 
     const target = await request<Target>('POST', '/targets', { kind: 'local', name: 'This computer' }, 201)
-    provision(target.id)
+    await waitForMachineSetup(request, target.id)
     const report = await request<SoftwareReport>('GET', `/targets/${target.id}/software`)
     assert.deepEqual(
       report.software.map(item => [item.id, item.status]),
@@ -333,9 +331,9 @@ test(
   'local sessions connect without a prior software check',
   { timeout: 60_000, skip: process.platform !== 'linux' },
   async t => {
-    const { provision, port, request, clients } = await localApp(t)
+    const { port, request, clients } = await localApp(t)
     const target = await request<Target>('POST', '/targets', { kind: 'local', name: 'Fresh' }, 201)
-    provision(target.id)
+    await waitForMachineSetup(request, target.id)
     assert.equal(target.environment, undefined)
     const session = await request<Session>(
       'POST',
@@ -387,7 +385,7 @@ test(
     const port = (server: typeof site) => (server.address() as AddressInfo).port
     const app = await localApp(t)
     const target = await app.request<Target>('POST', '/targets', { kind: 'local', name: 'Behind a proxy' }, 201)
-    app.provision(target.id)
+    await waitForMachineSetup(app.request, target.id)
     const proxy = await app.request<ProxyView>(
       'POST',
       `/targets/${target.id}/proxies`,

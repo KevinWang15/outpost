@@ -28,7 +28,7 @@ export default function MachineSetupGuide({
       title: 'Run sessions on this machine',
       when: 'Use the machine that runs Outpost to work with its projects and coding tools directly.',
       needs: 'Bash on this machine. Sessions use the account running Outpost.',
-      next: 'Outpost detects the coding tools already installed. Open Software on the machine page to set up anything missing.',
+      next: 'Outpost installs its machine service automatically and detects your coding tools. You can add more tools from the machine page.',
     },
     ssh: {
       title: 'Outpost can SSH to this machine',

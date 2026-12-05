@@ -6,13 +6,12 @@ import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
-import { machineSocket } from '../../backend/machines'
 import { createApp } from '../../backend/app'
 import { LocalDeployment } from '../../backend/deployment'
 import type { LogView } from '../../shared/logs'
 import type { Session, Target } from '../../shared/model'
 import type { TerminalTicket } from '../../shared/protocol'
-import { api, fixtureHome, provisionMachine, removeHome, TerminalClient } from './helpers'
+import { api, localServerHome, waitForMachineSetup, removeHome, TerminalClient } from './helpers'
 
 const settle = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -20,7 +19,7 @@ test(
   'the terminal’s own coding tool moves its session to another conversation; a background service does not',
   { timeout: 120_000, skip: process.platform !== 'linux' },
   async t => {
-    const { directory, home, env } = await fixtureHome('outpost-conversations-')
+    const { directory, home, env } = await localServerHome('outpost-conversations-')
     const deployment = await LocalDeployment.open(join(directory, 'data'))
     const app = await createApp({ history: false, deployment, env, multiplex: false })
     await app.listen({ host: '127.0.0.1', port: 0 })
@@ -50,7 +49,7 @@ test(
     const fileText = (name: string) => readFile(join(project, name), 'utf8').catch(() => '')
 
     const target = await request<Target>('POST', '/targets', { kind: 'local', name: 'Workstation' }, 201)
-    provisionMachine(home, machineSocket(deployment.secret, deployment.owner(), target.id))
+    await waitForMachineSetup(request, target.id)
     await request('GET', `/targets/${target.id}/software`)
     const project = join(home, 'project')
     const session = await request<Session>(

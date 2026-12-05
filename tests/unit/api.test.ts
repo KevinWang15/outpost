@@ -10,6 +10,51 @@ import { createApp } from '../../backend/app'
 import { LocalDeployment } from '../../backend/deployment'
 import { TerminalClient } from '../integration/helpers'
 import { FakeSessions, fakeSoftware } from './fakes'
+import type { SoftwareService } from '../../backend/software'
+
+test('first launch queues local setup, retries unfinished setup and remembers completion or removal', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'outpost-first-launch-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  let attempts = 0
+  const software: SoftwareService = {
+    ...fakeSoftware,
+    async setup(context, _output, _signal, requested) {
+      assert.equal(requested, undefined)
+      if (++attempts === 1) throw new Error('interrupted')
+      await context.workspace.setEnvironment(context.target.id, {
+        home: '/home/test',
+        uid: 501,
+        username: 'test',
+        shell: '/bin/zsh',
+      })
+    },
+  }
+  for (const expected of ['failed', 'succeeded', 'ready', 'removed']) {
+    const deployment = await LocalDeployment.open(directory, undefined, { seedLocal: true })
+    const app = await createApp({ deployment, software, history: false })
+    try {
+      const [local] = await deployment.workspace().list()
+      if (expected === 'removed') {
+        assert.equal(local, undefined)
+        continue
+      }
+      const url = `/api/targets/${local.id}/installations`
+      const { installation } = (await app.inject({ url })).json()
+      if (expected === 'ready') {
+        assert.equal(installation, null)
+        await deployment.workspace().remove(local.id)
+      } else {
+        assert.deepEqual(installation.software, ['bash', 'outpost-terminal'])
+        const events = await app.inject({ url: url + '/' + installation.id + '/events' })
+        const completed = JSON.parse(events.body.trim().split('\n').at(-1)!)
+        assert.equal(completed.installation.status, expected)
+      }
+    } finally {
+      await app.close()
+    }
+  }
+  assert.equal(attempts, 2)
+})
 
 async function setup(t: test.TestContext) {
   const directory = await mkdtemp(join(tmpdir(), 'outpost-api-'))

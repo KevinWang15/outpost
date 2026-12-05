@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebSocket } from 'ws'
 import type { TestContext } from 'node:test'
-import type { Target } from '../../shared/model'
+import type { Installation, Target } from '../../shared/model'
 import type { ServerMessage } from '../../shared/protocol'
 import { protocolVersion } from '../../shared/protocol'
 import { quote } from '../../shared/shell'
@@ -69,6 +70,34 @@ export async function fixtureHome(prefix: string) {
   // A test must never inherit the binding of the session it runs in.
   for (const key of Object.keys(env)) if (key.startsWith('OUTPOST_')) delete env[key]
   return { directory, home, bin, env }
+}
+
+/** A server with an offline release to install when a local machine is added. */
+export async function localServerHome(prefix: string) {
+  const fixture = await fixtureHome(prefix)
+  await rm(join(fixture.home, '.outpost/bin/outpost-terminal'))
+  const name = basename(terminalBinary)
+  await symlink(terminalBinary, join(fixture.directory, name))
+  const digest = createHash('sha256')
+    .update(await readFile(terminalBinary))
+    .digest('hex')
+  await writeFile(join(fixture.directory, 'SHA256SUMS'), digest + '  ' + name + '\n')
+  fixture.env.OUTPOST_TERMINAL_ASSET_DIR = fixture.directory
+  return fixture
+}
+
+export async function waitForMachineSetup(request: ReturnType<typeof api>, targetId: string) {
+  const path = `/targets/${targetId}/installations`
+  for (let attempt = 0; attempt < 400; attempt++) {
+    const { installation } = await request<{ installation: Installation }>('GET', path)
+    assert.ok(installation, 'Adding a machine should start setup')
+    if (installation.status !== 'running') {
+      assert.equal(installation.status, 'succeeded', installation.error ?? 'Machine setup failed')
+      return
+    }
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  assert.fail('Timed out waiting for automatic machine setup')
 }
 
 /** A local target in a fixture home, reached through its machine's node as the server does.

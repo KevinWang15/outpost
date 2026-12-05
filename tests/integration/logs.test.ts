@@ -1,6 +1,5 @@
 // The activity log end to end: what a machine's drivers record reaches the
 // account's log through the node, with Outpost's own events around it.
-import { machineSocket } from '../../backend/machines'
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -10,13 +9,13 @@ import type { Session, Target } from '../../shared/model'
 import type { TerminalTicket } from '../../shared/protocol'
 import { createApp } from '../../backend/app'
 import { LocalDeployment } from '../../backend/deployment'
-import { api, provisionMachine, fixtureHome, removeHome, TerminalClient } from './helpers'
+import { api, waitForMachineSetup, localServerHome, removeHome, TerminalClient } from './helpers'
 
 test(
   'a terminal session’s start, turn and stop reach the log from its machine',
   { timeout: 120_000, skip: process.platform !== 'linux' },
   async t => {
-    const { directory, home, env } = await fixtureHome('outpost-logs-')
+    const { directory, home, env } = await localServerHome('outpost-logs-')
     const deployment = await LocalDeployment.open(join(directory, 'data'))
     const app = await createApp({
       history: false,
@@ -49,7 +48,7 @@ test(
     }
 
     const target = await request<Target>('POST', '/targets', { kind: 'local', name: 'Workstation' }, 201)
-    provisionMachine(home, machineSocket(deployment.secret, deployment.owner(), target.id))
+    await waitForMachineSetup(request, target.id)
     await request('GET', `/targets/${target.id}/software`)
     const session = await request<Session>(
       'POST',

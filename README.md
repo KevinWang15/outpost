@@ -58,7 +58,7 @@ will run and how Outpost can reach that machine.
 
 | Choose | When to use it | What happens |
 | --- | --- | --- |
-| **Add local machine** (default when available) | Outpost runs in local mode and this machine is missing from Machines. | Outpost adds the computer that runs the server. Sessions use the account running Outpost. |
+| **Add local machine** (default when available) | Outpost runs in local mode and this machine is missing from Machines. | Outpost installs its machine service automatically under the account running the server. The local machine created on first launch gets the same setup. |
 | **Connect over SSH** | Outpost can log in to that account, directly or through an SSH bastion. | Outpost installs the machine service over SSH and detects installed coding tools automatically. It uses SSH again when you start or reattach to a session. The machine service opens no connection back to Outpost. |
 | **Run setup on the machine** | Outpost cannot SSH to the machine, and the machine is allowed to connect out to Outpost. | Run the wizard’s one-time `curl` command in a shell on the machine. It installs the service and enables a persistent, authenticated outbound connection to that Outpost instance. |
 

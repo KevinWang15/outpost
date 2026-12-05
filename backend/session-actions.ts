@@ -181,6 +181,7 @@ export async function sessionFormOptions(
   context: TargetContext,
   signal: AbortSignal,
 ): Promise<SessionFormOptions> {
+  await services.installations.waitForCore(context.owner, context.target.id, signal)
   const [report, proxies] = await Promise.all([
     inspectTargetSoftware(services, context, signal),
     listProxies(context, signal),

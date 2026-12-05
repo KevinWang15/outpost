@@ -1,7 +1,8 @@
 import { machineSocket } from '../../backend/machines'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { readFile, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { readFile, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import test, { type TestContext } from 'node:test'
@@ -33,6 +34,55 @@ async function localApp(t: TestContext) {
   return { provision, home, env, port, request: api(`http://127.0.0.1:${port}`), clients }
 }
 const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(64, 1)])
+
+test(
+  'a local Codex detected through .zshrc starts on the first machine connection',
+  {
+    skip: !existsSync('/bin/zsh'),
+  },
+  async t => {
+    const { provision, home, env, port, request, clients } = await localApp(t)
+    env.PATH = '/usr/bin:/bin:/usr/sbin:/sbin'
+    env.SHELL = '/bin/zsh'
+    env.ZDOTDIR = home
+    await writeFile(join(home, '.bash_profile'), '')
+    await writeFile(join(home, '.zprofile'), '')
+    await writeFile(join(home, '.zshrc'), 'export PATH="$HOME/bin:$PATH"\n')
+    await symlink(process.execPath, join(home, 'bin', 'node'))
+    await writeFile(
+      join(home, 'bin', 'codex'),
+      `#!/usr/bin/env node
+if (process.argv.includes('--version')) console.log('codex-cli fixture')
+else if (process.argv[2] !== 'app-server') {
+  console.log('CODEX_TERMINAL_READY')
+  process.stdin.resume()
+}
+`,
+    )
+
+    const target = await request<Target>('POST', '/targets', { kind: 'local', name: 'This computer' }, 201)
+    provision(target.id)
+    const path = `/targets/${target.id}`
+    const report = await request<SoftwareReport>('GET', path + '/software')
+    const codex = report.software.find(item => item.id === 'codex')
+    assert.ok(codex)
+    assert.equal(codex.status, 'installed', codex.detail ?? 'Codex was not detected')
+    assert.equal(codex.path, join(home, 'bin', 'codex'))
+
+    const session = await request<Session>(
+      'POST',
+      path + '/sessions',
+      { name: 'Build', rootDir: home, tool: 'codex' },
+      201,
+    )
+    const { token } = await request<TerminalTicket>('POST', `${path}/sessions/${session.id}/connect`, {})
+    const client = new TerminalClient(
+      `ws://127.0.0.1:${port}/api/terminal?token=${encodeURIComponent(token)}&cols=80&rows=24`,
+    )
+    clients.push(client)
+    await client.text('CODEX_TERMINAL_READY')
+  },
+)
 
 test(
   'local target: create, connect from a web client, paste, signal, reconnect, detach, terminate',

@@ -40,7 +40,7 @@ export class SoftwareClient implements SoftwareService {
     const ids = allSoftware
     const result =
       bootstrap && transport
-        ? await runCommand(transport.management('interactive'), inspectionScript(ids, marker, machine.socket), {
+        ? await runCommand(transport.login('interactive'), inspectionScript(ids, marker, machine.socket), {
             env: this.env,
             signal,
             timeoutMs: 45_000,
@@ -121,7 +121,7 @@ export class SoftwareClient implements SoftwareService {
         const asset = await this.assets.approvedTool(platform, id)
         result = asset
           ? await runCommand(transport.shell(sshToolInstaller(asset.sha256)), createReadStream(asset.path), options)
-          : await runCommand(transport.management('noninteractive'), toolInstaller(id), options)
+          : await runCommand(transport.login('noninteractive'), toolInstaller(id), options)
       } else {
         result = await machine.call<CommandResult>(
           'software.install',

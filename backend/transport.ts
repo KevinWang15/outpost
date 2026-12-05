@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { machineSetupLabels, type Target } from '../shared/model'
 import type { Command, CommandResult } from '../shared/node/process'
-import { quote, shellJoin, supportingPath } from '../shared/shell'
+import { quote, shellJoin } from '../shared/shell'
 import { loginShell, type LoginMode } from '../shared/node/loginShell'
 
 /** Hosted accounts connect with their own key and known hosts; local mode uses OpenSSH defaults. */
@@ -12,13 +12,11 @@ export interface SshIdentity {
   knownHostsFile: string
 }
 
-/** How commands reach a target. Software management reads a POSIX script on
- * stdin; `login` runs a command in the target's login shell (Outpost's node). */
+/** Software probes and machine nodes must enter the same target login environment. */
 export interface Transport {
   readonly label: string
-  management(mode: LoginMode): Command
   shell(script: string): Command
-  login(command: string): Command
+  login(mode: LoginMode, command?: string): Command
 }
 
 interface TransportOptions {
@@ -166,31 +164,19 @@ class SshTransport implements Transport {
   shell(script: string): Command {
     return this.command('sh -c ' + quote(script))
   }
-  management(mode: LoginMode): Command {
-    return this.command(`sh -c ${quote(loginShell(mode))}`)
-  }
-  login(command: string): Command {
-    const shell = this.target.environment ? quote(this.target.environment.shell) : 'bash'
-    return this.command(`${shell} -lic ${quote(supportingPath + '\n' + command)}`)
+  login(mode: LoginMode, command?: string): Command {
+    return this.shell(loginShell(mode, command))
   }
 }
 
 /** The same commands as SSH, run as the Outpost server's own user. */
 class LocalTransport implements Transport {
   readonly label = machineSetupLabels.local
-  constructor(private target: Extract<Target, { kind: 'local' }>) {}
   shell(script: string): Command {
     return { executable: 'sh', args: ['-c', script], label: this.label }
   }
-  management(mode: LoginMode): Command {
-    return { executable: 'sh', args: ['-c', loginShell(mode)], label: this.label }
-  }
-  login(command: string): Command {
-    return {
-      executable: this.target.environment?.shell ?? 'bash',
-      args: ['-lic', supportingPath + '\n' + command],
-      label: this.label,
-    }
+  login(mode: LoginMode, command?: string): Command {
+    return this.shell(loginShell(mode, command))
   }
 }
 
@@ -209,7 +195,7 @@ export function transportFor(
     case 'ssh':
       return new SshTransport(target, identity, options)
     case 'local':
-      return new LocalTransport(target)
+      return new LocalTransport()
     case 'outbound':
       return null
   }

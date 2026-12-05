@@ -193,8 +193,6 @@ export async function inspectTargetSoftware(services: Services, context: TargetC
   if (!services.active(context.owner)) throw new AppError('Sign in again to inspect this machine.', 401)
   if (coreSoftware.every(id => report.software.some(item => item.id === id && item.status === 'installed'))) {
     await context.workspace.setEnvironment(context.target.id, report.environment)
-    // Refresh the cached machine connection's transport with the newly detected shell.
-    await services.resolve(context.owner, context.target.id).catch(() => {})
   }
   return report
 }

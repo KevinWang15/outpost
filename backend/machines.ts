@@ -147,7 +147,7 @@ export class MachineConnection {
     return this.started && !this.closed
   }
 
-  /** Replace the transport used for future reconnects (e.g. after updating the target's shell). */
+  /** Replace the transport used for future reconnects (e.g. after changing SSH settings). */
   setTransport(transport: Transport | null) {
     this.transport = transport
   }
@@ -191,7 +191,10 @@ export class MachineConnection {
     if (!transport) return Promise.reject(new MachineConnectionError(outboundOffline, 503))
     if (this.starting) return this.starting
     const starting: Promise<void> = new Promise<void>((resolve, reject) => {
-      const command = transport.login(`exec "$HOME/.outpost/bin/outpost-terminal" node --socket ${this.socket}`)
+      const command = transport.login(
+        'interactive',
+        `exec "$HOME/.outpost/bin/outpost-terminal" node --socket ${this.socket}`,
+      )
       const timer = setTimeout(() => this.lost(noResponse, 504, noResponse), 30_000)
       const fail = (error: Error) => {
         clearTimeout(timer)

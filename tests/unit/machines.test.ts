@@ -24,7 +24,7 @@ function transport(first: string[], retry?: string[]): Transport {
       ? { retry: { args: retry, when: result => result.code === 255 && result.stderr.includes('mux_client') } }
       : {}),
   }
-  return { label: 'Fixture', login: () => command, management: () => command } as unknown as Transport
+  return { label: 'Fixture', login: () => command, shell: () => command }
 }
 const connection = (
   transport: Transport,
@@ -97,9 +97,9 @@ test('verification after a service update starts a fresh shared SSH handshake im
   let launches = 0
   const machine = connection({
     ...ssh,
-    login(command) {
+    login(mode, command) {
       launches++
-      return ssh.login(command)
+      return ssh.login(mode, command)
     },
   })
   t.after(() => machine.close())

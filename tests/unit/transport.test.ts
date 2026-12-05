@@ -71,9 +71,9 @@ for (const platform of ['win32', 'linux', 'darwin'] as const) {
     onPlatform(platform, () => {
       const transport = transportFor(target, null, { scope: 'local', multiplex: '/data/ssh' })
       const commands = [
-        transport.management('interactive'),
-        transport.management('noninteractive'),
-        transport.login('command'),
+        transport.login('interactive'),
+        transport.login('noninteractive'),
+        transport.login('interactive', 'command'),
       ]
       for (const command of commands) {
         if (platform === 'win32') {
@@ -94,7 +94,7 @@ test('fresh-connection recovery preserves destination, identity, host checking a
   onPlatform('linux', () => {
     for (const identity of [null, { identityFile: '/account/key', knownHostsFile: '/account/known hosts' }]) {
       const transport = transportFor(target, identity, { scope: 'alice', multiplex: '/data/ssh' })
-      for (const command of [transport.login('original command'), transport.management('interactive')]) {
+      for (const command of [transport.login('interactive', 'original command'), transport.login('interactive')]) {
         const retry = command.retry!
         assert.equal(option(retry.args, 'ControlMaster'), 'ControlMaster=no')
         assert.equal(option(retry.args, 'ControlPath'), 'ControlPath=none')
@@ -107,14 +107,14 @@ test('fresh-connection recovery preserves destination, identity, host checking a
           )
         assert.deepEqual(withoutSharing(command.args), withoutSharing(retry.args))
       }
-      assert.equal(transportFor(target, identity, { scope: 'alice' }).login('command').retry, undefined)
+      assert.equal(transportFor(target, identity, { scope: 'alice' }).login('interactive', 'command').retry, undefined)
     }
   }))
 
 test('only unambiguous control-connection failures qualify for recovery', () => {
   const retry = onPlatform(
     'linux',
-    () => transportFor(target, null, { scope: 'local', multiplex: '/data/ssh' }).login('command').retry!,
+    () => transportFor(target, null, { scope: 'local', multiplex: '/data/ssh' }).login('interactive', 'command').retry!,
   )
   const mux = 'mux_client_request_session: read from master failed: Connection reset by peer'
   const accepts = (stderr: string, stdout = '', code: number | null = 255) => retry.when({ code, stdout, stderr })
@@ -153,7 +153,7 @@ test('only unambiguous control-connection failures qualify for recovery', () => 
 
 test('an overlong master socket path uses an ordinary SSH connection', () => {
   const transport = transportFor(target, null, { scope: 'local', multiplex: '/' + 'x'.repeat(100) })
-  const command = transport.login('true')
+  const command = transport.login('interactive', 'true')
   assert.equal(option(command.args, 'ControlPath'), 'ControlPath=none')
   assert.equal(command.retry, undefined)
 })

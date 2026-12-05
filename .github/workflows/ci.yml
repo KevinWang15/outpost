@@ -6,10 +6,10 @@ on:
       suite:
         description: Checks to run
         type: choice
-        options: [full, desktop, terminal]
+        options: [full, desktop, all-in-one, terminal]
         default: full
       publish_preview:
-        description: Publish the selected desktop or Outpost machine service release
+        description: Publish the selected product release
         type: boolean
         default: false
       terminal_tests:
@@ -66,3 +66,11 @@ jobs:
     with:
       publish: ${{ inputs.publish_preview }}
       run_tests: ${{ inputs.terminal_tests }}
+
+  all-in-one:
+    if: inputs.suite == 'all-in-one'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/all-in-one.yml
+    with:
+      publish: ${{ inputs.publish_preview }}

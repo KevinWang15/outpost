@@ -1,5 +1,6 @@
 [package]
 name = "outpost-desktop"
+default-run = "outpost"
 version = "1.3.8"
 edition = "2024"
 license = "MIT"
@@ -8,6 +9,7 @@ license = "MIT"
 path = "native/lib.rs"
 
 [features]
+all-in-one = ["reqwest/blocking"]
 ui-tests = ["gpui_platform/test-support"]
 
 [[test]]
@@ -25,6 +27,11 @@ required-features = ["ui-tests"]
 [[bin]]
 name = "outpost"
 path = "native/main.rs"
+
+[[bin]]
+name = "outpost-all-in-one"
+path = "all-in-one/main.rs"
+required-features = ["all-in-one"]
 
 [build-dependencies]
 embed-resource = "3"

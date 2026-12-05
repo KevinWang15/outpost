@@ -24,6 +24,15 @@ use gpui::{
 use workspace::Workspace;
 
 pub fn run() {
+    run_desktop(None);
+}
+
+#[cfg(feature = "all-in-one")]
+pub fn run_all_in_one(startup_error: Option<String>) {
+    run_desktop(startup_error);
+}
+
+fn run_desktop(startup_error: Option<String>) {
     let app = gpui_platform::application().with_assets(LucideAssetSource::new());
     let (links, queue) = async_channel::unbounded();
     let urls = std::env::args()
@@ -46,7 +55,18 @@ pub fn run() {
         workspace::record_open_tabs(cx);
         let local = queue.is_empty();
         hub::Hub::start(queue, cx);
-        open_workspace(local, cx).expect("Open Outpost window");
+        let window = open_workspace(local, cx).expect("Open Outpost window");
+        if let Some(message) = startup_error {
+            let _ = window.update(cx, |_, w, cx| {
+                w.prompt(
+                    PromptLevel::Critical,
+                    "Could not start the local server",
+                    Some(&message),
+                    &["OK"],
+                    cx,
+                )
+            });
+        }
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit()

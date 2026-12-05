@@ -1,0 +1,138 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+use anyhow::{Context, Result, bail};
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+use std::{
+    fs::{self, File},
+    io::Read,
+    net::{Ipv4Addr, SocketAddr, TcpStream},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+
+const ORIGIN: &str = "http://127.0.0.1:6620";
+
+fn directory() -> Result<PathBuf> {
+    let base = directories::BaseDirs::new().context("Find the user's application data")?;
+    let dir = base.data_local_dir().join("Outpost All-in-One");
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+struct Probe(reqwest::blocking::Client);
+
+impl Probe {
+    fn new() -> Result<Self> {
+        Ok(Self(
+            reqwest::blocking::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(2))
+                .build()?,
+        ))
+    }
+
+    fn running(&self) -> Result<bool> {
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 6620));
+        match TcpStream::connect_timeout(&addr, Duration::from_millis(500)) {
+            Err(err) if err.kind() == std::io::ErrorKind::ConnectionRefused => return Ok(false),
+            Err(err) => return Err(err.into()),
+            Ok(_) => {}
+        }
+        let session = self
+            .0
+            .get(format!("{ORIGIN}/api/auth/session"))
+            .send()
+            .and_then(|response| response.error_for_status())
+            .ok()
+            .and_then(|response| {
+                serde_json::from_reader::<_, serde_json::Value>(response.take(4096)).ok()
+            });
+        if matches!(session, Some(s) if s["mode"] == "local" && s.get("user").is_some_and(|v| v.is_null()))
+        {
+            Ok(true)
+        } else {
+            bail!("Port 6620 is occupied. Outpost could not confirm a local-mode server there.")
+        }
+    }
+}
+
+fn server_command(exe: &Path) -> Result<Command> {
+    let bin = exe.parent().context("Find application resources")?;
+    #[cfg(not(windows))]
+    {
+        let resources = bin.join("../Resources/local-server");
+        let mut cmd = Command::new("/bin/sh");
+        cmd.arg(resources.join("start-server.sh")).arg(resources);
+        Ok(cmd)
+    }
+    #[cfg(windows)]
+    {
+        let resources = bin.join("resources/local-server");
+        let mut cmd = Command::new("wsl.exe");
+        // Pass the path as an argument so quotes and spaces never become shell syntax.
+        cmd.args([
+            "--exec",
+            "/bin/sh",
+            "-c",
+            r#"r=$(wslpath -u "$1") || exit 1; exec /bin/sh "$r/start-server.sh" "$r""#,
+            "outpost",
+        ])
+        .arg(resources);
+        Ok(cmd)
+    }
+}
+
+fn ensure() -> Result<()> {
+    let probe = Probe::new()?;
+    if probe.running()? {
+        return Ok(());
+    }
+    let dir = directory()?;
+    let log = dir.join("server-startup.log");
+    let mut cmd = server_command(&std::env::current_exe()?)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    #[cfg(windows)]
+    cmd.creation_flags(0x00000008 | 0x00000200); // detached, separate process group
+    let mut child = cmd
+        .current_dir(&dir)
+        .stdin(Stdio::null())
+        .stdout(File::options().create(true).append(true).open(&log)?)
+        .stderr(File::options().create(true).append(true).open(&log)?)
+        .spawn()?;
+    let deadline = Instant::now() + Duration::from_secs(180);
+    loop {
+        if probe.running()? {
+            return Ok(());
+        }
+        if let Some(status) = child.try_wait()?
+            && status.code() != Some(75)
+        {
+            bail!(
+                "Local server setup failed. On Windows, check that your default WSL distribution is installed. See {}",
+                log.display()
+            );
+        }
+        if Instant::now() >= deadline {
+            bail!("Local server startup timed out. See {}", log.display());
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+fn main() -> Result<()> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    match std::env::args().nth(1).as_deref() {
+        Some("--ensure-server") => ensure(),
+        _ => {
+            let error = ensure().err().map(|e| format!("{e:#}"));
+            outpost_desktop::run_all_in_one(error);
+            Ok(())
+        }
+    }
+}

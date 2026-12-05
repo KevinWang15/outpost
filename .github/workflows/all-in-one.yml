@@ -1,0 +1,128 @@
+name: Outpost All-in-One
+
+on:
+  workflow_call:
+    inputs:
+      publish:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: all-in-one-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  runtime:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: windows-x64
+          - os: macos-latest
+            target: mac-arm64
+          - os: macos-15-intel
+            target: mac-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      ONNXRUNTIME_NODE_INSTALL: skip
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run build:client && npm run build:server
+      - run: node desktop/all-in-one/build-runtime.mjs "$RUNNER_TEMP/runtime"
+      - if: runner.os == 'Linux'
+        run: python3 desktop/all-in-one/smoke.py runtime "$RUNNER_TEMP/runtime"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runtime-${{ matrix.target }}
+          path: ${{ runner.temp }}/runtime
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  package:
+    needs: runtime
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: mac-arm64
+          - os: macos-15-intel
+            target: mac-x64
+          - os: windows-latest
+            target: windows-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v4
+        with:
+          name: runtime-${{ matrix.target }}
+          path: ${{ runner.temp }}/runtime
+      - run: cargo build --manifest-path desktop/Cargo.toml --locked --release --features all-in-one --bins
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install nsis -y
+          "MAKENSIS=${env:ProgramFiles(x86)}\NSIS\makensis.exe" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - run: node desktop/scripts/package.mjs --all-in-one
+        env:
+          OUTPOST_BUNDLE_RUNTIME: ${{ runner.temp }}/runtime
+      - if: runner.os == 'macOS'
+        run: |
+          codesign --verify --deep --strict "desktop/release/all-in-one/Outpost All-in-One.app"
+          python3 desktop/all-in-one/smoke.py mac "desktop/release/all-in-one/Outpost All-in-One.app/Contents/MacOS/Outpost" desktop/target/release/outpost
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installer = (Get-ChildItem desktop/release/all-in-one/*.exe).FullName
+          $p = Start-Process -Wait -PassThru -FilePath $installer -ArgumentList '/S'
+          if ($p.ExitCode) { exit $p.ExitCode }
+          python desktop/all-in-one/smoke.py windows "$env:LOCALAPPDATA\Programs\Outpost All-in-One\Outpost.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: outpost-all-in-one-${{ matrix.target }}
+          retention-days: 14
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            desktop/release/all-in-one/*.exe
+            desktop/release/all-in-one/*.zip
+            desktop/release/all-in-one/*.dmg
+
+  publish:
+    if: inputs.publish
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: outpost-all-in-one-*
+          path: installers
+          merge-multiple: true
+      - name: Publish All-in-One installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(cat desktop/all-in-one/VERSION)
+          base="Outpost-All-in-One-$version"
+          (cd installers && sha256sum "$base"-mac-{arm64,x64}.{dmg,zip} "$base-windows-x64.exe" > SHA256SUMS)
+          gh release create "all-in-one-v$version" installers/* --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Outpost All-in-One $version (unsigned preview)" --notes-file desktop/all-in-one/README.md

@@ -8,13 +8,19 @@ import { fileURLToPath } from 'node:url'
 
 const desktop = fileURLToPath(new URL('../', import.meta.url))
 const root = dirname(desktop.replace(/\/$/, ''))
+const allInOne = process.argv.includes('--all-in-one')
+const product = allInOne ? 'Outpost All-in-One' : 'Outpost'
+const filename = allInOne ? 'Outpost-All-in-One' : 'Outpost'
+const executable = allInOne ? 'outpost-all-in-one' : 'outpost'
 const profile = process.argv.includes('--debug') ? 'debug' : 'release'
 const cargo = JSON.parse(
   execFileSync('cargo', ['metadata', '--no-deps', '--format-version', '1'], { cwd: desktop, encoding: 'utf8' }),
 )
-const { version } = cargo.packages.find(pkg => pkg.name === 'outpost-desktop')
-const bin = join(cargo.target_directory, profile, process.platform === 'win32' ? 'outpost.exe' : 'outpost')
-const output = join(desktop, 'release')
+const version = allInOne
+  ? (await readFile(join(desktop, 'all-in-one/VERSION'), 'utf8')).trim()
+  : cargo.packages.find(pkg => pkg.name === 'outpost-desktop').version
+const bin = join(cargo.target_directory, profile, executable + (process.platform === 'win32' ? '.exe' : ''))
+const output = join(desktop, 'release', ...(allInOne ? ['all-in-one'] : []))
 const staging = await mkdtemp(join(tmpdir(), 'outpost-package-'))
 await mkdir(output, { recursive: true })
 const run = (command, args) => execFileSync(command, args, { stdio: 'inherit' })
@@ -23,6 +29,12 @@ const copy = async (src, dest) => {
   await copyFile(src, dest)
 }
 async function resources(dir) {
+  if (allInOne) {
+    const runtime = process.env.OUTPOST_BUNDLE_RUNTIME
+    if (!runtime) throw Error('Set OUTPOST_BUNDLE_RUNTIME to the packaged server runtime directory.')
+    for (const name of ['runtime.tar.gz', 'runtime.sha256', 'start-server.sh'])
+      await copy(join(runtime, name), join(dir, 'local-server', name))
+  }
   await copy(join(root, 'THIRD_PARTY_NOTICES.md'), join(dir, 'licenses', 'Outpost notices.md'))
   await copy(join(root, 'LICENSE'), join(dir, 'licenses', 'Outpost.txt'))
   // Desktop's checkpoint serializer is ported from @xterm/addon-serialize.
@@ -31,7 +43,7 @@ async function resources(dir) {
 }
 try {
   if (process.platform === 'darwin') {
-    const app = join(staging, 'Outpost.app'),
+    const app = join(staging, product + '.app'),
       contents = join(app, 'Contents'),
       res = join(contents, 'Resources')
     await resources(res)
@@ -45,24 +57,34 @@ try {
     head.writeUInt32BE(8 + png.length, 12)
     await writeFile(join(res, 'outpost.icns'), Buffer.concat([head, png]))
     const plist = await readFile(join(desktop, 'packaging', 'Info.plist'), 'utf8')
-    await writeFile(join(contents, 'Info.plist'), plist.replaceAll('@VERSION@', version))
+    const info = allInOne
+      ? plist
+          .replace('dev.outpost.desktop</string>', 'dev.outpost.all-in-one</string>')
+          .replaceAll('<string>Outpost</string>', '<string>' + product + '</string>')
+          .replace('<key>CFBundleExecutable</key><string>' + product, '<key>CFBundleExecutable</key><string>Outpost')
+      : plist
+    await writeFile(join(contents, 'Info.plist'), info.replaceAll('@VERSION@', version))
     run('codesign', ['--force', '--sign', '-', app])
-    const base = join(output, `Outpost-${version}-mac-${process.arch}`)
+    const base = join(output, `${filename}-${version}-mac-${process.arch}`)
     run('ditto', ['-c', '-k', '--keepParent', app, base + '.zip'])
     if (!process.argv.includes('--app-only'))
-      run('hdiutil', ['create', '-ov', '-format', 'UDZO', '-volname', 'Outpost', '-srcfolder', staging, base + '.dmg'])
-    run('ditto', [app, join(output, 'Outpost.app')])
+      run('hdiutil', ['create', '-ov', '-format', 'UDZO', '-volname', product, '-srcfolder', staging, base + '.dmg'])
+    run('ditto', [app, join(output, product + '.app')])
   } else if (process.platform === 'win32') {
     const app = join(staging, 'Outpost')
     await resources(join(app, 'resources'))
     // The MSVC build links the WebView2 loader statically, for HTML and PDF previews.
-    await copy(join(desktop, 'packaging', 'licenses', 'webview2.txt'), join(app, 'resources', 'licenses', 'webview2.txt'))
+    await copy(
+      join(desktop, 'packaging', 'licenses', 'webview2.txt'),
+      join(app, 'resources', 'licenses', 'webview2.txt'),
+    )
     await copy(bin, join(app, 'Outpost.exe'))
     const icon = join(desktop, 'packaging', 'outpost.ico')
     run(process.env.MAKENSIS || 'makensis', [
       `/DAPP=${app}`,
       `/DICON=${icon}`,
-      `/DOUT=${join(output, `Outpost-${version}-windows-${process.arch}.exe`)}`,
+      `/DOUT=${join(output, `${filename}-${version}-windows-${process.arch}.exe`)}`,
+      ...(allInOne ? ['/DALL_IN_ONE'] : []),
       join(desktop, 'packaging', 'installer.nsi'),
     ])
   } else throw Error('Desktop installers are available for macOS and Windows.')

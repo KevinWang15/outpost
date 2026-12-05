@@ -453,8 +453,8 @@ function EveryServer() {
           <li>
             <h3>Have its address</h3>
             <p>
-              A hosted server&apos;s address is its public URL. A local server, started on your own computer, is at{' '}
-              <code>http://127.0.0.1:3000</code>.
+              Use the hosted server&apos;s public URL. The server bundled with Outpost runs at{' '}
+              <code>http://127.0.0.1:6620</code>.
             </p>
           </li>
           <li>

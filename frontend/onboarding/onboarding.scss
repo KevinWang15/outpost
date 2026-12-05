@@ -202,60 +202,141 @@
   }
 }
 
-/* One app, every server: two routes from the same Desktop window, side by side when there is room. */
+/* One Desktop window branches to both servers. On narrow screens, the
+   branches leave a shared vertical line so they still read as siblings. */
 .onboarding-routes {
-  display: grid;
-  gap: 12px;
-}
-
-@container onboarding (width >= 560px) {
-  .onboarding-routes {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-.onboarding-route {
-  display: grid;
-  align-content: start;
-  padding: 16px;
+  --route-wire: var(--hover-border);
+  --branch-gap: 24px;
+  margin: 0;
+  padding: clamp(16px, 3cqi, 28px);
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface);
   box-shadow: var(--shadow);
   .onboarding-map-node {
     min-width: 0;
+    strong,
+    small {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    > svg,
+    > img {
+      flex: none;
+    }
   }
 }
 
-.onboarding-route-heading {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 10px;
-  color: var(--muted);
-  font-size: 11.5px;
-  font-weight: 600;
-  line-height: 16px;
-  letter-spacing: 0.4px;
-  text-transform: uppercase;
+.onboarding-route-root {
+  width: fit-content;
+  max-width: 100%;
+  position: relative;
+  > svg {
+    color: var(--accent);
+  }
 }
 
-/* The wire between two hops, labelled with how they connect. */
+.onboarding-route-branches {
+  margin: 0 0 0 20px;
+  padding: 0;
+  list-style: none;
+}
+
+.onboarding-route {
+  position: relative;
+  min-width: 0;
+  padding-left: 20px;
+  &::before,
+  &::after {
+    position: absolute;
+    content: '';
+    left: 0;
+  }
+  &::before {
+    top: 0;
+    bottom: 0;
+    border-left: 1px solid var(--route-wire);
+  }
+  &:last-child::before {
+    bottom: auto;
+    height: 19px;
+  }
+  &::after {
+    top: 19px;
+    width: 15px;
+    border-top: 1px solid var(--route-wire);
+  }
+}
+
+.onboarding-route-connection,
 .onboarding-route-link {
   display: flex;
   align-items: center;
-  gap: 12px;
-  color: var(--muted);
+  color: var(--text);
   font-size: 12px;
   line-height: 18px;
 }
 
-.onboarding-route-wire {
-  flex: none;
-  width: 0;
-  height: 22px;
-  margin-left: 21px;
-  border-left: 1px solid var(--hover-border);
+.onboarding-route-connection {
+  height: 38px;
+}
+.onboarding-route-link {
+  gap: 8px;
+  min-height: 32px;
+  padding-left: 15px;
+  > svg {
+    color: var(--muted);
+  }
+}
+
+@container onboarding (width >= 560px) {
+  .onboarding-route-root {
+    margin: 0 auto 16px;
+    &::after {
+      position: absolute;
+      content: '';
+      top: 100%;
+      left: 50%;
+      height: 17px;
+      border-left: 1px solid var(--route-wire);
+    }
+  }
+  .onboarding-route-branches {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--branch-gap);
+    margin: 0;
+    &::before {
+      position: absolute;
+      content: '';
+      inset: 0 calc((100% - var(--branch-gap)) / 4) auto;
+      border-top: 1px solid var(--route-wire);
+    }
+  }
+  .onboarding-route {
+    padding-left: 0;
+    &::before,
+    &::after {
+      content: none;
+    }
+  }
+  .onboarding-route-connection {
+    position: relative;
+    justify-content: center;
+    gap: 8px;
+    height: 36px;
+    &::before {
+      position: absolute;
+      content: '';
+      inset: 0 auto 0 50%;
+      border-left: 1px solid var(--route-wire);
+    }
+    span {
+      position: absolute;
+      left: calc(50% + 8px);
+    }
+  }
 }
 
 /* How it fits together. One column by default, three across once the guide is wide enough. */

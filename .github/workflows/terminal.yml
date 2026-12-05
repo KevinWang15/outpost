@@ -52,7 +52,7 @@ jobs:
       - name: Record checksums
         working-directory: machine/dist
         run: sha256sum outpost-terminal-* > SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: outpost-terminal-linux
           path: machine/dist/*

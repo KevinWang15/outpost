@@ -45,7 +45,7 @@ jobs:
       - run: node desktop/all-in-one/build-runtime.mjs "$RUNNER_TEMP/runtime"
       - if: runner.os == 'Linux'
         run: python3 desktop/all-in-one/smoke.py runtime "$RUNNER_TEMP/runtime"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: runtime-${{ matrix.target }}
           path: ${{ runner.temp }}/runtime
@@ -90,7 +90,7 @@ jobs:
         run: |
           codesign --verify --deep --strict "desktop/release/all-in-one/Outpost All-in-One.app"
           python3 desktop/all-in-one/smoke.py mac "desktop/release/all-in-one/Outpost All-in-One.app/Contents/MacOS/Outpost" desktop/target/release/outpost
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: outpost-all-in-one-${{ matrix.target }}
           retention-days: 14

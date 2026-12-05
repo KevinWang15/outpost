@@ -135,7 +135,13 @@ def windows(binary, env):
     assert len((resources / "runtime.sha256").read_text().strip()) == 64
     probe_existing(binary, env)
     args = [binary, "--ensure-server"]
-    subprocess.run(args, env=env, check=True, timeout=240)
+    start = subprocess.run(args, env=env, timeout=240, capture_output=True)
+    if start.returncode:
+        print(start.stderr.decode(errors="replace"), flush=True)
+        log = Path(os.environ["LOCALAPPDATA"]) / "Outpost All-in-One/server-startup.log"
+        if log.is_file():
+            print(log.read_bytes()[-4096:].decode(errors="replace").replace("\x00", ""), flush=True)
+        start.check_returncode()
     assert healthy() and b"<html" in get("/").lower()
     # Locate the bundled Node process executing the server, including under WSL 1.
     def listener():

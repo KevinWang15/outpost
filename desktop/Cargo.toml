@@ -9,7 +9,7 @@ license = "MIT"
 path = "native/lib.rs"
 
 [features]
-all-in-one = ["reqwest/blocking"]
+all-in-one = ["reqwest/blocking", "dep:windows-sys"]
 ui-tests = ["gpui_platform/test-support"]
 
 [[test]]
@@ -72,3 +72,6 @@ wry = { version = "0.58", default-features = false }
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSPasteboard"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSData", "NSString"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation"], optional = true }

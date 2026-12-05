@@ -6,7 +6,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $rootfs = Join-Path $env:RUNNER_TEMP 'ubuntu-base.tar.gz'
-curl.exe -fsSL --retry 3 --output $rootfs https://cdimage.ubuntu.com/ubuntu-base/releases/22.04/release/ubuntu-base-22.04.5-base-amd64.tar.gz
+curl.exe -fsSL --max-time 90 --retry 2 --output $rootfs https://cdimage.ubuntu.com/ubuntu-base/releases/22.04/release/ubuntu-base-22.04.5-base-amd64.tar.gz
 $expected = '242cd8898b33ea806ef5f13b1076ed7c76f9f989d18384452f7166692438ff1a'
 if ((Get-FileHash -Algorithm SHA256 $rootfs).Hash -ne $expected) { throw 'Unexpected Ubuntu Base checksum' }
 
@@ -28,5 +28,6 @@ try {
     wsl.exe --cd $PSScriptRoot --exec /bin/sh ./runtime-diagnostics.sh
     throw
 } finally {
+    wsl.exe --terminate OutpostTest
     wsl.exe --unregister OutpostTest
 }

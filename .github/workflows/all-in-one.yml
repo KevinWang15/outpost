@@ -90,11 +90,6 @@ jobs:
         run: |
           codesign --verify --deep --strict "desktop/release/all-in-one/Outpost All-in-One.app"
           python3 desktop/all-in-one/smoke.py mac "desktop/release/all-in-one/Outpost All-in-One.app/Contents/MacOS/Outpost" desktop/target/release/outpost
-      - if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $installer = (Get-ChildItem desktop/release/all-in-one/*.exe).FullName
-          ./desktop/all-in-one/test-windows.ps1 -Installer $installer
       - uses: actions/upload-artifact@v4
         with:
           name: outpost-all-in-one-${{ matrix.target }}
@@ -106,9 +101,30 @@ jobs:
             desktop/release/all-in-one/*.zip
             desktop/release/all-in-one/*.dmg
 
-  publish:
-    if: always() && inputs.publish && (needs.package.result == 'success' || (inputs.build_run != '' && needs.package.result == 'skipped'))
+  windows-test:
     needs: package
+    if: always() && (needs.package.result == 'success' || (inputs.build_run != '' && needs.package.result == 'skipped'))
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_run || github.run_id }}
+          name: outpost-all-in-one-windows-x64
+          path: ${{ runner.temp }}/installer
+      - shell: pwsh
+        run: |
+          $installer = (Get-ChildItem "$env:RUNNER_TEMP/installer/*.exe").FullName
+          ./desktop/all-in-one/test-windows.ps1 -Installer $installer
+
+  publish:
+    if: always() && inputs.publish && needs.windows-test.result == 'success'
+    needs: windows-test
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -124,6 +140,9 @@ jobs:
           run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN")
           jq -e '.event == "workflow_dispatch" and .path == ".github/workflows/ci.yml"
             and (.head_branch == "v3" or (.head_branch | startswith("all-in-one-v")))' <<< "$run" >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN/jobs?per_page=100" |
+            jq -e '[.jobs[] | select(.name | startswith("all-in-one / package ("))] |
+              length == 3 and all(.conclusion == "success")' >/dev/null
           source=$(jq -r .head_sha <<< "$run")
           git fetch --depth 1 origin "$source"
           git checkout --detach "$source"

@@ -99,6 +99,32 @@ fn server_command(exe: &Path) -> Result<Command> {
     }
 }
 
+#[cfg(windows)]
+fn detach_standard_handles() -> Result<()> {
+    use std::io::{stderr, stdin, stdout};
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{
+        HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation,
+    };
+
+    // CreateProcess inherits other inheritable handles even with redirected stdio.
+    // Keep the background WSL client from holding the launcher's caller's pipes open.
+    for handle in [
+        stdin().as_raw_handle(),
+        stdout().as_raw_handle(),
+        stderr().as_raw_handle(),
+    ] {
+        if !handle.is_null() && handle != INVALID_HANDLE_VALUE {
+            // SAFETY: these are borrowed process standard handles; ownership stays with std.
+            if unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) } == 0 {
+                return Err(std::io::Error::last_os_error())
+                    .context("Detach the local server from the terminal");
+            }
+        }
+    }
+    Ok(())
+}
+
 fn ensure() -> Result<()> {
     let probe = Probe::new()?;
     if probe.running()? {
@@ -113,7 +139,10 @@ fn ensure() -> Result<()> {
         cmd.process_group(0);
     }
     #[cfg(windows)]
-    cmd.creation_flags(0x00000008 | 0x00000200); // detached, separate process group
+    {
+        detach_standard_handles()?;
+        cmd.creation_flags(0x00000008 | 0x00000200); // detached, separate process group
+    }
     let mut child = cmd
         .current_dir(&dir)
         .stdin(Stdio::null())

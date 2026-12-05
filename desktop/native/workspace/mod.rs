@@ -306,7 +306,7 @@ impl Workspace {
             }
         })
         .detach();
-        let address = entry("https://outpost.example.com", cx);
+        let address = entry("outpost.example.com", cx);
         cx.subscribe_in(&address, w, |s: &mut Self, _, event: &InputEvent, w, cx| {
             if matches!(event, InputEvent::Submit(_)) && s.page == Page::Home {
                 s.submit(w, cx);
@@ -1313,7 +1313,9 @@ impl Workspace {
         match self.page {
             Page::Proxies => self.save_proxy(cx),
             Page::Home => {
-                self.call(json!({"op":"login","origin":self.address.read(cx).value().trim()}))
+                let origin = self.address.read(cx).value().trim().to_owned();
+                self.call(json!({"op":"login","origin":origin}));
+                self.address.update(cx, |input, cx| input.set_value_silent("", cx));
             }
             Page::Compose => {
                 let msg = self.compose.read(cx).value().to_string();

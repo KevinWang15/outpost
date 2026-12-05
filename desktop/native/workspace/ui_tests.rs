@@ -517,6 +517,27 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
     test.update_window(remote_window.into(), |root, w, cx| {
         let ws = root.downcast::<Workspace>().unwrap();
         ws.update(cx, |s, cx| {
+            assert!(s.page == Page::Home);
+            s.address.update(cx, |input, cx| input.set_value_silent(" 127.0.0.1:6620 ", cx));
+            s.submit(w, cx);
+            let login = commands.try_recv().unwrap();
+            assert_eq!(login["op"], "login");
+            assert_eq!(login["origin"], "127.0.0.1:6620");
+            assert!(s.address.read(cx).value().is_empty());
+
+            assert!(!s.can_add_local_server());
+            let local = crate::service::accounts::LOCAL_SERVER_ORIGIN;
+            s.accounts = json!({"localServerRunning":true,"accounts":[{"origin":"https://example.com"}]});
+            assert!(s.can_add_local_server());
+            s.accounts["signIns"] = json!([{"origin":local}]);
+            assert!(!s.can_add_local_server());
+            s.accounts["signIns"] = json!([]);
+            for origin in [local, "http://localhost:6620"] {
+                s.accounts["accounts"] = json!([{"origin":origin}]);
+                assert!(!s.can_add_local_server());
+            }
+            s.accounts = Value::Null;
+
             let origin = "https://example.com";
             s.create_form(origin.into(), "first".into(), w, cx);
             assert_eq!(commands.try_recv().unwrap()["accountId"], "first");

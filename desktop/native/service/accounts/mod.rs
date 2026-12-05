@@ -35,10 +35,12 @@ use std::{
     path::PathBuf,
     pin::Pin,
     sync::{Arc, Mutex, MutexGuard, OnceLock, Weak},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use trust::Trust;
+
+pub(crate) const LOCAL_SERVER_ORIGIN: &str = "http://127.0.0.1:6620";
 
 /// What the accounts ask of the session panes: `Panes`, or a double in tests.
 trait PaneSet: Send + Sync {
@@ -111,6 +113,7 @@ struct State {
     /// The check of every saved login under way, shared by refreshes.
     checking: Option<Shared<BoxFuture<()>>>,
     sign_ins: sign_in::SignIns,
+    local_server_running: bool,
     /// The sessions of every signed-in account, as servers last listed them.
     catalogue: Vec<SessionChoice>,
     /// The catalogue load under way; a new refresh cancels it.
@@ -186,6 +189,23 @@ impl Accounts {
         tokio::spawn(async move { self.refresh().await });
     }
 
+    /// Check for the local server while the desktop service is running.
+    pub(super) async fn watch_local_server(&self, origin: &str) {
+        let watch = async {
+            let mut running = false;
+            loop {
+                let detected = api::local_server_running(&self.client, origin).await;
+                if detected != running {
+                    running = detected;
+                    self.state().local_server_running = running;
+                    self.snapshot();
+                }
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        };
+        let _ = self.lifetime.run_until_cancelled(watch).await;
+    }
+
     /// Every command that is not a pane's.
     pub async fn handle(self: Arc<Self>, command: Value) -> Result<(), ServiceError> {
         self.run(command).await
@@ -252,6 +272,7 @@ impl Accounts {
             json!({
                 "accounts": accounts,
                 "signIns": state.sign_ins.summary(),
+                "localServerRunning": state.local_server_running,
                 "recent": recent,
                 "sessions": sessions,
             }),

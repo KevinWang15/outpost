@@ -1,12 +1,14 @@
-//! Requests to an Outpost server's Desktop API: under `/api/desktop`,
-//! marked as Outpost's own, with the app login's bearer token. They never follow
+//! Requests to an Outpost server, marked as Outpost's own, with the app login's
+//! bearer token for authenticated Desktop API calls. They never follow
 //! redirects or keep cookies, and give up after 30 seconds unless they allow longer.
+use super::auth::server_origin;
 use crate::service::{ServiceError, error::Result};
 use reqwest::{Method, StatusCode};
 use serde_json::Value;
 use std::{fmt::Write, time::Duration};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+const SERVER_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 /// The most a response may hold.
 const RESPONSE_LIMIT: usize = 4 * 1024 * 1024;
 
@@ -38,7 +40,41 @@ pub fn client() -> Result<reqwest::Client> {
         .map_err(|error| ServiceError::new(error.to_string()))
 }
 
-/// One request: its method, path under `/api/desktop`, JSON body and time limit.
+/// Resolve a typed server address before asking for trust or starting sign-in.
+pub async fn resolve_server_address(client: &reqwest::Client, address: &str) -> Result<String> {
+    let address = address.trim();
+    if address.is_empty() || address.starts_with('/') || address.contains("://") {
+        return server_origin(address);
+    }
+    if let Ok(origin) = server_origin(address) {
+        return Ok(origin);
+    }
+
+    let https = server_origin(&format!("https://{address}"))?;
+    let Ok(http) = server_origin(&format!("http://{address}")) else { return Ok(https) };
+    // Only loopback addresses can use HTTP. A response over TLS keeps HTTPS,
+    // even if the server reports an application error or a redirect.
+    for origin in [https, http] {
+        if client.head(format!("{origin}/health")).timeout(SERVER_PROBE_TIMEOUT).send().await.is_ok() {
+            return Ok(origin);
+        }
+    }
+    Err(ServiceError::new("Could not connect to this server over HTTPS or HTTP. Check its address."))
+}
+
+/// Discover Outpost in local mode without sending credentials or starting sign-in.
+pub(super) async fn local_server_running(client: &reqwest::Client, origin: &str) -> bool {
+    let call = Call {
+        method: Method::GET,
+        path: "/api/auth/session".into(),
+        body: None,
+        timeout: SERVER_PROBE_TIMEOUT,
+    };
+    matches!(send(client, origin, None, &call).await, Ok(Some(session))
+        if session["mode"] == "local" && session.get("user").is_some_and(Value::is_null))
+}
+
+/// One request: its method, path, JSON body and time limit.
 #[derive(Clone, Debug)]
 pub struct Call {
     method: Method,
@@ -49,7 +85,7 @@ pub struct Call {
 
 impl Call {
     pub fn new(method: Method, path: impl Into<String>) -> Self {
-        Self { method, path: path.into(), body: None, timeout: DEFAULT_TIMEOUT }
+        Self { method, path: format!("/api/desktop{}", path.into()), body: None, timeout: DEFAULT_TIMEOUT }
     }
     pub fn get(path: impl Into<String>) -> Self {
         Self::new(Method::GET, path)
@@ -78,7 +114,7 @@ pub fn aborted() -> ServiceError {
 pub async fn send(client: &reqwest::Client, origin: &str, token: Option<&str>, call: &Call) -> Result<Option<Value>> {
     let exchange = async {
         let mut request = client
-            .request(call.method.clone(), format!("{origin}/api/desktop{}", call.path))
+            .request(call.method.clone(), format!("{origin}{}", call.path))
             .header("x-outpost-request", "1");
         if let Some(token) = token {
             request = request.bearer_auth(token);
@@ -168,6 +204,22 @@ pub fn encode(value: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn server_addresses_keep_explicit_schemes_and_default_to_https_for_remote_hosts() {
+        let client = client().unwrap();
+        for (address, origin) in [
+            ("outpost.example:8443", "https://outpost.example:8443"),
+            ("https://localhost:8443", "https://localhost:8443"),
+            ("http://127.0.0.1:6620", "http://127.0.0.1:6620"),
+            ("http://[::1]:6620", "http://[::1]:6620"),
+        ] {
+            assert_eq!(resolve_server_address(&client, address).await.unwrap(), origin);
+        }
+        for address in ["http://outpost.example", "ftp://localhost", "//localhost", "localhost/path", "user@localhost"] {
+            assert!(resolve_server_address(&client, address).await.is_err(), "{address}");
+        }
+    }
 
     #[test]
     fn refusals_keep_the_details_clients_know() {

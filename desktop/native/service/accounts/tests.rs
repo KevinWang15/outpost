@@ -8,7 +8,7 @@ use super::{
     *,
 };
 use crate::service::{context_of, report};
-use std::{collections::VecDeque, path::Path, sync::atomic::Ordering, time::Duration};
+use std::{collections::VecDeque, path::Path, sync::atomic::{AtomicBool, Ordering}, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -470,6 +470,52 @@ fn fixture() -> Arc<Mutex<Fixture>> {
 }
 
 #[tokio::test]
+async fn local_discovery_announces_outpost_only_while_it_is_running() {
+    let running = Arc::new(AtomicBool::new(true));
+    let server = Server::answering({
+        let running = running.clone();
+        move |_, request| {
+            assert!(request.is("GET", "/api/auth/session"));
+            assert_eq!(request.authorization, None);
+            if running.load(Ordering::Relaxed) {
+                Reply::Json(200, json!({"mode":"local","user":null}))
+            } else {
+                Reply::Json(200, json!({"status":"ok"}))
+            }
+        }
+    }).await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = Harness::start(dir.path()).await;
+    h.wait(|e| e["event"] == "accounts" && e["localServerRunning"] == false).await;
+    let accounts = h.accounts.clone();
+    let discovery = tokio::spawn(async move { accounts.watch_local_server(&server.origin).await });
+    h.wait(|e| e["localServerRunning"] == true).await;
+
+    running.store(false, Ordering::Relaxed);
+    h.wait(|e| e["localServerRunning"] == false && e["event"] == "accounts").await;
+    h.accounts.lifetime.cancel();
+    discovery.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_bare_loopback_address_signs_in_over_http_when_https_is_unavailable() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = fixture();
+    let (logouts, _) = mpsc::unbounded_channel();
+    let server = sign_in_server(fixture.clone(), logouts).await;
+    let mut h = Harness::start(dir.path()).await;
+    let address = server.origin.strip_prefix("http://").unwrap();
+
+    h.send(json!({ "op": "login", "origin": address }));
+    approve(&mut h, &fixture, &server.origin, true).await;
+    let catalogue = h.wait(|e| e["event"] == "accounts" && count(&e["accounts"]) == 1).await;
+    assert_eq!(catalogue["accounts"][0]["origin"], server.origin);
+    let probe = &server.seen()[0];
+    assert!(probe.is("HEAD", "/health"));
+    assert_eq!(probe.authorization, None);
+}
+
+#[tokio::test]
 async fn browser_sign_in_trust_renewal_account_change_and_sign_out() {
     let dir = tempfile::tempdir().unwrap();
     let fixture = fixture();
@@ -548,6 +594,8 @@ async fn browser_sign_in_trust_renewal_account_change_and_sign_out() {
             _ => {}
         }
     }
+    let key = format!(r#"["{origin}","second","machine","session"]"#);
+    h.wait(|e| e["event"] == "accounts" && e["recent"][0]["id"] == key).await;
     let recent = read(&dir.path().join("recent-sessions.json"));
     let owners: Vec<&Value> = recent.as_array().unwrap().iter().map(|entry| &entry["accountId"]).collect();
     assert_eq!(owners, [&json!("second")]);

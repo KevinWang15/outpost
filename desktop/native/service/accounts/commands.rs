@@ -2,6 +2,7 @@
 //! sign-in, opening sessions, preferences, and the session and proxy forms.
 use super::{
     Accounts,
+    api,
     auth::{Entry, SessionChoice, parse_entry, random_uuid, saved_session, server_origin, valid_uuid},
     prefs::{Preferences, scrollback_lines},
     sessions::{Change, EditForm, NewForm},
@@ -208,6 +209,7 @@ impl Accounts {
                 self.refresh().await;
             }
             Command::Login { origin } => {
+                let origin = api::resolve_server_address(&self.client, &origin).await?;
                 self.connect(Entry::server(origin)).await?;
                 self.refresh().await;
             }

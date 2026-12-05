@@ -229,6 +229,8 @@ async fn run(dir: PathBuf, outbox: Outbox, requests: async_channel::Receiver<Val
     accounts.attach_panes(panes.clone());
     let service = Service { outbox: outbox.clone(), accounts, panes, tasks: TaskTracker::new() };
     service.accounts.clone().begin();
+    let discovery = service.accounts.clone();
+    tokio::spawn(async move { discovery.watch_local_server(accounts::LOCAL_SERVER_ORIGIN).await });
     while let Ok(command) = requests.recv().await {
         service.dispatch(command);
     }

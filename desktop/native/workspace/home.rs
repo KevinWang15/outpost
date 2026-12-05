@@ -1,4 +1,5 @@
 use super::*;
+use crate::service::accounts::LOCAL_SERVER_ORIGIN;
 
 impl Workspace {
     pub(super) fn panel(&self, page: Page, cx: &mut Context<Self>) -> AnyElement {
@@ -495,7 +496,30 @@ impl Workspace {
         if signed_in {
             view = view.child(self.servers_view(cx));
         }
+        if self.can_add_local_server() {
+            view = view.child(self.local_server_view(cx));
+        }
         view.child(self.connect_view(signed_in, cx))
+    }
+
+    pub(super) fn can_add_local_server(&self) -> bool {
+        self.accounts["localServerRunning"] == true
+            && !items(&self.accounts["accounts"])
+                .iter()
+                .chain(items(&self.accounts["signIns"]))
+                .any(|entry| matches!(entry["origin"].as_str(), Some(LOCAL_SERVER_ORIGIN | "http://localhost:6620")))
+    }
+
+    fn local_server_view(&self, cx: &Context<Self>) -> Div {
+        col().gap(px(10.)).child(heading("Add local server")).child(
+            list_card().p(px(16.)).child(
+                row().flex_wrap().justify_between()
+                    .child(text("A local Outpost server is running at 127.0.0.1:6620.", 12.5, MUTED))
+                    .child(control_with_icon("Add server", LucideIcon::ExternalLink, true, true, cx, |s, _, _| {
+                        s.call(json!({"op":"login","origin":LOCAL_SERVER_ORIGIN}));
+                    })),
+            ),
+        )
     }
 
     fn recent_view(&self, cx: &mut Context<Self>) -> Div {

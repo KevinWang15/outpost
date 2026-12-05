@@ -2,7 +2,7 @@ import { desktopEntryUrl } from '../../shared/desktopAuth'
 import { pagePaths } from '../../shared/pages'
 import { Link } from '../ui/Link'
 
-const desktopReleases = 'https://github.com/KevinWang15/outpost/releases'
+const releases = 'https://github.com/KevinWang15/outpost/releases'
 
 export default function DesktopDownloadPage() {
   const macInstaller = import.meta.env.VITE_OUTPOST_MAC_ARM64_INSTALLER
@@ -18,7 +18,7 @@ export default function DesktopDownloadPage() {
       )}
       <a
         className={macInstaller ? 'button' : 'button primary'}
-        href={desktopReleases}
+        href={releases + '?q=desktop-v'}
         target="_blank"
         rel="noopener noreferrer"
       >
@@ -42,6 +42,11 @@ export default function DesktopDownloadPage() {
         Sign in through your browser and approve app access for 30 days. Connect several servers in the app and search
         all their sessions. The app never handles your password.
       </p>
+      <h2>Outpost All-in-One</h2>
+      <p>Run your own local server on port 6620. The installer includes Desktop, the server and Node.js.</p>
+      <a className="button" href={releases + '?q=all-in-one-v'} target="_blank" rel="noopener noreferrer">
+        Download Outpost All-in-One
+      </a>
       <Link href={pagePaths.workspace}>Back to machines</Link>
     </main>
   )

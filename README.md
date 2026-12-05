@@ -514,7 +514,10 @@ is retried after the native log changes. Use `tool: "deepseek"` to filter it.
 Open **Download Outpost Desktop** in the Connect dialog, or visit `/desktop`
 on your server. Download the matching macOS DMG (arm64 for Apple silicon,
 x64 for Intel) or Windows x64 installer from
-[GitHub releases](https://github.com/KevinWang15/outpost/releases).
+[Desktop releases](https://github.com/KevinWang15/outpost/releases?q=desktop-v).
+
+For a bundled local server and Node.js runtime, install
+[Outpost All-in-One](desktop/all-in-one/README.md). It has its own installers and release version.
 
 1. Drag Outpost into Applications on macOS or run the installer on Windows.
 2. Open Outpost once to register its links.

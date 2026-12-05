@@ -1,5 +1,8 @@
 # Run on a disposable Windows CI host. WSL 1 works without nested virtualization.
-param([Parameter(Mandatory)][string]$Installer)
+param(
+    [Parameter(Mandatory, ParameterSetName='Installer')][string]$Installer,
+    [Parameter(Mandatory, ParameterSetName='Runtime')][string]$Runtime
+)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $rootfs = Join-Path $env:RUNNER_TEMP 'ubuntu-base.tar.gz'
@@ -12,9 +15,17 @@ wsl.exe --import OutpostTest (Join-Path $env:LOCALAPPDATA 'OutpostTest') $rootfs
 try {
     wsl.exe --set-default OutpostTest
     wsl.exe --exec /bin/sh -ec 'command -v flock && command -v tar && command -v sha256sum'
+    if ($Runtime) {
+        python "$PSScriptRoot/smoke.py" wsl-runtime $Runtime
+        return
+    }
     $setup = Start-Process -Wait -PassThru -FilePath $Installer -ArgumentList '/S'
     if ($setup.ExitCode) { throw "Installer exited with $($setup.ExitCode)" }
     python "$PSScriptRoot/smoke.py" windows "$env:LOCALAPPDATA\Programs\Outpost All-in-One\Outpost.exe"
+} catch {
+    # Inspect the disposable distribution before unregistering it.
+    wsl.exe --cd $PSScriptRoot --exec /bin/sh ./runtime-diagnostics.sh
+    throw
 } finally {
     wsl.exe --unregister OutpostTest
 }

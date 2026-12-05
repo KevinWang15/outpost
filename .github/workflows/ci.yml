@@ -83,11 +83,25 @@ jobs:
 
   verify-all-in-one-windows:
     if: inputs.suite == 'verify-all-in-one-windows'
+    permissions:
+      contents: read
+      actions: read
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      - if: inputs.all_in_one_build_run != ''
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.all_in_one_build_run }}
+          name: runtime-windows-x64
+          path: ${{ runner.temp }}/runtime
+      - if: inputs.all_in_one_build_run != ''
+        shell: pwsh
+        run: ./desktop/all-in-one/test-windows.ps1 -Runtime "$env:RUNNER_TEMP/runtime"
       - name: Verify the published Windows installer with WSL
+        if: inputs.all_in_one_build_run == ''
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}

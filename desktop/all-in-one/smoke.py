@@ -129,6 +129,17 @@ def runtime(resources, env):
                 proc.wait(timeout=15)
 
 
+def wsl_runtime(resources, env):
+    process = subprocess.Popen(["wsl.exe", "--cd", resources, "--exec", "/bin/sh", "-x", "./start-server.sh", "."])
+    def ready():
+        if process.poll() is not None:
+            raise RuntimeError(f"WSL runtime exited with {process.returncode}")
+        return healthy()
+    wait_for(ready)
+    assert b"<html" in get("/").lower()
+    print("Verified WSL runtime startup and web UI")
+
+
 def windows(binary, env):
     resources = binary.parent / "resources/local-server"
     assert (resources / "runtime.tar.gz").stat().st_size > 0
@@ -166,4 +177,4 @@ if __name__ == "__main__":
         env = {**os.environ, "HOME": home, "OUTPOST_DESKTOP_DATA_DIR": str(Path(home) / "desktop")}
         if os.name != "nt":
             env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
-        {"runtime": runtime, "mac": mac, "windows": windows}[mode](*(Path(p).resolve() for p in paths), env)
+        {"runtime": runtime, "mac": mac, "windows": windows, "wsl-runtime": wsl_runtime}[mode](*(Path(p).resolve() for p in paths), env)

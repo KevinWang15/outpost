@@ -1,4 +1,4 @@
-# Run on a disposable Windows CI host. WSL 1 works without nested virtualization.
+# Run on a disposable Windows CI host.
 param(
     [Parameter(Mandatory, ParameterSetName='Installer')][string]$Installer,
     [Parameter(Mandatory, ParameterSetName='Runtime')][string]$Runtime
@@ -11,7 +11,8 @@ $expected = '242cd8898b33ea806ef5f13b1076ed7c76f9f989d18384452f7166692438ff1a'
 if ((Get-FileHash -Algorithm SHA256 $rootfs).Hash -ne $expected) { throw 'Unexpected Ubuntu Base checksum' }
 
 # WSL 1 stores Linux metadata on NTFS. The runner workspace can use ReFS.
-wsl.exe --import OutpostTest (Join-Path $env:LOCALAPPDATA 'OutpostTest') $rootfs --version 1
+$version = if ($env:OUTPOST_TEST_WSL_VERSION) { $env:OUTPOST_TEST_WSL_VERSION } else { '2' }
+wsl.exe --import OutpostTest (Join-Path $env:LOCALAPPDATA 'OutpostTest') $rootfs --version $version
 try {
     wsl.exe --set-default OutpostTest
     wsl.exe --exec /bin/sh -ec 'command -v flock && command -v tar && command -v sha256sum'

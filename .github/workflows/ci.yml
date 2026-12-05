@@ -16,6 +16,11 @@ on:
         description: Optional completed All-in-One build run to publish
         type: string
         default: ''
+      wsl_test_version:
+        description: WSL version for a focused Windows installer or runtime check
+        type: choice
+        options: ['2', '1']
+        default: '2'
       terminal_tests:
         description: Run tests when building Outpost machine service
         type: boolean
@@ -83,6 +88,8 @@ jobs:
 
   verify-all-in-one-windows:
     if: inputs.suite == 'verify-all-in-one-windows'
+    env:
+      OUTPOST_TEST_WSL_VERSION: ${{ inputs.wsl_test_version }}
     permissions:
       contents: read
       actions: read

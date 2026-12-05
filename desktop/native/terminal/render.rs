@@ -658,8 +658,13 @@ mod tests {
 
     #[test]
     fn shaped_ascii_positions_align_with_cell_grid_after_fallback_glyphs() {
-        let platform = gpui_platform::current_platform(false);
-        let ts = WindowTextSystem::new(Arc::new(TextSystem::new(platform.text_system())));
+        // The macOS windowing platform requires the main thread. Core Text can
+        // shape glyphs directly on the test thread.
+        #[cfg(target_os = "macos")]
+        let text_system = Arc::new(gpui_apple::AppleTextSystem::new());
+        #[cfg(not(target_os = "macos"))]
+        let text_system = gpui_platform::current_platform(false).text_system();
+        let ts = WindowTextSystem::new(Arc::new(TextSystem::new(text_system)));
         let font_size = px(13.5);
         let id = ts.resolve_font(&terminal_font(Flags::empty()));
         let cw = ts.advance(id, font_size, 'M').unwrap().width;

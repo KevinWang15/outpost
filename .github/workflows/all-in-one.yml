@@ -132,14 +132,15 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       BUILD_RUN: ${{ inputs.build_run || github.run_id }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
       - uses: actions/checkout@v7
       - name: Identify the source that produced the installers
         run: |
           [[ "$BUILD_RUN" =~ ^[0-9]+$ ]]
           run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN")
-          jq -e '.event == "workflow_dispatch" and .path == ".github/workflows/ci.yml"
-            and (.head_branch == "v3" or (.head_branch | startswith("all-in-one-v")))' <<< "$run" >/dev/null
+          jq -e --arg branch "$DEFAULT_BRANCH" '.event == "workflow_dispatch" and .path == ".github/workflows/ci.yml"
+            and (.head_branch == $branch or (.head_branch | startswith("all-in-one-v")))' <<< "$run" >/dev/null
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN/jobs?per_page=100" |
             jq -e '[.jobs[] | select(.name | startswith("all-in-one / package ("))] |
               length == 3 and all(.conclusion == "success")' >/dev/null

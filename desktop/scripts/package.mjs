@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 
 const desktop = fileURLToPath(new URL('../', import.meta.url))
 const root = dirname(desktop.replace(/\/$/, ''))
@@ -67,35 +67,12 @@ try {
     const base = join(output, `${product}-${version}-mac-${process.arch}`)
     run('ditto', ['-c', '-k', '--keepParent', app, base + '.zip'])
     if (!process.argv.includes('--app-only')) {
-      if (allInOne) {
-        const design = join(desktop, 'packaging/dmg')
-        const background = join(staging, 'background.png')
-        const retina = join(staging, 'background@2x.png')
-        run(process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', [
-          '--headless',
-          '--no-first-run',
-          '--disable-extensions',
-          '--hide-scrollbars',
-          '--user-data-dir=' + join(staging, 'chrome'),
-          '--window-size=660,360',
-          '--force-device-scale-factor=2',
-          '--screenshot=' + retina,
-          pathToFileURL(join(design, 'background.html')).href,
-        ])
-        run('sips', ['-z', '360', '660', retina, '--out', background])
-        run('dmgbuild', [
-          '-s',
-          join(design, 'settings.py'),
-          '-D',
-          'app=' + app,
-          '-D',
-          'background=' + background,
-          product,
-          base + '.dmg',
-        ])
-      } else {
-        run('hdiutil', ['create', '-ov', '-format', 'UDZO', '-volname', product, '-srcfolder', staging, base + '.dmg'])
-      }
+      run(process.execPath, [
+        join(desktop, 'scripts/mac-disk-image.mjs'),
+        app,
+        base + '.dmg',
+        allInOne ? 'bundle' : 'desktop',
+      ])
     }
     run('ditto', [app, join(output, product + '.app')])
   } else if (process.platform === 'win32') {

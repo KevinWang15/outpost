@@ -6,6 +6,10 @@ on:
       build_run:
         type: string
         default: ''
+      notarize:
+        description: Produce notarized Mac downloads
+        type: boolean
+        default: false
       publish:
         type: boolean
         default: false
@@ -158,9 +162,23 @@ jobs:
           $installer = (Get-ChildItem "$env:RUNNER_TEMP/installer/*.exe").FullName
           ./desktop/all-in-one/test-windows.ps1 -Installer $installer
 
+  notarize:
+    needs: package
+    if: (inputs.notarize || inputs.publish) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
+    uses: ./.github/workflows/mac-release.yml
+    with:
+      product: all-in-one
+      arch: ${{ matrix.arch }}
+
   publish:
-    if: always() && inputs.publish && needs.windows-test.result == 'success'
-    needs: windows-test
+    if: >-
+      always() && !cancelled() && inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      && needs.windows-test.result == 'success' && (needs.notarize.result == 'success' || (inputs.build_run != '' && needs.notarize.result == 'skipped'))
+    needs: [windows-test, notarize]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -176,25 +194,25 @@ jobs:
           [[ "$BUILD_RUN" =~ ^[0-9]+$ ]]
           run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN")
           jq -e --arg branch "$DEFAULT_BRANCH" '.event == "workflow_dispatch" and .path == ".github/workflows/ci.yml"
-            and (.head_branch == $branch or (.head_branch | startswith("outpost-v")))' <<< "$run" >/dev/null
+            and .head_branch == $branch and .head_repository.full_name == env.GITHUB_REPOSITORY' <<< "$run" >/dev/null
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN/jobs?per_page=100" |
             jq -e '[.jobs[] | select(.name | startswith("all-in-one / package ("))] |
               length == 5 and all(.conclusion == "success")' >/dev/null
           source=$(jq -r .head_sha <<< "$run")
           git fetch --depth 1 origin "$source"
           git checkout --detach "$source"
-          version=$(cat desktop/all-in-one/VERSION)
-          tag="outpost-v$version"
-          if ! git ls-remote --exit-code origin "refs/tags/$tag" >/dev/null; then
-            git push origin "$source:refs/tags/$tag"
-          fi
-          git fetch origin "refs/tags/$tag:refs/tags/$tag"
-          test "$(git rev-parse "$tag^{commit}")" = "$source"
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
           run-id: ${{ env.BUILD_RUN }}
-          pattern: outpost-all-in-one-*
+          pattern: outpost-all-in-one-{linux-*,windows-*}
+          path: installers
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.BUILD_RUN }}
+          pattern: notarized-all-in-one-mac-*
           path: installers
           merge-multiple: true
       - name: Publish Outpost installers
@@ -202,7 +220,14 @@ jobs:
           version=$(cat desktop/all-in-one/VERSION)
           base="Outpost-$version"
           files=("$base"-mac-{arm64,x64}.{dmg,zip} "$base-windows-x64.exe" "$base"-linux-{amd64,arm64}.{run,deb})
+          (cd installers && sha256sum "${files[@]}" > SHA256SUMS)
+          source=$(git rev-parse HEAD)
+          tag="outpost-v$version"
+          if ! git ls-remote --exit-code origin "refs/tags/$tag" >/dev/null; then
+            git push origin "$source:refs/tags/$tag"
+          fi
+          git fetch origin "refs/tags/$tag:refs/tags/$tag"
+          test "$(git rev-parse "$tag^{commit}")" = "$source"
           cd installers
-          sha256sum "${files[@]}" > SHA256SUMS
           gh release create "outpost-v$version" "${files[@]}" SHA256SUMS --verify-tag --prerelease --latest=false \
             --title "Outpost $version" --notes-file ../desktop/all-in-one/README.md

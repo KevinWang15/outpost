@@ -1,0 +1,94 @@
+name: Mac release signing
+
+on:
+  workflow_dispatch: {} # Check signing credentials on one Apple silicon runner.
+  workflow_call:
+    inputs:
+      product:
+        type: string
+        required: true
+      arch:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  submit:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: macos-latest
+    environment: macos-signing
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - if: inputs.product != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: outpost-${{ inputs.product }}-mac-${{ inputs.arch }}
+          path: ${{ runner.temp }}/preview
+      - if: inputs.product == 'all-in-one'
+        run: pipx install dmgbuild==1.6.7
+      - name: Import the release identity and validate Apple credentials
+        env:
+          MAC_CERTIFICATE_P12: ${{ secrets.MAC_CERTIFICATE_P12 }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          MAC_NOTARY_APPLE_ID: ${{ secrets.MAC_NOTARY_APPLE_ID }}
+          MAC_NOTARY_APP_PASSWORD: ${{ secrets.MAC_NOTARY_APP_PASSWORD }}
+          MAC_TEAM_ID: ${{ secrets.MAC_TEAM_ID }}
+        run: bash desktop/scripts/mac-keychain.sh sign
+      - name: Verify the Developer ID signature
+        if: inputs.product == ''
+        run: |
+          printf 'int main(void) { return 0; }\n' | clang -x c - -o "$RUNNER_TEMP/signing-check"
+          codesign --force --timestamp --options runtime --sign "$MAC_SIGN_IDENTITY" "$RUNNER_TEMP/signing-check"
+          codesign --verify --strict "$RUNNER_TEMP/signing-check"
+      - name: Sign and submit the installer
+        if: inputs.product != ''
+        env:
+          PRODUCT: ${{ inputs.product }}
+        run: python3 desktop/scripts/mac-release.py prepare "$RUNNER_TEMP"/preview/*.zip "$RUNNER_TEMP/submission" "$PRODUCT"
+      - if: always()
+        run: test ! -f "$RUNNER_TEMP/outpost-release.keychain-db" || security delete-keychain "$RUNNER_TEMP/outpost-release.keychain-db"
+      - if: inputs.product != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: submission-${{ inputs.product }}-mac-${{ inputs.arch }}
+          path: ${{ runner.temp }}/submission/
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+
+  finish:
+    if: inputs.product != ''
+    needs: submit
+    environment: macos-signing
+    runs-on: ${{ inputs.arch == 'x64' && 'macos-15-intel' || 'macos-latest' }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: submission-${{ inputs.product }}-mac-${{ inputs.arch }}
+          path: ${{ runner.temp }}/submission
+      - name: Validate Apple credentials
+        env:
+          MAC_NOTARY_APPLE_ID: ${{ secrets.MAC_NOTARY_APPLE_ID }}
+          MAC_NOTARY_APP_PASSWORD: ${{ secrets.MAC_NOTARY_APP_PASSWORD }}
+          MAC_TEAM_ID: ${{ secrets.MAC_TEAM_ID }}
+        run: bash desktop/scripts/mac-keychain.sh verify
+      - name: Check Apple’s ticket, staple both downloads and verify Gatekeeper
+        run: python3 desktop/scripts/mac-release.py finish "$RUNNER_TEMP/submission" "$RUNNER_TEMP/notarized"
+      - if: always()
+        run: test ! -f "$RUNNER_TEMP/outpost-release.keychain-db" || security delete-keychain "$RUNNER_TEMP/outpost-release.keychain-db"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: notarized-${{ inputs.product }}-mac-${{ inputs.arch }}
+          path: ${{ runner.temp }}/notarized/
+          retention-days: 14
+          compression-level: 0
+          if-no-files-found: error

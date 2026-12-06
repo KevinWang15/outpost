@@ -152,7 +152,8 @@ def installed(binary, env):
     else:
 
         def listener():
-            return int(subprocess.check_output(['fuser', '6620/tcp'], stderr=subprocess.DEVNULL))
+            cmd = ['lsof', '-nP', '-tiTCP:6620', '-sTCP:LISTEN'] if sys.platform == 'darwin' else ['fuser', '6620/tcp']
+            return int(subprocess.check_output(cmd, stderr=subprocess.DEVNULL))
 
     pid = listener()
     try:

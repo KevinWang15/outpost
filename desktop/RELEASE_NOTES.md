@@ -34,4 +34,4 @@ Outpost Desktop connects to sessions on your machines and opens local shells alo
 - **Intel Mac:** download `Outpost-1.3.8-mac-x64.dmg`.
 - **Windows x64:** download `Outpost-1.3.8-windows-x64.exe`.
 
-On macOS, drag Outpost to Applications and open it once. These previews have no Developer ID signature or notarization; after the first launch attempt, use **System Settings → Privacy & Security → Open Anyway** if macOS blocks the app. Windows may show **SmartScreen → More info → Run anyway**. `SHA256SUMS` lists the artifact checksums.
+On macOS, drag Outpost into your home Applications folder and open it once. Mac release downloads include an Apple notarization ticket. Windows may show a SmartScreen prompt. `SHA256SUMS` lists the artifact checksums.

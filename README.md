@@ -513,7 +513,11 @@ For a bundled local server and Node.js runtime, install
 [Outpost](desktop/all-in-one/README.md). It has its own installers and release version.
 
 In GitHub Actions, dispatch **CI** with `suite=desktop` or `suite=all-in-one` to build the corresponding installers.
-For a bundled Outpost release, build the installers first. To publish a verified build, dispatch CI with its run ID and `publish_preview=true`. The workflow tags the exact source commit using `desktop/all-in-one/VERSION`. The macOS packaging step renders the Finder background from HTML Canvas using Google Chrome and lays out the DMG with `dmgbuild` 1.6.7.
+On `main`, select `notarize_macos=true` for signed Mac downloads without publishing. Selecting `publish_preview=true` also requires notarized downloads. To publish an existing bundled build, provide the run ID of a notarized build from `main`. The workflow tags its exact commit using `desktop/all-in-one/VERSION`.
+
+Both Mac architectures use the GitHub environment `macos-signing`, restricted to the `main` branch. Its secrets are `MAC_CERTIFICATE_P12` (base64-encoded Developer ID Application identity), `MAC_CERTIFICATE_PASSWORD`, `MAC_TEAM_ID`, `MAC_NOTARY_APPLE_ID`, and `MAC_NOTARY_APP_PASSWORD` (Apple app-specific password). Run **Actions → Mac release signing → Run workflow** to validate credentials after setup or renewal. This check uses one Mac runner and produces no installer.
+
+A signing build submits each architecture to Apple once. If Apple takes longer than the ten-minute wait, choose **Re-run failed jobs** on the original run within seven days. The job uses the saved submission ID. Release artifacts named `notarized-*` contain the verified DMG and ZIP.
 
 1. On macOS, drag Outpost into your home Applications folder (`~/Applications`). On Windows, run the per-user installer. For the bundled app on Ubuntu Desktop, run the `.run` installer as your regular user.
 2. Open Outpost once to register its links.

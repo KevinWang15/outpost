@@ -10,4 +10,4 @@ Open **Outpost**, then choose **Add local server** to connect. The app reuses a 
 
 The server stores your data in `~/.outpost` in the account running the server, including `%USERPROFILE%\.outpost` for native Windows workspaces. Saved server connections and browser sign-in are shared with the standalone terminal. Coding agents are installed separately.
 
-The macOS preview is ad-hoc signed. If Gatekeeper blocks it, use **System Settings → Privacy & Security → Open Anyway** after the first launch attempt. The unsigned Windows installer may show a SmartScreen prompt. The release includes a SHA-256 checksum for each download.
+The release workflow signs the Mac installers with Developer ID and staples Apple’s notarization ticket to the DMG and the app inside the ZIP. The unsigned Windows installer may show a SmartScreen prompt. The release includes a SHA-256 checksum for each download.

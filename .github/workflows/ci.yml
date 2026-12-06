@@ -8,6 +8,10 @@ on:
         type: choice
         options: [none, full, desktop, all-in-one, verify-all-in-one-windows, terminal, verify-clipboard]
         default: none
+      notarize_macos:
+        description: Sign and notarize the Mac installers for a private build
+        type: boolean
+        default: false
       publish_preview:
         description: Publish the selected product release
         type: boolean
@@ -60,6 +64,7 @@ jobs:
       contents: write
     uses: ./.github/workflows/desktop.yml
     with:
+      notarize: ${{ inputs.notarize_macos }}
       publish: ${{ inputs.publish_preview }}
 
   terminal:
@@ -79,6 +84,7 @@ jobs:
     uses: ./.github/workflows/all-in-one.yml
     with:
       build_run: ${{ inputs.all_in_one_build_run }}
+      notarize: ${{ inputs.notarize_macos }}
       publish: ${{ inputs.publish_preview }}
 
   verify-all-in-one-windows:

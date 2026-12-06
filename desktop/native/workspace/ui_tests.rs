@@ -292,8 +292,41 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             });
         })?;
         render(&mut test);
-        // Render twice: the first frame measures the stage.
+        // Warm the decoded image so even the opening frame can show it.
         render(&mut test);
+        let image_extent = |shot: &image::RgbaImage| {
+            let mut extent = None::<(u32, u32, u32, u32)>;
+            for (x, y, pixel) in shot.enumerate_pixels() {
+                let [r, g, b, _] = pixel.0;
+                if (35..=45).contains(&r) && (115..=125).contains(&g) && (195..=205).contains(&b) {
+                    let (left, top, right, bottom) = extent.get_or_insert((x, y, x, y));
+                    *left = (*left).min(x);
+                    *top = (*top).min(y);
+                    *right = (*right).max(x);
+                    *bottom = (*bottom).max(y);
+                }
+            }
+            extent
+        };
+        for key in ["inline-image:shot", "shot"] {
+            test.update_window(viewer.into(), |root, w, cx| {
+                root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                    s.files.preview_id = Some(key.into());
+                    s.set_preview(Some((picture.clone(), (1600, 1200))));
+                    cx.notify();
+                });
+                w.draw(cx).clear(cx);
+            })?;
+            let mut frames = vec![image_extent(&test.capture_screenshot(viewer.into())?)];
+            for _ in 0..2 {
+                render(&mut test);
+                frames.push(image_extent(&test.capture_screenshot(viewer.into())?));
+            }
+            assert!(
+                frames[0].is_some() && frames.iter().all(|frame| *frame == frames[0]),
+                "{key}: expected stable image bounds from the opening frame, got {frames:?}"
+            );
+        }
         let state = |test: &mut HeadlessAppContext| {
             test.update_window(viewer.into(), |root, _, cx| {
                 let s = root.downcast::<Workspace>().unwrap().read(cx);

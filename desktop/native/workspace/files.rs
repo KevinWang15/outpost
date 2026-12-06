@@ -820,10 +820,10 @@ impl Workspace {
         cx: &Context<Self>,
     ) -> AnyElement {
         let this = cx.weak_entity();
-        // Pointer math and zoom need the stage's size; when it changes (the viewer
-        // opened, or the window resized), draw again with the new size.
-        let probe = canvas(
+        let picture = canvas(
             move |bounds, w, cx| {
+                // Input and the zoom readout use the last measured bounds. Place
+                // the picture using this frame's layout, including on resize.
                 let _ = this.update(cx, |s, cx| {
                     if s.files.stage != Some(bounds) {
                         s.files.stage = Some(bounds);
@@ -831,36 +831,36 @@ impl Workspace {
                         w.request_animation_frame();
                     }
                 });
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .size_full();
-        let picture = img(image).with_fallback(|| {
-            text(
-                "Could not display this image. Use Save as… to open it locally.",
-                14.,
-                TEXT,
-            )
-            .into_any_element()
-        });
-        let stage = self.files.stage.map(stage_size);
-        let picture = match stage {
-            Some(stage) => {
-                let (origin, shown) = view.frame(stage);
-                picture
-                    .absolute()
-                    .left(px(origin.x))
-                    .top(px(origin.y))
+                let (origin, shown) = view.frame(stage_size(bounds));
+                let mut picture = img(image)
                     .w(px(shown.width))
                     .h(px(shown.height))
                     .object_fit(ObjectFit::Fill)
-            }
-            // The stage is measured on the first frame the viewer shows; the image
-            // appears on the next, placed for the stage as it is now.
-            None => picture.size_full().opacity(0.),
-        };
-        let grabbable = stage.is_some_and(|stage| view.can_pan(stage));
+                    .with_fallback(|| {
+                        text(
+                            "Could not display this image. Use Save as… to open it locally.",
+                            14.,
+                            TEXT,
+                        )
+                        .into_any_element()
+                    })
+                    .into_any_element();
+                picture.prepaint_as_root(
+                    bounds.origin + origin.map(px),
+                    shown.map(|length| AvailableSpace::Definite(px(length))),
+                    w,
+                    cx,
+                );
+                picture
+            },
+            |_, mut picture, w, cx| picture.paint(w, cx),
+        )
+        .absolute()
+        .size_full();
+        let grabbable = self
+            .files
+            .stage
+            .is_some_and(|bounds| view.can_pan(stage_size(bounds)));
         div()
             .id("image-stage")
             .relative()
@@ -955,7 +955,6 @@ impl Workspace {
                     cx.notify();
                 }),
             )
-            .child(probe)
             .child(picture)
             .into_any_element()
     }
@@ -1059,11 +1058,15 @@ impl Workspace {
     fn zoom_controls(&self, cx: &Context<Self>) -> Option<Div> {
         let view = self.files.view?;
         self.files.preview.as_ref()?;
-        let stage = self.files.stage.map(stage_size)?;
+        // Lay out the controls even before the stage is measured so displaying
+        // its percentage cannot take height away from the opening image.
+        let stage = self.files.stage.map(stage_size);
         let shown = self.files.zooming.map_or(view, |(_, _, to)| to);
         let fitted = shown.fitted();
-        let fit = shown.fit(stage);
-        let scale = shown.scale(stage);
+        let percent = stage.map_or_else(|| "…".into(), |s| format!("{}%", shown.percent(s)));
+        let can_zoom_in = stage.is_some_and(|s| {
+            shown.scale(s) < image_view::MAX_SCALE.max(shown.fit(s)) * 0.9999
+        });
         let center = point(0., 0.);
         Some(
             row()
@@ -1071,7 +1074,7 @@ impl Workspace {
                 .mr(px(10.))
                 .child(
                     action("zoom-out", LucideIcon::ZoomOut, "Zoom out (−)")
-                        .disabled(scale <= fit * 1.0001)
+                        .disabled(stage.is_none_or(|s| shown.scale(s) <= shown.fit(s) * 1.0001))
                         .on_click(cx.listener(move |s, _, w, cx| {
                             s.zoom_image(|v, st| v.zoom(1. / image_view::STEP, center, st), w, cx)
                         })),
@@ -1080,7 +1083,8 @@ impl Workspace {
                     Button::new("zoom-level")
                         .ghost()
                         .size(ComponentSize::Sm)
-                        .label(format!("{}%", shown.percent(stage)))
+                        .min_w(px(56.))
+                        .label(percent)
                         .tooltip_text(if fitted {
                             "Actual size (1)"
                         } else {
@@ -1092,7 +1096,7 @@ impl Workspace {
                 )
                 .child(
                     action("zoom-in", LucideIcon::ZoomIn, "Zoom in (+)")
-                        .disabled(scale >= image_view::MAX_SCALE.max(fit) * 0.9999)
+                        .disabled(!can_zoom_in)
                         .on_click(cx.listener(move |s, _, w, cx| {
                             s.zoom_image(|v, st| v.zoom(image_view::STEP, center, st), w, cx)
                         })),

@@ -6,8 +6,8 @@ on:
       suite:
         description: Checks to run
         type: choice
-        options: [full, desktop, all-in-one, verify-all-in-one-windows, terminal]
-        default: full
+        options: [none, full, desktop, all-in-one, verify-all-in-one-windows, terminal]
+        default: none
       publish_preview:
         description: Publish the selected product release
         type: boolean

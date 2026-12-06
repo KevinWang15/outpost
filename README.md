@@ -527,10 +527,10 @@ A signing build submits each architecture to Apple once. If Apple takes longer t
    app and approve access in your browser. A link from the workspace requires
    approval from the same account.
 
-These are **unsigned previews**. After the first launch attempt, macOS may
-require **System Settings → Privacy & Security → Open Anyway**. Windows may
-show **SmartScreen → More info → Run anyway**. Only proceed with a release
-you trust; release artifacts include checksums.
+Check the release notes for your product and version. Mac installers published by
+the signing workflow carry a Developer ID signature and an Apple notarization
+ticket. Older releases marked “unsigned preview” predate signing. Windows may
+show a SmartScreen prompt. Each release provides SHA-256 checksums.
 
 The desktop workspace opens your local shell on startup. Click **+** in the
 title bar to choose a local shell. Select **Outpost session…** in the same menu

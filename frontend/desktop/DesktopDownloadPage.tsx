@@ -38,8 +38,8 @@ export default function DesktopDownloadPage() {
         <li>Allow the browser to open Outpost, and confirm this server in the app on your first connection.</li>
       </ol>
       <p className="hint">
-        These are unsigned previews. macOS may require System Settings → Privacy &amp; Security → Open Anyway after the
-        first launch attempt. Windows may show a SmartScreen warning. Check the downloaded release before continuing.
+        The release notes list the signing status for your version of Outpost Desktop. Windows may show a SmartScreen
+        prompt when you open the installer.
       </p>
       <p>
         Sign in through your browser and approve app access for 30 days. Connect several servers in the app and search

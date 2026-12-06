@@ -170,10 +170,10 @@ function InstallDesktop({ platform }: { platform: Platform }) {
           </p>
           <p className="hint">
             {platform === 'mac'
-              ? 'Preview builds are unsigned. If macOS blocks the first launch, choose Open Anyway in System Settings → Privacy & Security.'
+              ? 'Check the release notes for the signing and notarization status of your Mac download.'
               : platform === 'windows'
-                ? 'Preview builds are unsigned, so Windows may show a SmartScreen warning.'
-                : 'Preview builds are unsigned. macOS may need Open Anyway in System Settings → Privacy & Security, and Windows may show a SmartScreen warning.'}
+                ? 'Windows may show a SmartScreen prompt when you open the installer.'
+                : 'The Mac release notes list the signing and notarization status. Windows may show a SmartScreen prompt.'}
           </p>
         </li>
         <li>

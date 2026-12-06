@@ -3,7 +3,7 @@
 # bind to port 6620 when another process starts between detection and launch.
 set -u
 if ! ./node --version >/dev/null; then
-  echo 'The bundled Node.js runtime could not execute. Windows requires an x64 WSL 2 distribution.' >&2
+  echo 'The bundled Node.js runtime could not execute.' >&2
   exit 1
 fi
 while :; do

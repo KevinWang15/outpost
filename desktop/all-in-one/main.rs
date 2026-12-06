@@ -89,12 +89,18 @@ fn server_command(exe: &Path) -> Result<Command> {
     }
     #[cfg(windows)]
     {
-        let resources = bin.join("resources/local-server");
-        let mut cmd = Command::new("wsl.exe");
-        // WSL translates the Windows working directory, including spaces and Unicode.
-        cmd.arg("--cd")
-            .arg(resources)
-            .args(["--exec", "/bin/sh", "./start-server.sh", "."]);
+        let powershell = PathBuf::from(std::env::var_os("SystemRoot").context("Find Windows")?)
+            .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+        let mut cmd = Command::new(powershell);
+        cmd.args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+        ])
+        .arg(bin.join("resources/windows-server/start-server.ps1"));
         Ok(cmd)
     }
 }
@@ -108,7 +114,7 @@ fn detach_standard_handles() -> Result<()> {
     };
 
     // CreateProcess inherits other inheritable handles even with redirected stdio.
-    // Keep the background WSL client from holding the launcher's caller's pipes open.
+    // Keep the background server from holding the launcher's caller's pipes open.
     for handle in [
         stdin().as_raw_handle(),
         stdout().as_raw_handle(),
@@ -157,10 +163,7 @@ fn ensure() -> Result<()> {
         if let Some(status) = child.try_wait()?
             && status.code() != Some(75)
         {
-            bail!(
-                "Local server setup failed. On Windows, check that your default distribution is x64 WSL 2 (for example, Ubuntu). See {}",
-                log.display()
-            );
+            bail!("Local server setup failed. See {}", log.display());
         }
         if Instant::now() >= deadline {
             bail!("Local server startup timed out. See {}", log.display());

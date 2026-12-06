@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs on the Mac or inside the user's default WSL distribution.
+# Starts the bundled server on macOS and Linux.
 set -eu
 umask 077
 resources=$1

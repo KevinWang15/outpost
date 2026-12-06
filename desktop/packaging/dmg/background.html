@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install Outpost</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  canvas { display: block; width: 660px; height: 360px; }
+</style>
+<canvas width="1320" height="720" aria-label="Install Outpost. Drag Outpost to Applications."></canvas>
+<script>
+  // Finder positions the actual file icons over this 660 × 360 point artwork.
+  const canvas = document.querySelector('canvas');
+  const ctx = canvas.getContext('2d');
+  ctx.scale(2, 2);
+  const width = 660;
+  const height = 360;
+
+  const paper = ctx.createLinearGradient(0, 0, width, height);
+  paper.addColorStop(0, '#fbfdff');
+  paper.addColorStop(0.58, '#f0f6fc');
+  paper.addColorStop(1, '#e2f4f5');
+  ctx.fillStyle = paper;
+  ctx.fillRect(0, 0, width, height);
+
+  function glow(x, y, radius, color) {
+    const wash = ctx.createRadialGradient(x, y, 0, x, y, radius);
+    wash.addColorStop(0, color);
+    wash.addColorStop(1, 'transparent');
+    ctx.fillStyle = wash;
+    ctx.fillRect(0, 0, width, height);
+  }
+  glow(652, -48, 348, 'rgba(112, 178, 242, 0.31)');
+  glow(30, 366, 250, 'rgba(176, 217, 255, 0.19)');
+
+  // The quarter circles echo the signal in the Outpost icon.
+  const signal = ctx.createLinearGradient(395, 0, 660, 110);
+  signal.addColorStop(0, 'rgba(78, 133, 185, 0)');
+  signal.addColorStop(0.6, 'rgba(78, 133, 185, 0.11)');
+  signal.addColorStop(1, 'rgba(78, 133, 185, 0.19)');
+  ctx.strokeStyle = signal;
+  ctx.lineWidth = 1;
+  for (const radius of [62, 79, 106, 149, 213, 305]) {
+    ctx.beginPath();
+    ctx.arc(682, -61, radius, 0, Math.PI);
+    ctx.stroke();
+  }
+
+  const family = '-apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif';
+  ctx.fillStyle = '#152b40';
+  ctx.font = '650 38px ' + family;
+  ctx.fillText('Install Outpost', 44, 76);
+  ctx.fillStyle = '#476176';
+  ctx.font = '400 16px ' + family;
+  ctx.fillText('Drag Outpost to Applications.', 46, 106);
+
+  const arrow = ctx.createLinearGradient(279, 0, 380, 0);
+  arrow.addColorStop(0, '#bacfdc');
+  arrow.addColorStop(1, '#417e9f');
+  ctx.strokeStyle = arrow;
+  ctx.lineWidth = 2.6;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(284, 218);
+  ctx.lineTo(375, 218);
+  ctx.moveTo(366, 209);
+  ctx.lineTo(375, 218);
+  ctx.lineTo(366, 227);
+  ctx.stroke();
+</script>
+</html>

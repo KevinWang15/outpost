@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Outpost
+Comment=Open a terminal for your coding sessions
+Exec=/usr/bin/outpost %u
+Icon=outpost
+Terminal=false
+Categories=System;TerminalEmulator;
+MimeType=x-scheme-handler/outpost;

@@ -132,6 +132,9 @@ def runtime(resources, env):
 
 
 def installed(binary, env):
+    if os.name == 'nt':
+        # Reproduce a PowerShell 7 caller whose module path contains only its own modules.
+        env = {**env, 'PSMODULEPATH': str(Path(env['PROGRAMFILES']) / 'PowerShell/7/Modules')}
     probe_existing(binary, env)
     args = [binary, '--ensure-server']
     launch = subprocess.run(
@@ -146,6 +149,9 @@ def installed(binary, env):
         launch.check_returncode()
     assert healthy() and b'<html' in get('/').lower()
     if os.name == 'nt':
+        # The test's process-inspection commands run in Windows PowerShell 5.1.
+        inspector_env = os.environ.copy()
+        inspector_env.pop('PSMODULEPATH', None)
 
         def listener():
             return int(
@@ -155,7 +161,8 @@ def installed(binary, env):
                         '-NoProfile',
                         '-Command',
                         '(Get-NetTCPConnection -State Listen -LocalPort 6620).OwningProcess',
-                    ]
+                    ],
+                    env=inspector_env,
                 )
             )
     else:
@@ -192,6 +199,7 @@ def installed(binary, env):
                     '-Command',
                     f"(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').ParentProcessId",
                 ],
+                env=inspector_env,
                 text=True,
             ).strip()
             subprocess.run(['taskkill', '/PID', supervisor, '/T', '/F'], check=True)

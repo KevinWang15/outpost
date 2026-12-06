@@ -92,6 +92,8 @@ fn server_command(exe: &Path) -> Result<Command> {
         let powershell = PathBuf::from(std::env::var_os("SystemRoot").context("Find Windows")?)
             .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
         let mut cmd = Command::new(powershell);
+        // Windows PowerShell 5.1 must discover its own modules even when launched from PowerShell 7.
+        cmd.env_remove("PSModulePath");
         cmd.args([
             "-NoLogo",
             "-NoProfile",

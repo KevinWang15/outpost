@@ -1,0 +1,249 @@
+name: Release Outpost
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the verified installers and machine binaries as the latest official release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: outpost-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  machine:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+      - run: npx tsc --noEmit -p machine/tsconfig.json
+      - run: npm run build:terminal -- x64-glibc
+      - run: npm test
+      - run: npm run build:terminal -- arm64-glibc
+      - run: npm run build:terminal -- x64-musl
+      - run: npm run build:terminal -- arm64-musl
+      - run: npm run build:terminal -- darwin-x64
+      - run: npm run build:terminal -- darwin-arm64
+      - run: npm run build:terminal -- windows-x64
+      - run: npm run build:terminal -- windows-arm64
+      - name: Record checksums
+        working-directory: machine/dist
+        run: sha256sum outpost-terminal-* > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: machine-service
+          path: machine/dist/*
+          retention-days: 2
+          if-no-files-found: error
+
+  package:
+    needs: machine
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: windows-x64
+          - os: ubuntu-24.04
+            target: linux-amd64
+          - os: ubuntu-24.04-arm
+            target: linux-arm64
+          - os: macos-latest
+            target: mac-arm64
+          - os: macos-15-intel
+            target: mac-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      ONNXRUNTIME_NODE_INSTALL: skip
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run build:client && npm run build:server
+      - uses: actions/download-artifact@v4
+        with:
+          name: machine-service
+          path: ${{ runner.temp }}/machine
+      - shell: bash
+        env:
+          OUTPOST_TERMINAL_ASSET_DIR: ${{ runner.temp }}/machine
+        run: node desktop/all-in-one/build-runtime.mjs "${{ runner.temp }}/runtime"
+      - if: runner.os == 'Linux'
+        run: python3 desktop/all-in-one/smoke.py runtime "$RUNNER_TEMP/runtime"
+      - uses: dtolnay/rust-toolchain@stable
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig-dev libxkbcommon-x11-dev libwayland-dev patchelf xvfb xauth python3-gi gir1.2-gtk-3.0
+      - run: cargo build --manifest-path desktop/Cargo.toml --locked --release --features all-in-one --bins
+      - if: runner.os == 'macOS'
+        run: pipx install dmgbuild==1.6.7
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install nsis -y
+          "MAKENSIS=${env:ProgramFiles(x86)}\NSIS\makensis.exe" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - if: runner.os != 'Linux'
+        run: node desktop/scripts/package.mjs
+      - run: node desktop/scripts/package.mjs --all-in-one
+        env:
+          OUTPOST_BUNDLE_RUNTIME: ${{ runner.temp }}/runtime
+      - if: runner.os == 'Linux'
+        run: |
+          test "$(id -u)" != 0
+          export XDG_DATA_HOME="$RUNNER_TEMP/Outpost user data % test"
+          sh desktop/release/all-in-one/*.run
+          app="$XDG_DATA_HOME/outpost-app/current"
+          # GLib must resolve the desktop entry even when the install path contains field-code characters.
+          /usr/bin/python3 -c "from gi.repository import Gio; assert Gio.DesktopAppInfo.new('outpost.desktop')"
+          python3 desktop/all-in-one/smoke.py installed "$app/bin/Outpost"
+          sh desktop/release/all-in-one/*.run --uninstall
+          test ! -e "$app" && test ! -e "$XDG_DATA_HOME/applications/outpost.desktop"
+      - if: runner.os == 'macOS'
+        run: |
+          mount=$(mktemp -d)
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" desktop/release/all-in-one/*.dmg
+          trap 'hdiutil detach "$mount"' EXIT
+          test "$(readlink "$mount/Applications")" = /Applications
+          test -s "$mount/.DS_Store" && test -s "$mount/.background.tiff"
+          test "$(plutil -extract CFBundleDisplayName raw "$mount/Outpost.app/Contents/Info.plist")" = Outpost
+          codesign --verify --deep --strict "$mount/Outpost.app"
+          python3 desktop/all-in-one/smoke.py mac "$mount/Outpost.app/Contents/MacOS/Outpost" desktop/target/release/outpost
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          node --test tests/unit/windows-command.test.ts
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./desktop/all-in-one/test-windows.ps1 -Installer (Get-ChildItem desktop/release/all-in-one/*.exe).FullName
+      - if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: outpost-desktop-${{ matrix.target }}
+          path: desktop/release/*.zip
+          retention-days: 2
+          if-no-files-found: error
+          compression-level: 0
+      - if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: outpost-all-in-one-${{ matrix.target }}
+          path: desktop/release/all-in-one/*.zip
+          retention-days: 2
+          if-no-files-found: error
+          compression-level: 0
+      - if: runner.os != 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.target }}
+          path: |
+            desktop/release/*.exe
+            desktop/release/all-in-one/*.exe
+            desktop/release/all-in-one/*.deb
+            desktop/release/all-in-one/*.run
+          retention-days: 2
+          if-no-files-found: error
+          compression-level: 0
+
+  notarize:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        product: [desktop, all-in-one]
+        arch: [arm64, x64]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/mac-release.yml
+    secrets:
+      MAC_CERTIFICATE_P12: ${{ secrets.MAC_CERTIFICATE_P12 }}
+      MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+      MAC_NOTARY_APPLE_ID: ${{ secrets.MAC_NOTARY_APPLE_ID }}
+      MAC_NOTARY_APP_PASSWORD: ${{ secrets.MAC_NOTARY_APP_PASSWORD }}
+      MAC_TEAM_ID: ${{ secrets.MAC_TEAM_ID }}
+    with:
+      product: ${{ matrix.product }}
+      arch: ${{ matrix.arch }}
+
+  publish:
+    if: inputs.publish
+    needs: notarize
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installers-*
+          path: downloads
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: notarized-*
+          path: downloads
+      - uses: actions/download-artifact@v4
+        with:
+          name: machine-service
+          path: machine
+      - name: Check and publish all release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node --input-type=module -e "import { outpostVersion } from './shared/outpostRelease.ts'; console.log(outpostVersion)")
+          desktop=$(sed -n 's/^version = "\(.*\)"$/\1/p' desktop/Cargo.toml | head -1)
+          tag="outpost-v$version"
+          mkdir release
+          find downloads -type f -exec mv -t release -- {} +
+          (cd machine && sha256sum --check --strict SHA256SUMS)
+          cp machine/outpost-terminal-* release/
+          cd release
+          bundled="Outpost-$version"
+          standalone="Outpost-Desktop-$desktop"
+          files=("$bundled"-mac-{arm64,x64}.{dmg,zip} "$bundled-windows-x64.exe" "$bundled"-linux-{amd64,arm64}.{run,deb}
+                 "$standalone"-mac-{arm64,x64}.{dmg,zip} "$standalone-windows-x64.exe"
+                 outpost-terminal-{darwin-{arm64,x64},linux-{arm64,x64}-{glibc,musl},windows-{arm64,x64}.exe})
+          sha256sum "${files[@]}" > SHA256SUMS
+          test "$(find . -type f | wc -l)" -eq "$((${#files[@]} + 1))"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag"; then
+            git fetch origin "refs/tags/$tag:refs/tags/$tag"
+            test "$(git rev-parse "$tag^{commit}")" = "$GITHUB_SHA"
+          else
+            git push origin "$GITHUB_SHA:refs/tags/$tag"
+          fi
+          gh release create "$tag" "${files[@]}" SHA256SUMS --verify-tag --latest \
+            --title "Outpost $version" --notes-file ../desktop/RELEASE_NOTES.md
+
+  discard-staging:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Remove staging copies after publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq '.artifacts[].id' > "$RUNNER_TEMP/artifacts"
+          while read -r id; do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+          done < "$RUNNER_TEMP/artifacts"

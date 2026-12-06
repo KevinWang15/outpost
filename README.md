@@ -504,20 +504,11 @@ is retried after the native log changes. Use `tool: "deepseek"` to filter it.
 
 ### Outpost Desktop
 
-Open **Download Outpost Desktop** in the Connect dialog, or visit `/desktop`
-on your server. Download the matching macOS DMG (arm64 for Apple silicon,
-x64 for Intel) or Windows x64 installer from
-[Desktop releases](https://github.com/KevinWang15/outpost/releases?q=desktop-v).
+Visit `/desktop` on your server or open the [official Outpost release](https://github.com/KevinWang15/outpost/releases/latest). Choose **Outpost** for the native terminal with its own local server and Node.js, or **Outpost Desktop** for the standalone terminal. Both editions have macOS and Windows installers. The bundled app also supports Ubuntu Desktop.
 
-For a bundled local server and Node.js runtime, install
-[Outpost](desktop/all-in-one/README.md). It has its own installers and release version.
+In GitHub Actions, run **Release Outpost** manually on `main`. It builds both editions and the eight machine-service executables from the same commit, signs and notarizes the Mac downloads, and checks the Windows and Linux installers. Enable **publish** to create the official release with one checksum manifest. Set the release version in `shared/outpostRelease.ts` before publishing a new version.
 
-In GitHub Actions, dispatch **CI** with `suite=desktop` or `suite=all-in-one` to build the corresponding installers.
-On `main`, select `notarize_macos=true` for signed Mac downloads without publishing. Selecting `publish_preview=true` also requires notarized downloads. To sign installers from an existing bundled build, enter its `all_in_one_build_run` ID and select `notarize_macos`. The workflow verifies the original build came from `main` and reuses its installers. To publish a build that already contains notarized downloads, enter its build ID and select `publish_preview`. The workflow tags its exact commit using `desktop/all-in-one/VERSION`.
-
-Both Mac architectures use the GitHub environment `macos-signing`, restricted to the `main` branch. Its secrets are `MAC_CERTIFICATE_P12` (base64-encoded Developer ID Application identity), `MAC_CERTIFICATE_PASSWORD`, `MAC_TEAM_ID`, `MAC_NOTARY_APPLE_ID`, and `MAC_NOTARY_APP_PASSWORD` (Apple app-specific password). Run **Actions → Mac release signing → Run workflow** to validate credentials after setup or renewal. This check uses one Mac runner and produces no installer.
-
-A signing build submits each architecture to Apple once. If Apple takes longer than the ten-minute wait, choose **Re-run failed jobs** on the original run within seven days. The job uses the saved submission ID. Release artifacts named `notarized-*` contain the verified DMG and ZIP.
+Mac signing uses the `macos-signing` environment, restricted to `main`, with `MAC_CERTIFICATE_P12`, `MAC_CERTIFICATE_PASSWORD`, `MAC_TEAM_ID`, `MAC_NOTARY_APPLE_ID`, and `MAC_NOTARY_APP_PASSWORD`. Run **Mac release signing** manually to check credentials after renewal. If Apple takes longer than the signing job's wait, rerun failed jobs in the original release run while its submissions are retained.
 
 1. On macOS, drag Outpost into your home Applications folder (`~/Applications`). On Windows, run the per-user installer. For the bundled app on Ubuntu Desktop, run the `.run` installer as your regular user.
 2. Open Outpost once to register its links.

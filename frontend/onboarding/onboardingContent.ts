@@ -50,7 +50,7 @@ export interface OnboardingShortcut {
   other: readonly string[]
 }
 
-export const DESKTOP_RELEASES_URL = 'https://github.com/KevinWang15/outpost/releases'
+export { outpostReleasePage as DESKTOP_RELEASES_URL } from '../../shared/outpostRelease'
 
 export const ONBOARDING_TERMS: readonly OnboardingTerm[] = [
   {

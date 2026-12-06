@@ -6,25 +6,8 @@ on:
       suite:
         description: Checks to run
         type: choice
-        options: [none, full, desktop, all-in-one, verify-all-in-one-windows, terminal, verify-clipboard]
+        options: [none, full, verify-clipboard]
         default: none
-      notarize_macos:
-        description: Sign and notarize the Mac installers for a private build
-        type: boolean
-        default: false
-      publish_preview:
-        description: Publish the selected product release
-        type: boolean
-        default: false
-      all_in_one_build_run:
-        description: Optional completed Outpost installer build to publish
-        type: string
-        default: ''
-      terminal_tests:
-        description: Run tests when building Outpost machine service
-        type: boolean
-        default: true
-
 permissions:
   contents: read
 
@@ -57,79 +40,6 @@ jobs:
       - run: npx playwright install --with-deps chromium webkit
       - run: npm run test:ui
       - run: npm run test:mobile
-
-  desktop:
-    if: inputs.suite == 'desktop'
-    permissions:
-      actions: read
-      contents: write
-    uses: ./.github/workflows/desktop.yml
-    secrets:
-      MAC_CERTIFICATE_P12: ${{ secrets.MAC_CERTIFICATE_P12 }}
-      MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
-      MAC_NOTARY_APPLE_ID: ${{ secrets.MAC_NOTARY_APPLE_ID }}
-      MAC_NOTARY_APP_PASSWORD: ${{ secrets.MAC_NOTARY_APP_PASSWORD }}
-      MAC_TEAM_ID: ${{ secrets.MAC_TEAM_ID }}
-    with:
-      notarize: ${{ inputs.notarize_macos }}
-      publish: ${{ inputs.publish_preview }}
-
-  terminal:
-    if: inputs.suite == 'terminal'
-    permissions:
-      contents: write
-    uses: ./.github/workflows/terminal.yml
-    with:
-      publish: ${{ inputs.publish_preview }}
-      run_tests: ${{ inputs.terminal_tests }}
-
-  all-in-one:
-    if: inputs.suite == 'all-in-one'
-    permissions:
-      actions: read
-      contents: write
-    uses: ./.github/workflows/all-in-one.yml
-    secrets:
-      MAC_CERTIFICATE_P12: ${{ secrets.MAC_CERTIFICATE_P12 }}
-      MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
-      MAC_NOTARY_APPLE_ID: ${{ secrets.MAC_NOTARY_APPLE_ID }}
-      MAC_NOTARY_APP_PASSWORD: ${{ secrets.MAC_NOTARY_APP_PASSWORD }}
-      MAC_TEAM_ID: ${{ secrets.MAC_TEAM_ID }}
-    with:
-      build_run: ${{ inputs.all_in_one_build_run }}
-      notarize: ${{ inputs.notarize_macos }}
-      publish: ${{ inputs.publish_preview }}
-
-  verify-all-in-one-windows:
-    if: inputs.suite == 'verify-all-in-one-windows'
-    permissions:
-      contents: read
-      actions: read
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - if: inputs.all_in_one_build_run != ''
-        uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.all_in_one_build_run }}
-          name: outpost-all-in-one-windows-x64
-          path: ${{ runner.temp }}/installer
-      - if: inputs.all_in_one_build_run != ''
-        shell: pwsh
-        run: ./desktop/all-in-one/test-windows.ps1 -Installer (Get-ChildItem "$env:RUNNER_TEMP/installer/*.exe").FullName
-      - name: Verify the published native Windows installer
-        if: inputs.all_in_one_build_run == ''
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $version = (Get-Content desktop/all-in-one/VERSION).Trim()
-          $asset = "Outpost-$version-windows-x64.exe"
-          gh release download "outpost-v$version" --pattern $asset --dir "$env:RUNNER_TEMP"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./desktop/all-in-one/test-windows.ps1 -Installer (Join-Path $env:RUNNER_TEMP $asset)
 
   clipboard:
     if: inputs.suite == 'verify-clipboard'

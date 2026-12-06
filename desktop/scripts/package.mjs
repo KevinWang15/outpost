@@ -1,4 +1,5 @@
 // Package the host architecture. CI uses a matching Rust target for each installer.
+import { outpostVersion } from '../../shared/outpostRelease.ts'
 import { rustNotices } from './rust-notices.mjs'
 import { execFileSync } from 'node:child_process'
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
@@ -10,14 +11,13 @@ const desktop = fileURLToPath(new URL('../', import.meta.url))
 const root = dirname(desktop.replace(/\/$/, ''))
 const allInOne = process.argv.includes('--all-in-one')
 const product = 'Outpost'
+const assetName = allInOne ? product : 'Outpost-Desktop'
 const executable = allInOne ? 'outpost-all-in-one' : 'outpost'
 const profile = process.argv.includes('--debug') ? 'debug' : 'release'
 const cargo = JSON.parse(
   execFileSync('cargo', ['metadata', '--no-deps', '--format-version', '1'], { cwd: desktop, encoding: 'utf8' }),
 )
-const version = allInOne
-  ? (await readFile(join(desktop, 'all-in-one/VERSION'), 'utf8')).trim()
-  : cargo.packages.find(pkg => pkg.name === 'outpost-desktop').version
+const version = allInOne ? outpostVersion : cargo.packages.find(pkg => pkg.name === 'outpost-desktop').version
 const bin = join(cargo.target_directory, profile, executable + (process.platform === 'win32' ? '.exe' : ''))
 const output = join(desktop, 'release', ...(allInOne ? ['all-in-one'] : []))
 const staging = await mkdtemp(join(tmpdir(), 'outpost-package-'))
@@ -64,7 +64,7 @@ try {
     const info = plist.replace('@BUNDLE_ID@', allInOne ? 'dev.outpost.all-in-one' : 'dev.outpost.desktop')
     await writeFile(join(contents, 'Info.plist'), info.replaceAll('@VERSION@', version))
     run('codesign', ['--force', '--sign', '-', app])
-    const base = join(output, `${product}-${version}-mac-${process.arch}`)
+    const base = join(output, `${assetName}-${version}-mac-${process.arch}`)
     run('ditto', ['-c', '-k', '--keepParent', app, base + '.zip'])
     if (!process.argv.includes('--app-only')) {
       run(process.execPath, [
@@ -88,7 +88,7 @@ try {
     run(process.env.MAKENSIS || 'makensis', [
       `/DAPP=${app}`,
       `/DICON=${icon}`,
-      `/DOUT=${join(output, `${product}-${version}-windows-${process.arch}.exe`)}`,
+      `/DOUT=${join(output, `${assetName}-${version}-windows-${process.arch}.exe`)}`,
       ...(allInOne ? ['/DALL_IN_ONE'] : []),
       join(desktop, 'packaging', 'installer.nsi'),
     ])

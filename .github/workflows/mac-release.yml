@@ -15,9 +15,6 @@ on:
       MAC_TEAM_ID:
         required: true
     inputs:
-      build_run:
-        type: string
-        default: ''
       product:
         type: string
         required: true
@@ -43,7 +40,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ inputs.build_run || github.run_id }}
+          run-id: ${{ github.run_id }}
           name: outpost-${{ inputs.product }}-mac-${{ inputs.arch }}
           path: ${{ runner.temp }}/preview
       - if: inputs.product == 'all-in-one'

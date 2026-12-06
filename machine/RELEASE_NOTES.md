@@ -1,3 +1,7 @@
+# Outpost machine service 3.0.13
+
+Version 3.0.13 ships with Outpost 1.0.4. All eight machine binaries and their checksums are attached to the official Outpost release.
+
 # Outpost machine service 3.0.12
 
 Managed Kimi Code sessions use Kitty graphics by default so submitted images appear in both fullscreen and regular mode. Restart the session's terminal process after updating the machine service to apply its new environment.

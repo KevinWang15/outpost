@@ -1,8 +1,7 @@
 /** Release and protocol contract shared by the server, renderer and target binary. */
 export const terminalService = {
-  version: '3.0.12',
+  version: '3.0.13',
   protocol: 11,
-  repository: 'KevinWang15/outpost',
   scrollback: 10_000,
   maxCols: 400,
   maxRows: 200,

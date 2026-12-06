@@ -1,8 +1,7 @@
 import { desktopEntryUrl } from '../../shared/desktopAuth'
+import { outpostReleasePage, outpostVersion } from '../../shared/outpostRelease'
 import { pagePaths } from '../../shared/pages'
 import { Link } from '../ui/Link'
-
-const releases = 'https://github.com/KevinWang15/outpost/releases'
 
 export default function DesktopDownloadPage() {
   const macInstaller = import.meta.env.VITE_OUTPOST_MAC_ARM64_INSTALLER
@@ -18,7 +17,7 @@ export default function DesktopDownloadPage() {
       )}
       <a
         className={macInstaller ? 'button' : 'button primary'}
-        href={releases + '?q=desktop-v'}
+        href={outpostReleasePage}
         target="_blank"
         rel="noopener noreferrer"
       >
@@ -45,14 +44,14 @@ export default function DesktopDownloadPage() {
         Sign in through your browser and approve app access for 30 days. Connect several servers in the app and search
         all their sessions. The app never handles your password.
       </p>
-      <h2>Outpost All-in-One</h2>
+      <h2>Outpost with a local server</h2>
       <p>Run your own local server on port 6620. The installer includes Desktop, the server and Node.js.</p>
       <p>
         On Ubuntu Desktop, releases with a <code>.run</code> installer support installation in your home folder. Run{' '}
         <code>sh ./filename.run</code> with the downloaded filename, then open Outpost from the applications menu.
       </p>
-      <a className="button" href={releases + '?q=all-in-one-v'} target="_blank" rel="noopener noreferrer">
-        Download Outpost All-in-One
+      <a className="button" href={outpostReleasePage} target="_blank" rel="noopener noreferrer">
+        Download Outpost {outpostVersion}
       </a>
       <Link href={pagePaths.workspace}>Back to machines</Link>
     </main>

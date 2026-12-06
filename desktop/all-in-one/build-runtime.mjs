@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve, toNamespacedPath } from 'node:path'
 import process from 'node:process'
 import { URL, fileURLToPath } from 'node:url'
-import { terminalService } from '../../shared/terminalService.ts'
+import { outpostReleaseAssets } from '../../shared/outpostRelease.ts'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const output = resolve(process.argv[2])
@@ -57,8 +57,6 @@ try {
     }
   }
   await mkdir(machine)
-  const release =
-    'https://github.com/' + terminalService.repository + '/releases/download/terminal-v' + terminalService.version
   const fetchAsset = name =>
     process.env.OUTPOST_TERMINAL_ASSET_DIR
       ? copyFile(join(process.env.OUTPOST_TERMINAL_ASSET_DIR, name), join(machine, name))
@@ -72,10 +70,11 @@ try {
           '--retry-all-errors',
           '--output',
           join(machine, name),
-          release + '/' + name,
+          outpostReleaseAssets + '/' + name,
         ])
   await fetchAsset('SHA256SUMS')
   const sums = await readFile(join(machine, 'SHA256SUMS'), 'utf8')
+  const verified = []
   for (const platform of [
     'darwin-arm64',
     'darwin-x64',
@@ -93,7 +92,10 @@ try {
       .find(line => line.endsWith('  ' + file))
       ?.slice(0, 64)
     if ((await sha256(join(machine, file))) !== expected) throw Error('Invalid release checksum for ' + file)
+    verified.push(expected + '  ' + file)
   }
+  // The public manifest covers all downloads. The runtime carries only its own files.
+  await writeFile(join(machine, 'SHA256SUMS'), verified.join('\n') + '\n')
   const archive = join(output, windows ? 'runtime.zip' : 'runtime.tar.gz')
   if (windows) {
     await rm(archive, { force: true })

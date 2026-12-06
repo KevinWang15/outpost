@@ -677,9 +677,7 @@ leaves already-running sessions alone.
 
 `shared/terminalService.ts` defines the executable version, service protocol,
 and terminal bounds; the node protocol has its own version in
-`shared/machine.ts`. The manual `.github/workflows/terminal.yml` builds baseline x86_64 and ARM64
-binaries for glibc and musl, plus SHA256SUMS. Publishing creates an immutable
-`terminal-v<version>` release. Both v3 enrollment methods use these same assets.
+`shared/machine.ts`. The manual `release.yml` workflow builds eight x64 and ARM64 executables for Linux glibc and musl, macOS, and Windows. The official Outpost release contains these binaries and their SHA-256 checksums. Both v3 enrollment methods use these same assets.
 For SSH setup, the Outpost instance obtains the matching executable and checksum and
 transfers them to the machine. For outbound setup, the machine fetches its installer
 from Outpost. Setup checks SHA-256 and `--version` before renaming the verified
@@ -1533,7 +1531,7 @@ The table describes the existing test suites. The connectivity refactor also has
 | Mobile browser | `tests/browser/mobile/` via `npm run test:mobile`: Chromium phone and WebKit phone/tablet: touch controls, viewport changes, copy/paste, notifications, and resume; real PTY input and resize coverage |
 | Native desktop | `npm run test:desktop` exercises the session service (accounts, panes, restore conformance), reconnect and layout logic. `npm --prefix desktop run test:ui` exercises GPUI controls, native shell I/O and moving a live pane across windows. |
 | Chat | `tests/unit/chat-*.test.ts` (journal, transcript, mentions, cron and prompts); `tests/integration/node-chat.test.ts` (chat host through the node: conversation timeline, one driver, Outpost tools, files, queue, DeepSeek and Kimi); `tests/integration/chat.test.ts` (hub with real chat hosts: channels, floor passing, session messages, schedules); `tests/browser/chat.spec.ts`. A scripted ACP agent (`tests/fixtures/acp-agent-fixture.py`) stands in for the tools; no model is called |
-| Desktop packaging | Manual `desktop.yml` workflow builds macOS arm64/x64 and Windows x64 installers; OS integration still needs native manual verification |
+| Desktop packaging | Manual `release.yml` workflow packages both Desktop editions, checks supported platforms and verifies Mac notarization |
 
 Mobile automation uses real browser engines with emulated device sizes. Android swipes use Chromium's trusted
 touch input; WebKit swipe routing and keyboard occlusion use synthetic touch/VisualViewport events because

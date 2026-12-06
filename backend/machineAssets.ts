@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { SoftwareId } from '../shared/model'
+import { outpostReleaseAssets } from '../shared/outpostRelease'
 import { terminalService } from '../shared/terminalService'
 import { AppError } from './errors'
 
@@ -58,9 +59,7 @@ export class MachineAssets {
   }
   private async load(file: string): Promise<Asset> {
     const local = this.env.OUTPOST_TERMINAL_ASSET_DIR
-    const base =
-      this.env.OUTPOST_TERMINAL_RELEASE_BASE ??
-      `https://github.com/${terminalService.repository}/releases/download/terminal-v${terminalService.version}`
+    const base = this.env.OUTPOST_TERMINAL_RELEASE_BASE ?? outpostReleaseAssets
     const remote = async (name: string) => {
       if (new URL(base).protocol !== 'https:') throw new AppError('Machine release downloads require HTTPS.', 502)
       const response = await fetch(base.replace(/\/$/, '') + '/' + name, { signal: AbortSignal.timeout(300_000) })

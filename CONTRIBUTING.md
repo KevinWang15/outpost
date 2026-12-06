@@ -121,12 +121,7 @@ it too, since each simulated machine is its own account with its own `~/.outpost
 `npm run build:terminal -- arm64-glibc` (or `x64-musl`, `arm64-musl`) for other
 targets. The build pins Bun; the resulting executable embeds its runtime.
 
-The **Outpost machine service** workflow is manual and builds all four assets. Enable
-**publish** to create `terminal-v<version>` with checksums. Bump the version in
-`shared/terminalService.ts` for every release; never overwrite an existing
-release. The **CI** dispatcher also runs it (`suite=terminal`,
-`publish_preview=true`) from branches where GitHub has not registered it. This
-release is separate from desktop installers.
+The manual **Release Outpost** workflow builds all eight machine executables, bundles them into the local server installers, and publishes them alongside Desktop and bundled Outpost. Bump the machine version in `shared/terminalService.ts` when issuing a new service build. The server fetches executables and `SHA256SUMS` from the exact Outpost tag selected by `shared/outpostRelease.ts`.
 
 `shared/terminalState.ts` defines checkpoint wire types, while
 `shared/terminalCheckpoint.ts` is the sole adapter to xterm internals. Keep the

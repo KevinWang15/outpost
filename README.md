@@ -170,9 +170,9 @@ session it left asks which conversation to continue.
 embedded [log-viewer](https://github.com/KevinWang15/log-viewer): agent status
 changes, messages between you, channels, sessions and schedules, sessions created,
 edited, started and stopped, machines added, unreachable or updated, terminal
-connections, and errors. The sidebar's views filter it (Agent status, Messages,
-Warnings and errors); the viewer itself filters by level, text and the fields
-each event carries (`machine`, `session`, `state`, `channel`, `error`). Status changes are
+connections, and errors. Use the full-width search to find message text. Combine activity types, severity
+levels, and field filters such as `machine`, `session`, or `state`. The URL keeps
+the applied filters so you can share a view or return to it. Status changes are
 recorded on the machine as they happen, so changes while Outpost was not
 connected appear when it reconnects, at the time they happened. The log keeps
 the newest 50,000 events.

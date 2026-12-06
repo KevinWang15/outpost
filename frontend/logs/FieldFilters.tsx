@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { ListFilter, Plus, X } from 'lucide-react'
+import { Plus, X } from 'lucide-react'
 import { Dialog } from '../ui/Dialog'
 import { fieldPairs, groupFields, type LogFilters } from './filters'
 
@@ -26,9 +26,9 @@ export default function FieldFilters({
 
   return (
     <section className="log-field-filters" aria-label="Field filters">
-      <span className="log-filter-label">
-        <ListFilter size={15} aria-hidden="true" /> Field filters
-      </span>
+      <button className="log-facet log-add-field" onClick={() => setEditIndex(pairs.length)}>
+        <Plus size={14} /> Add field filter
+      </button>
       {pairs.map(([key, value], index) => {
         const label = `${key} = ${value || '""'}`
         return (
@@ -48,9 +48,6 @@ export default function FieldFilters({
           </span>
         )
       })}
-      <button className="button small" onClick={() => setEditIndex(pairs.length)}>
-        <Plus size={14} /> Add filter
-      </button>
       {editIndex !== null && (
         <Dialog
           size="small"

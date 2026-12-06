@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -451,7 +451,17 @@ test('an invalid enrollment record is reported without changing its contents', a
 test('a local machine ingress exposes only installer and authenticated machine routes', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'outpost-machine-ingress-'))
   const deployment = await LocalDeployment.open(directory, 'https://machines.example.test')
-  const app = await createApp({ deployment, history: false, software: fakeSoftware })
+  const binary = Buffer.from('Windows machine service fixture')
+  const checksum = createHash('sha256').update(binary).digest('hex')
+  const names = ['windows-arm64', 'windows-x64'].map(platform => 'outpost-terminal-' + platform + '.exe')
+  for (const name of names) await writeFile(join(directory, name), binary)
+  await writeFile(join(directory, 'SHA256SUMS'), names.map(name => checksum + '  ' + name).join('\n'))
+  const app = await createApp({
+    deployment,
+    history: false,
+    software: fakeSoftware,
+    env: { OUTPOST_TERMINAL_ASSET_DIR: directory },
+  })
   t.after(async () => {
     await app.close()
     await rm(directory, { recursive: true, force: true })
@@ -460,6 +470,13 @@ test('a local machine ingress exposes only installer and authenticated machine r
   for (const url of ['/', '/api/targets', '/api/auth/session', '/log-viewer', '/api/chat', '/api/install/../targets'])
     assert.equal((await app.inject({ url, headers })).statusCode, 403, url)
   assert.equal((await app.inject({ url: '/api/install/machine.sh', headers })).statusCode, 200)
+  assert.equal((await app.inject({ url: '/api/install/machine.ps1', headers })).statusCode, 200)
+  for (const platform of ['windows-x64', 'windows-arm64']) {
+    const base = '/api/install/' + platform
+    assert.equal((await app.inject({ url: base + '/sha256', headers })).body.trim(), checksum)
+    assert.deepEqual((await app.inject({ url: base + '/binary', headers })).rawPayload, binary)
+  }
+  assert.equal((await app.inject({ url: '/api/install/windows-other/binary', headers })).statusCode, 403)
   assert.equal(
     (
       await app.inject({

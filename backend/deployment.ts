@@ -98,7 +98,7 @@ export class LocalDeployment implements Deployment {
       const path = request.url ?? ''
       const admissible =
         request.method === 'GET'
-          ? /^\/api\/(?:machine\/connect|install\/(?:machine\.sh|(?:arm64|x64)-(?:musl|glibc)\/(?:binary|sha256)))$/.test(
+          ? /^\/api\/(?:machine\/connect|install\/(?:machine\.(?:sh|ps1)|(?:(?:arm64|x64)-(?:musl|glibc)|windows-(?:arm64|x64))\/(?:binary|sha256)))$/.test(
               path,
             )
           : request.method === 'POST' && /^\/api\/machine\/(?:enroll|revoke)$/.test(path)

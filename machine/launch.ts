@@ -2,9 +2,10 @@
 // interface in a PTY) or the chat host (its ACP server). Both get the same
 // binding, Outpost's MCP server and the session's own.
 import type { Scrollback } from '../shared/terminalService'
+import { psArgs, psQuote, windowsShell } from './windows'
 import { spawn } from 'node:child_process'
 import { accessSync, constants, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync } from 'node:fs'
-import { delimiter, join } from 'node:path'
+import { basename, delimiter, join } from 'node:path'
 import { argsSelectSession } from '../shared/harnesses'
 import type { SessionRecord } from '../shared/model'
 import { quote, shellJoin } from '../shared/shell'
@@ -49,14 +50,18 @@ const servers = (session: SessionRecord): McpServer[] =>
   )
 
 export function which(command: string, path = process.env.PATH ?? '') {
-  for (const directory of path.split(delimiter)) {
+  const directories = path.split(delimiter)
+  if (process.platform === 'win32' && !directories.includes(statePath('bin'))) directories.push(statePath('bin'))
+  for (const directory of directories) {
     if (!directory) continue
-    const candidate = join(directory, command)
-    try {
-      accessSync(candidate, constants.X_OK)
-      if (statSync(candidate).isFile()) return candidate
-    } catch {
-      /* Not here. */
+    for (const extension of process.platform === 'win32' ? ['', '.exe', '.cmd', '.bat', '.ps1'] : ['']) {
+      const candidate = join(directory, command + extension)
+      try {
+        accessSync(candidate, constants.X_OK)
+        if (statSync(candidate).isFile()) return candidate
+      } catch {
+        /* Not here. */
+      }
     }
   }
   return null
@@ -65,6 +70,18 @@ export function which(command: string, path = process.env.PATH ?? '') {
 /** Helpers on the session's PATH: `outpost` CLI and the BROWSER program. */
 export function installHelpers() {
   const executable = machineExecutable()
+  if (process.platform === 'win32') {
+    for (const [name, args] of [
+      ['outpost', ''],
+      ['outpost-terminal', ''],
+      ['outpost-browser', 'open '],
+    ]) {
+      const path = statePath('bin', name + '.cmd')
+      const content = '@echo off\r\n"%~dp0' + basename(executable) + '" ' + args + '%*\r\n'
+      if (!existsSync(path) || readFileSync(path, 'utf8') !== content) writeFile(path, content)
+    }
+    return
+  }
   const helpers = {
     outpost: `#!/bin/sh\nexec ${quote(executable)} "$@"\n`,
     'outpost-browser': `#!/bin/sh\nexec ${quote(executable)} open "$@"\n`,
@@ -86,6 +103,13 @@ function environmentFor(session: SessionRecord) {
   for (const [key, value] of Object.entries(process.env)) if (value !== undefined) environment[key] = value
   delete environment.TMUX
   delete environment.TMUX_PANE
+  if (process.platform === 'win32') {
+    const key = Object.keys(environment).find(key => key.toLowerCase() === 'path')
+    if (key && key !== 'PATH') {
+      environment.PATH = environment[key]
+      delete environment[key]
+    }
+  }
   return { ...environment, ...session.config.env, ...session.storage }
 }
 
@@ -172,6 +196,7 @@ async function daemon(
   const output = openSync(log, 'w', 0o600)
   const child = spawn(machineExecutable(), [role], {
     detached: true,
+    windowsHide: true,
     stdio: ['pipe', output, output],
     env: process.env,
   })
@@ -198,7 +223,7 @@ export async function startTerminal(session: SessionRecord, cols: number, rows: 
   const { adapter, launch } = await prepare(session, 'terminal')
   if (!adapter.terminal)
     throw new RegistryError('This coding tool has no terminal interface. Open this session in Outpost Chat.')
-  const bash = which('bash', launch.environment.PATH)
+  const bash = process.platform === 'win32' ? windowsShell() : which('bash', launch.environment.PATH)
   if (!bash) throw new RegistryError('Bash is missing on this machine. Ask an administrator to install it.')
   // The macOS worker creates the child's session when it attaches the PTY. Linux needs the setsid wrapper.
   const terminalPrefix: string[] = []
@@ -209,7 +234,7 @@ export async function startTerminal(session: SessionRecord, cols: number, rows: 
     terminalPrefix.push(setsid, '-c')
   }
   if (validateBashArgs(session.config.args, bash))
-    throw new RegistryError('The session arguments are not valid Bash syntax. Edit the session to fix them.')
+    throw new RegistryError('The session arguments are not valid shell syntax. Edit the session to fix them.')
   const options = [...(await adapter.mcp(launch)), ...adapter.settings(launch)]
   try {
     options.push(...(await adapter.hooks(launch)))
@@ -220,12 +245,18 @@ export async function startTerminal(session: SessionRecord, cols: number, rows: 
   rmSync(statePath(terminalSocket(session.id)), { force: true })
   // Outpost terminals show iTerm2 inline images: Kimi Code and Pi read PI_IMAGE_PROTOCOL,
   // omp reads PI_FORCE_IMAGE_PROTOCOL. A session's own setting wins.
+  const windows = process.platform === 'win32'
   const environment = {
     PI_IMAGE_PROTOCOL: 'iterm2',
     PI_FORCE_IMAGE_PROTOCOL: 'iterm2',
     ...launch.environment,
     TERM: 'xterm-256color',
     COLORTERM: 'truecolor',
+    ...(windows && {
+      ...adapter.terminalEnvironment?.(launch),
+      PATH: statePath('bin') + ';' + launch.environment.PATH,
+      BROWSER: statePath('bin', 'outpost-browser.cmd'),
+    }),
   }
   await daemon(
     'serve',
@@ -234,7 +265,31 @@ export async function startTerminal(session: SessionRecord, cols: number, rows: 
       session: session.id,
       revision: session.config.revision,
       conversation: launch.conversation,
-      command: [...terminalPrefix, bash, '-c', launchScript(launch, options)],
+      command:
+        windows && /\.exe$/i.test(launch.executable) && !session.config.args.trim()
+          ? [
+              launch.executable,
+              ...options,
+              ...(launch.conversation ? adapter.resume(session, launch.conversation) : []),
+            ]
+          : windows
+            ? [
+                windowsShell(),
+                ...psArgs(
+                  '& ' +
+                    [
+                      launch.executable,
+                      ...options,
+                      ...(launch.conversation ? adapter.resume(session, launch.conversation) : []),
+                    ]
+                      .map(psQuote)
+                      .join(' ') +
+                    ' ' +
+                    session.config.args +
+                    '\nexit $LASTEXITCODE',
+                ),
+              ]
+            : [...terminalPrefix, bash, '-c', launchScript(launch, options)],
       cwd: session.rootDir,
       env: environment,
       cols,

@@ -73,7 +73,7 @@ export type ServerMessage =
       session: { id: string; name: string; tool: HarnessId }
       target: { id: string; name: string }
     }
-  | { type: 'ready' }
+  | { type: 'ready'; strictImagePaste?: boolean }
   | { type: 'restore'; checkpoint: Checkpoint }
   | { type: 'geometry'; cols: number; rows: number }
   | { type: 'clear' }

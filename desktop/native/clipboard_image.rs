@@ -12,6 +12,24 @@ const MAX_BITMAP: usize = 128 << 20;
 
 type ClipboardImage<'a> = (&'static str, Cow<'a, [u8]>);
 
+#[cfg(target_os = "macos")]
+const MAC_IMAGE_TYPES: [(&str, ImageFormat); 5] = [
+    ("public.png", ImageFormat::Png),
+    ("public.jpeg", ImageFormat::Jpeg),
+    ("com.compuserve.gif", ImageFormat::Gif),
+    ("org.webmproject.webp", ImageFormat::Webp),
+    ("public.tiff", ImageFormat::Tiff),
+];
+
+#[cfg(target_os = "macos")]
+fn system_pasteboard_matches(item: &ClipboardItem) -> bool {
+    use objc2_app_kit::NSPasteboard;
+    use objc2_foundation::NSString;
+    let board = NSPasteboard::generalPasteboard();
+    item.entries().is_empty() || (item.text().is_some() &&
+        board.stringForType(&NSString::from_str("public.utf8-plain-text")).map(|value| value.to_string()) == item.text())
+}
+
 fn is_supported_format(format: ImageFormat) -> bool {
     matches!(
         format,
@@ -54,6 +72,18 @@ pub fn has_image(item: &ClipboardItem) -> bool {
             _ => {}
         }
     }
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_app_kit::NSPasteboard;
+        use objc2_foundation::NSString;
+        let board = NSPasteboard::generalPasteboard();
+        return system_pasteboard_matches(item) && MAC_IMAGE_TYPES.iter().any(|(uti, _)| {
+            board
+                .types()
+                .is_some_and(|types| types.containsObject(&NSString::from_str(uti)))
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
     false
 }
 
@@ -125,14 +155,9 @@ pub fn read(item: &ClipboardItem) -> Result<Option<ClipboardImage<'_>>> {
     {
         use objc2_app_kit::NSPasteboard;
         use objc2_foundation::NSString;
+        if !system_pasteboard_matches(item) { return Ok(None); }
         let board = NSPasteboard::generalPasteboard();
-        for (uti, format) in [
-            ("public.png", ImageFormat::Png),
-            ("public.jpeg", ImageFormat::Jpeg),
-            ("com.compuserve.gif", ImageFormat::Gif),
-            ("org.webmproject.webp", ImageFormat::Webp),
-            ("public.tiff", ImageFormat::Tiff),
-        ] {
+        for (uti, format) in MAC_IMAGE_TYPES {
             if let Some(data) = board.dataForType(&NSString::from_str(uti)) {
                 ensure!(data.length() <= MAX_BITMAP, "Clipboard image is too large.");
                 return normalize(format, Cow::Owned(data.to_vec())).map(Some);

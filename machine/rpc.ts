@@ -1,3 +1,4 @@
+import { platformCommand } from './windows'
 // A bounded, short-lived JSON-RPC connection to a coding tool's own process
 // (Codex app-server, an ACP server): newline-delimited JSON over stdio.
 import { spawn, type ChildProcessByStdio } from 'node:child_process'
@@ -13,7 +14,13 @@ export class JsonRpcProcess {
   private deadline: NodeJS.Timeout
 
   constructor(command: string[], env: Record<string, string>, cwd: string, timeoutMs = 18_000) {
-    this.child = spawn(command[0], command.slice(1), { env, cwd, stdio: ['pipe', 'pipe', 'ignore'], detached: true })
+    this.child = spawn(...platformCommand(command[0], command.slice(1)), {
+      env,
+      cwd,
+      stdio: ['pipe', 'pipe', 'ignore'],
+      detached: process.platform !== 'win32',
+      windowsHide: true,
+    })
     this.child.stdout.setEncoding('utf8')
     this.child.stdout.on('data', (text: string) => this.receive(text))
     this.child.on('error', error => this.fail(new Error(`Could not start the coding tool: ${error.message}`)))
@@ -85,7 +92,10 @@ export class JsonRpcProcess {
     const group = this.child.pid
     setTimeout(() => {
       try {
-        if (group) process.kill(-group, 'SIGKILL')
+        if (group && this.child.exitCode === null && this.child.signalCode === null) {
+          if (process.platform === 'win32') this.child.kill()
+          else process.kill(-group, 'SIGKILL')
+        }
       } catch {
         /* Already exited. */
       }

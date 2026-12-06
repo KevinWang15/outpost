@@ -1,13 +1,44 @@
 import { spawn } from 'node:child_process'
+import { windowsShell } from './windows'
+import { release } from 'node:os'
+import { systemClipboard } from './systemClipboard'
+import type { TerminalClipboard } from './terminalFileRequests'
 import { randomUUID } from 'node:crypto'
 import { createInterface } from 'node:readline'
 import program from './clipboard.py' with { type: 'text' }
 import { clipboardOsc52 } from './clipboardOsc52'
 import type { TerminalImage } from './terminalImages'
 
-/** One authenticated, local-only display per agent. Its owner exits on stdin EOF,
- * including if the worker dies. The remote workstation's clipboard is never opened. */
-export async function openTerminalClipboard(env: Record<string, string>, onCopy?: (osc52: Buffer) => void) {
+type Clipboard = TerminalClipboard & { x11?: { display: string; authority: string }; close(): void }
+
+export function configureClipboard(env: Record<string, string>, clipboard: Clipboard | null) {
+  if (!clipboard?.x11) return
+  Object.assign(env, {
+    DISPLAY: clipboard.x11.display,
+    XAUTHORITY: clipboard.x11.authority,
+    XDG_SESSION_TYPE: 'x11',
+    GDK_BACKEND: 'x11',
+  })
+  delete env.WAYLAND_DISPLAY
+  delete env.WAYLAND_SOCKET
+}
+
+export async function openTerminalClipboard(
+  env: Record<string, string>,
+  onCopy?: (osc52: Buffer) => void,
+): Promise<Clipboard | null> {
+  if (process.platform === 'darwin') return systemClipboard()
+  if (process.platform === 'win32') return systemClipboard(windowsShell())
+  // WSL runs Linux harnesses. Give these the same private display as a Linux host.
+  const privateDisplay = await openX11Clipboard(env, onCopy)
+  if (privateDisplay || !/microsoft/i.test(release())) return privateDisplay
+  const powershell = Bun.which('powershell.exe', { PATH: env.PATH })
+  return powershell ? systemClipboard(powershell) : null
+}
+async function openX11Clipboard(
+  env: Record<string, string>,
+  onCopy?: (osc52: Buffer) => void,
+): Promise<Clipboard | null> {
   const runner = Bun.which('xvfb-run', { PATH: env.PATH })
   const python = Bun.which('python3', { PATH: '/usr/bin:/bin' })
   if (!runner || !python) return null
@@ -59,10 +90,10 @@ export async function openTerminalClipboard(env: Record<string, string>, onCopy?
     return null
   }
   return {
-    ...display,
+    x11: display,
     close: stop,
     /** Offer the image on the session clipboard and return whether the tool read it.
-     * Returning false lets the caller fall back to saving and pasting a file path. */
+     * A failed or unread offer leaves terminal input alone. */
     async paste(image: TerminalImage, signal: AbortSignal, sendKey: () => void): Promise<boolean> {
       signal.throwIfAborted()
       if (pending) throw new Error('The agent is still reading the previous image.')

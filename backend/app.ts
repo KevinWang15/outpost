@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { MachineAssets } from './machineAssets'
-import { machineInstaller } from './machineInstaller'
+import { machineInstaller, windowsMachineInstaller } from './machineInstaller'
 import Fastify, { LogController } from 'fastify'
 import { readFile } from 'node:fs/promises'
 import type { IncomingMessage } from 'node:http'
@@ -211,6 +211,12 @@ export async function createApp(options: AppOptions) {
   })
 
   app.get('/health', async () => ({ status: 'ok' }))
+  app.get('/api/install/machine.ps1', async (_req, reply) =>
+    reply
+      .type('text/plain; charset=utf-8')
+      .header('Content-Disposition', 'attachment; filename="machine.ps1"')
+      .send(windowsMachineInstaller()),
+  )
   app.get('/api/install/machine.sh', async (_req, reply) =>
     reply
       .type('text/x-shellscript; charset=utf-8')

@@ -23,6 +23,7 @@ pub enum SshRemoteMessage {
         session: String,
         tool: String,
         clipboard: bool,
+        strict_image_paste: bool,
     },
     Bye {
         session: String,
@@ -76,6 +77,8 @@ struct WireRemote {
     #[serde(default)]
     clipboard: Option<bool>,
     #[serde(default)]
+    strict_image_paste: bool,
+    #[serde(default)]
     id: Option<String>,
     #[serde(default)]
     next: Option<usize>,
@@ -119,6 +122,7 @@ pub fn parse_ssh_bridge_payload(data: &str) -> Option<SshRemoteMessage> {
                 session,
                 tool,
                 clipboard,
+                strict_image_paste: wire.strict_image_paste,
             })
         }
         "bye" => {
@@ -196,6 +200,7 @@ mod tests {
                 session: "abc123".into(),
                 tool: "claude".into(),
                 clipboard: true,
+                strict_image_paste: false,
             })
         );
         assert_eq!(

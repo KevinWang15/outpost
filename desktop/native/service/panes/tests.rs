@@ -141,7 +141,7 @@ async fn serve(listener: TcpListener, script: Script, state: Arc<Mutex<ServerSta
             {
                 let _ = socket.send(send(activity)).await;
             }
-            let _ = socket.send(send(json!({"type": "ready"}))).await;
+            let _ = socket.send(send(json!({"type": "ready", "strictImagePaste": true}))).await;
             loop {
                 let message = tokio::select! {
                     control = controls.recv() => match control {
@@ -193,7 +193,7 @@ async fn serve(listener: TcpListener, script: Script, state: Arc<Mutex<ServerSta
                             json!({"type": "geometry", "cols": message["cols"], "rows": message["rows"]}),
                         ),
                         "image-paste" => {
-                            let mode = if message["mode"] == "attachment" { "path" } else { "attachment" };
+                            let mode = &message["mode"];
                             Some(ok(json!({"mode": mode})))
                         }
                         "file-list" => Some(ok(json!({"files": [file()]}))),
@@ -529,7 +529,7 @@ async fn a_pasted_image_is_uploaded_then_pasted() {
     let image: Vec<u8> = (0..100_000u32).map(|i| i as u8).collect();
     let paste = json!({"data": STANDARD.encode(&image), "mime": "image/png", "mode": "attachment"});
     h.command(pane, "image", paste);
-    assert_eq!(h.named("notice").await["message"], "Image path pasted");
+    assert_eq!(h.named("notice").await["message"], "Image attached");
     let writes = h.sent("image-write");
     let offsets: Vec<_> = writes.iter().map(|m| m["offset"].as_u64().unwrap()).collect();
     assert_eq!(offsets, [0, 65536]);

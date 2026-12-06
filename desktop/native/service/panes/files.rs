@@ -439,7 +439,10 @@ pub async fn paste_image(
         Some(Guard { attempt, error: "The terminal changed before the image was pasted. Attach it again." });
     let message = json!({ "type": "image-paste", "transfer": transfer, "mode": mode });
     let reply = link.request(message, guard, REQUEST_TIMEOUT).await?.check("")?;
-    Ok(reply.mode.filter(|m| m == "attachment" || m == "path").unwrap_or_else(|| mode.into()))
+    if reply.mode.as_deref().is_some_and(|reported| reported != mode) {
+        return Err(ServiceError::new("The machine returned an unexpected image paste result."));
+    }
+    Ok(mode.into())
 }
 
 /// A file dropped on a pane, read from this computer's disk when its turn comes.

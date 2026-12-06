@@ -1,5 +1,6 @@
 // Outpost's state directory on a machine (~/.outpost) and the primitives every
 // writer uses: owner-only atomic files and a cross-process lock.
+import { terminalService } from '../shared/terminalService.ts'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
@@ -16,7 +17,7 @@ import {
 import { homedir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
-import { dirname, join, relative } from 'node:path'
+import { dirname, isAbsolute, join, relative } from 'node:path'
 
 // Keep machine/state.ts free of non-node imports so raw Node subprocesses can import it directly.
 const uuidRegex = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
@@ -42,7 +43,8 @@ export function useSessionBinding(): SessionBinding | null {
     !session ||
     !uuidRegex.test(session) ||
     (driver !== 'terminal' && driver !== 'chat') ||
-    !directory?.startsWith('/')
+    !directory ||
+    !isAbsolute(directory)
   )
     throw new Error('Run this command inside an Outpost session.')
   state.directory = directory
@@ -54,7 +56,7 @@ export function useMcpBinding(): McpBinding | null {
   const session = process.env.OUTPOST_SESSION_ID
   const driver = process.env.OUTPOST_DRIVER
   const directory = process.env.OUTPOST_STATE_DIRECTORY
-  if (driver === 'ssh' && session === undefined && directory?.startsWith('/')) {
+  if (driver === 'ssh' && session === undefined && directory && isAbsolute(directory)) {
     state.directory = directory
     return { session: null, driver: 'ssh' }
   }
@@ -67,12 +69,27 @@ export const chatSocket = (session: string) => `chats/${session}.sock`
 
 export function expandHomePath(path: string): string {
   if (path === '~') return homedir()
-  if (path.startsWith('~/')) return homedir() + path.slice(1)
+  if (path.startsWith('~/') || (process.platform === 'win32' && path.startsWith('~\\')))
+    return homedir() + path.slice(1)
   return path
 }
 
 /** Validate shell argument syntax with `bash -n`. Returns an error message or null. */
 export function validateBashArgs(args: string, bash = 'bash'): { missing?: boolean; error?: string } | null {
+  if (process.platform === 'win32') {
+    if (!args.trim()) return null
+    const check = spawnSync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        '$tokens=$null;$errors=$null;[void][Management.Automation.Language.Parser]::ParseInput("tool "+$env:OUTPOST_PARSE_ARGS,[ref]$tokens,[ref]$errors);if($errors.Count){exit 1}',
+      ],
+      { env: { ...process.env, OUTPOST_PARSE_ARGS: args }, windowsHide: true },
+    )
+    return check.status === 0 ? null : { error: 'Invalid PowerShell arguments.' }
+  }
   const syntax = spawnSync(bash, ['-n', '-c', `exec "$1" ${args}`], { encoding: 'utf8' })
   if (syntax.error) return { missing: true }
   if (syntax.status !== 0) return { error: syntax.stderr.trim() }
@@ -81,6 +98,8 @@ export function validateBashArgs(args: string, bash = 'bash'): { missing?: boole
 
 /** Flush a file or directory descriptor to durable storage. */
 export function syncDirectory(path: string) {
+  // Windows cannot fsync a directory. File contents are flushed before their atomic rename.
+  if (process.platform === 'win32') return
   const descriptor = openSync(path, 'r')
   try {
     fsyncSync(descriptor)
@@ -178,7 +197,7 @@ export async function locked<T>(
         await delay(Math.min(remaining, 10))
       }
     }
-    chmodSync(path, 0o600)
+    if (process.platform !== 'win32') chmodSync(path, 0o600)
     return await action()
   } finally {
     db.close()
@@ -189,4 +208,8 @@ export const now = () => new Date().toISOString()
 
 /** The installed Outpost machine service, which hooks, MCP servers and helpers run as.
  * Tests point it at a launcher for the source tree. */
-export const machineExecutable = () => statePath('bin', 'outpost-terminal')
+export const machineExecutable = () =>
+  statePath(
+    'bin',
+    process.platform === 'win32' ? `outpost-terminal-${terminalService.version}.exe` : 'outpost-terminal',
+  )

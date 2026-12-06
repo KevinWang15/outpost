@@ -603,6 +603,9 @@ impl Pane {
         let Some(attempt) = self.socket.connected_attempt() else {
             return failed("Connect the terminal before attaching an image.");
         };
+        if mode == "attachment" && !self.socket.strict_image_paste {
+            return failed("Update the Outpost server and machine service, then restart this session to paste clipboard images.");
+        }
         if self.socket.image.is_some() {
             return failed("Wait for the previous image to finish.");
         }

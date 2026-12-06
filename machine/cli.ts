@@ -616,12 +616,16 @@ export function runInstallCliCommand(argv: string[], initialCwd: string) {
   installHelpers()
   const binDir = targetDir ?? join(homedir(), '.local', 'bin')
   mkdirSync(binDir, { recursive: true, mode: 0o755 })
-  const wrapper = join(binDir, 'outpost')
-  const content = `#!/bin/sh\nexec ${quote(machineExecutable())} "$@"\n`
+  const windows = process.platform === 'win32'
+  const wrapper = join(binDir, windows ? 'outpost.cmd' : 'outpost')
+  const content = windows
+    ? `@echo off\r\n"${machineExecutable().replaceAll('%', '%%')}" %*\r\n`
+    : `#!/bin/sh\nexec ${quote(machineExecutable())} "$@"\n`
   writeFile(wrapper, content, 0o755)
   console.log(`Installed Outpost CLI at ${wrapper}`)
   const pathEntries = (process.env.PATH ?? '').split(delimiter)
   if (!pathEntries.includes(binDir)) {
-    console.log(`Add it to your shell PATH:\n  export PATH="${binDir}:$PATH"`)
+    if (windows) console.log(`Add ${binDir} to your Windows user Path.`)
+    else console.log(`Add it to your shell PATH:\n  export PATH="${binDir}:$PATH"`)
   }
 }

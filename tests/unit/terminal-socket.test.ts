@@ -31,7 +31,7 @@ class FakeSocket {
   }
   ready() {
     this.readyState = FakeSocket.OPEN
-    this.message({ type: 'ready' })
+    this.message({ type: 'ready', strictImagePaste: true })
   }
   requests() {
     return this.sent.filter((data): data is string => typeof data === 'string').map(data => JSON.parse(data))
@@ -393,16 +393,24 @@ test('image bytes, their acknowledgement and a single paste use the same termina
   assert.equal(await pasted, 'attachment')
 })
 
-test('image paste returns the effective mode reported by the machine', async t => {
+test('an older worker refuses attachment paste before any upload', async t => {
+  const { client, socket } = setup(t)
+  socket.readyState = FakeSocket.OPEN
+  socket.message({ type: 'ready' })
+  await assert.rejects(client.pasteImage(screenshot()), /Update the Outpost server and machine service/)
+  assert.ok(!socket.requests().some(m => m.type === 'image-write'))
+})
+
+test('an explicit image path request returns a path', async t => {
   const { client, socket } = setup(t)
   readyForImages(socket)
-  const pasted = client.pasteImage(screenshot())
+  const pasted = client.pasteImage(screenshot(), 'path')
   await new Promise<void>(resolve => setImmediate(resolve))
   const write = socket.requests().find(m => m.type === 'image-write')
   socket.message({ type: 'result', id: write.id, ok: true })
   await settle()
   const paste = socket.requests().find(m => m.type === 'image-paste')
-  assert.equal(paste.mode, 'attachment')
+  assert.equal(paste.mode, 'path')
   socket.message({ type: 'result', id: paste.id, ok: true, mode: 'path' })
   assert.equal(await pasted, 'path')
 })

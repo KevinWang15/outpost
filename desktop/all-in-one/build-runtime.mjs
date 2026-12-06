@@ -71,6 +71,8 @@ try {
     'linux-arm64-musl',
     'linux-x64-glibc',
     'linux-x64-musl',
+    'windows-arm64.exe',
+    'windows-x64.exe',
   ]) {
     const file = 'outpost-terminal-' + platform
     await fetchAsset(file)

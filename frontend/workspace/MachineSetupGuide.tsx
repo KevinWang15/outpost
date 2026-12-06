@@ -42,9 +42,9 @@ export default function MachineSetupGuide({
       title: 'The machine can reach Outpost',
       when: 'Choose this when Outpost cannot open SSH to the machine. Running the setup command explicitly allows a persistent outbound connection.',
       needs: hosted
-        ? 'A shell on the Linux machine and access to this Outpost server.'
-        : 'A shell on the Linux machine and a reachable address for this instance. A remote machine cannot reach the default workstation loopback address.',
-      next: 'Run the one-time command on the machine as the user who will own its sessions. The service reconnects to this Outpost instance after logout or reboot.',
+        ? 'A Linux shell or Windows PowerShell on the machine and access to this Outpost server.'
+        : 'A Linux shell or Windows PowerShell on the machine and a reachable address for this instance. A remote machine cannot reach the default workstation loopback address.',
+      next: 'Run the one-time command on the machine as the user who will own its sessions. Setup configures reconnection at Linux startup or Windows sign-in.',
     },
   }[method]
 
@@ -116,7 +116,7 @@ export default function MachineSetupGuide({
                 {method === 'outbound' ? <ArrowLeft size={15} /> : <ArrowRight size={15} />}
                 <span>
                   <HardDrive size={18} />
-                  Linux machine
+                  {method === 'outbound' ? 'Linux or Windows machine' : 'Linux machine'}
                 </span>
               </>
             )}

@@ -24,7 +24,7 @@ import { installBootStart } from './bootStart'
 import { LockBusy } from './state'
 
 async function readLine(prompt: string) {
-  process.stderr.write(prompt)
+  if (process.stdin.isTTY) process.stderr.write(prompt)
   const input = createInterface({ input: process.stdin, terminal: false })
   try {
     for await (const line of input) return line.trim()
@@ -70,6 +70,8 @@ export async function enrollOutbound(address: string, targetId: string, install:
   })
   console.log('Outbound machine enrolled.')
   if (boot === 'systemd') console.log('It connects now and at boot, as the systemd user service outpost-machine.')
+  else if (boot === 'windows-logon')
+    console.log('It connects now and each time this Windows user signs in, using the Outpost Machine startup shortcut.')
   else if (boot === 'cron') console.log('It connects now, and at boot from this account’s crontab.')
   else if (boot === null)
     console.log(
@@ -121,7 +123,12 @@ function connectOnce(enrollment: OutboundEnrollment, signal: AbortSignal): Promi
         const args = process.argv[1]?.endsWith('/main.ts')
           ? [process.argv[1], 'node', '--socket', socket]
           : ['node', '--socket', socket]
-        node = spawn('sh', ['-c', loginShell('interactive', 'exec ' + shellJoin([process.execPath, ...args]))], {
+        const command =
+          process.platform === 'win32'
+            ? [process.execPath, ...args]
+            : ['sh', '-c', loginShell('interactive', 'exec ' + shellJoin([process.execPath, ...args]))]
+        node = spawn(command[0], command.slice(1), {
+          windowsHide: true,
           stdio: ['pipe', 'pipe', 'inherit'],
         })
         node.once('exit', abort)

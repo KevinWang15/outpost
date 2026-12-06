@@ -180,7 +180,7 @@ export class Claude extends Harness {
   chat(executable: string) {
     // The official adapter, installed from Software on the machine page. Its bundled CLI is
     // not used: chat runs the machine's own claude, like terminals.
-    const adapter = statePath('bin', 'claude-agent-acp')
+    const adapter = statePath('bin', process.platform === 'win32' ? 'claude-agent-acp.cmd' : 'claude-agent-acp')
     try {
       accessSync(adapter, constants.X_OK)
     } catch {

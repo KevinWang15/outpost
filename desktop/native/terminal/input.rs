@@ -81,19 +81,14 @@ impl Pane {
     }
 
     fn paste_clipboard_key(&mut self, is_held: bool, cx: &mut Context<Self>) {
-        let Some(item) = cx.read_from_clipboard() else {
-            return;
-        };
+        let item = cx.read_from_clipboard().unwrap_or(ClipboardItem { entries: Vec::new() });
         if !self.can_paste_image() {
-            if let Some(text) = item.text() {
+            if crate::clipboard_image::has_image(&item) {
+                if !is_held {
+                    self.user_write(vec![0x16], cx);
+                }
+            } else if let Some(text) = item.text() {
                 self.paste(text, cx);
-            } else if cfg!(target_os = "macos")
-                && !is_held
-                && crate::clipboard_image::has_image(&item)
-            {
-                // Local tools can read the system clipboard themselves. Codex
-                // and other CLI tools use Ctrl+V to read a clipboard image.
-                self.user_write(vec![0x16], cx);
             }
             return;
         }
@@ -104,9 +99,8 @@ impl Pane {
         if !self.can_paste_image() {
             return;
         }
-        if let Some(item) = cx.read_from_clipboard() {
-            self.paste_image_or_text(&item, true, false, cx);
-        }
+        let item = cx.read_from_clipboard().unwrap_or(ClipboardItem { entries: Vec::new() });
+        self.paste_image_or_text(&item, true, false, cx);
     }
 
     fn paste_image_or_text(
@@ -137,11 +131,6 @@ impl Pane {
             }
             Ok(None) if as_path => cx.emit(PasteError("Copy an image first.".into())),
             Ok(None) => {
-                if let Some(text) = item.text() {
-                    self.paste(text, cx);
-                }
-            }
-            Err(_) if !as_path && item.text().is_some() => {
                 if let Some(text) = item.text() {
                     self.paste(text, cx);
                 }
@@ -210,6 +199,13 @@ impl Pane {
             return false;
         }
 
+        if key == "v"
+            && (m == Modifiers::control()
+                || (cfg!(target_os = "macos") && m == Modifiers::command()))
+        {
+            self.paste_clipboard_key(e.is_held, cx);
+            return true;
+        }
         if cfg!(target_os = "macos") {
             if m.platform && !m.control && !m.shift {
                 match key {
@@ -219,7 +215,6 @@ impl Pane {
                             cx.emit(PaneNotice::transient("Copied to clipboard"));
                         }
                     }
-                    "v" => self.paste_clipboard_key(e.is_held, cx),
                     "k" => {
                         if !e.is_held {
                             self.clear_screen(true, cx);
@@ -227,10 +222,6 @@ impl Pane {
                     }
                     _ => return false,
                 }
-                return true;
-            }
-            if self.can_paste_image() && key == "v" && m == Modifiers::control() {
-                self.paste_clipboard_key(e.is_held, cx);
                 return true;
             }
             return false;
@@ -271,18 +262,6 @@ impl Pane {
         }
         if m == Modifiers::shift() && key == "insert" {
             self.paste_clipboard_key(e.is_held, cx);
-            return true;
-        }
-        if m == Modifiers::control() && key == "v" {
-            if self.can_paste_image() {
-                self.paste_clipboard_key(e.is_held, cx);
-            } else if let Some(item) = cx.read_from_clipboard() {
-                if let Some(text) = item.text() {
-                    self.paste(text, cx);
-                } else if crate::clipboard_image::has_image(&item) && !e.is_held {
-                    self.user_write(vec![0x16], cx);
-                }
-            }
             return true;
         }
         false
@@ -638,9 +617,18 @@ impl Pane {
             if self.copy(cx) {
                 cx.emit(PaneNotice::transient("Copied to clipboard"));
             }
-        } else if self.term.selection.as_ref().is_some_and(Selection::is_empty) {
+        } else if self
+            .term
+            .selection
+            .as_ref()
+            .is_some_and(Selection::is_empty)
+        {
             self.term.selection = None;
-            if let Some(image) = self.image_press.take().and_then(|p| self.inline_image_at(p)) {
+            if let Some(image) = self
+                .image_press
+                .take()
+                .and_then(|p| self.inline_image_at(p))
+            {
                 cx.emit(image);
             }
             cx.notify();
@@ -728,10 +716,7 @@ impl Render for Pane {
                     s.write(batch, cx);
                 } else {
                     let delta = n as i32;
-                    s.scroll_display_and_notify(
-                        Scroll::Delta(if up { delta } else { -delta }),
-                        cx,
-                    );
+                    s.scroll_display_and_notify(Scroll::Delta(if up { delta } else { -delta }), cx);
                 }
                 cx.stop_propagation()
             }))
@@ -766,7 +751,9 @@ impl Render for Pane {
                         if phase == DispatchPhase::Capture {
                             let _ = up_target.update(cx, |s, cx| {
                                 if (e.button == MouseButton::Left
-                                    && (s.dragging || s.scrollbar.drag.is_some() || s.link_press.is_some()))
+                                    && (s.dragging
+                                        || s.scrollbar.drag.is_some()
+                                        || s.link_press.is_some()))
                                     || s.mouse_reported_button == Some(e.button)
                                 {
                                     s.up(e, cx);

@@ -93,7 +93,7 @@ const run = async () => {
       if (owner.socket === null) return console.log(`${target} · Enrollment pending. Retry the enrollment command.`)
       const boot = await bootStart()
       return console.log(
-        `${target} · ${boot === 'systemd' ? 'starts at boot as the systemd user service outpost-machine' : boot === 'cron' ? 'starts at boot from the crontab' : 'does not start at boot'}`,
+        `${target} · ${boot === 'systemd' ? 'starts at boot as the systemd user service outpost-machine' : boot === 'cron' ? 'starts at boot from the crontab' : boot === 'windows-logon' ? 'starts at Windows sign-in' : 'does not start at boot'}`,
       )
     }
     case 'connect':

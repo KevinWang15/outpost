@@ -301,7 +301,7 @@ export default function TargetView({
           action="Remove machine"
           failure="Could not remove the machine"
           onClose={close}
-          description="This removes the machine from your workspace. Its sessions and files stay on the machine. If it was enrolled, run ~/.outpost/bin/outpost-terminal unenroll as the original Linux user before adding it again."
+          description="This removes the machine from your workspace. Its sessions and files stay on the machine. If it was enrolled, run the installed outpost-terminal unenroll command as the original user before adding it again."
           onConfirm={async () => {
             await api(`/targets/${target.id}`, 'DELETE')
             onRemoved(target)

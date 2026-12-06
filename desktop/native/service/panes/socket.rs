@@ -94,6 +94,7 @@ pub struct Socket {
     started: bool,
     allow_start: bool,
     ready: bool,
+    pub(super) strict_image_paste: bool,
     ready_at: Option<Instant>,
     received_at: Instant,
     requested_size: Option<(u16, u16)>,
@@ -145,6 +146,7 @@ impl Socket {
             started: false,
             allow_start: true,
             ready: false,
+            strict_image_paste: false,
             ready_at: None,
             received_at: Instant::now(),
             requested_size: None,
@@ -727,7 +729,8 @@ impl Pane {
                     Err(reason) => self.fail(reason),
                 }
             }
-            Server::Ready => {
+            Server::Ready { strict_image_paste } => {
+                self.socket.strict_image_paste = strict_image_paste;
                 if let Err(reason) = self.rendering.flush(Done::Ready { attempt }) {
                     self.fail(reason);
                 }

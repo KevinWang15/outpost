@@ -8,7 +8,7 @@ import type { SoftwareId } from '../shared/model'
 import { terminalService } from '../shared/terminalService'
 import { AppError } from './errors'
 
-const platformPattern = /^(?:(x64|arm64)-(glibc|musl)|darwin-(x64|arm64))$/
+const platformPattern = /^(?:(x64|arm64)-(glibc|musl)|(?:darwin|windows)-(x64|arm64))$/
 export function platformName(value: string) {
   if (!platformPattern.test(value)) throw new AppError('Unsupported machine operating system or architecture.', 400)
   return value
@@ -36,7 +36,7 @@ export class MachineAssets {
   ) {}
   service(platform: string): Promise<Asset> {
     const platformId = platformName(platform)
-    const file = `outpost-terminal-${platformId.startsWith('darwin-') ? platformId : `linux-${platformId}`}`
+    const file = `outpost-terminal-${platformId.startsWith('windows-') ? platformId + '.exe' : platformId.startsWith('darwin-') ? platformId : `linux-${platformId}`}`
     const current = this.pending.get(file)
     if (current) return current
     const work = this.load(file).catch(error => {

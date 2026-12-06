@@ -15,7 +15,11 @@ export const keyIdRegex = new RegExp(keyIdPattern)
 export const keyIdSchema = Type.String({ pattern: keyIdPattern })
 export const targetIdSchema = Type.String({ minLength: 1, maxLength: 80, pattern: '^[^\\u0000-\\u001f\\u007f]+$' })
 const text = (maxLength: number) => Type.String({ minLength: 1, maxLength, pattern: '^[^\\u0000-\\u001f\\u007f]+$' })
-const absolutePath = Type.String({ minLength: 1, maxLength: 4096, pattern: '^/[^\\u0000-\\u001f\\u007f]*$' })
+const absolutePath = Type.String({
+  minLength: 1,
+  maxLength: 4096,
+  pattern: String.raw`^(?:/|[A-Za-z]:[\\/])[^\u0000-\u001f\u007f]*$`,
+})
 
 export const name = Type.String({ minLength: 1, maxLength: 80, pattern: '^(?=.*\\S)[^\\u0000-\\u001f\\u007f]+$' })
 const harnessId = Type.Enum(harnessIds)
@@ -39,7 +43,12 @@ const ssh = {
 const local = { kind: Type.Literal('local'), name }
 const outbound = { kind: Type.Literal('outbound'), name }
 export const environment = Type.Object(
-  { home: absolutePath, username: text(256), uid: Type.Integer({ minimum: 0 }), shell: absolutePath },
+  {
+    home: absolutePath,
+    username: text(256),
+    uid: Type.Union([Type.Integer({ minimum: 0 }), Type.Null()]),
+    shell: absolutePath,
+  },
   strict,
 )
 const metadata = { id: text(80), createdAt: text(80), environment: Type.Optional(environment) }
@@ -65,7 +74,11 @@ export const targetRecord = Type.Union([
 export const targetUpdate = Type.Object({ name }, strict)
 
 // Sessions --------------------------------------------------------------------
-const rootDir = Type.String({ minLength: 1, maxLength: 4096, pattern: '^(~/|/)[^\\u0000-\\u001f\\u007f]*$' })
+const rootDir = Type.String({
+  minLength: 1,
+  maxLength: 4096,
+  pattern: String.raw`^(?:~[\\/]|/|[A-Za-z]:[\\/])[^\u0000-\u001f\u007f]*$`,
+})
 const args = Type.String({ maxLength: 8192, pattern: '^[^\\u0000]*$' })
 const env = Type.Record(Type.String(), Type.String({ maxLength: 4096, pattern: '^[^\\u0000]*$' }), {
   maxProperties: 32,
@@ -185,7 +198,12 @@ export const sessionRecord = Type.Object(
 
 export const acknowledgeInput = Type.Object({ completionId: Type.String({ pattern: '^[0-9a-f]{64}$' }) }, strict)
 export const directoryQuery = Type.Object(
-  { path: Type.String({ maxLength: 4096, pattern: '^(|~|(?:~/|/)[^\\u0000-\\u001f\\u007f]*)$' }) },
+  {
+    path: Type.String({
+      maxLength: 4096,
+      pattern: String.raw`^(?:|~|(?:~[\\/]|/|[A-Za-z]:[\\/])[^\u0000-\u001f\u007f]*)$`,
+    }),
+  },
   strict,
 )
 

@@ -1,3 +1,4 @@
+import { windowsTree } from './windows'
 // Talking to a session's running driver over its private socket, and ending
 // process trees. Sockets live in owner-only directories of the state directory.
 import { rmSync } from 'node:fs'
@@ -82,6 +83,10 @@ const same = (process: ProcessStat) => processStat(process.pid)?.start === proce
 
 /** End a process and every descendant: children first, SIGTERM then SIGKILL. */
 export async function endTree(root: number) {
+  if (process.platform === 'win32') {
+    windowsTree(root, 'stop')
+    return
+  }
   const first = processStat(root)
   if (!first) return
   const all = allProcessStats()

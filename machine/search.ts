@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path'
 // Read-only lookups for creating sessions: directories under a typed path.
 import { readdirSync, statSync } from 'node:fs'
 import type { DirectorySuggestions } from '../shared/model'
@@ -9,8 +10,9 @@ const controlCharacters = (value: string) => [...value].some(c => c.charCodeAt(0
 export function directories(prefix: unknown): DirectorySuggestions {
   if (typeof prefix !== 'string' || prefix.length > 4096 || controlCharacters(prefix))
     throw new RegistryError('Invalid directory path', 400)
-  const typed = prefix === '' || prefix === '~' ? '~/' : prefix
-  if (!typed.startsWith('/') && !typed.startsWith('~/'))
+  const typed =
+    prefix === '' || prefix === '~' ? '~/' : process.platform === 'win32' ? prefix.replaceAll('\\', '/') : prefix
+  if (!isAbsolute(typed) && !typed.startsWith('~/'))
     throw new RegistryError('Directory path must be absolute or begin with ~/', 400)
   const slash = typed.lastIndexOf('/')
   const parent = typed.slice(0, slash + 1)

@@ -9,6 +9,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 struct ActiveTransfer {
     id: String,
     bytes: Vec<u8>,
+    as_path: bool,
     chunk_size: usize,
     acked: usize,
     sent: usize,
@@ -28,6 +29,7 @@ pub struct SshBridgeActions {
 #[derive(Default)]
 pub struct SshBridgePane {
     session_nonce: Option<String>,
+    strict_image_paste: bool,
     transfer: Option<ActiveTransfer>,
     serial: u64,
     timeout_serial: u64,
@@ -61,6 +63,9 @@ impl SshBridgePane {
         let Some(nonce) = &self.session_nonce else {
             return Err("No SSH coding session is active in this terminal.".into());
         };
+        if !as_path && !self.strict_image_paste {
+            return Err("Update the SSH machine service and reopen this coding session to paste images.".into());
+        }
         if self.transfer.is_some() {
             return Err("Wait for the previous image to finish.".into());
         }
@@ -79,6 +84,7 @@ impl SshBridgePane {
         self.transfer = Some(ActiveTransfer {
             id,
             bytes,
+            as_path,
             chunk_size: DEFAULT_IMAGE_CHUNK_BYTES,
             acked: 0,
             sent: 0,
@@ -116,7 +122,8 @@ impl SshBridgePane {
     pub fn handle_remote(&mut self, msg: SshRemoteMessage) -> SshBridgeActions {
         let mut actions = SshBridgeActions::default();
         match msg {
-            SshRemoteMessage::Ready { session, .. } => {
+            SshRemoteMessage::Ready { session, strict_image_paste, .. } => {
+                self.strict_image_paste = strict_image_paste;
                 self.transfer = None;
                 self.session_nonce = Some(session);
             }
@@ -193,8 +200,10 @@ impl SshBridgePane {
                 if !matches {
                     return actions;
                 }
-                self.transfer = None;
-                if ok {
+                let as_path = self.transfer.take().unwrap().as_path;
+                if ok && mode.as_deref().is_some_and(|reported| reported != if as_path { "path" } else { "attachment" }) {
+                    actions.error = Some("The SSH session returned an unexpected image paste result.".into());
+                } else if ok {
                     actions.notice = Some(if mode.as_deref() == Some("path") {
                         "Image path pasted".into()
                     } else {
@@ -222,6 +231,7 @@ mod tests {
             session: "nonce1".into(),
             tool: "claude".into(),
             clipboard: true,
+            strict_image_paste: true,
         });
         assert!(pane.is_active());
 

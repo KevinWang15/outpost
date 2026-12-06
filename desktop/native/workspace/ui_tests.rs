@@ -1308,10 +1308,11 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
                 "ctrl-shift-v"
             };
             p.key_for_test(paste, w, cx);
+            p.key_for_test("ctrl-v", w, cx);
             p.paste_image_path(cx);
         });
     })?;
-    for mode in ["attachment", "path"] {
+    for mode in ["attachment", "attachment", "path"] {
         let command = commands.try_recv()?;
         assert_eq!(command["op"], "image");
         assert_eq!(command["pane"], 2);
@@ -2966,7 +2967,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
                 r#"stty raw -echo; printf 'READER-%s\r\n' READY; v=$(dd bs=1 count=1 2>/dev/null | od -An -tu1 | tr -d ' '); stty sane; printf 'LOCAL-PASTE=%s\n' "$v""#.to_string()
             ));
             p.update(cx, |pane, cx| {
-                pane.key_for_test("cmd-v", w, cx);
+                pane.key_for_test("ctrl-v", w, cx);
                 pane.key_for_test("enter", w, cx);
             });
         })?;

@@ -27,7 +27,7 @@ const pasteStart = Buffer.from('\x1b[200~')
 const pasteEnd = Buffer.from('\x1b[201~')
 type Permission = Extract<ChatEntry, { kind: 'permission' }>
 
-/** Prefer inline ACP image attachment when the agent and size allow it; fall back to a file path otherwise. */
+/** An attachment must enter the ACP draft as an image. */
 export function pasteChatImage(
   image: TerminalImage,
   mode: ImagePasteMode,
@@ -38,10 +38,12 @@ export function pasteChatImage(
     pastePath: (image: TerminalImage) => void
   },
 ): ImagePasteMode {
-  if (mode === 'path' || !options.imagesEnabled || image.bytes.length > chatHost.maxImageBytes) {
+  if (mode === 'path') {
     options.pastePath(image)
     return 'path'
   }
+  if (!options.imagesEnabled) throw Error('This agent does not accept image attachments.')
+  if (image.bytes.length > chatHost.maxImageBytes) throw Error('Chat images must be 5 MiB or smaller.')
   if (options.draftCount >= chatHost.maxFiles) throw Error(`Attach at most ${chatHost.maxFiles} images per prompt.`)
   options.attach(image)
   return 'attachment'
@@ -296,7 +298,7 @@ export class ChatTerminal extends ViewStream {
       this.ready = true
       this.editor.prompt()
       this.control({ type: 'activity', activity: message.info.activity })
-      this.control({ type: 'ready' })
+      this.control({ type: 'ready', strictImagePaste: true })
     } else if (message.type === 'entry') this.entry(message.entry)
     else if (message.type === 'info') this.control({ type: 'activity', activity: message.info.activity })
     else if (message.type === 'result' && !message.ok) this.print(message.message ?? 'The request was declined.')

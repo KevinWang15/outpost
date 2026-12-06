@@ -50,7 +50,7 @@ export default function TargetDialog({
   function back() {
     if (form.current) {
       const fields = Object.fromEntries(new FormData(form.current)) as Record<string, string>
-      setDraft(previous => ({ ...previous, ...(kind === 'local' ? { localName: fields.name } : fields) }))
+      setDraft(previous => ({ ...previous, ...fields }))
     }
     setChoosing(true)
   }
@@ -69,35 +69,38 @@ export default function TargetDialog({
     return () => controller.abort()
   }, [hosted, target])
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
+  async function save(input: TargetInput | TargetUpdate) {
     if (busy) return
-    const data = new FormData(event.currentTarget)
-    const text = (name: string) => String(data.get(name) ?? '').trim()
     setBusy(true)
     try {
-      if (target) await onSave({ name: text('name') })
-      else if (kind !== 'ssh') await onSave({ kind, name: text('name') })
-      else
-        await onSave({
-          kind,
-          name: text('name'),
-          host: text('host'),
-          user: text('user'),
-          ...(text('port') ? { port: Number(text('port')) } : {}),
-          ...(text('jumpHost') && {
-            jump: {
-              host: text('jumpHost'),
-              user: text('jumpUser') || text('user'),
-              ...(text('jumpPort') && { port: Number(text('jumpPort')) }),
-            },
-          }),
-          ...(text('identityFile') ? { identityFile: text('identityFile') } : {}),
-        })
+      await onSave(input)
     } catch (problem) {
       setBusy(false)
       showError(target ? 'Could not save the machine' : 'Could not add the machine', problem)
     }
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const data = new FormData(event.currentTarget)
+    const text = (name: string) => String(data.get(name) ?? '').trim()
+    if (target) return save({ name: text('name') })
+    if (kind === 'outbound') return save({ kind, name: text('name') })
+    return save({
+      kind: 'ssh',
+      name: text('name'),
+      host: text('host'),
+      user: text('user'),
+      ...(text('port') && { port: Number(text('port')) }),
+      ...(text('jumpHost') && {
+        jump: {
+          host: text('jumpHost'),
+          user: text('jumpUser') || text('user'),
+          ...(text('jumpPort') && { port: Number(text('jumpPort')) }),
+        },
+      }),
+      ...(text('identityFile') && { identityFile: text('identityFile') }),
+    })
   }
 
   return (
@@ -111,10 +114,8 @@ export default function TargetDialog({
         target
           ? undefined
           : choosing
-            ? 'Step 1 of 2 · Choose a connection method'
-            : kind === 'local'
-              ? 'Step 2 of 2 · Name this machine'
-              : `Step 2 of 2 · ${machineSetupLabels[kind]} details`
+            ? 'Choose a connection method'
+            : `Step 2 of 2 · ${machineSetupLabels[kind]} details`
       }
       footer={
         <>
@@ -138,13 +139,24 @@ export default function TargetDialog({
               key="continue"
               className="button primary"
               type="button"
-              disabled={checkingDefault}
+              disabled={checkingDefault || busy}
               onClick={() => {
+                if (kind === 'local') return void save({ kind, name: 'This computer' })
                 setSelectedKind(kind)
                 setChoosing(false)
               }}
             >
-              Continue <ArrowRight size={15} />
+              {kind === 'local' ? (
+                busy ? (
+                  'Adding…'
+                ) : (
+                  'Add local machine'
+                )
+              ) : (
+                <>
+                  Continue <ArrowRight size={15} />
+                </>
+              )}
             </button>
           ) : (
             <button key="save" className="button primary" type="submit" form="target-form" disabled={busy}>
@@ -166,8 +178,8 @@ export default function TargetDialog({
               name="name"
               required
               maxLength={80}
-              defaultValue={target?.name ?? (kind === 'local' ? (draft.localName ?? 'This computer') : draft.name)}
-              placeholder={kind === 'local' ? 'This computer' : 'dev-box'}
+              defaultValue={target?.name ?? draft.name}
+              placeholder="dev-box"
             />
           </label>
           {!target && kind === 'ssh' && (

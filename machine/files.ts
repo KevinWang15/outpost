@@ -22,7 +22,7 @@ import {
   writeFileSync,
   writeSync,
 } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
+import { basename, isAbsolute, join } from 'node:path'
 import {
   maxSessionFileBytes,
   maxSessionFiles,
@@ -151,7 +151,7 @@ export async function publish(session: string, path: unknown, name?: unknown) {
   const before = statSync(path)
   if (!before.isFile()) throw new RegistryError('Only regular files can be published', 400)
   if (before.size > maxSessionFileBytes) throw new RegistryError('Files must be at most 32 MiB.', 413)
-  const stored = new StoredFile(session, typeof name === 'string' ? name : path.split('/').at(-1)!, 'published')
+  const stored = new StoredFile(session, typeof name === 'string' ? name : basename(path), 'published')
   try {
     const descriptor = openSync(path, 'r')
     try {

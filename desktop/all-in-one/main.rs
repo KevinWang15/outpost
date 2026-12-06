@@ -147,7 +147,11 @@ fn ensure() -> Result<()> {
     #[cfg(windows)]
     {
         detach_standard_handles()?;
-        cmd.creation_flags(0x00000008 | 0x00000200); // detached, separate process group
+        // Windows PowerShell exits without executing the script under DETACHED_PROCESS.
+        // Give it a hidden console and its own group so it outlives the terminal.
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
+        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
     }
     let mut child = cmd
         .current_dir(&dir)

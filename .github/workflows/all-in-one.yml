@@ -24,8 +24,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
+          - os: windows-latest
             target: windows-x64
+          - os: ubuntu-24.04
+            target: linux-amd64
+          - os: ubuntu-24.04-arm
+            target: linux-arm64
           - os: macos-latest
             target: mac-arm64
           - os: macos-15-intel
@@ -42,7 +46,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build:client && npm run build:server
-      - run: node desktop/all-in-one/build-runtime.mjs "$RUNNER_TEMP/runtime"
+      - shell: bash
+        run: node desktop/all-in-one/build-runtime.mjs "${{ runner.temp }}/runtime"
       - if: runner.os == 'Linux'
         run: python3 desktop/all-in-one/smoke.py runtime "$RUNNER_TEMP/runtime"
       - uses: actions/upload-artifact@v4
@@ -59,6 +64,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - os: ubuntu-24.04
+            target: linux-amd64
+          - os: ubuntu-24.04-arm
+            target: linux-arm64
           - os: macos-latest
             target: mac-arm64
           - os: macos-15-intel
@@ -77,6 +86,8 @@ jobs:
         with:
           name: runtime-${{ matrix.target }}
           path: ${{ runner.temp }}/runtime
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig-dev libxkbcommon-x11-dev libwayland-dev
       - run: cargo build --manifest-path desktop/Cargo.toml --locked --release --features all-in-one --bins
       - if: runner.os == 'macOS'
         run: pipx install dmgbuild==1.6.7
@@ -88,6 +99,10 @@ jobs:
       - run: node desktop/scripts/package.mjs --all-in-one
         env:
           OUTPOST_BUNDLE_RUNTIME: ${{ runner.temp }}/runtime
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y ./desktop/release/all-in-one/*.deb
+          python3 desktop/all-in-one/smoke.py installed /usr/bin/outpost
       - if: runner.os == 'macOS'
         run: |
           mount=$(mktemp -d)
@@ -105,6 +120,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           path: |
+            desktop/release/all-in-one/*.deb
             desktop/release/all-in-one/*.exe
             desktop/release/all-in-one/*.zip
             desktop/release/all-in-one/*.dmg
@@ -119,6 +135,10 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - run: node --test tests/unit/windows-command.test.ts
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
@@ -151,7 +171,7 @@ jobs:
             and (.head_branch == $branch or (.head_branch | startswith("outpost-v")))' <<< "$run" >/dev/null
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN/jobs?per_page=100" |
             jq -e '[.jobs[] | select(.name | startswith("all-in-one / package ("))] |
-              length == 3 and all(.conclusion == "success")' >/dev/null
+              length == 5 and all(.conclusion == "success")' >/dev/null
           source=$(jq -r .head_sha <<< "$run")
           git fetch --depth 1 origin "$source"
           git checkout --detach "$source"
@@ -173,7 +193,7 @@ jobs:
         run: |
           version=$(cat desktop/all-in-one/VERSION)
           base="Outpost-$version"
-          files=("$base"-mac-{arm64,x64}.{dmg,zip} "$base-windows-x64.exe")
+          files=("$base"-mac-{arm64,x64}.{dmg,zip} "$base-windows-x64.exe" "$base"-linux-{amd64,arm64}.deb)
           cd installers
           sha256sum "${files[@]}" > SHA256SUMS
           gh release create "outpost-v$version" "${files[@]}" SHA256SUMS --verify-tag --prerelease --latest=false \

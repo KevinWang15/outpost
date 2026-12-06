@@ -16,11 +16,6 @@ on:
         description: Optional completed Outpost installer build to publish
         type: string
         default: ''
-      wsl_test_version:
-        description: WSL version for a focused Windows installer or runtime check
-        type: choice
-        options: ['2', '1']
-        default: '2'
       terminal_tests:
         description: Run tests when building Outpost machine service
         type: boolean
@@ -88,8 +83,6 @@ jobs:
 
   verify-all-in-one-windows:
     if: inputs.suite == 'verify-all-in-one-windows'
-    env:
-      OUTPOST_TEST_WSL_VERSION: ${{ inputs.wsl_test_version }}
     permissions:
       contents: read
       actions: read
@@ -102,12 +95,12 @@ jobs:
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.all_in_one_build_run }}
-          name: runtime-windows-x64
-          path: ${{ runner.temp }}/runtime
+          name: outpost-all-in-one-windows-x64
+          path: ${{ runner.temp }}/installer
       - if: inputs.all_in_one_build_run != ''
         shell: pwsh
-        run: ./desktop/all-in-one/test-windows.ps1 -Runtime "$env:RUNNER_TEMP/runtime"
-      - name: Verify the published Windows installer with WSL
+        run: ./desktop/all-in-one/test-windows.ps1 -Installer (Get-ChildItem "$env:RUNNER_TEMP/installer/*.exe").FullName
+      - name: Verify the published native Windows installer
         if: inputs.all_in_one_build_run == ''
         shell: pwsh
         env:

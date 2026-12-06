@@ -24,8 +24,8 @@ conversation in Chat or either terminal.
 
 | Where | What you need |
 | --- | --- |
-| Machines (where sessions run) | Bash on macOS with **Add local machine**, or Bash and `setsid` (util-linux) on Linux, including WSL. Outpost installs the machine service and coding tools in the execution account. |
-| Outpost server | Node.js 24+ and OpenSSH, on Linux, WSL or macOS. |
+| Machines (where sessions run) | PowerShell on Windows, Bash on macOS, or Bash and `setsid` (util-linux) on Linux, including WSL. Outpost installs the machine service and coding tools in the execution account. |
+| Outpost server | Node.js 24+ on Linux, macOS or Windows. SSH connections also require OpenSSH. The bundled Outpost app includes Node.js. |
 | Web terminal | Any current browser, including on phones. |
 | Outpost Desktop | macOS (Apple silicon or Intel) or Windows x64. Native GPUI terminal with local shells and managed Outpost sessions. |
 
@@ -41,10 +41,7 @@ For development, `npm run dev` serves the UI at http://127.0.0.1:5173 with hot r
 
 Local mode needs no account and accepts connections only from this computer.
 SSH machines use your own OpenSSH configuration, agent and keys. Data lives in
-`~/.outpost` (set `OUTPOST_DATA_DIR` to change it). On Windows, run Outpost
-inside WSL and open http://localhost:3000 in your Windows browser: in WSL,
-Outpost listens on all interfaces so Windows' localhost forwarding reaches it,
-and still accepts only connections that arrive through localhost.
+`~/.outpost` (set `OUTPOST_DATA_DIR` to change it). On Windows, the bundled app starts a native local server on port 6620. If you run the server inside WSL, open http://localhost:3000 in your Windows browser. The WSL server also supports Windows localhost forwarding.
 
 To open the web UI of a local Outpost instance running on another computer,
 forward its UI port to the **same** port on yours
@@ -516,7 +513,7 @@ For a bundled local server and Node.js runtime, install
 [Outpost](desktop/all-in-one/README.md). It has its own installers and release version.
 
 In GitHub Actions, dispatch **CI** with `suite=desktop` or `suite=all-in-one` to build the corresponding installers.
-For a bundled Outpost release, tag the source commit `outpost-v<version>` using `desktop/all-in-one/VERSION`, then dispatch CI on the pushed tag. The macOS packaging step renders the Finder background from HTML Canvas using Google Chrome and lays out the DMG with `dmgbuild` 1.6.7.
+For a bundled Outpost release, build the installers first. To publish a verified build, dispatch CI with its run ID and `publish_preview=true`. The workflow tags the exact source commit using `desktop/all-in-one/VERSION`. The macOS packaging step renders the Finder background from HTML Canvas using Google Chrome and lays out the DMG with `dmgbuild` 1.6.7.
 
 1. Drag Outpost into Applications on macOS or run the installer on Windows.
 2. Open Outpost once to register its links.

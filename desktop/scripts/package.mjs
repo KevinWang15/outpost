@@ -1,7 +1,7 @@
 // Package the host architecture. CI uses a matching Rust target for each installer.
 import { rustNotices } from './rust-notices.mjs'
 import { execFileSync } from 'node:child_process'
-import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -31,8 +31,13 @@ async function resources(dir) {
   if (allInOne) {
     const runtime = process.env.OUTPOST_BUNDLE_RUNTIME
     if (!runtime) throw Error('Set OUTPOST_BUNDLE_RUNTIME to the packaged server runtime directory.')
-    for (const name of ['runtime.tar.gz', 'runtime.sha256', 'start-server.sh'])
-      await copy(join(runtime, name), join(dir, 'local-server', name))
+    const windows = process.platform === 'win32'
+    for (const name of [
+      windows ? 'runtime.zip' : 'runtime.tar.gz',
+      'runtime.sha256',
+      windows ? 'start-server.ps1' : 'start-server.sh',
+    ])
+      await copy(join(runtime, name), join(dir, windows ? 'windows-server' : 'local-server', name))
   }
   await copy(join(root, 'THIRD_PARTY_NOTICES.md'), join(dir, 'licenses', 'Outpost notices.md'))
   await copy(join(root, 'LICENSE'), join(dir, 'licenses', 'Outpost.txt'))
@@ -110,7 +115,41 @@ try {
       ...(allInOne ? ['/DALL_IN_ONE'] : []),
       join(desktop, 'packaging', 'installer.nsi'),
     ])
-  } else throw Error('Desktop installers are available for macOS and Windows.')
+  } else if (allInOne && process.platform === 'linux') {
+    const arch = execFileSync('dpkg', ['--print-architecture'], { encoding: 'utf8' }).trim()
+    const pkg = join(staging, 'package')
+    const install = join(pkg, 'usr/lib/outpost')
+    await resources(join(install, 'Resources'))
+    await copy(bin, join(install, 'bin/Outpost'))
+    await chmod(join(install, 'bin/Outpost'), 0o755)
+    await copy(join(root, 'public/outpost-256.png'), join(pkg, 'usr/share/icons/hicolor/256x256/apps/outpost.png'))
+    await copy(join(desktop, 'packaging/outpost.desktop'), join(pkg, 'usr/share/applications/outpost.desktop'))
+    await mkdir(join(pkg, 'usr/bin'), { recursive: true })
+    await symlink('../lib/outpost/bin/Outpost', join(pkg, 'usr/bin/outpost'))
+    await mkdir(join(pkg, 'DEBIAN'))
+    await writeFile(
+      join(pkg, 'DEBIAN/control'),
+      [
+        'Package: outpost',
+        'Version: ' + version,
+        'Architecture: ' + arch,
+        'Section: devel',
+        'Priority: optional',
+        'Maintainer: Outpost contributors <KevinWang15@users.noreply.github.com>',
+        'Depends: libc6, libgcc-s1, libfontconfig1, libxcb1, libxkbcommon-x11-0, libwayland-client0, libvulkan1, xvfb, xauth, python3-gi, gir1.2-gtk-3.0, bash, util-linux, tar, ca-certificates, curl',
+        'Description: Outpost terminal and local coding-session server',
+        '',
+      ].join('\n'),
+    )
+    run('dpkg-deb', [
+      '--root-owner-group',
+      '-Zgzip',
+      '-z1',
+      '--build',
+      pkg,
+      join(output, `Outpost-${version}-linux-${arch}.deb`),
+    ])
+  } else throw Error('Unsupported installer platform.')
 } finally {
   await rm(staging, { recursive: true, force: true })
 }

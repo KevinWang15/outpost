@@ -1,3 +1,5 @@
+import { platformCommand } from './windows'
+import { isAbsolute } from 'node:path'
 // `outpost-terminal chat-serve`: the persistent ACP client of one managed
 // session. It owns the agent process, its prompt queue, the session journal and
 // its activity, and serves viewers on a private Unix socket (docs/CHAT.md).
@@ -50,7 +52,7 @@ function validLaunch(value: unknown): value is ChatLaunch {
     launch.command.length > 0 &&
     launch.command.every(part => typeof part === 'string' && part.length > 0) &&
     typeof launch.cwd === 'string' &&
-    launch.cwd.startsWith('/') &&
+    isAbsolute(launch.cwd) &&
     record(launch.env) &&
     Object.values(launch.env).every(item => typeof item === 'string') &&
     (launch.resume === null || (typeof launch.resume === 'string' && launch.resume.length <= 256)) &&
@@ -174,7 +176,12 @@ export class ChatHost {
   private async open() {
     const [command, ...args] = this.launch.command
     const env = { ...this.launch.env, ...(await this.proxyEnvironment()) }
-    const child = spawn(command, args, { cwd: this.launch.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = spawn(...platformCommand(command, args), {
+      windowsHide: true,
+      cwd: this.launch.cwd,
+      env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
     this.child = child
     child.stderr!.setEncoding('utf8')
     child.stderr!.on('data', (text: string) => {
@@ -661,7 +668,7 @@ export class ChatHost {
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject)
       server.listen(socketAddress(this.launch.socket), () => {
-        chmodSync(statePath(this.launch.socket), 0o600)
+        if (process.platform !== 'win32') chmodSync(statePath(this.launch.socket), 0o600)
         resolve()
       })
     })

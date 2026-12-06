@@ -1,6 +1,7 @@
 // `outpost-terminal node --socket run/node-<key>.sock`: the machine end of the
 // one connection Outpost keeps to it. It runs for as long as that connection
 // (stdio) is open. Drivers it starts outlive it.
+import { unlinkSync } from 'node:fs'
 import { openSessionView } from './sessionView'
 import type { Duplex } from 'node:stream'
 import { authorizeNode, validNodeSocket, watchInstallation, nodeLock, installation } from './installation'
@@ -67,7 +68,7 @@ export async function serveNode(socketName: string) {
   return nodeLock(async () => {
     if (installation()?.generation !== owner.generation) throw Error('Ownership changed.')
     try {
-      installSshHelpers()
+      if (process.platform !== 'win32') installSshHelpers()
     } catch {
       /* Optional SSH bridge helpers never block node startup. */
     }
@@ -382,15 +383,25 @@ export async function serveNode(socketName: string) {
     // The local endpoint: agents' Outpost tool calls ---------------------------------
 
     mkdirSync(statePath('run'), { recursive: true, mode: 0o700 })
-    const temporary = `${socketName}.${randomUUID().slice(0, 8)}`
+    const windows = process.platform === 'win32'
+    const temporary = windows ? socketName : `${socketName}.${randomUUID().slice(0, 8)}`
+    // Bun uses filesystem AF_UNIX on Windows. Bind under the account's private
+    // ACL while holding nodeLock; Windows cannot rename a live socket.
+    if (windows) {
+      try {
+        unlinkSync(statePath(socketName))
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      }
+    }
     const endpoint = createServer(socket => agent(socket))
     await new Promise<void>((resolve, reject) => {
       endpoint.once('error', reject)
       endpoint.listen(socketAddress(temporary), () => resolve())
     })
     // Replace any stale endpoint atomically; a newer node of this account takes over.
-    renameSync(statePath(temporary), statePath(socketName))
-    const endpointInode = statSync(statePath(socketName)).ino
+    if (!windows) renameSync(statePath(temporary), statePath(socketName))
+    const endpointInode = windows ? null : statSync(statePath(socketName)).ino
     const pendingAgents = new Set<Socket>()
 
     function agent(socket: Socket) {
@@ -469,7 +480,8 @@ export async function serveNode(socketName: string) {
       events.close()
       try {
         // Remove the endpoint only if a newer node has not replaced it.
-        if (statSync(statePath(socketName)).ino === endpointInode) rmSync(statePath(socketName), { force: true })
+        if (endpointInode !== null && statSync(statePath(socketName)).ino === endpointInode)
+          rmSync(statePath(socketName), { force: true })
       } catch {
         /* Already gone. */
       }

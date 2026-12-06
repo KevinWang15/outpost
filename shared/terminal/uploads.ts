@@ -1,3 +1,4 @@
+import { windowsDriveRoot } from '../machinePath'
 import { maxUploadBytes, sessionFileName } from '../sessionFiles'
 import { shellWord } from '../shell'
 import type { TerminalSocket } from './socket'
@@ -60,7 +61,11 @@ export async function uploadBatch(
       progress(done)
     }
     signal.throwIfAborted()
-    await socket.paste(remote.map(shellWord).join(' ') + ' ')
+    await socket.paste(
+      remote
+        .map(path => (windowsDriveRoot.test(path) ? "'" + path.replaceAll("'", "''") + "'" : shellWord(path)))
+        .join(' ') + ' ',
+    )
   } catch (error) {
     for (const id of stored) await socket.removeFile(id, AbortSignal.timeout(10_000)).catch(() => {})
     throw error

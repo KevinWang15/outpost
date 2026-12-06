@@ -24,7 +24,7 @@ import {
   writeIfChanged,
 } from './sshBridgeCore'
 import { machineExecutable, state, statePath } from './state'
-import { openTerminalClipboard } from './terminalClipboard'
+import { configureClipboard, openTerminalClipboard } from './terminalClipboard'
 
 function spawnPassthrough(executable: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): Promise<number> {
   return new Promise(resolveExit => {
@@ -131,16 +131,7 @@ export async function runSshWrap(toolArg: string | undefined, userArgs: string[]
   const clipboard = adapter.definition.clipboard
     ? await openTerminalClipboard(agentEnv, osc52 => writeOuter(osc52))
     : null
-  if (clipboard) {
-    Object.assign(agentEnv, {
-      DISPLAY: clipboard.display,
-      XAUTHORITY: clipboard.authority,
-      XDG_SESSION_TYPE: 'x11',
-      GDK_BACKEND: 'x11',
-    })
-    delete agentEnv.WAYLAND_DISPLAY
-    delete agentEnv.WAYLAND_SOCKET
-  }
+  configureClipboard(agentEnv, clipboard)
 
   const sessionNonce = randomUUID().replace(/-/g, '')
   let childExited = false
@@ -231,7 +222,14 @@ export async function runSshWrap(toolArg: string | undefined, userArgs: string[]
   process.stdin.on('data', onStdin)
   process.stdout.on('resize', onResize)
 
-  sendBridge({ v: 1, t: 'ready', session: sessionNonce, tool: adapter.id, clipboard: Boolean(clipboard) })
+  sendBridge({
+    v: 1,
+    t: 'ready',
+    session: sessionNonce,
+    tool: adapter.id,
+    clipboard: Boolean(clipboard),
+    strictImagePaste: true,
+  })
 
   const child = Bun.spawn([executable, ...argv], {
     cwd: initialCwd,

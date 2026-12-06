@@ -305,6 +305,9 @@ pub fn inline_image_id(id: &str) -> bool {
 
 /// One POSIX shell word, unquoted when a shell would read it unchanged (`shellWord`).
 pub fn shell_word(value: &str) -> String {
+    if matches!(value.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic()) {
+        return format!("'{}'", value.replace('\'', "''"));
+    }
     let plain =
         !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"_./~:@%+=,-".contains(&b));
     if plain { value.into() } else { format!("'{}'", value.replace('\'', "'\\''")) }
@@ -364,7 +367,7 @@ impl Reply {
 #[derive(Debug)]
 pub enum Server {
     Hello(Hello),
-    Ready,
+    Ready { strict_image_paste: bool },
     /// A screen update: a checkpoint part, a size change or a clear, with its raw value.
     Screen(Map<String, Value>),
     Activity(SessionActivity),
@@ -398,7 +401,7 @@ pub fn parse_server(text: &str) -> Option<Server> {
                 machine: text_of(target.get("name")?, 256)?,
             })
         }
-        "ready" => Server::Ready,
+        "ready" => Server::Ready { strict_image_paste: message.get("strictImagePaste").and_then(Value::as_bool).unwrap_or(false) },
         "restore" | "geometry" | "clear" => Server::Screen(message),
         "activity" => Server::Activity(parse_activity(message.get("activity")?)?),
         "deliveries" => Server::Deliveries(message.get("waiting")?.as_u64()?),

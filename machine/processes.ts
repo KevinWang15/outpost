@@ -1,3 +1,4 @@
+import { windowsQuery, windowsTree } from './windows'
 // Facts about the machine's own processes, from procfs or the macOS process table.
 import { spawnSync } from 'node:child_process'
 import { readFileSync, readdirSync } from 'node:fs'
@@ -73,6 +74,18 @@ export function allProcessStats(): ProcessStat[] {
 }
 
 export function isDriverProcess(pid: number, executable: string, role: string): boolean {
+  if (process.platform === 'win32') {
+    if (!Number.isSafeInteger(pid) || pid <= 0) return false
+    const row = windowsQuery(
+      `$p=Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}'; if ($p) { $p | Select-Object ExecutablePath,CommandLine | ConvertTo-Json -Compress }`,
+    )
+    if (!row) return false
+    const record = JSON.parse(row)
+    return (
+      record.ExecutablePath?.toLowerCase() === executable.toLowerCase() &&
+      new RegExp('^(?:"[^"]+"|\\S+)\\s+' + role + '$').test(record.CommandLine)
+    )
+  }
   if (process.platform === 'darwin') {
     const result = spawnSync('/bin/ps', ['-ww', '-p', String(pid), '-o', 'command='], { encoding: 'utf8' })
     return result.status === 0 && result.stdout.trim() === `${executable} ${role}`
@@ -90,6 +103,7 @@ const shells = new Set(['sh', 'bash', 'dash', 'zsh', 'ash', 'ksh', 'mksh', 'busy
 /** The process session of the program that ran this process. Coding tools run hook
  * commands through a shell, so the program is the nearest ancestor that is not one. */
 export function runnerSession(pid = process.pid): number | null {
+  if (process.platform === 'win32') return pid
   let ancestor = processStat(pid)?.parent ?? 0
   for (let depth = 0; ancestor > 1 && depth < 32; depth++) {
     const stat = processStat(ancestor)
@@ -99,3 +113,7 @@ export function runnerSession(pid = process.pid): number | null {
   }
   return null
 }
+
+/** Windows logon sessions can own many ConPTYs. Bind a hook to its PTY process tree. */
+export const terminalRunner = (pid: number, runner: number) =>
+  process.platform === 'win32' ? windowsTree(pid, 'contains', runner) : runner === processStat(pid)?.session

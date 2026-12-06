@@ -1,3 +1,8 @@
+# Outpost machine service 3.0.10
+
+- Windows x64 and ARM64 accounts can enroll from Windows PowerShell, run managed ConPTY sessions and reconnect at sign-in. Choose **Run setup on the machine → Windows · PowerShell** in the machine wizard.
+- Image paste offers pixels to the target clipboard and replays the coding tool’s paste shortcut. An unread image leaves the draft alone. Use **Paste image as file path** to insert a filename.
+
 # Outpost machine service 3.0.9
 
 Linux builds are available for x64 and arm64 with glibc or musl. macOS builds are available for local Outpost on Apple silicon and Intel. Machine nodes and native terminal workers use protocol 11. ACP chat hosts use protocol 3.

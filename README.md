@@ -60,7 +60,7 @@ will run and how Outpost can reach that machine.
 | --- | --- | --- |
 | **Add local machine** (default when available) | Outpost runs in local mode and this machine is missing from Machines. | Outpost installs its machine service automatically under the account running the server. The local machine created on first launch gets the same setup. |
 | **Connect over SSH** | Outpost can log in to that account, directly or through an SSH bastion. | Outpost installs the machine service over SSH and detects installed coding tools automatically. It uses SSH again when you start or reattach to a session. The machine service opens no connection back to Outpost. |
-| **Run setup on the machine** | Outpost cannot SSH to the machine, and the machine is allowed to connect out to Outpost. | Run the wizard’s one-time `curl` command in a shell on the machine. It installs the service and enables a persistent, authenticated outbound connection to that Outpost instance. |
+| **Run setup on the machine** | Outpost cannot SSH to the machine, and the machine is allowed to connect out to Outpost. | Run the wizard’s one-time command in a Linux shell or Windows PowerShell. Windows x64 and ARM64 run managed sessions natively with ConPTY. It installs the service and enables a persistent, authenticated outbound connection to that Outpost instance. |
 
 In local mode SSH starts on your computer, with your OpenSSH config, keys and jump hosts.
 In hosted mode SSH starts on the Outpost server, using your account’s key and a route
@@ -319,24 +319,20 @@ onto the terminal and choose **Attach the image**, or use the image button (also
 available in the context menu).
 Outpost sends PNG, JPEG, GIF and WebP images up to 16 MiB over the active
 connection. In a native Codex, Claude Code, Kimi, Pi or omp session, the tool
-reads the image from its own private Linux clipboard. In a session started in Chat,
+reads the image from the target machine’s clipboard when Outpost replays its paste key. In a session started in Chat,
 an image-capable agent accepts up to eight draft images of 5 MiB each. Press
 Backspace with an empty input line to remove the last one. In either case,
 type your question and press Enter when you are ready.
 
-Native image paste is optional and needs system packages Outpost does not install:
-on Debian or Ubuntu, an administrator can add `xvfb xauth xclip python3-gi
-gir1.2-gtk-3.0`; then restart the agent session. The virtual display accepts local
-connections only. When a tool
-or machine does not support direct image paste (or an inline chat image exceeds
-5 MiB), pasting an image automatically falls back to saving it on the machine
-and inserting its file path. You can also choose **Paste image as file path**
-in terminal actions to always insert a file path.
+On Linux, native image paste uses a private X11 display. On Debian or Ubuntu,
+install `xvfb xauth xclip python3-gi gir1.2-gtk-3.0` and start a new session.
+On macOS and Windows, Outpost offers the image on the target user's system
+clipboard. WSL can use Windows PowerShell through interop. An unsupported or
+unread attachment reports an error. Choose **Paste image as file path** to
+save a copy on the machine and insert its path.
 
-In a **local terminal** on macOS, ⌘V pastes text and Ctrl+V goes to the foreground
-program. A local coding tool can read the same system clipboard as other Mac
-apps. On Windows, Ctrl+V and Ctrl+Shift+V paste text. When the clipboard holds
-only an image, Ctrl+V goes to the program instead.
+In a local Desktop pane, Ctrl+V and macOS ⌘V paste text or send the
+foreground tool its clipboard shortcut for an image.
 
 Press **Cmd+F** on macOS or **Ctrl+F** on Windows/Linux to find text in the
 current terminal (**Ctrl+Shift+F** in Outpost Desktop on Windows). The search

@@ -41,7 +41,7 @@ export const isStandaloneAgentTool = (tool: unknown): tool is string =>
 
 /** Remote wrapper -> Desktop messages. */
 export type SshRemoteMessage =
-  | { v: 1; t: 'ready'; session: string; tool: HarnessId; clipboard: boolean }
+  | { v: 1; t: 'ready'; session: string; tool: HarnessId; clipboard: boolean; strictImagePaste?: boolean }
   | { v: 1; t: 'bye'; session: string }
   | { v: 1; t: 'shell' }
   | { v: 1; t: 'img.ack'; id: string; next: number; chunkSize?: number }

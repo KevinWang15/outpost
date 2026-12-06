@@ -1,3 +1,4 @@
+import { platformCommand } from '../windows'
 // `outpost-terminal agent pi PI`: an ACP server for Outpost Chat in front of Pi,
 // which has none of its own. Each session runs `pi --mode rpc` on its session
 // ID: prompts, streamed text, thinking and tool calls map onto ACP, the model
@@ -90,7 +91,8 @@ class PiSession {
     const servers = piServers(neutral)
     const args = ['--mode', 'rpc', '--session-id', sessionId, '-e', piExtension()]
     if (systemPrompt) args.push('--append-system-prompt', systemPrompt)
-    this.child = spawn(executable, args, {
+    this.child = spawn(...platformCommand(executable, args), {
+      windowsHide: true,
       cwd,
       env: { ...process.env, OUTPOST_PI_MCP: JSON.stringify(servers) },
       stdio: ['pipe', 'pipe', 'inherit'],

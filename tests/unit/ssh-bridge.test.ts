@@ -279,7 +279,7 @@ test('prepareSshWrapLaunch injects Outpost MCP per harness cleanly and bypasses 
   assert.equal(existsSync(join(root, '.gemini', 'config', 'plugins.json')), true)
 })
 
-test('SshImageReceiver reassembles chunked images and delivers via X11 clipboard or path fallback', async t => {
+test('SshImageReceiver reassembles chunked images and delivers via clipboard or explicit path', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'outpost-ssh-img-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
@@ -320,7 +320,7 @@ test('SshImageReceiver reassembles chunked images and delivers via X11 clipboard
   assert.equal(sentKey, 1)
   assert.deepEqual(replies1.at(-1), { v: 1, t: 'img.done', id: 'tx-1', ok: true, mode: 'attachment' })
 
-  // 2. Path fallback saves the exact PNG file to disk.
+  // 2. Explicit path mode saves the exact PNG file to disk.
   const replies2: SshRemoteMessage[] = []
   let savedPath = ''
   const receiver2 = new SshImageReceiver('nonce-2', m => replies2.push(m), {
@@ -338,7 +338,7 @@ test('SshImageReceiver reassembles chunked images and delivers via X11 clipboard
     id: 'tx-2',
     mime: 'image/png',
     size: samplePng.length,
-    mode: 'attachment',
+    mode: 'path',
   })
   receiver2.handle({ v: 1, t: 'img.data', id: 'tx-2', offset: 0, data: samplePng.toString('base64') })
   await new Promise(resolve => setTimeout(resolve, 20))

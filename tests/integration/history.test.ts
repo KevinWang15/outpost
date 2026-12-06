@@ -137,7 +137,12 @@ test(
         ],
         label: 'Fixture machine ' + id,
       })
-      const transport = { label: 'Fixture', login: command, shell: command, management: () => command('exec sh -s') }
+      const transport = {
+        label: 'Fixture',
+        login: (_mode: string, script = 'exec sh -s') => command(script),
+        shell: command,
+        management: () => command('exec sh -s'),
+      }
       return {
         owner,
         target: await deployment.workspace().get(id),

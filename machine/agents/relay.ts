@@ -1,3 +1,4 @@
+import { platformCommand } from '../windows'
 // The stdio relay under each `outpost-terminal agent <tool>` transport: newline-
 // delimited JSON-RPC between Outpost's chat host and a coding tool's own ACP
 // server, which a transport may adjust in either direction.
@@ -17,7 +18,7 @@ interface Adjust {
 }
 
 export async function relay(command: string, args: string[], adjust: Adjust) {
-  const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'inherit'] })
+  const child = spawn(...platformCommand(command, args), { windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] })
   const lines = (input: NodeJS.ReadableStream, each: (message: Message) => void) =>
     createInterface({ input, crlfDelay: Infinity }).on('line', line => {
       let message: unknown

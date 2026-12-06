@@ -87,3 +87,58 @@ printf '%s\\n' "$enrollment" | "$work/machine" enroll --install outbound "$origi
 echo 'Follow software setup on the machine page.'
 `
 }
+
+/** PowerShell entry point for a Windows execution account. The enrollment code is
+ * piped to the verified executable and never passed to a child process on argv. */
+export function windowsMachineInstaller() {
+  return String.raw`param([string]$Origin, [Guid]$Target, [string]$Enrollment)
+$ErrorActionPreference = 'Stop'
+$uri = [Uri]$Origin
+if (!$uri.IsAbsoluteUri -or $uri.UserInfo -or $uri.Query -or $uri.Fragment -or
+    $uri.AbsolutePath -ne '/' -or ($uri.Scheme -ne 'https' -and
+    !($uri.Scheme -eq 'http' -and @('localhost','127.0.0.1','[::1]') -contains $uri.Host))) {
+  throw 'Use an HTTPS Outpost address or localhost.'
+}
+if (!$Enrollment -or $Target -eq [Guid]::Empty) { throw 'Generate the install command on the machine page.' }
+$arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+$platform = switch ($arch) { 'AMD64' {'windows-x64'} 'ARM64' {'windows-arm64'} default {throw 'Windows x64 or ARM64 is required.'} }
+if (![IO.Path]::IsPathRooted($env:USERPROFILE)) { throw 'Open PowerShell in the Windows account that will run the sessions.' }
+$root = Join-Path $env:USERPROFILE '.outpost'
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+if (![IO.Directory]::Exists($root)) {
+  $acl = New-Object Security.AccessControl.DirectorySecurity
+  $acl.SetOwner($sid)
+  $acl.SetAccessRuleProtection($true,$false)
+  $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))
+  [void][IO.Directory]::CreateDirectory($root,$acl)
+}
+$trusted = @($sid.Value, 'S-1-5-18', 'S-1-5-32-544')
+function Assert-PrivateDirectory($Directory) {
+  $item = Get-Item -LiteralPath $Directory -Force
+  if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Unsafe setup directory: $Directory" }
+  $acl = $item.GetAccessControl()
+  if ($trusted -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value) { throw "Unexpected owner: $Directory" }
+  foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+    if ($rule.AccessControlType -eq 'Allow' -and $trusted -notcontains $rule.IdentityReference.Value) { throw "Use a private setup directory: $Directory" }
+  }
+}
+Assert-PrivateDirectory $root
+$bin = Join-Path $root 'bin'
+[void][IO.Directory]::CreateDirectory($bin)
+Assert-PrivateDirectory $bin
+$stage = Join-Path $bin ('.setup.' + [Guid]::NewGuid())
+[void][IO.Directory]::CreateDirectory($stage)
+try {
+  $base = $Origin.TrimEnd('/') + '/api/install/' + $platform
+  $exe = Join-Path $stage 'machine.exe'
+  Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 300 -Uri ($base + '/binary') -OutFile $exe
+  $hash = (Invoke-RestMethod -MaximumRedirection 0 -TimeoutSec 60 -Uri ($base + '/sha256')).Trim()
+  if ($hash -notmatch '^[a-f0-9]{64}$' -or (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash -ne $hash) { throw 'Machine service checksum mismatch.' }
+  if ((& $exe --version) -ne 'outpost-terminal ${terminalService.version} protocol ${terminalService.protocol}' -or $LASTEXITCODE -ne 0) { throw 'Unexpected machine service version.' }
+  $Enrollment | & $exe enroll --install outbound $Origin $Target
+  if ($LASTEXITCODE -ne 0) { throw 'Machine enrollment failed. See the error above.' }
+} finally {
+  Remove-Item -LiteralPath $stage -Force -Recurse
+}
+`
+}

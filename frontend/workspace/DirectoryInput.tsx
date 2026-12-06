@@ -1,3 +1,4 @@
+import { absoluteMachinePath } from '../../shared/machinePath'
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { CornerDownRight } from 'lucide-react'
 import type { DirectorySuggestions } from '../../shared/model'
@@ -33,7 +34,7 @@ export default function DirectoryInput({
   const [attempt, setAttempt] = useState(0)
   const [lookup, setLookup] = useState<Lookup | null>(null)
   const valid =
-    (path === '' || path === '~' || path.startsWith('~/') || path.startsWith('/')) &&
+    (path === '' || path === '~' || path.startsWith('~/') || absoluteMachinePath(path) || path.startsWith('~\\')) &&
     !Array.from(path).some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)
   const current = lookup?.source === source && lookup.path === path ? lookup : null
   const directories = current?.data?.directories ?? []

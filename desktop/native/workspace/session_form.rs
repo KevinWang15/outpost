@@ -40,7 +40,8 @@ fn parse_server_key(key: &str) -> Option<(String, String)> {
 }
 
 fn valid_remote_dir_query(path: &str) -> bool {
-    (path.is_empty() || path == "~" || path.starts_with("~/") || path.starts_with('/'))
+    (path.is_empty() || path == "~" || path.starts_with("~/") || path.starts_with("~\\") || path.starts_with('/') ||
+        matches!(path.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic()))
         && !path.chars().any(|c| (c as u32) < 32 || c as u32 == 127)
 }
 

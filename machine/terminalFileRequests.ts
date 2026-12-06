@@ -16,7 +16,7 @@ export interface TerminalClipboard {
   paste(image: TerminalImage, signal: AbortSignal, sendKey: () => void): Promise<boolean>
 }
 
-/** Prefer the tool's dedicated clipboard paste when available; fall back to a file path otherwise. */
+/** Only an explicit path paste may write an image path into the PTY. */
 export async function pasteTerminalImage(
   image: TerminalImage,
   mode: ImagePasteMode,
@@ -29,20 +29,20 @@ export async function pasteTerminalImage(
     pastePath: (image: TerminalImage) => void
   },
 ): Promise<ImagePasteMode> {
+  signal.throwIfAborted()
   if (options.exited()) throw new Error('The coding tool exited.')
-  const fallbackToPath = (): ImagePasteMode => {
-    signal.throwIfAborted()
-    if (options.exited()) throw new Error('The coding tool exited.')
+  if (mode === 'path') {
     options.pastePath(image)
     return 'path'
   }
-  if (mode === 'path' || !options.clipboard) return fallbackToPath()
+  if (!options.clipboard) throw new Error('Image clipboard unavailable for this tool or machine.')
   const delivered = await options.clipboard.paste(image, signal, () => {
     if (options.exited()) throw new Error('The coding tool exited.')
     if (options.held()) throw new Error('The agent is receiving a message. Paste again in a moment.')
     options.sendKey()
   })
-  return delivered ? 'attachment' : fallbackToPath()
+  if (!delivered) throw new Error('The coding tool did not read the clipboard image.')
+  return 'attachment'
 }
 
 /** File and clipboard requests have the same limits on every terminal attachment. */

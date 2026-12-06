@@ -31,12 +31,12 @@ import { FrameDecoder, terminalControl, terminalFrame } from '../shared/node/ter
 import { isUserInput, TerminalActivity } from './activity'
 import { imageExtensions } from '../shared/images'
 import { saveImage } from './files'
-import { openTerminalClipboard } from './terminalClipboard'
+import { configureClipboard, openTerminalClipboard } from './terminalClipboard'
 import { pasteTerminalImage, TerminalFileRequests } from './terminalFileRequests'
 import { TerminalAttachment } from './attachment'
 import { Deliveries } from './delivery'
 import { endTree } from './drivers'
-import { processStat } from './processes'
+import { terminalRunner } from './processes'
 import { harness } from './harnesses'
 import { recordEvent } from './events'
 import { readRegistry, session as findSession } from './registry'
@@ -97,16 +97,7 @@ export async function serveTerminal() {
   // The session's proxy: a CONNECT listener for as long as this terminal runs.
   const proxy = launch.proxy ? await openSessionProxy(launch.proxy) : null
   const agentEnv: Record<string, string> = { ...launch.env, ...proxy?.environment() }
-  if (clipboard) {
-    Object.assign(agentEnv, {
-      DISPLAY: clipboard.display,
-      XAUTHORITY: clipboard.authority,
-      XDG_SESSION_TYPE: 'x11',
-      GDK_BACKEND: 'x11',
-    })
-    delete agentEnv.WAYLAND_DISPLAY
-    delete agentEnv.WAYLAND_SOCKET
-  }
+  configureClipboard(agentEnv, clipboard)
   const term = new headless.Terminal({
     cols: launch.cols,
     rows: launch.rows,
@@ -293,7 +284,7 @@ export async function serveTerminal() {
         // the session's conversation. Programs in other process sessions, such as a
         // tool's background service, carry the binding too but are ignored
         // (docs/CONVERSATIONS.md).
-        if (typeof message.runner === 'number' && message.runner === processStat(child.pid)?.session)
+        if (typeof message.runner === 'number' && terminalRunner(child.pid, message.runner))
           void activity.sessionEvent((message.payload ?? {}) as Record<string, unknown>)
         sendControl(socket, { type: 'result', ok: true })
         return socket.end()
@@ -532,7 +523,7 @@ export async function serveTerminal() {
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
     server.listen(socketAddress(launch.socket), () => {
-      chmodSync(statePath(launch.socket), 0o600)
+      if (process.platform !== 'win32') chmodSync(statePath(launch.socket), 0o600)
       resolve()
     })
   })

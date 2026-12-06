@@ -74,7 +74,8 @@ function runCommandOnce(
     // started by the node and never belong to these groups.
     const child = spawn(command.executable, command.args, {
       stdio: ['pipe', 'pipe', 'pipe'],
-      detached: true,
+      detached: process.platform !== 'win32',
+      windowsHide: true,
       env: options.env,
     })
     const stdout: Buffer[] = []

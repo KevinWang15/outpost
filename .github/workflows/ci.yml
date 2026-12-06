@@ -6,7 +6,7 @@ on:
       suite:
         description: Checks to run
         type: choice
-        options: [none, full, desktop, all-in-one, verify-all-in-one-windows, terminal]
+        options: [none, full, desktop, all-in-one, verify-all-in-one-windows, terminal, verify-clipboard]
         default: none
       publish_preview:
         description: Publish the selected product release
@@ -118,3 +118,32 @@ jobs:
           gh release download "outpost-v$version" --pattern $asset --dir "$env:RUNNER_TEMP"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./desktop/all-in-one/test-windows.ps1 -Installer (Join-Path $env:RUNNER_TEMP $asset)
+
+  clipboard:
+    if: inputs.suite == 'verify-clipboard'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb xauth xclip python3-gi gir1.2-gtk-3.0
+      - name: Build and run the clipboard round-trip test
+        shell: bash
+        env:
+          OUTPOST_TEST_SYSTEM_CLIPBOARD: '1'
+        run: |
+          binary=./clipboard-qa
+          if [[ "$RUNNER_OS" == Windows ]]; then binary+=.exe; fi
+          npm exec --yes --package=bun@1.4.3 -- bun build --compile --outfile "$binary" tests/fixtures/clipboard-roundtrip.mjs
+          "$binary"

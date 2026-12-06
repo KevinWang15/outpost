@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path'
 // Codex: rollout files, its thread index, launch-scoped MCP and trusted hooks.
 import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
@@ -92,7 +93,7 @@ export class Codex extends Harness {
       connection.close()
     }
     const path = row?.rollout_path
-    if (typeof path !== 'string' || !path.startsWith('/')) return null
+    if (typeof path !== 'string' || !isAbsolute(path)) return null
     try {
       if (lstatSync(path).isSymbolicLink() || !realpathSync(path).startsWith(realpathSync(home) + sep)) return null
     } catch {

@@ -1,3 +1,4 @@
+import { absoluteMachinePath } from '../../shared/machinePath'
 import type { Grant } from './tokens'
 import { randomUUID } from 'node:crypto'
 import { WebSocket } from 'ws'
@@ -41,7 +42,7 @@ function committedUpload(message: Record<string, unknown>) {
   if (
     message.ok !== true ||
     typeof message.path !== 'string' ||
-    !message.path.startsWith('/') ||
+    !absoluteMachinePath(message.path) ||
     message.path.length > 4096
   )
     return {}
@@ -55,6 +56,7 @@ function committedUpload(message: Record<string, unknown>) {
 export class Connection {
   private stream: Stream | null = null
   private decoder = new FrameDecoder()
+  private strictImagePaste = false
   private started = false
   /** Output waits for the viewer to acknowledge what it has. */
   private paused = false
@@ -185,13 +187,14 @@ export class Connection {
       )
     } else if (message.type === 'ready') {
       if (this.started) return this.close('unavailable', 'The machine sent duplicate terminal readiness.')
+      this.strictImagePaste = message.strictImagePaste === true
       this.started = true
       clearTimeout(this.attachTimer)
       const pending = this.pending
       this.pending = []
       this.pendingBytes = 0
       for (const frame of pending) this.write(frame)
-      this.send({ type: 'ready' })
+      this.send({ type: 'ready', strictImagePaste: this.strictImagePaste })
       this.broker.logged(this, 'opened')
       this.checkTarget()
     } else if (message.type === 'deliveries') {
@@ -333,6 +336,13 @@ export class Connection {
           return this.socket.close(1008, 'Invalid attachment request')
         if (!this.started || !this.stream)
           return this.send({ type: 'result', id: message.id, ok: false, message: 'The terminal is not ready.' })
+        if (message.type === 'image-paste' && message.mode !== 'path' && !this.strictImagePaste)
+          return this.send({
+            type: 'result',
+            id: message.id,
+            ok: false,
+            message: 'Update the machine service and restart this session to paste clipboard images.',
+          })
         if (this.transfers.has(message.id)) return this.socket.close(1008, 'Duplicate attachment request ID')
         if (this.transfers.size >= 8)
           return this.send({

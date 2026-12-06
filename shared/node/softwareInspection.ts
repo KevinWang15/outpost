@@ -1,3 +1,4 @@
+import { absoluteMachinePath } from '../machinePath'
 import { quote, supportingPath } from '../shell'
 import { harnesses } from '../harnesses'
 import { machineSoftware, type ExecutionEnvironment, type SoftwareId, type SoftwareStatus } from '../model'
@@ -101,7 +102,7 @@ export function softwareReport(ids: readonly SoftwareId[], marker: string, { cod
     throw new Error(`Software check failed. ${stderr.trim() || 'Check access to the machine.'}`)
   const fields = stdout.slice(start + marker.length + 2).split('\0')
   const [home, uid, username, shell] = fields.splice(0, 4)
-  const environment: ExecutionEnvironment = { home, uid: Number(uid), username, shell }
+  const environment: ExecutionEnvironment = { home, uid: uid === '' ? null : Number(uid), username, shell }
   const software: SoftwareStatus[] = []
   for (let index = 0; index < ids.length; index++) {
     const [id, path, exit, output] = fields.splice(0, 4)
@@ -114,11 +115,21 @@ export function softwareReport(ids: readonly SoftwareId[], marker: string, { cod
       throw new Error('Invalid software check response')
     software.push(status(id as SoftwareId, path, Number(exit), output))
   }
-  if (fields[0] !== 'END' || !home?.startsWith('/') || !/^\d+$/.test(uid) || !username || !shell?.startsWith('/'))
+  if (
+    fields[0] !== 'END' ||
+    !home ||
+    !absoluteMachinePath(home) ||
+    !((uid === '' && /^[A-Za-z]:/.test(home)) || /^\d+$/.test(uid)) ||
+    !username ||
+    !shell ||
+    !absoluteMachinePath(shell)
+  )
     throw new Error('Invalid execution environment response')
   return {
     environment,
     checkedAt: new Date().toISOString(),
-    software: ids.map(id => software.find(item => item.id === id)!),
+    software: ids
+      .filter(id => environment.uid !== null || id !== 'bash')
+      .map(id => software.find(item => item.id === id)!),
   }
 }

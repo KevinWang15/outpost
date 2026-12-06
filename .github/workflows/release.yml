@@ -42,7 +42,7 @@ jobs:
       - name: Record checksums
         working-directory: machine/dist
         run: sha256sum outpost-terminal-* > SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: machine-service
           path: machine/dist/*
@@ -131,7 +131,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./desktop/all-in-one/test-windows.ps1 -Installer (Get-ChildItem desktop/release/all-in-one/*.exe).FullName
       - if: runner.os == 'macOS'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: outpost-desktop-${{ matrix.target }}
           path: desktop/release/*.zip
@@ -139,7 +139,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
       - if: runner.os == 'macOS'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: outpost-all-in-one-${{ matrix.target }}
           path: desktop/release/all-in-one/*.zip
@@ -147,7 +147,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
       - if: runner.os != 'macOS'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: installers-${{ matrix.target }}
           path: |

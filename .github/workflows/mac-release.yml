@@ -67,7 +67,7 @@ jobs:
       - if: always()
         run: test ! -f "$RUNNER_TEMP/outpost-release.keychain-db" || security delete-keychain "$RUNNER_TEMP/outpost-release.keychain-db"
       - if: inputs.product != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: submission-${{ inputs.product }}-mac-${{ inputs.arch }}
           path: ${{ runner.temp }}/submission/
@@ -99,7 +99,7 @@ jobs:
         run: python3 desktop/scripts/mac-release.py finish "$RUNNER_TEMP/submission" "$RUNNER_TEMP/notarized"
       - if: always()
         run: test ! -f "$RUNNER_TEMP/outpost-release.keychain-db" || security delete-keychain "$RUNNER_TEMP/outpost-release.keychain-db"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: notarized-${{ inputs.product }}-mac-${{ inputs.arch }}
           path: ${{ runner.temp }}/notarized/

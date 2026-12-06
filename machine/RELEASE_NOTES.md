@@ -1,3 +1,7 @@
+# Outpost machine service 3.0.12
+
+Managed Kimi Code sessions use Kitty graphics by default so submitted images appear in both fullscreen and regular mode. Restart the session's terminal process after updating the machine service to apply its new environment.
+
 # Outpost machine service 3.0.11
 
 Windows sessions launch npm-installed coding tools through their Node entry point. Codex receives its MCP configuration with the original quotes and paths. Consecutive screenshots respect the Codex composer’s paste-key repeat interval.

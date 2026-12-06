@@ -7,7 +7,7 @@ import type { Session, Target } from '../../shared/model'
 
 const bytes = readFileSync('public/favicon-32x32.png')
 
-async function openSession(page: Page) {
+async function openSession(page: Page, tool: 'claude' | 'kimi' = 'claude') {
   const headers = { 'x-outpost-request': '1' }
   const id = randomUUID()
   const targetResponse = await page.request.post('/api/targets', {
@@ -18,7 +18,7 @@ async function openSession(page: Page) {
   const target: Target = await targetResponse.json()
   const response = await page.request.post(`/api/targets/${target.id}/sessions`, {
     headers,
-    data: { name: `Images ${id}`, rootDir: `~/images-${id}`, tool: 'claude', createDirectory: true },
+    data: { name: `Images ${id}`, rootDir: `~/images-${id}`, tool, createDirectory: true },
   })
   expect(response.status()).toBe(201)
   const session: Session = await response.json()
@@ -259,8 +259,9 @@ test('an inline image a program shows can be opened in the image viewer', async 
   await expect(viewer).toBeHidden()
 })
 
-test('a Kitty preview opens after reconnecting and disappears when the program removes it', async ({ page }) => {
-  const session = await openSession(page)
+test('a managed Kimi terminal selects Kitty and its preview survives reconnecting', async ({ page }) => {
+  const session = await openSession(page, 'kimi')
+  expect(JSON.parse(await readFile(join(session.rootDir, 'heartbeat.json'), 'utf8')).imageProtocol).toBe('kitty')
   await writeFile(join(session.rootDir, 'inline.png'), readFileSync('public/outpost-256.png'))
   const enter = async (command: string) => {
     await page.locator('.xterm-helper-textarea').focus()

@@ -244,11 +244,11 @@ export async function startTerminal(session: SessionRecord, cols: number, rows: 
   }
   mkdirSync(statePath('terminals'), { recursive: true, mode: 0o700 })
   rmSync(statePath(terminalSocket(session.id)), { force: true })
-  // Outpost terminals show iTerm2 inline images: Kimi Code and Pi read PI_IMAGE_PROTOCOL,
-  // omp reads PI_FORCE_IMAGE_PROTOCOL. A session's own setting wins.
+  // Kimi draws submitted images in both its fullscreen and regular UIs with Kitty.
+  // Pi and omp use iTerm2. An explicit session preference takes precedence.
   const windows = process.platform === 'win32'
   const environment = {
-    PI_IMAGE_PROTOCOL: 'iterm2',
+    PI_IMAGE_PROTOCOL: session.tool === 'kimi' ? 'kitty' : 'iterm2',
     PI_FORCE_IMAGE_PROTOCOL: 'iterm2',
     ...launch.environment,
     TERM: 'xterm-256color',

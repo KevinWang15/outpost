@@ -345,6 +345,7 @@ while True:
                 'cwd': os.getcwd(),
                 'args': arguments,
                 'nativeArgs': native_arguments,
+                'imageProtocol': os.environ.get('PI_IMAGE_PROTOCOL'),
                 'cliSessionId': cli_session_id,
                 'env': {key: value for key, value in os.environ.items() if key.startswith('OUTPOST_SESSION_')},
             }

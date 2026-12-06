@@ -1,6 +1,6 @@
 // Outpost's state directory on a machine (~/.outpost) and the primitives every
 // writer uses: owner-only atomic files and a cross-process lock.
-import { terminalService } from '../shared/terminalService.ts'
+import { machineServiceFilename } from '../shared/terminalService.ts'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
@@ -208,8 +208,4 @@ export const now = () => new Date().toISOString()
 
 /** The installed Outpost machine service, which hooks, MCP servers and helpers run as.
  * Tests point it at a launcher for the source tree. */
-export const machineExecutable = () =>
-  statePath(
-    'bin',
-    process.platform === 'win32' ? `outpost-terminal-${terminalService.version}.exe` : 'outpost-terminal',
-  )
+export const machineExecutable = () => statePath('bin', machineServiceFilename(process.platform))

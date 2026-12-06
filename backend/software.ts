@@ -11,6 +11,7 @@ import {
 } from '../shared/model'
 import { inspectionScript, softwareReport } from '../shared/node/softwareInspection'
 import { toolInstaller } from '../shared/node/toolInstaller'
+import { ensureWindowsLocalService } from './windowsLocal'
 import { AppError } from './errors'
 import { MachineConnectionError } from './machines'
 import { MachineAssets, platformName } from './machineAssets'
@@ -58,7 +59,13 @@ export class SoftwareClient implements SoftwareService {
     try {
       return await this.report(context, signal, false)
     } catch (error) {
-      if (context.transport && !signal?.aborted && error instanceof MachineConnectionError && error.serviceRequired) {
+      if (
+        context.transport &&
+        !(context.target.kind === 'local' && process.platform === 'win32') &&
+        !signal?.aborted &&
+        error instanceof MachineConnectionError &&
+        error.serviceRequired
+      ) {
         return this.report(context, signal, true)
       }
       throw error
@@ -71,10 +78,14 @@ export class SoftwareClient implements SoftwareService {
     signal: AbortSignal,
     requested?: readonly SoftwareId[],
   ) {
-    const { machine, transport } = context
+    const { machine } = context
+    const nativeWindows = context.target.kind === 'local' && process.platform === 'win32'
+    // Once enrolled, Windows uses the machine's native inspection and installation RPCs.
+    const transport = nativeWindows ? null : context.transport
     const targets = setupTargets(requested)
     output('Checking the machine and installed software…\n')
-    const initial = await this.report(context, signal, true)
+    if (nativeWindows && (await ensureWindowsLocalService(this.assets, machine.socket, signal))) machine.restart()
+    const initial = await this.report(context, signal, !nativeWindows)
     const missing = initial.software.filter(item => targets.includes(item.id) && item.status !== 'installed')
     const options = { env: this.env, signal, timeoutMs: 15 * 60_000, onOutput: output }
     let platform = ''

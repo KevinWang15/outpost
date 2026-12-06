@@ -19,7 +19,8 @@ import { terminalService } from '../shared/terminalService'
 import type { Owner } from './deployment'
 import { AppError } from './errors'
 import type { Command } from '../shared/node/process'
-import type { Transport } from './transport'
+import { windowsMachineExecutable } from './windowsLocal'
+import { machineNodeCommand, type Transport } from './transport'
 
 const magic = Buffer.from(nodeMagic, 'latin1')
 
@@ -191,10 +192,7 @@ export class MachineConnection {
     if (!transport) return Promise.reject(new MachineConnectionError(outboundOffline, 503))
     if (this.starting) return this.starting
     const starting: Promise<void> = new Promise<void>((resolve, reject) => {
-      const command = transport.login(
-        'interactive',
-        `exec "$HOME/.outpost/bin/outpost-terminal" node --socket ${this.socket}`,
-      )
+      const command = machineNodeCommand(transport, this.socket)
       const timer = setTimeout(() => this.lost(noResponse, 504, noResponse), 30_000)
       const fail = (error: Error) => {
         clearTimeout(timer)
@@ -203,7 +201,11 @@ export class MachineConnection {
       }
       this.startFailed = fail
       const launch = (args: string[], retry: Command['retry']) => {
-        const child = spawn(command.executable, args, { stdio: 'pipe', env: this.options.env ?? process.env })
+        const child = spawn(command.executable, args, {
+          stdio: 'pipe',
+          windowsHide: true,
+          env: this.options.env ?? process.env,
+        })
         this.child = child
         this.sawMagic = false
         this.started = false
@@ -224,7 +226,17 @@ export class MachineConnection {
             this.lost('The machine sent an invalid node message.')
           }
         })
-        child.on('error', error => this.child === child && this.lost(`Could not reach the machine: ${error.message}`))
+        child.on('error', (error: NodeJS.ErrnoException) => {
+          if (this.child !== child) return
+          if (
+            error.code === 'ENOENT' &&
+            process.platform === 'win32' &&
+            command.executable === windowsMachineExecutable()
+          ) {
+            const message = 'Set up the Outpost machine service on this computer.'
+            this.lost(message, 502, message, true)
+          } else this.lost(`Could not reach the machine: ${error.message}`)
+        })
         child.on('close', code => {
           if (this.child !== child) return
           const stderr = this.stderr.trim()

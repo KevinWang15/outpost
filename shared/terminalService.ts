@@ -8,6 +8,9 @@ export const terminalService = {
   maxRows: 200,
 } as const
 
+export const machineServiceFilename = (platform: string) =>
+  platform === 'win32' ? `outpost-terminal-${terminalService.version}.exe` : 'outpost-terminal'
+
 export type Scrollback = number | 'unlimited'
 
 // Native grid coordinates are signed 32-bit rows. Both engines allocate cells as output arrives.

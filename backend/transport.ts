@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { machineSetupLabels, type Target } from '../shared/model'
 import type { Command, CommandResult } from '../shared/node/process'
 import { quote, shellJoin } from '../shared/shell'
+import { windowsMachineExecutable } from './windowsLocal'
 import { loginShell, type LoginMode } from '../shared/node/loginShell'
 
 /** Hosted accounts connect with their own key and known hosts; local mode uses OpenSSH defaults. */
@@ -178,6 +179,13 @@ class LocalTransport implements Transport {
   login(mode: LoginMode, command?: string): Command {
     return this.shell(loginShell(mode, command))
   }
+}
+
+export function machineNodeCommand(transport: Transport, socket: string): Command {
+  if (transport instanceof LocalTransport && process.platform === 'win32') {
+    return { executable: windowsMachineExecutable(), args: ['node', '--socket', socket], label: transport.label }
+  }
+  return transport.login('interactive', `exec "$HOME/.outpost/bin/outpost-terminal" node --socket ${socket}`)
 }
 
 export function transportFor(

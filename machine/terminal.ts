@@ -4,6 +4,7 @@
 import { createServer, type Socket } from 'node:net'
 import { chmodSync, unlinkSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
+import { setTimeout as wait } from 'node:timers/promises'
 import headless from '@xterm/headless'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import {
@@ -343,14 +344,17 @@ export async function serveTerminal() {
     throw new Error('Unknown terminal operation')
   }
 
+  let nextImagePaste = 0
   const server = createServer(socket => {
     sockets.add(socket)
     const files = new TerminalFileRequests(
       record.id,
       message => clients.get(socket)?.attachment.output(terminalControl(message)),
       () => broadcast(terminalControl({ type: 'files' })),
-      (image, mode, signal) =>
-        pasteTerminalImage(image, mode, signal, {
+      async (image, mode, signal) => {
+        const delay = Math.ceil(nextImagePaste - performance.now())
+        if (mode === 'attachment' && delay > 0) await wait(delay, undefined, { signal })
+        const delivered = await pasteTerminalImage(image, mode, signal, {
           exited: () => childExited || ended,
           held: () => Boolean(held),
           clipboard,
@@ -365,7 +369,12 @@ export async function serveTerminal() {
             deliveries.input(path)
             activity.input()
           },
-        }),
+        })
+        // Codex suppresses a repeated paste key within 250 ms. Start the interval
+        // at clipboard receipt, when the previous key has reached the composer.
+        if (delivered === 'attachment' && record.tool === 'codex') nextImagePaste = performance.now() + 250
+        return delivered
+      },
       inline,
     )
     socket.once('close', () => files.close())

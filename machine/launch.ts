@@ -2,10 +2,10 @@
 // interface in a PTY) or the chat host (its ACP server). Both get the same
 // binding, Outpost's MCP server and the session's own.
 import type { Scrollback } from '../shared/terminalService'
-import { psArgs, psQuote, windowsShell } from './windows'
+import { platformCommand, windowsShell } from './windows'
 import { spawn } from 'node:child_process'
 import { accessSync, constants, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync } from 'node:fs'
-import { basename, delimiter, join } from 'node:path'
+import { basename, delimiter, extname, join } from 'node:path'
 import { argsSelectSession } from '../shared/harnesses'
 import type { SessionRecord } from '../shared/model'
 import { quote, shellJoin } from '../shared/shell'
@@ -50,11 +50,12 @@ const servers = (session: SessionRecord): McpServer[] =>
   )
 
 export function which(command: string, path = process.env.PATH ?? '') {
+  const extensions = process.platform === 'win32' && !extname(command) ? ['.exe', '.com', '.cmd', '.bat', '.ps1'] : ['']
   const directories = path.split(delimiter)
   if (process.platform === 'win32' && !directories.includes(statePath('bin'))) directories.push(statePath('bin'))
   for (const directory of directories) {
     if (!directory) continue
-    for (const extension of process.platform === 'win32' ? ['', '.exe', '.cmd', '.bat', '.ps1'] : ['']) {
+    for (const extension of extensions) {
       const candidate = join(directory, command + extension)
       try {
         accessSync(candidate, constants.X_OK)
@@ -265,31 +266,13 @@ export async function startTerminal(session: SessionRecord, cols: number, rows: 
       session: session.id,
       revision: session.config.revision,
       conversation: launch.conversation,
-      command:
-        windows && /\.exe$/i.test(launch.executable) && !session.config.args.trim()
-          ? [
-              launch.executable,
-              ...options,
-              ...(launch.conversation ? adapter.resume(session, launch.conversation) : []),
-            ]
-          : windows
-            ? [
-                windowsShell(),
-                ...psArgs(
-                  '& ' +
-                    [
-                      launch.executable,
-                      ...options,
-                      ...(launch.conversation ? adapter.resume(session, launch.conversation) : []),
-                    ]
-                      .map(psQuote)
-                      .join(' ') +
-                    ' ' +
-                    session.config.args +
-                    '\nexit $LASTEXITCODE',
-                ),
-              ]
-            : [...terminalPrefix, bash, '-c', launchScript(launch, options)],
+      command: windows
+        ? platformCommand(
+            launch.executable,
+            [...options, ...(launch.conversation ? adapter.resume(session, launch.conversation) : [])],
+            session.config.args,
+          ).flat()
+        : [...terminalPrefix, bash, '-c', launchScript(launch, options)],
       cwd: session.rootDir,
       env: environment,
       cols,

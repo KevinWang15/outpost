@@ -1,3 +1,7 @@
+# Outpost machine service 3.0.11
+
+Windows sessions launch npm-installed coding tools through their Node entry point. Codex receives its MCP configuration with the original quotes and paths. Consecutive screenshots respect the Codex composer’s paste-key repeat interval.
+
 # Outpost machine service 3.0.10
 
 - Windows x64 and ARM64 accounts can enroll from Windows PowerShell, run managed ConPTY sessions and reconnect at sign-in. Choose **Run setup on the machine → Windows · PowerShell** in the machine wizard.

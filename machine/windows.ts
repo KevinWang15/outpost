@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process'
-import { join } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 
 export const windowsShell = () =>
   join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
@@ -21,11 +22,58 @@ export function windowsQuery(script: string, env: NodeJS.ProcessEnv = process.en
   return result.stdout.trim()
 }
 
-/** npm and pip may expose a Windows command shim. Spawn native executables directly. */
-export function platformCommand(command: string, args: string[]): [string, string[]] {
-  return process.platform === 'win32' && /\.(cmd|bat|ps1)$/i.test(command)
-    ? [windowsShell(), psArgs('& ' + [command, ...args].map(psQuote).join(' ') + '\nexit $LASTEXITCODE')]
-    : [command, args]
+/** npm writes Unix and Windows shims side by side. Run its Node entry point
+ * with an argv array so cmd.exe cannot reinterpret JSON, quotes or spaces. */
+function npmEntry(command: string) {
+  if (!/\.cmd$/i.test(command)) return null
+  try {
+    const shim = readFileSync(command, 'utf8')
+    if (!/SET "_prog=node"/i.test(shim)) return null
+    const script = /"%_prog%"\s+"%dp0%\\([^"\r\n]+?\.(?:mjs|cjs|js))"\s+%\*\s*$/i.exec(shim)?.[1]
+    if (!script) return null
+    const entry = join(dirname(command), script)
+    const localNode = join(dirname(command), 'node.exe')
+    return existsSync(entry) ? { node: existsSync(localNode) ? localNode : 'node.exe', entry } : null
+  } catch {
+    return null
+  }
+}
+
+/** Quoting for the Microsoft C runtime's argv parser. */
+function nativeArgument(arg: string) {
+  return '"' + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/g, '$1$1') + '"'
+}
+
+export function platformCommand(command: string, args: string[], extra = ''): [string, string[]] {
+  if (process.platform !== 'win32') return [command, args]
+  const npm = npmEntry(command)
+  if (npm) {
+    command = npm.node
+    args = [npm.entry, ...args]
+  }
+  if (/\.(cmd|bat|ps1)$/i.test(command))
+    return [
+      windowsShell(),
+      psArgs('& ' + [command, ...args].map(psQuote).join(' ') + ' ' + extra + '\nexit $LASTEXITCODE'),
+    ]
+  if (!extra.trim()) return [command, args]
+  // Let the user's PowerShell parse their extra arguments. Windows PowerShell 5
+  // drops embedded quotes when calling native executables, so pass a command line
+  // directly to CreateProcess and keep the PTY's standard handles.
+  const script = [
+    'function Start-OutpostTool {',
+    '  $info = New-Object Diagnostics.ProcessStartInfo',
+    '  $info.UseShellExecute = $false',
+    '  $info.FileName = ' + psQuote(command),
+    "  $extra = foreach ($value in $args) { '\"' + (([string]$value -replace '(\\\\*)\"', '$1$1\\\"') -replace '(\\\\+)$', '$1$1') + '\"' }",
+    '  $info.Arguments = ' + psQuote(args.map(nativeArgument).join(' ')) + " + ' ' + ($extra -join ' ')",
+    '  $child = [Diagnostics.Process]::Start($info)',
+    '  $child.WaitForExit()',
+    '  exit $child.ExitCode',
+    '}',
+    'Start-OutpostTool ' + extra,
+  ]
+  return [windowsShell(), psArgs(script.join('\n'))]
 }
 
 /** Snapshot the process tree using creation times as well as PIDs. When stopping

@@ -28,7 +28,10 @@ export default function DesktopDownloadPage() {
         Connect the installed app to this server
       </a>
       <ol>
-        <li>On macOS, drag Outpost into Applications. On Windows, run the installer.</li>
+        <li>
+          On macOS, drag Outpost into your home Applications folder (~/Applications). On Windows, run the installer for
+          your account.
+        </li>
         <li>
           Open Outpost once, then return here and choose <strong>Connect → Outpost Desktop</strong> for a session.
         </li>
@@ -44,6 +47,10 @@ export default function DesktopDownloadPage() {
       </p>
       <h2>Outpost All-in-One</h2>
       <p>Run your own local server on port 6620. The installer includes Desktop, the server and Node.js.</p>
+      <p>
+        On Ubuntu Desktop, releases with a <code>.run</code> installer support installation in your home folder. Run{' '}
+        <code>sh ./filename.run</code> with the downloaded filename, then open Outpost from the applications menu.
+      </p>
       <a className="button" href={releases + '?q=all-in-one-v'} target="_blank" rel="noopener noreferrer">
         Download Outpost All-in-One
       </a>

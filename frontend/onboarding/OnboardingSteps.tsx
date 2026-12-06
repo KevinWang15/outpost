@@ -163,10 +163,10 @@ function InstallDesktop({ platform }: { platform: Platform }) {
           <h3>Install it</h3>
           <p>
             {platform === 'mac'
-              ? 'Open the download and drag Outpost into Applications.'
+              ? 'Open the download and drag Outpost into your home Applications folder (~/Applications).'
               : platform === 'windows'
                 ? 'Run the installer.'
-                : 'On macOS, drag Outpost into Applications. On Windows, run the installer.'}
+                : 'On macOS, drag Outpost into your home Applications folder (~/Applications). On Windows, run the installer.'}
           </p>
           <p className="hint">
             {platform === 'mac'

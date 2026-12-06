@@ -515,7 +515,7 @@ For a bundled local server and Node.js runtime, install
 In GitHub Actions, dispatch **CI** with `suite=desktop` or `suite=all-in-one` to build the corresponding installers.
 For a bundled Outpost release, build the installers first. To publish a verified build, dispatch CI with its run ID and `publish_preview=true`. The workflow tags the exact source commit using `desktop/all-in-one/VERSION`. The macOS packaging step renders the Finder background from HTML Canvas using Google Chrome and lays out the DMG with `dmgbuild` 1.6.7.
 
-1. Drag Outpost into Applications on macOS or run the installer on Windows.
+1. On macOS, drag Outpost into your home Applications folder (`~/Applications`). On Windows, run the per-user installer. For the bundled app on Ubuntu Desktop, run the `.run` installer as your regular user.
 2. Open Outpost once to register its links.
 3. Choose **Connect the installed app to this server** on the download page to
    add a server, or **Connect → Outpost Desktop** in the workspace to open a session.

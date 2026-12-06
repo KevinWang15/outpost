@@ -141,14 +141,9 @@ try {
         '',
       ].join('\n'),
     )
-    run('dpkg-deb', [
-      '--root-owner-group',
-      '-Zgzip',
-      '-z1',
-      '--build',
-      pkg,
-      join(output, `Outpost-${version}-linux-${arch}.deb`),
-    ])
+    const base = join(output, `Outpost-${version}-linux-${arch}`)
+    run('dpkg-deb', ['--root-owner-group', '-Zgzip', '-z1', '--build', pkg, base + '.deb'])
+    run('python3', [join(desktop, 'scripts/package-linux-user.py'), pkg, base + '.run'])
   } else throw Error('Unsupported installer platform.')
 } finally {
   await rm(staging, { recursive: true, force: true })

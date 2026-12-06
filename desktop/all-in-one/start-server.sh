@@ -34,4 +34,7 @@ cd "$runtime"
 export NODE_ENV=production OUTPOST_MODE=local PORT=6620
 export OUTPOST_DATA_DIR="$HOME/.outpost" OUTPOST_TERMINAL_ASSET_DIR="$runtime/machine"
 unset OUTPOST_MACHINE_ORIGIN OUTPOST_TRUST_PROXY HOST NODE_OPTIONS NODE_PATH
+if [ -x "$resources/../linux-desktop/bin/Xvfb" ]; then
+  export OUTPOST_LOCAL_HELPER_BIN="$resources/../linux-desktop/bin"
+fi
 exec /bin/sh "$runtime/supervise.sh"

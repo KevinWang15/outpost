@@ -177,6 +177,9 @@ class LocalTransport implements Transport {
     return { executable: 'sh', args: ['-c', script], label: this.label }
   }
   login(mode: LoginMode, command?: string): Command {
+    const helpers = process.env.OUTPOST_LOCAL_HELPER_BIN
+    // Login profiles may reset PATH. Add the bundled Ubuntu helpers only on the local machine.
+    if (helpers) command = `export PATH="$PATH":${quote(helpers)}\n${command ?? 'exec sh -s'}`
     return this.shell(loginShell(mode, command))
   }
 }

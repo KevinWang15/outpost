@@ -205,6 +205,9 @@ jobs:
           ./desktop/all-in-one/test-windows.ps1 -Installer $installer
 
   notarize:
+    permissions:
+      contents: read
+      actions: read
     needs: source
     if: >-
       always() && !cancelled() && needs.source.result == 'success' && (inputs.notarize || (inputs.publish && inputs.build_run == ''))

@@ -134,7 +134,16 @@ def runtime(resources, env):
 def installed(binary, env):
     probe_existing(binary, env)
     args = [binary, '--ensure-server']
-    subprocess.run(args, env=env, check=True, timeout=240)
+    launch = subprocess.run(
+        args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=240
+    )
+    if launch.returncode:
+        print(launch.stdout.decode(errors='replace'), file=sys.stderr)
+        if os.name == 'nt':
+            log = Path(env['LOCALAPPDATA']) / 'Outpost All-in-One/server-startup.log'
+            if log.exists():
+                print(log.read_text(errors='replace')[-8000:], file=sys.stderr)
+        launch.check_returncode()
     assert healthy() and b'<html' in get('/').lower()
     if os.name == 'nt':
 

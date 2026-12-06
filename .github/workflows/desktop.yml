@@ -2,6 +2,17 @@ name: Desktop previews
 
 on:
   workflow_call:
+    secrets:
+      MAC_CERTIFICATE_P12:
+        required: false
+      MAC_CERTIFICATE_PASSWORD:
+        required: false
+      MAC_NOTARY_APPLE_ID:
+        required: false
+      MAC_NOTARY_APP_PASSWORD:
+        required: false
+      MAC_TEAM_ID:
+        required: false
     inputs:
       notarize:
         description: Produce notarized Mac downloads
@@ -22,6 +33,7 @@ on:
         default: false
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -76,6 +88,12 @@ jobs:
       matrix:
         arch: [arm64, x64]
     uses: ./.github/workflows/mac-release.yml
+    secrets:
+      MAC_CERTIFICATE_P12: ${{ secrets.MAC_CERTIFICATE_P12 }}
+      MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+      MAC_NOTARY_APPLE_ID: ${{ secrets.MAC_NOTARY_APPLE_ID }}
+      MAC_NOTARY_APP_PASSWORD: ${{ secrets.MAC_NOTARY_APP_PASSWORD }}
+      MAC_TEAM_ID: ${{ secrets.MAC_TEAM_ID }}
     with:
       product: desktop
       arch: ${{ matrix.arch }}

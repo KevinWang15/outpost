@@ -2,6 +2,17 @@ name: Outpost installers
 
 on:
   workflow_call:
+    secrets:
+      MAC_CERTIFICATE_P12:
+        required: false
+      MAC_CERTIFICATE_PASSWORD:
+        required: false
+      MAC_NOTARY_APPLE_ID:
+        required: false
+      MAC_NOTARY_APP_PASSWORD:
+        required: false
+      MAC_TEAM_ID:
+        required: false
     inputs:
       build_run:
         type: string
@@ -137,9 +148,40 @@ jobs:
             desktop/release/all-in-one/*.zip
             desktop/release/all-in-one/*.dmg
 
-  windows-test:
+  source:
     needs: package
-    if: always() && (needs.package.result == 'success' || (inputs.build_run != '' && needs.package.result == 'skipped'))
+    if: always() && !cancelled() && (needs.package.result == 'success' || (inputs.build_run != '' && needs.package.result == 'skipped'))
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      commit: ${{ steps.identify.outputs.commit }}
+    steps:
+      - id: identify
+        env:
+          BUILD_RUN: ${{ inputs.build_run }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ -z "$BUILD_RUN" ]]; then
+            echo "commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [[ "$BUILD_RUN" =~ ^[0-9]+$ ]]
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN")
+          jq -e --arg branch "$DEFAULT_BRANCH" '.event == "workflow_dispatch" and .path == ".github/workflows/ci.yml"
+            and .head_branch == $branch and .head_repository.full_name == env.GITHUB_REPOSITORY' <<< "$run" >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN/jobs?per_page=100" |
+            jq -e '[.jobs[] | select(.name | startswith("all-in-one / package ("))] |
+              length == 5 and all(.conclusion == "success")' >/dev/null
+          source=$(jq -r .head_sha <<< "$run")
+          gh api "repos/$GITHUB_REPOSITORY/compare/$source...$DEFAULT_BRANCH" --jq .status | grep -Ex 'ahead|identical'
+          echo "commit=$source" >> "$GITHUB_OUTPUT"
+
+  windows-test:
+    needs: source
+    if: always() && !cancelled() && needs.source.result == 'success'
     runs-on: windows-latest
     timeout-minutes: 15
     permissions:
@@ -163,22 +205,31 @@ jobs:
           ./desktop/all-in-one/test-windows.ps1 -Installer $installer
 
   notarize:
-    needs: package
-    if: (inputs.notarize || inputs.publish) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    needs: source
+    if: >-
+      always() && !cancelled() && needs.source.result == 'success' && (inputs.notarize || (inputs.publish && inputs.build_run == ''))
+      && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     strategy:
       fail-fast: false
       matrix:
         arch: [arm64, x64]
     uses: ./.github/workflows/mac-release.yml
+    secrets:
+      MAC_CERTIFICATE_P12: ${{ secrets.MAC_CERTIFICATE_P12 }}
+      MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+      MAC_NOTARY_APPLE_ID: ${{ secrets.MAC_NOTARY_APPLE_ID }}
+      MAC_NOTARY_APP_PASSWORD: ${{ secrets.MAC_NOTARY_APP_PASSWORD }}
+      MAC_TEAM_ID: ${{ secrets.MAC_TEAM_ID }}
     with:
       product: all-in-one
+      build_run: ${{ inputs.build_run }}
       arch: ${{ matrix.arch }}
 
   publish:
     if: >-
       always() && !cancelled() && inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-      && needs.windows-test.result == 'success' && (needs.notarize.result == 'success' || (inputs.build_run != '' && needs.notarize.result == 'skipped'))
-    needs: [windows-test, notarize]
+      && needs.windows-test.result == 'success' && (needs.notarize.result == 'success' || (inputs.build_run != '' && !inputs.notarize && needs.notarize.result == 'skipped'))
+    needs: [source, windows-test, notarize]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -186,21 +237,10 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       BUILD_RUN: ${{ inputs.build_run || github.run_id }}
-      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
       - uses: actions/checkout@v7
-      - name: Identify the source that produced the installers
-        run: |
-          [[ "$BUILD_RUN" =~ ^[0-9]+$ ]]
-          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN")
-          jq -e --arg branch "$DEFAULT_BRANCH" '.event == "workflow_dispatch" and .path == ".github/workflows/ci.yml"
-            and .head_branch == $branch and .head_repository.full_name == env.GITHUB_REPOSITORY' <<< "$run" >/dev/null
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN/jobs?per_page=100" |
-            jq -e '[.jobs[] | select(.name | startswith("all-in-one / package ("))] |
-              length == 5 and all(.conclusion == "success")' >/dev/null
-          source=$(jq -r .head_sha <<< "$run")
-          git fetch --depth 1 origin "$source"
-          git checkout --detach "$source"
+        with:
+          ref: ${{ needs.source.outputs.commit }}
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
@@ -211,7 +251,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ env.BUILD_RUN }}
+          run-id: ${{ needs.notarize.result == 'success' && github.run_id || env.BUILD_RUN }}
           pattern: notarized-all-in-one-mac-*
           path: installers
           merge-multiple: true

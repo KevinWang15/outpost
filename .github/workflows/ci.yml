@@ -61,8 +61,15 @@ jobs:
   desktop:
     if: inputs.suite == 'desktop'
     permissions:
+      actions: read
       contents: write
     uses: ./.github/workflows/desktop.yml
+    secrets:
+      MAC_CERTIFICATE_P12: ${{ secrets.MAC_CERTIFICATE_P12 }}
+      MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+      MAC_NOTARY_APPLE_ID: ${{ secrets.MAC_NOTARY_APPLE_ID }}
+      MAC_NOTARY_APP_PASSWORD: ${{ secrets.MAC_NOTARY_APP_PASSWORD }}
+      MAC_TEAM_ID: ${{ secrets.MAC_TEAM_ID }}
     with:
       notarize: ${{ inputs.notarize_macos }}
       publish: ${{ inputs.publish_preview }}
@@ -82,6 +89,12 @@ jobs:
       actions: read
       contents: write
     uses: ./.github/workflows/all-in-one.yml
+    secrets:
+      MAC_CERTIFICATE_P12: ${{ secrets.MAC_CERTIFICATE_P12 }}
+      MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+      MAC_NOTARY_APPLE_ID: ${{ secrets.MAC_NOTARY_APPLE_ID }}
+      MAC_NOTARY_APP_PASSWORD: ${{ secrets.MAC_NOTARY_APP_PASSWORD }}
+      MAC_TEAM_ID: ${{ secrets.MAC_TEAM_ID }}
     with:
       build_run: ${{ inputs.all_in_one_build_run }}
       notarize: ${{ inputs.notarize_macos }}

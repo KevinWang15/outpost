@@ -3,7 +3,21 @@ name: Mac release signing
 on:
   workflow_dispatch: {} # Check signing credentials on one Apple silicon runner.
   workflow_call:
+    secrets:
+      MAC_CERTIFICATE_P12:
+        required: true
+      MAC_CERTIFICATE_PASSWORD:
+        required: true
+      MAC_NOTARY_APPLE_ID:
+        required: true
+      MAC_NOTARY_APP_PASSWORD:
+        required: true
+      MAC_TEAM_ID:
+        required: true
     inputs:
+      build_run:
+        type: string
+        default: ''
       product:
         type: string
         required: true
@@ -12,6 +26,7 @@ on:
         required: true
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -27,6 +42,8 @@ jobs:
       - if: inputs.product != ''
         uses: actions/download-artifact@v4
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_run || github.run_id }}
           name: outpost-${{ inputs.product }}-mac-${{ inputs.arch }}
           path: ${{ runner.temp }}/preview
       - if: inputs.product == 'all-in-one'

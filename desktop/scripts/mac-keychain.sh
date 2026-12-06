@@ -2,12 +2,14 @@
 # Create a disposable keychain on the hosted macOS runner. Secrets are supplied only to this step.
 set -euo pipefail
 umask 077
+: "${MAC_TEAM_ID:?Missing Mac signing team}" "${MAC_NOTARY_APPLE_ID:?Missing Apple ID}" "${MAC_NOTARY_APP_PASSWORD:?Missing notarization password}"
 keychain="$RUNNER_TEMP/outpost-release.keychain-db"
 pass=$(openssl rand -hex 32)
 security create-keychain -p "$pass" "$keychain"
 security set-keychain-settings -lut 3600 "$keychain"
 security unlock-keychain -p "$pass" "$keychain"
 if [[ "$1" == sign ]]; then
+  : "${MAC_CERTIFICATE_P12:?Missing Developer ID certificate}" "${MAC_CERTIFICATE_PASSWORD:?Missing certificate password}"
   certificate="$RUNNER_TEMP/outpost-identity.p12"
   trap 'rm -f "$certificate"' EXIT
   printf '%s' "$MAC_CERTIFICATE_P12" | /usr/bin/base64 -D > "$certificate"

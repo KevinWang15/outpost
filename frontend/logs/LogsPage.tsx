@@ -1,15 +1,18 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { LoaderCircle, Plus, Webhook as WebhookIcon } from 'lucide-react'
 import type { LogKind, LogView, Webhook } from '../../shared/logs'
 import { api } from '../api'
 import { useAuth } from '../auth/useAuth'
+import { useLocation } from '../router'
 import { SidebarBody } from '../ui/AppSidebar'
 import { getCachedLogs, setCachedLogs } from '../workspace/cache'
+import FieldFilters from './FieldFilters'
+import { filterParams, navigateToFilters, readFilters, type LogFilters } from './filters'
 import WebhookDialog from './WebhookDialog'
 import '../styles/logs.scss'
 
 /** Quick views over the log; each one sets the viewer's filter. */
-const views: { id: string; label: string; criteria: object }[] = [
+const views: { id: string; label: string; criteria: LogFilters }[] = [
   { id: 'all', label: 'All activity', criteria: {} },
   { id: 'agent', label: 'Agent status', criteria: { loggers: ['agent' satisfies LogKind] } },
   { id: 'message', label: 'Messages', criteria: { loggers: ['message' satisfies LogKind] } },
@@ -27,7 +30,13 @@ export default function LogsPage() {
   const [view, setView] = useState<LogView | null>(cached?.view ?? null)
   const [webhooks, setWebhooks] = useState<Webhook[] | null>(cached?.webhooks ?? null)
   const [error, setError] = useState('')
-  const [selected, setSelected] = useState('all')
+  const { search } = useLocation()
+  const filters = useMemo(() => readFilters(search), [search])
+  const scope = filterParams(
+    filters.loggers?.length ? { loggers: filters.loggers } : { levels: filters.levels },
+  ).toString()
+  const selected = views.find(item => filterParams(item.criteria).toString() === scope)?.id
+  const viewerQuery = useRef<string | null>(null)
   const [ready, setReady] = useState(false)
   const [editing, setEditing] = useState<Webhook | 'new' | null>(null)
   const frame = useRef<HTMLIFrameElement>(null)
@@ -49,20 +58,38 @@ export default function LogsPage() {
     return () => controller.abort()
   }, [accountKey])
 
-  // The embedded viewer says when it is ready; filters are posted to it after that.
+  const syncViewer = useEffectEvent(() => {
+    const criteria = readFilters(window.location.search)
+    const query = filterParams(criteria).toString()
+    if (viewerQuery.current === query) return
+    viewerQuery.current = query
+    frame.current?.contentWindow?.postMessage({ logViewer: 'setCriteria', criteria }, window.location.origin)
+  })
   useEffect(() => {
     const listen = (event: MessageEvent) => {
       if (event.origin !== window.location.origin || event.source !== frame.current?.contentWindow) return
-      if (event.data?.logViewer === 'ready') setReady(true)
+      if (event.data?.logViewer === 'ready') {
+        // A freshly loaded widget starts with an empty filter.
+        viewerQuery.current = ''
+        syncViewer()
+        setReady(true)
+      } else if (
+        event.data?.logViewer === 'filterChanged' &&
+        event.data.source === 'user' &&
+        window.location.pathname === '/logs'
+      ) {
+        // Back/Forward may have changed the URL while the widget was applying a filter.
+        if (filterParams(readFilters(window.location.search)).toString() !== viewerQuery.current) return
+        viewerQuery.current = filterParams(event.data.criteria).toString()
+        navigateToFilters(event.data.criteria)
+      }
     }
     window.addEventListener('message', listen)
     return () => window.removeEventListener('message', listen)
   }, [])
   useEffect(() => {
-    if (!ready) return
-    const criteria = views.find(item => item.id === selected)!.criteria
-    frame.current?.contentWindow?.postMessage({ logViewer: 'setCriteria', criteria }, window.location.origin)
-  }, [ready, selected])
+    if (ready) syncViewer()
+  }, [ready, search])
 
   const source =
     view &&
@@ -85,7 +112,7 @@ export default function LogsPage() {
               className={`nav-item ${item.id === selected ? 'active' : ''}`}
               aria-current={item.id === selected ? 'true' : undefined}
               disabled={!ready}
-              onClick={() => setSelected(item.id)}
+              onClick={() => navigateToFilters({ fields: filters.fields, text: filters.text, ...item.criteria })}
             >
               <span>
                 <strong>{item.label}</strong>
@@ -140,7 +167,14 @@ export default function LogsPage() {
             {error}
           </p>
         ) : source ? (
-          <iframe ref={frame} className="log-frame" title="Activity log" src={source} />
+          <>
+            <FieldFilters
+              key={search}
+              fields={filters.fields}
+              onChange={fields => navigateToFilters({ ...filters, fields })}
+            />
+            <iframe ref={frame} className="log-frame" title="Activity log" src={source} />
+          </>
         ) : (
           <div className="empty page-empty">
             <LoaderCircle className="spin" size={20} />

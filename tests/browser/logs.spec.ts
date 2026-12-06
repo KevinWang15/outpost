@@ -1,6 +1,6 @@
 import { createServer, type IncomingHttpHeaders } from 'node:http'
 import { expect, test } from './fixtures'
-import { addClaudeTarget, newSession } from './chat-fixture'
+import { newSession } from './chat-fixture'
 
 test('logs show what sessions did, filter by kind, and webhooks deliver it', async ({ page }) => {
   const received: { headers: IncomingHttpHeaders; body: { event: { kind: string; message: string } } }[] = []
@@ -15,7 +15,13 @@ test('logs show what sessions did, filter by kind, and webhooks deliver it', asy
   await new Promise<void>(resolve => receiver.listen(0, '127.0.0.1', resolve))
   const url = `http://127.0.0.1:${(receiver.address() as { port: number }).port}/hook`
 
-  await addClaudeTarget(page, 'Logs box')
+  const machine = await page.request.post('/api/targets', {
+    headers: { 'x-outpost-request': '1' },
+    data: { kind: 'local', name: 'Logs box' },
+  })
+  expect(machine.status()).toBe(201)
+  await page.goto('/')
+  await expect(page.getByRole('region', { name: 'Software' })).toContainText('Ready')
   await page.getByRole('link', { name: 'Logs and webhooks' }).click()
   await expect(page).toHaveURL(/\/logs$/)
   // A webhook for agent status, with a header the receiver can check.
@@ -59,4 +65,76 @@ test('logs show what sessions did, filter by kind, and webhooks deliver it', asy
   await edit.getByRole('button', { name: 'Send a test' }).click()
   await expect(edit.getByText('Test: Delivered (200).')).toBeVisible()
   receiver.close()
+})
+
+test('field filters can be edited, shared and restored from browser history', async ({ page, request, context }) => {
+  const first = 'Ops & 主机 = 1'
+  const second = 'Night shift'
+  for (const name of [first, second]) {
+    const created = await request.post('/api/webhooks', {
+      headers: { 'x-outpost-request': '1' },
+      data: { name, url: 'https://example.org/hook', headers: [], kinds: [], level: 'info', enabled: false },
+    })
+    expect(created.status()).toBe(201)
+  }
+
+  await page.goto('/logs?keep=1#activity')
+  const viewer = page.frameLocator('iframe.log-frame')
+  const filters = page.getByRole('region', { name: 'Field filters' })
+  const row = (name: string) => viewer.getByText(`Webhook ${name} was created`, { exact: true }).first()
+  await row(first).click()
+  await viewer.getByTitle(`Filter by webhook = ${first}`).click()
+  const chip = (name: string) => filters.getByRole('button', { name: `Edit ${name}`, exact: true })
+  await expect(chip('webhook = ' + first)).toBeVisible()
+  await expect(row(second)).toBeHidden()
+
+  const dialog = page.getByRole('dialog')
+  async function apply(key: string, value: string) {
+    await dialog.getByLabel('Key', { exact: true }).fill(key)
+    await dialog.getByLabel('Value', { exact: true }).fill(value)
+    await dialog.getByRole('button', { name: 'Apply filter' }).click()
+  }
+  await filters.getByRole('button', { name: 'Add filter' }).click()
+  await apply('webhook', second)
+  await expect(row(first)).toBeVisible()
+  await expect(row(second)).toBeVisible()
+  const shared = page.url()
+  expect(new URL(shared).searchParams.getAll('field.webhook')).toEqual([first, second])
+  expect(new URL(shared).searchParams.get('keep')).toBe('1')
+  expect(new URL(shared).hash).toBe('#activity')
+
+  await chip('webhook = ' + second).click()
+  await apply('type', 'edited')
+  await expect(chip('type = edited')).toBeVisible()
+  await expect(viewer.getByRole('status')).toHaveText(/^0 records/)
+  await page.goBack()
+  await expect(page).toHaveURL(shared)
+  await expect(row(second)).toBeVisible()
+  await page.goForward()
+  await expect(chip('type = edited')).toBeVisible()
+  await expect(viewer.getByRole('status')).toHaveText(/^0 records/)
+  await filters.getByRole('button', { name: 'Remove type = edited' }).click()
+  await expect(row(first)).toBeVisible()
+  await expect(row(second)).toBeHidden()
+
+  const linked = await context.newPage()
+  await linked.goto(shared)
+  const linkedViewer = linked.frameLocator('iframe.log-frame')
+  await expect(linked.getByRole('button', { name: 'Edit webhook = ' + first })).toBeVisible()
+  await expect(linkedViewer.getByText(`Webhook ${second} was created`, { exact: true })).toBeVisible()
+  await linked.close()
+
+  await page.getByRole('button', { name: 'Machines', exact: true }).click()
+  await expect(viewer.getByRole('status')).toHaveText(/^0 records/)
+  await viewer.getByLabel('Filter log text').fill(first)
+  await viewer.getByLabel('Filter log text').press('Enter')
+  await expect.poll(() => new URL(page.url()).searchParams.get('text')).toBe(first)
+  await viewer.getByRole('button', { name: 'Show DEBUG' }).click()
+  await expect.poll(() => new URL(page.url()).searchParams.getAll('level')).toEqual(['0', '2', '3', '4', '5'])
+  await page.reload()
+  await expect(chip('webhook = ' + first)).toBeVisible()
+  await expect(viewer.getByLabel('Filter log text')).toHaveValue(first)
+  await expect(viewer.getByRole('button', { name: 'Show DEBUG' })).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.getByRole('button', { name: 'Machines', exact: true })).toHaveAttribute('aria-current', 'true')
+  expect(new URL(page.url()).searchParams.get('kind')).toBe('machine')
 })

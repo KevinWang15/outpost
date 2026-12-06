@@ -20,6 +20,55 @@
     flex-shrink: 0;
   }
 }
+.log-field-filters {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.log-filter-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 4px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.log-filter-pair {
+  display: inline-flex;
+  max-width: 100%;
+  border: 1px solid var(--accent-border);
+  border-radius: 7px;
+  background: var(--accent-soft);
+  button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    min-height: 26px;
+    padding: 2px 7px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--accent-hover);
+    font: 12px/1.4 var(--font-mono);
+    &:hover {
+      background: var(--selection);
+    }
+    &:last-child {
+      flex: none;
+      padding: 2px 6px;
+    }
+    strong,
+    span {
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
+    }
+  }
+}
 .log-frame {
   flex: 1;
   width: 100%;

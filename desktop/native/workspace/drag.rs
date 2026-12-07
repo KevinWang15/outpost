@@ -729,6 +729,10 @@ impl Workspace {
                 ))),
                 display_id: Some(d.id()),
                 kind: WindowKind::PopUp,
+                // The badge draws its own rounded border. Leave the surrounding pixels clear.
+                window_background: WindowBackgroundAppearance::Transparent,
+                window_corner_preference: WindowCornerPreference::DoNotRound,
+                hide_window_border: true,
                 focus: false,
                 is_resizable: false,
                 titlebar: None,

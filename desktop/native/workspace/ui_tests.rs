@@ -32,7 +32,8 @@ fn check_tab_drag(ws: &Entity<Workspace>, w: &mut Window, cx: &mut App) -> anyho
             device(origin.x + px(3.)),
             device(origin.y + px(7.)),
             device(size.width - px(6.)),
-            device(size.height - px(14.)),
+            // Include the bottom edge where the active tab meets the terminal.
+            device(size.height - px(7.)),
         )
         .to_image()
     };
@@ -47,8 +48,8 @@ fn check_tab_drag(ws: &Entity<Workspace>, w: &mut Window, cx: &mut App) -> anyho
         }),
         cx,
     );
-    for dx in [-12., -28.] {
-        let delta = point(px(dx), px(0.));
+    for (dx, dy) in [(-12., 0.), (-28., -3.)] {
+        let delta = point(px(dx), px(dy));
         w.dispatch_event(
             PlatformInput::MouseMove(MouseMoveEvent {
                 position: tab_start + delta,
@@ -63,7 +64,7 @@ fn check_tab_drag(ws: &Entity<Workspace>, w: &mut Window, cx: &mut App) -> anyho
             initial,
             "dragging resized the title bar or pane"
         );
-        let origin = tab.origin + delta - point(px(0.), px(2.));
+        let origin = tab.origin + point(delta.x, px(0.));
         let moving_face = face(&w.render_to_image()?, origin);
         assert!(
             resting_face == moving_face,

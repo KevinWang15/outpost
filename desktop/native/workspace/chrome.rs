@@ -47,7 +47,7 @@ impl Element for FloatingTab {
         let min = clip.bounds.left();
         let max = (clip.bounds.right() - slot.size.width).max(min);
         let left = self.left.clamp(min, max);
-        let offset = w.element_offset() + point(left - slot.left(), -px(2.));
+        let offset = w.element_offset() + point(left - slot.left(), px(0.));
         w.defer_draw(self.tab.take().unwrap(), offset, 0, Some(clip));
     }
 

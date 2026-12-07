@@ -54,7 +54,25 @@ probe() {
   printf '%s\\000%s\\000%s\\000%s\\000' "$tool" "$path" "$code" "$output"
 }
 ${ids.map(id => `probe ${quote(id)} ${quote(harnesses.find(h => h.id === id)?.command ?? id)}`).join('\n')}
-printf 'END\\000'
+clipboard='ok'
+if [ "$(uname -s)" = Linux ]; then
+  if grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null && command -v powershell.exe >/dev/null 2>&1; then
+    clipboard='ok'
+  else
+    missing=''
+    command -v xvfb-run >/dev/null 2>&1 || missing='xvfb'
+    py=$(PATH=/usr/bin:/bin command -v python3 2>/dev/null || true)
+    if [ -z "$py" ]; then
+      missing="\${missing:+$missing,}python3,python3-gi,gir1.2-gtk-3.0"
+    elif ! "$py" -I -c "import gi" >/dev/null 2>&1; then
+      missing="\${missing:+$missing,}python3-gi,gir1.2-gtk-3.0"
+    elif ! "$py" -I -c "import gi; gi.require_version('Gtk','3.0'); from gi.repository import Gtk" >/dev/null 2>&1; then
+      missing="\${missing:+$missing,}gir1.2-gtk-3.0"
+    fi
+    [ -z "$missing" ] || clipboard="missing:$missing"
+  fi
+fi
+printf 'END\\000CLIPBOARD\\000%s\\000' "$clipboard"
 `
 }
 
@@ -125,11 +143,23 @@ export function softwareReport(ids: readonly SoftwareId[], marker: string, { cod
     !absoluteMachinePath(shell)
   )
     throw new Error('Invalid execution environment response')
+  const warnings: string[] = []
+  if (fields[1] === 'CLIPBOARD' && typeof fields[2] === 'string' && fields[2].startsWith('missing:')) {
+    const packages = fields[2]
+      .slice('missing:'.length)
+      .split(',')
+      .filter(pkg => /^[a-z0-9.+-]+$/i.test(pkg))
+    if (packages.length)
+      warnings.push(
+        `Native image clipboard is unavailable (missing ${packages.join(', ')}). Pasted images fall back to file paths; ask an administrator to install ${packages.join(' ')} for native clipboard attachments.`,
+      )
+  }
   return {
     environment,
     checkedAt: new Date().toISOString(),
     software: ids
       .filter(id => environment.uid !== null || id !== 'bash')
       .map(id => software.find(item => item.id === id)!),
+    ...(warnings.length ? { warnings } : {}),
   }
 }

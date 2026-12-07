@@ -346,6 +346,13 @@ export default function SoftwarePanel({
               </ul>
             </div>
           )}
+          {!!report?.warnings?.length &&
+            report.warnings.map(message => (
+              <div key={message} className="software-warning" role="status">
+                <TriangleAlert size={15} />
+                <span>{message}</span>
+              </div>
+            ))}
           {((latestFinishedJob && !running) || (!running && needsCoreSetup)) && (
             <div className="software-actions">
               {!running && needsCoreSetup && (

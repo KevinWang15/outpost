@@ -305,6 +305,9 @@ test('Software panel installs multiple coding tools concurrently with per-tool l
           version: installed.has(id) ? '1.0.0' : null,
           detail: installed.has(id) ? null : 'Not found on the interactive login PATH.',
         })),
+        warnings: [
+          'Native image clipboard is unavailable (missing gir1.2-gtk-3.0). Pasted images fall back to file paths; ask an administrator to install gir1.2-gtk-3.0 for native clipboard attachments.',
+        ],
       },
     })
   })
@@ -312,7 +315,9 @@ test('Software panel installs multiple coding tools concurrently with per-tool l
   await page.goto('/')
   const softwarePanel = page.getByRole('region', { name: 'Software' })
   await expect(softwarePanel).toContainText('1 of 8 coding tools available')
+  await expect(softwarePanel).toHaveClass(/ready/)
   await softwarePanel.getByRole('button', { name: /Software/ }).click()
+  await expect(softwarePanel).toContainText('missing gir1.2-gtk-3.0')
 
   // Start Codex, then immediately start Kimi Code without waiting for Codex to finish.
   await softwarePanel.getByRole('button', { name: 'Set up Codex' }).click()

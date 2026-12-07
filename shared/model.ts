@@ -140,6 +140,8 @@ export interface SoftwareReport {
   environment: ExecutionEnvironment
   checkedAt: string
   software: SoftwareStatus[]
+  /** Optional non-blocking warnings about missing system capabilities. */
+  warnings?: string[]
 }
 export type InstallationEvent =
   { type: 'output'; text: string } | { type: 'status' | 'complete'; installation: Installation }

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { harnessSoftware, setupTargets, type SoftwareId, type SoftwareStatus, type Target } from '../../shared/model'
 import { sessionCreationOptions } from '../../shared/sessionCreation'
+import { softwareReport } from '../../shared/node/softwareInspection'
 import { Installations } from '../../backend/installations'
 import { LocalDeployment } from '../../backend/deployment'
 import type { TargetContext } from '../../backend/sessions'
@@ -312,4 +313,33 @@ test('installations dismiss finished or failed setups without disturbing running
 
   releaseRunning()
   await installations.close()
+})
+
+test('softwareReport surfaces missing Linux clipboard packages as non-blocking warnings', () => {
+  const marker = 'OUTPOST_SOFTWARE_test'
+  const base = ['', marker, '/home/dev', '1000', 'dev', '/bin/bash', 'bash', '/usr/bin/bash', '0', '5.2.0', 'END']
+
+  const missing = softwareReport(['bash'], marker, {
+    code: 0,
+    stdout: [...base, 'CLIPBOARD', 'missing:xvfb,gir1.2-gtk-3.0', ''].join('\0'),
+    stderr: '',
+  })
+  assert.equal(missing.warnings?.length, 1)
+  assert.match(missing.warnings![0], /missing xvfb, gir1\.2-gtk-3\.0/)
+  assert.match(missing.warnings![0], /fall back to file paths/)
+
+  const ok = softwareReport(['bash'], marker, {
+    code: 0,
+    stdout: [...base, 'CLIPBOARD', 'ok', ''].join('\0'),
+    stderr: '',
+  })
+  assert.equal(ok.warnings, undefined)
+
+  // Older machine binaries that stop right after END\0 remain valid without warnings.
+  const legacy = softwareReport(['bash'], marker, {
+    code: 0,
+    stdout: [...base, ''].join('\0'),
+    stderr: '',
+  })
+  assert.equal(legacy.warnings, undefined)
 })

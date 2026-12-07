@@ -2,7 +2,7 @@
 title: Machine CLI
 section: Tools & Workflows
 order: 50
-summary: Install and use the `outpost` CLI on Linux machines to create, list, and auto-open sessions from any shell.
+summary: Use the machine CLI to create, list, and open Outpost sessions from a shell.
 ---
 
 # Machine CLI
@@ -11,15 +11,11 @@ The **Machine CLI** (`outpost`) is built directly into the `outpost-terminal` ex
 
 ## Installing the CLI
 
-Every enrolled Outpost machine already has the CLI wrapper at `~/.outpost/bin/outpost`. To put `outpost` directly on your shell `PATH`:
+On macOS and Linux, machine setup installs the CLI at `~/.outpost/bin/outpost`. It also tries to create a symlink at `~/.local/bin/outpost`, or `~/bin/outpost` if `~/bin` is already on the setup account's `PATH`. Setup runs as your user and leaves your shell profiles alone. If a command already exists or the link cannot be created, setup logs the reason and enrollment continues.
 
-```bash
-~/.outpost/bin/outpost-terminal install-cli
-```
+In Outpost Desktop, a new **Local Terminal** includes the installed machine CLI in its shell environment. In other terminals, try `outpost new --help`. If your shell cannot find it, run `~/.outpost/bin/outpost new` directly, or add the directory printed by setup to your `PATH`.
 
-By default this installs an executable wrapper to `~/.local/bin/outpost`, in your own account, as everything Outpost installs on a machine.
-
-You can also choose a custom directory:
+To install a CLI wrapper in a directory of your choice, run:
 
 ```bash
 ~/.outpost/bin/outpost-terminal install-cli --dir ~/bin
@@ -145,6 +141,6 @@ ESC ] 7770 ; outpost;open-session;<base64url-json> BEL
   - Ensure you are signed in to the Outpost server that owns the machine (if not, Outpost Desktop shows a toast explaining why the session couldn't be found).
   - If you are inside `tmux`, check that `set -g allow-passthrough on` is set in your tmux config.
 - **Command not found: `outpost`**:
-  - Run `~/.outpost/bin/outpost-terminal install-cli` and open a new shell (or add `~/.local/bin` to your `PATH`).
+  - Run `~/.outpost/bin/outpost new --help` to check the installed CLI. For the short command, use the directory shown in the machine setup log. See [Installing the CLI](#installing-the-cli).
 - **Session created, but not visible in Outpost**:
   - Confirm you ran `outpost` as the same Linux user that Outpost connects to (check `whoami` against your machine's SSH user, or the account that ran outbound setup).

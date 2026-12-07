@@ -11,6 +11,7 @@ import { state } from './state'
 import { removeBootStart } from './bootStart'
 import { driverStatus } from './drivers'
 import { installHelpers } from './launch'
+import { installCliLink, removeCliLinks } from './cliLink'
 import { readRegistry } from './registry'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { locked, machineExecutable, readJson, statePath, syncDirectory, writeJson } from './state'
@@ -101,6 +102,7 @@ function installExecutable() {
   } else renameSync(source, machineExecutable())
   syncDirectory(bin)
   installHelpers()
+  if (process.platform !== 'win32') installCliLink()
 }
 
 export function writeOwnership<T extends Configuration | PendingOutbound>(configuration: T) {
@@ -220,7 +222,10 @@ export async function unenroll(removeExecutable = false) {
         ),
         { detached: true, windowsHide: true, stdio: 'ignore', env: { ...process.env, OUTPOST_RETIRED: retired } },
       ).unref()
-    } else if (executable) rmSync(executable)
+    } else if (executable) {
+      rmSync(executable)
+      removeCliLinks()
+    }
   })
   if (removeExecutable) console.log('Removed the installed Outpost machine service executable.')
   console.log('Machine disconnected. Remove its entry from the old workspace. Session data is kept.')

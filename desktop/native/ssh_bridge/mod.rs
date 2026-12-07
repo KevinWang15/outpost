@@ -339,6 +339,29 @@ fn ensure_bridge_files(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Local shells inherit the machine CLI when installed for this account. Keep existing commands first.
+fn add_machine_cli(command: &mut CommandBuilder, home: &Path) {
+    let bin = home.join(".outpost").join("bin");
+    let (wrapper, service) = if cfg!(windows) {
+        ("outpost.cmd", "outpost-terminal.exe")
+    } else {
+        ("outpost", "outpost-terminal")
+    };
+    if !bin.join(wrapper).is_file() || !bin.join(service).is_file() {
+        return;
+    }
+    let Some(path) = command.get_env("PATH") else {
+        return;
+    };
+    let mut entries: Vec<_> = std::env::split_paths(path).collect();
+    if !entries.contains(&bin) {
+        entries.push(bin);
+        if let Ok(path) = std::env::join_paths(entries) {
+            command.env("PATH", path);
+        }
+    }
+}
+
 /// Build a configured `CommandBuilder` for a local shell PTY.
 /// When the SSH bridge is enabled, injects the shell-appropriate `ssh` hook while
 /// preserving normal user shell initialization.
@@ -351,6 +374,9 @@ pub fn build_local_command(shell: &str, args: &[String], dir: &Path) -> CommandB
         // Codex selects direct PNG graphics when a Kitty window is advertised.
         command.env("TERM_PROGRAM", "Outpost");
         command.env("KITTY_WINDOW_ID", "0");
+        if let Some(dirs) = directories::BaseDirs::new() {
+            add_machine_cli(&mut command, dirs.home_dir());
+        }
         command
     };
     let default_cmd = || {
@@ -413,7 +439,7 @@ pub fn build_local_command(shell: &str, args: &[String], dir: &Path) -> CommandB
         }
         "cmd.exe" | "cmd" => {
             let win_bin = bridge_dir.join("win-bin");
-            let path = std::env::var_os("PATH").unwrap_or_default();
+            let path = command.get_env("PATH").unwrap_or_default();
             let mut next_path = win_bin.into_os_string();
             if !path.is_empty() {
                 next_path.push(";");
@@ -454,6 +480,30 @@ pub fn build_local_command(shell: &str, args: &[String], dir: &Path) -> CommandB
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_shell_path_appends_an_installed_cli_once() {
+        let home = tempfile::tempdir().unwrap();
+        let bin = home.path().join(".outpost").join("bin");
+        let first = home.path().join("bin");
+        let mut command = CommandBuilder::new("shell");
+        command.env("PATH", &first);
+        add_machine_cli(&mut command, home.path());
+        assert_eq!(command.get_env("PATH"), Some(first.as_os_str()));
+
+        fs::create_dir_all(&bin).unwrap();
+        for name in if cfg!(windows) {
+            ["outpost.cmd", "outpost-terminal.exe"]
+        } else {
+            ["outpost", "outpost-terminal"]
+        } {
+            fs::write(bin.join(name), b"").unwrap();
+        }
+        add_machine_cli(&mut command, home.path());
+        add_machine_cli(&mut command, home.path());
+        let path: Vec<_> = std::env::split_paths(command.get_env("PATH").unwrap()).collect();
+        assert_eq!(path, [first, bin]);
+    }
 
     #[test]
     fn all_shell_hooks_embed_the_same_remote_bootstrap() {

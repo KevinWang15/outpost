@@ -19,6 +19,8 @@ You can create sessions from three places:
 
 In the Web UI and Outpost Desktop, choose the session's directory on the machine. If it doesn't exist yet, Outpost asks whether to create it when you click **Create session**.
 
+![Creating a Codex session for the Atlas project](../images/new-session.gif)
+
 ### Launch settings
 
 Every session supports the same configuration:

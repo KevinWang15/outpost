@@ -7,7 +7,7 @@ access. Connectivity changes follow the [accepted v3 design](docs/V3.md). Compon
 boundaries and wire messages are documented in the [architecture reference](docs/ARCHITECTURE.md). Changes to sessions,
 drivers, hooks or harness adapters keep the behaviour in [Conversation tracking](docs/CONVERSATIONS.md).
 
-Outpost is unreleased. Keep one current implementation and schema: remove
+Keep one current implementation and schema: remove
 obsolete paths when replacing a feature instead of adding migration readers,
 aliases or compatibility modes. Version checks reject stale inputs; update the
 shared contracts and callers together. Supported OS/browser/terminal-engine handling is
@@ -136,7 +136,7 @@ modes, and keep live output ordered after the snapshot.
 Keep changes focused and describe the user-visible behavior, how you validated
 it, and any limitations. Add a regression test when changing machine behavior,
 the terminal or node protocol, or a security boundary. Use synthetic data in
-screenshots (`npm run docs:capture`) and fixtures.
+screenshots and fixtures. [Recording the README demos](scripts/readme-demo/README.md)
 
 Report bugs through GitHub issues with reproduction steps, the commit, your
 operating system and terminal app, and the coding tool version. Remove private

@@ -291,7 +291,7 @@ impl Pane {
                 let line_idx = (m.start().line.0 + history as i32).max(0) as f32;
                 let frac = (line_idx / total_lines).clamp(0.0, 1.0);
                 let y = (track_top + frac * (track_h - 2.0).max(0.0)).round() as i32;
-                if y - last_y < 2 {
+                if y.saturating_sub(last_y) < 2 {
                     continue;
                 }
                 last_y = y;

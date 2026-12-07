@@ -92,7 +92,7 @@ Protect and back it up like credentials, and run one server per directory.
 ## Remote machine enrollment in v3
 
 See the [accepted connectivity
-design](docs/V3.md) and the [setup and cleanup procedures](README.md#machine-setup-and-removal).
+design](docs/V3.md) and the [setup and cleanup procedures](docs/guide/02-machines.md#checking-status-and-removing-a-machine).
 
 - **Connect over SSH.** The local or hosted Outpost instance authenticates to the
   execution account, including through any approved bastion. It supplies the machine

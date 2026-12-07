@@ -2,24 +2,26 @@
 title: Machines & Setup
 section: Getting Started
 order: 20
-summary: Enroll Linux machines over SSH or outbound tunnel, manage coding tools, and cleanly unenroll hosts.
+summary: Add this computer, connect remote machines, and manage their coding tools.
 ---
 
 # Machines & Setup
 
-A **machine** is any Linux host (including WSL2) where Outpost runs the `outpost-terminal` machine service. Your source code, credentials, and agent transcripts stay on that machine.
+A **machine** is the computer and user account where your project and coding tools live. Outpost installs its machine service under that account. It supports local sessions on macOS, Windows, and Linux, including WSL.
 
 ## Choosing a connection method
 
-Open [Machines](/) and click **Add a machine**:
+Open [Machines](/) and choose **Add a machine**.
 
 | Method | Best when | How it works |
 | --- | --- | --- |
-| **Connect over SSH** | The Outpost server can reach the Linux host over SSH (directly or via a bastion/jump host). | Outpost installs `~/.outpost/bin/outpost-terminal` over SSH and opens SSH connections only when managing or attaching to sessions. |
-| **Run setup on the machine** (Outbound) | The machine is behind NAT or a firewall and cannot accept inbound SSH, but can make outbound HTTPS requests to Outpost. | Run the one-time setup `curl` command on the machine. It connects to Outpost right away and at boot, as a systemd user service or from the account's crontab, with no administrator needed. |
+| **Add local machine** | The computer running your local Outpost server. | Outpost starts the machine service under your current account. This option appears when the local machine is missing. |
+| **Connect over SSH** | The Outpost server can reach the remote account over SSH (directly or via a bastion/jump host). | Outpost installs `~/.outpost/bin/outpost-terminal` over SSH and opens SSH connections only when managing or attaching to sessions. |
+| **Run setup on the machine** (Outbound) | The machine is behind NAT or a firewall and cannot accept inbound SSH, but can make outbound HTTPS requests to Outpost. | Run the one-time command shown for your platform. The machine opens an authenticated connection back to Outpost. |
 
-> [!NOTE]
-> In **Local mode**, Outpost automatically seeds your local Linux/WSL host on first run so you can create sessions right away.
+In local mode, Outpost adds **This computer** on first launch. If you need to add it yourself, setup runs automatically when you click **Add local machine**.
+
+![Adding the local machine and waiting for Software to show Ready](../images/local-machine.gif)
 
 ## Software inspection and setup
 

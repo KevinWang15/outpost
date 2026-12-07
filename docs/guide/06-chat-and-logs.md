@@ -18,6 +18,12 @@ Open [Chat](/chat) from the sidebar to converse with any session in a clean turn
 - Create **Channels** with multiple sessions from one or more machines and coordinate them using `@handles` (for example `@backend` or `@all`).
 - Manage a session's conversations (resume, move back, or start a new conversation) directly from the session header menu.
 
+![Creating a channel and mentioning a reviewer](../images/channel.gif)
+
+Attach a file to a channel message and open its preview directly in the conversation.
+
+![Sharing a Markdown checklist and opening its formatted preview](../images/shared-files.gif)
+
 ## Schedules
 
 Attach recurring or one-time **Schedules** to a session from its menu (**Schedule a task**):
@@ -38,3 +44,7 @@ Open [Logs and webhooks](/logs) to monitor:
 - **Messages**: deliveries across sessions, channels, and schedules.
 - **Sessions & Machines**: lifecycle events, setup runs, and connectivity errors.
 - **Webhooks**: forward selected log events to any HTTP endpoint in real time, as a POST with Outpost's own JSON body. Services that expect their own format, such as Slack or Discord, need a relay in between.
+
+Filter by activity type, severity, text, or a field. Bookmark the resulting URL to revisit the same view.
+
+![Filtering the activity feed to events for Workstation](../images/activity.gif)

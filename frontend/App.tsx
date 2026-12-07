@@ -169,8 +169,8 @@ export default function App() {
             <img src="/outpost.svg" width="48" height="48" alt="" />
             <h1>Run your coding agents on your own machines</h1>
             <p>
-              Add the Linux machine where you work, then choose a project and a coding tool. Your sessions keep running
-              on that machine when you disconnect.
+              Add the machine where you work, then choose a project and a coding tool. Your sessions keep running on
+              that machine when you disconnect.
             </p>
             <div className="welcome-actions">
               <button className="button primary" onClick={() => setAdding(true)}>
@@ -184,7 +184,7 @@ export default function App() {
             <ol className="steps">
               <li>
                 <strong>Add a machine</strong>
-                <span>Choose how Outpost connects to the Linux machine that runs your sessions.</span>
+                <span>Choose how Outpost connects to the machine that runs your sessions.</span>
               </li>
               <li>
                 <strong>Create a session</strong>

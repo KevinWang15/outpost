@@ -7,11 +7,11 @@ summary: Master Outpost Desktop split panes, search, scrollback, clipboard, imag
 
 # Desktop & Web Terminals
 
-Every terminal-capable session can be opened in **Outpost Desktop** (native GPUI app for Windows and macOS) or directly in any modern browser via the **Web terminal**. Both attach to the exact same running process on your Linux machine.
+Outpost Desktop and the web terminal attach to the same running session on its machine. The bundled app includes the native terminal on macOS, Windows, and Ubuntu Desktop.
 
 ## Outpost Desktop
 
-Outpost Desktop combines your **local shell** (PowerShell, CMD, WSL on Windows; zsh/bash on macOS) and your **remote Outpost sessions** in one fast native workspace.
+Open a local shell beside a managed agent or sign in to several Outpost servers and use the session picker to search across them. The home screen lists recent sessions with their machine and server.
 
 ### Tabs and split panes
 
@@ -31,6 +31,8 @@ Press `Ctrl+Shift+F` (`Cmd+F` on macOS) in Outpost Desktop, or `Ctrl+F` (`Cmd+F`
 - Incremental highlighting across both the visible viewport and full scrollback history.
 - Toggle **Match case**. Outpost Desktop also has **Match whole word** and **Use regular expression**.
 - Step through matches with `Enter` / `Shift+Enter` or the previous/next buttons; press `Esc` to close and return focus to the terminal.
+
+![Searching for ledger in the native terminal and stepping through the matches](../images/desktop-find.gif)
 
 ### Scrollbar and scrollback
 
@@ -52,6 +54,8 @@ Press `Ctrl+Shift+F` (`Cmd+F` on macOS) in Outpost Desktop, or `Ctrl+F` (`Cmd+F`
 - **Newlines**: Press `Shift+Enter` to insert a literal newline in coding tools without submitting the prompt.
 - **Clipboard (OSC 52)**: Copy inside remote tools (including `tmux` or editors) and it lands on your local clipboard.
 - **Auto-open from CLI**: Running `outpost new` or `outpost attach` inside any Outpost Desktop pane (including a local WSL/SSH shell pane!) automatically opens and focuses the target session in a new tab. See [Machine CLI](05-machine-cli.md#auto-open-in-outpost).
+
+![Opening an inline image in the native terminal viewer](../images/desktop-images.gif)
 
 ### Interactive SSH bridge
 

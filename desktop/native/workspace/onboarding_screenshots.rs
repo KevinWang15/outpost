@@ -354,7 +354,7 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
     save(&mut test, "desktop-session-picker.png")?;
 
     // 6. One app, every server: a local server for work and a hosted one for home.
-    let local = "http://127.0.0.1:3000";
+    let local = "http://127.0.0.1:6620";
     let session = |id: &str, name: &str, machine: &str, origin: &str, tool: &str, dir: &str| {
         json!({
             "id": id,
@@ -485,6 +485,151 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
         });
     })?;
     save(&mut test, "desktop-two-servers-picker.png")?;
+
+    // Record the Desktop walkthroughs from this isolated sample workspace.
+    if let Some(frames) = std::env::var_os("OUTPOST_README_FRAMES") {
+        let frame = |name: &str, test: &mut HeadlessAppContext| -> anyhow::Result<()> {
+            draw(test)?;
+            test.capture_screenshot(window.into())?
+                .save(Path::new(&frames).join(format!("{name}.png")))?;
+            Ok(())
+        };
+        for (index, _) in "payments".char_indices() {
+            let query = &"payments"[..=index];
+            test.update_window(window.into(), |root, _, cx| {
+                root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                    s.picker
+                        .query
+                        .update(cx, |input, cx| input.set_value(query, cx));
+                });
+            })?;
+            frame(&format!("picker-{index}"), &mut test)?;
+        }
+        test.update_window(window.into(), |_, w, cx| {
+            w.dispatch_keystroke(Keystroke::parse("enter").unwrap(), cx);
+        })?;
+        frame("selected", &mut test)?;
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                assert!(s.page == Page::Terminal);
+                s.open_find(w, cx);
+            });
+        })?;
+        frame("find", &mut test)?;
+        for (index, _) in "ledger".char_indices() {
+            let query = &"ledger"[..=index];
+            test.update_window(window.into(), |root, _, cx| {
+                root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                    s.find
+                        .query
+                        .update(cx, |input, cx| input.set_value(query, cx));
+                    s.sync_find(false, cx);
+                });
+            })?;
+            frame(&format!("find-{index}"), &mut test)?;
+        }
+        test.update_window(window.into(), |root, _, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                assert!(s.active().unwrap().read(cx).search_status().total >= 2);
+                s.step_find(true, cx);
+            });
+        })?;
+        frame("next-match", &mut test)?;
+
+        // Replay a machine image placement and its bytes through the same pane
+        // events as a managed terminal, then open it with a real mouse click.
+        const IMAGE: &str = "6ead2786fac1435d8934e429701297b4";
+        let screenshot = std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/images/workspace.png"),
+        )?;
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.close_find(w, cx);
+                s.event(
+                    json!({"event":"opened","pane":13,"title":"Review the Machines page · gpu-02",
+                    "server":local,"tool":"kimi","sessionKey":"w-indexer"}),
+                    w,
+                    cx,
+                );
+                s.event(
+                    json!({"event":"connection","pane":13,"state":{"kind":"connected"}}),
+                    w,
+                    cx,
+                );
+                s.active().unwrap().update(cx, |p, cx| {
+                    p.reset(120, 34);
+                    p.grid_visible = true;
+                    p.feed(
+                        b"\r\n  Review this screenshot of the Machines page.\r\n\r\n",
+                        cx,
+                    );
+                });
+            });
+        })?;
+        frame("image-start", &mut test)?;
+        test.update_window(window.into(), |root, _, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.active().unwrap().update(cx, |p, cx| {
+                    p.feed(format!("\x1b]7502;{IMAGE};66;21\x07").as_bytes(), cx);
+                });
+            });
+        })?;
+        draw(&mut test)?;
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.event(
+                    json!({"event":"inlineImage","pane":13,"id":IMAGE,"mime":"image/png",
+                    "data":STANDARD.encode(&screenshot)}),
+                    w,
+                    cx,
+                );
+            });
+        })?;
+        frame("image-inline", &mut test)?;
+        test.update_window(window.into(), |root, w, cx| {
+            let pane = root
+                .downcast::<Workspace>()
+                .unwrap()
+                .read(cx)
+                .active()
+                .unwrap();
+            let p = pane.read(cx);
+            assert!(p.inline_image_ready(IMAGE));
+            let cell = p.cell_for_test();
+            let position = p.bounds_for_test().origin + point(cell.width * 15., cell.height * 9.);
+            w.dispatch_event(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    position,
+                    button: MouseButton::Left,
+                    click_count: 1,
+                    ..Default::default()
+                }),
+                cx,
+            );
+            w.dispatch_event(
+                PlatformInput::MouseUp(MouseUpEvent {
+                    position,
+                    button: MouseButton::Left,
+                    click_count: 1,
+                    ..Default::default()
+                }),
+                cx,
+            );
+        })?;
+        draw(&mut test)?;
+        frame("image-viewer", &mut test)?;
+        test.update_window(window.into(), |root, _, cx| {
+            assert_eq!(
+                root.downcast::<Workspace>()
+                    .unwrap()
+                    .read(cx)
+                    .files
+                    .preview_id
+                    .as_deref(),
+                Some(format!("inline-image:{IMAGE}").as_str())
+            );
+        })?;
+    }
 
     Ok(())
 }

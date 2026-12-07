@@ -31,7 +31,7 @@ providers' terms. It was last checked against the terms in December 2026.
   its own credentials. Outpost never reads, copies, stores or forwards them, and
   never calls a provider's API itself.
 - **No interception.** Outpost never terminates a tool's TLS or reads its
-  traffic. A session proxy ([Proxies](../README.md#proxies)) is a CONNECT
+  traffic. A session proxy ([Proxies](guide/02-machines.md#proxies)) is a CONNECT
   tunnel that passes bytes through unread, so each tool's TLS runs end to end to
   its provider.
 - **Local state only.** Where Outpost works with a tool's own files, it stays on

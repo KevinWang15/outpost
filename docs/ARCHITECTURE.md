@@ -3,7 +3,7 @@
 A machine owns its coding sessions. The web home (`/`) lists machines and their sessions.
 Terminal and Chat (`/chat`) attach to the coding agent on the selected machine.
 
-For the two enrollment methods and their acceptance criteria, see the [v3 connectivity design](V3.md). For installation and ownership changes, see [machine setup and removal](../README.md#machine-setup-and-removal).
+For the two enrollment methods and their acceptance criteria, see the [v3 connectivity design](V3.md). For installation and ownership changes, see [machine setup and removal](guide/02-machines.md#checking-status-and-removing-a-machine).
 
 ## V3 terminology
 
@@ -500,7 +500,7 @@ data and published files. Stop coding tools before uninstalling the executable.
 Both `unenroll` and `uninstall` remove the outbound connection's boot start; the running
 connection stops once its enrollment is gone. A new owner using the same Linux account can
 access its existing session data. Use a fresh account to keep owners’ data separate.
-The [operator instructions](../README.md#machine-setup-and-removal) cover setup, revocation and removal.
+The [operator instructions](guide/02-machines.md#checking-status-and-removing-a-machine) cover setup, revocation and removal.
 
 #### Shared machine protocol
 

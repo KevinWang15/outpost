@@ -3,5 +3,5 @@
   "compilerOptions": {
     "types": ["node"]
   },
-  "include": ["tests", "shared"]
+  "include": ["tests", "shared", "scripts/readme-demo/*.ts"]
 }

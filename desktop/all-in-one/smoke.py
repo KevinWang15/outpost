@@ -131,6 +131,41 @@ def runtime(resources, env):
                 proc.wait(timeout=15)
 
 
+def stop_home_processes(home):
+    """Stop what still runs as the test account, such as the machine service the server set up.
+
+    It outlives the server on purpose, as it does for users, and would otherwise keep
+    writing into the home while it is removed.
+    """
+    if not sys.platform.startswith('linux'):
+        return
+    marker = ('HOME=' + home).encode()
+
+    def strays():
+        found = []
+        for entry in os.listdir('/proc'):
+            if not entry.isdigit() or int(entry) == os.getpid():
+                continue
+            try:
+                if marker in Path('/proc', entry, 'environ').read_bytes().split(b'\0'):
+                    found.append(int(entry))
+            except OSError:
+                pass
+        return found
+
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for pid in strays():
+            try:
+                os.kill(pid, sig)
+            except ProcessLookupError:
+                pass
+        deadline = time.monotonic() + 10
+        while strays() and time.monotonic() < deadline:
+            time.sleep(0.2)
+        if not strays():
+            return
+
+
 def installed(binary, env):
     if os.name == 'nt':
         # Reproduce a PowerShell 7 caller whose module path contains only its own modules.
@@ -223,4 +258,7 @@ if __name__ == '__main__':
         env = {**os.environ, 'HOME': home, 'OUTPOST_DESKTOP_DATA_DIR': str(Path(home) / 'desktop')}
         if os.name != 'nt':
             env['PATH'] = '/usr/bin:/bin:/usr/sbin:/sbin'
-        {'runtime': runtime, 'mac': mac}[mode](*(Path(p).resolve() for p in paths), env)
+        try:
+            {'runtime': runtime, 'mac': mac}[mode](*(Path(p).resolve() for p in paths), env)
+        finally:
+            stop_home_processes(home)

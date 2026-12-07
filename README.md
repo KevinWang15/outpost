@@ -1,4 +1,4 @@
-# Outpost
+![Outpost: your coding agents, on your machines, in one window](docs/images/banner.png)
 
 Run Claude Code, Codex, Kimi Code, and other coding agents on your own machines, and keep all of them in one window. Each agent works in a session on its machine and keeps going after you close your laptop. Pick it up again from Outpost Desktop, a browser, or your phone.
 

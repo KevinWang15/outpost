@@ -1,51 +1,473 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Outpost README banner</title>
-  <style>
-    * { box-sizing: border-box; }
-    body { margin: 0; color: #17253b; font-family: Arial, sans-serif; }
-    main { position: relative; display: flex; align-items: center; gap: 80px; width: 1600px; height: 560px; overflow: hidden; padding: 62px 78px; background: #f7faff; }
-    main::before { position: absolute; inset: 0; background: radial-gradient(ellipse at 90% 18%, #cffafe80, transparent 55%), linear-gradient(90deg, transparent 60%, #eff6ff); content: ''; }
-    main::after { position: absolute; inset: 0; background-image: linear-gradient(#cbd5e125 1px, transparent 1px), linear-gradient(90deg, #cbd5e125 1px, transparent 1px); background-size: 36px 36px; mask-image: linear-gradient(90deg, transparent 45%, #000); content: ''; }
-    .copy, .illustration { position: relative; z-index: 1; }
-    .copy { flex: 1; }
-    .brand { display: flex; align-items: center; gap: 22px; }
-    .brand img { width: 86px; height: 86px; }
-    h1 { margin: 0; font-size: 66px; font-weight: 700; letter-spacing: -3px; line-height: 1; }
-    h2 { margin: 36px 0 18px; font-size: 47px; font-weight: 600; letter-spacing: -1.8px; line-height: 1.2; }
-    .description { margin: 0; color: #52657e; font-size: 23px; line-height: 1.65; }
-    .illustration { flex: 0 0 528px; padding-top: 8px; }
-    .caption { margin: 0 0 19px 21px; color: #64748b; font-size: 13px; font-weight: 600; letter-spacing: 2px; }
-    .session { display: flex; align-items: center; gap: 17px; margin-bottom: 15px; padding: 21px 24px; border: 1px solid #d7e4f0; border-radius: 16px; background: #ffffffee; box-shadow: 0 10px 24px #17253b07; }
-    .session:nth-of-type(2) { transform: translateX(18px); }
-    .session:nth-of-type(3) { transform: translateX(36px); }
-    .terminal { display: grid; place-items: center; flex-shrink: 0; width: 49px; height: 49px; border: 1px solid #dbeafe; border-radius: 12px; background: #eff6ff; color: #2563eb; font: 25px Consolas, monospace; }
-    .session strong { display: block; margin-bottom: 7px; font-size: 18px; }
-    .session small { color: #64748b; font-size: 14px; }
-    .state { margin-left: auto; padding: 7px 10px; border-radius: 7px; background: #eff6ff; color: #2563eb; font-size: 12px; white-space: nowrap; }
-    .state.finished { background: #fffbeb; color: #a16207; }
-    .state.idle { background: #f1f5f9; color: #64748b; }
-  </style>
-</head>
-<body>
-  <main>
-    <div class="copy">
-      <div class="brand">
-        <img src="/outpost.svg" alt="Outpost logo" />
-        <h1>Outpost</h1>
+  <head>
+    <meta charset="utf-8" />
+    <title>Outpost README banner</title>
+    <!-- Rendered to docs/images/banner.png by scripts/banner.mjs, at 1600×560 and twice the pixel density. -->
+    <style>
+      @font-face {
+        font-family: 'Inter';
+        src: url('../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2') format('woff2');
+        font-weight: 100 900;
+      }
+      @font-face {
+        font-family: 'JetBrains Mono';
+        src: url('../node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2')
+          format('woff2');
+        font-weight: 100 800;
+      }
+      :root {
+        --ink: #e8f0ff;
+        --dim: #9fb2d4;
+        --blue: #4f8dff;
+        --cyan: #2fd6f0;
+        --mint: #34d399;
+        --amber: #fbbf24;
+        --claude: #f6a26b;
+        --codex: #2fd6f0;
+        --kimi: #a78bfa;
+        --sans: 'Inter', sans-serif;
+        --mono: 'JetBrains Mono', monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: transparent;
+      }
+      .banner {
+        position: relative;
+        width: 1600px;
+        height: 560px;
+        overflow: hidden;
+        border-radius: 28px;
+        color: var(--ink);
+        font-family: var(--sans);
+        -webkit-font-smoothing: antialiased;
+        background:
+          radial-gradient(circle at 16% 26%, rgba(59, 130, 246, 0.3), transparent 42%),
+          radial-gradient(circle at 74% 58%, rgba(47, 214, 240, 0.2), transparent 40%),
+          linear-gradient(160deg, #0b1633 0%, #060c1c 55%, #04070f 100%);
+      }
+      .banner > * {
+        position: absolute;
+      }
+
+      /* The 3D world's floor, its horizon, and dust in the air. The floor fades out
+         behind the words. */
+      .world {
+        inset: 0;
+        mask-image: linear-gradient(90deg, transparent 46%, #000 66%);
+      }
+      .world > * {
+        position: absolute;
+      }
+      .floor {
+        left: -500px;
+        right: -500px;
+        top: 372px;
+        height: 700px;
+        background-image:
+          linear-gradient(rgba(124, 196, 255, 0.2) 1.5px, transparent 1.5px),
+          linear-gradient(90deg, rgba(124, 196, 255, 0.2) 1.5px, transparent 1.5px);
+        background-size: 72px 72px;
+        background-position: 50% 0;
+        transform: perspective(460px) rotateX(68deg);
+        transform-origin: 50% 0;
+        mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 45%, transparent 85%);
+      }
+      .horizon {
+        left: 0;
+        right: 0;
+        top: 371px;
+        height: 2px;
+        background: linear-gradient(90deg, transparent, rgba(124, 196, 255, 0.55) 35%, rgba(47, 214, 240, 0.7) 70%, transparent);
+        box-shadow: 0 0 24px rgba(47, 214, 240, 0.45);
+      }
+      .dust {
+        inset: 0;
+      }
+      .dust i {
+        position: absolute;
+        width: 2px;
+        height: 2px;
+        border-radius: 50%;
+        background: #bcd6ff;
+      }
+
+      /* The words. */
+      .copy {
+        left: 88px;
+        top: 50%;
+        width: 720px;
+        transform: translateY(-50%);
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+      }
+      .brand img {
+        width: 64px;
+        height: 64px;
+        filter: drop-shadow(0 8px 24px rgba(59, 130, 246, 0.45));
+      }
+      .brand span {
+        font: 800 44px/1 var(--sans);
+        letter-spacing: -0.035em;
+        color: #fff;
+      }
+      h1 {
+        margin: 30px 0 0;
+        font: 800 58px/1.05 var(--sans);
+        letter-spacing: -0.035em;
+        color: #fff;
+        text-shadow: 0 6px 40px rgba(0, 0, 0, 0.5);
+      }
+      /* Gradient text needs room below the baseline, or descenders are cut off. */
+      h1 em {
+        font-style: normal;
+        background: linear-gradient(92deg, #7cc4ff, var(--cyan));
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+        padding-bottom: 0.14em;
+        margin-bottom: -0.14em;
+        display: inline-block;
+      }
+      .copy p {
+        margin: 22px 0 0;
+        font: 400 21px/1.5 var(--sans);
+        color: var(--dim);
+      }
+      .tools {
+        display: flex;
+        gap: 10px;
+        margin-top: 26px;
+      }
+      .tools span {
+        display: inline-flex;
+        align-items: center;
+        gap: 9px;
+        padding: 9px 15px;
+        border-radius: 999px;
+        border: 1px solid rgba(124, 196, 255, 0.22);
+        background: rgba(255, 255, 255, 0.04);
+        font: 600 15px/1 var(--sans);
+        color: #dbe6f7;
+      }
+      .tools span::before {
+        content: '';
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--dot, var(--dim));
+        box-shadow: 0 0 10px var(--dot, transparent);
+      }
+      .tools .more {
+        color: var(--dim);
+      }
+      .tools .more::before {
+        display: none;
+      }
+
+      /* Outpost Desktop, with agents on three machines. */
+      .scene {
+        left: 838px;
+        top: 76px;
+        width: 700px;
+        height: 420px;
+        perspective: 1700px;
+      }
+      .halo {
+        left: 930px;
+        top: 70px;
+        width: 620px;
+        height: 420px;
+        background: radial-gradient(ellipse at center, rgba(59, 130, 246, 0.28), transparent 65%);
+        filter: blur(10px);
+      }
+      .window {
+        position: absolute;
+        left: 18px;
+        top: 4px;
+        width: 664px;
+        height: 396px;
+        overflow: hidden;
+        border-radius: 16px;
+        background: #0a0e1a;
+        transform: rotateY(-15deg) rotateX(4deg);
+        transform-origin: 0 50%;
+        box-shadow:
+          0 0 0 1px rgba(160, 190, 255, 0.2),
+          0 40px 100px rgba(0, 0, 0, 0.65),
+          0 0 120px rgba(59, 130, 246, 0.28);
+      }
+      .tabs {
+        display: flex;
+        align-items: flex-end;
+        gap: 2px;
+        height: 40px;
+        padding: 0 12px 0 10px;
+        background: #121a2c;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      }
+      .tabs img {
+        width: 18px;
+        height: 18px;
+        margin: 0 8px 11px 2px;
+      }
+      .tab {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        height: 32px;
+        padding: 0 13px;
+        border-radius: 8px 8px 0 0;
+        font: 500 12.5px/1 var(--sans);
+        color: #8fa3c7;
+        white-space: nowrap;
+      }
+      .tab.active {
+        background: #0a0e1a;
+        color: #e8f0ff;
+      }
+      .tab svg {
+        width: 13px;
+        height: 13px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2.2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .tab .spin {
+        color: var(--blue);
+      }
+      .tab .bell {
+        color: var(--amber);
+      }
+      .panes {
+        display: grid;
+        grid-template-columns: 1.12fr 1fr;
+        grid-template-rows: 1fr 1fr;
+        gap: 1px;
+        height: calc(100% - 40px);
+        background: rgba(255, 255, 255, 0.07);
+      }
+      .pane {
+        position: relative;
+        padding: 12px 14px;
+        background: #0a0e1a;
+        font: 400 11.5px/1.62 var(--mono);
+        color: #c9d4ee;
+        white-space: nowrap;
+        overflow: hidden;
+      }
+      .pane.tall {
+        grid-row: span 2;
+      }
+      .pane.waiting {
+        box-shadow: inset 0 0 0 1.5px rgba(251, 191, 36, 0.65);
+      }
+      .pane .who {
+        margin-bottom: 8px;
+        padding-bottom: 7px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+        font: 600 11px/1 var(--sans);
+        color: #8fa3c7;
+      }
+      .pane .who b {
+        margin-right: 4px;
+        font-weight: 700;
+      }
+      .prompt {
+        color: #fff;
+        font-weight: 600;
+      }
+      .ok {
+        color: var(--mint);
+      }
+      .run {
+        color: var(--blue);
+      }
+      .file {
+        color: var(--cyan);
+      }
+      .muted {
+        color: #66789a;
+      }
+      .add {
+        color: var(--mint);
+      }
+      .del {
+        color: #fb5a6e;
+      }
+      .ask {
+        color: #fde68a;
+      }
+      .cursor {
+        display: inline-block;
+        width: 7px;
+        height: 13px;
+        vertical-align: -2px;
+        background: #e8f0ff;
+      }
+
+      /* Status chips floating over the window. */
+      .pin {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 16px 10px 13px;
+        border-radius: 999px;
+        white-space: nowrap;
+        font: 650 15.5px/1 var(--sans);
+        color: #fff;
+        background: rgba(9, 16, 32, 0.88);
+        border: 1.5px solid;
+        box-shadow:
+          0 10px 40px rgba(0, 0, 0, 0.5),
+          0 0 30px var(--glow);
+      }
+      .pin svg {
+        width: 17px;
+        height: 17px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2.3;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .pin small {
+        font: 500 13px/1 var(--mono);
+        color: var(--dim);
+      }
+      .pin.running {
+        left: 790px;
+        top: 352px;
+        border-color: rgba(52, 211, 153, 0.6);
+        --glow: rgba(52, 211, 153, 0.22);
+      }
+      .pin.running svg {
+        color: var(--mint);
+      }
+      .pin.needs {
+        left: 1262px;
+        top: 474px;
+        border-color: rgba(251, 191, 36, 0.65);
+        --glow: rgba(251, 191, 36, 0.22);
+      }
+      .pin.needs svg {
+        color: var(--amber);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="banner">
+      <div class="world">
+        <div class="floor"></div>
+        <div class="horizon"></div>
       </div>
-      <h2>Run coding agents<br />on your machines.</h2>
-      <p class="description">Open a project on your Linux machine. Reconnect to its<br />running terminal from your browser or desktop.</p>
+      <div class="dust"></div>
+      <div class="halo"></div>
+
+      <div class="copy">
+        <div class="brand"><img src="../public/outpost.svg" alt="" /><span>Outpost</span></div>
+        <h1>Your coding agents,<br />on your machines,<br /><em>in one window.</em></h1>
+        <p>Sessions keep running when you close your laptop.<br />Pick them up from Desktop, a browser, or your phone.</p>
+        <div class="tools">
+          <span style="--dot: var(--claude)">Claude Code</span>
+          <span style="--dot: var(--codex)">Codex</span>
+          <span style="--dot: var(--kimi)">Kimi Code</span>
+          <span class="more">and 5 more</span>
+        </div>
+      </div>
+
+      <div class="scene">
+        <div class="window">
+          <div class="tabs">
+            <img src="../public/outpost.svg" alt="" />
+            <div class="tab active">
+              <svg class="spin" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56" /></svg>Payments migration
+            </div>
+            <div class="tab">
+              <svg class="bell" viewBox="0 0 24 24">
+                <path d="M10.268 21a2 2 0 0 0 3.464 0" />
+                <path
+                  d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"
+                /></svg
+              >Search indexer
+            </div>
+            <div class="tab">
+              <svg class="spin" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56" /></svg>Docs rewrite
+            </div>
+          </div>
+          <div class="panes">
+            <div class="pane tall">
+              <div class="who"><b style="color: var(--claude)">Claude Code</b>· build-01 · ~/src/payments</div>
+              <div class="prompt">&gt; Move ledger writes to the new schema</div>
+              <br />
+              <div><span class="ok">●</span> <b>Read</b> <span class="file">migrations/0042_ledger.sql</span></div>
+              <div>
+                <span class="ok">●</span> <b>Edit</b> <span class="file">src/ledger/writer.ts</span> <span class="add">+51</span>
+                <span class="del">-19</span>
+              </div>
+              <div><span class="run">●</span> <b>Bash</b> <span class="muted">make test-migrations</span></div>
+              <div>&nbsp;&nbsp;<span class="ok">✔</span> ledger rows keep their order</div>
+              <div>&nbsp;&nbsp;<span class="ok">✔</span> refunds point at their entry</div>
+              <div>&nbsp;&nbsp;<span class="ok">✔</span> backfill can run twice safely</div>
+              <div>&nbsp;&nbsp;<span class="run">⠋</span> Running against staging…</div>
+            </div>
+            <div class="pane">
+              <div class="who"><b style="color: var(--codex)">Codex</b>· Home workstation · ~/oss/docs</div>
+              <div class="prompt">&gt; Rewrite the getting started guide</div>
+              <div><span class="ok">✓</span> Updated <span class="file">docs/getting-started.md</span></div>
+              <div><span class="ok">✓</span> Added <span class="file">docs/images/first-run.png</span></div>
+              <div><span class="run">•</span> Checking links <span class="muted">(31 of 38)</span></div>
+            </div>
+            <div class="pane waiting">
+              <div class="who"><b style="color: var(--kimi)">Kimi Code</b>· gpu-02 · ~/src/search</div>
+              <div class="prompt">&gt; Why does reindexing slow down?</div>
+              <div>A 10k-document reindex now takes</div>
+              <div><b>6 s</b> instead of <b>48 s</b>.</div>
+              <div class="ask">Shall I open a pull request?</div>
+              <div><span class="prompt">&gt;</span> <span class="cursor"></span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="pin running">
+        <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56" /></svg>Still running <small>build-01</small>
+      </div>
+      <div class="pin needs">
+        <svg viewBox="0 0 24 24">
+          <path d="M10.268 21a2 2 0 0 0 3.464 0" />
+          <path
+            d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"
+          /></svg
+        >Kimi Code needs you <small>gpu-02</small>
+      </div>
     </div>
-    <div class="illustration" aria-label="Sessions on the Workstation machine">
-      <p class="caption">WORKSTATION · 3 SESSIONS</p>
-      <div class="session"><span class="terminal">›_</span><div><strong>Build the dashboard</strong><small>Codex · ~/projects/dashboard</small></div><span class="state">Working</span></div>
-      <div class="session"><span class="terminal">›_</span><div><strong>Review the API</strong><small>Claude Code · ~/projects/api</small></div><span class="state finished">Turn finished</span></div>
-      <div class="session"><span class="terminal">›_</span><div><strong>Explore the next idea</strong><small>Kimi Code · ~/projects/prototype</small></div><span class="state idle">Idle</span></div>
-    </div>
-  </main>
-</body>
+    <script>
+      // Dust in the air above the floor, at the same places every time.
+      let seed = 7
+      const random = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32)
+      const dust = document.querySelector('.dust')
+      for (let i = 0; i < 90; i++) {
+        const dot = document.createElement('i')
+        const size = 1 + random() * 2.2
+        Object.assign(dot.style, {
+          left: `${random() * 1600}px`,
+          top: `${random() * 360}px`,
+          width: `${size}px`,
+          height: `${size}px`,
+          opacity: String(0.12 + random() * 0.45),
+        })
+        dust.append(dot)
+      }
+    </script>
+  </body>
 </html>

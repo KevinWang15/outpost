@@ -30,4 +30,4 @@ Edit [the native capture](../../desktop/native/workspace/onboarding_screenshots.
 
 The [promo video](../promo-video/README.md) records the same scenes at video quality, with `OUTPOST_DEMO_VIDEO` set to a directory. In that mode the capture writes frames there and leaves the GIFs alone.
 
-For the separate still images, use `npm run docs:capture` for the workspace and web terminal, or `npm run onboarding:capture` for the [onboarding screenshots](../onboarding-capture/README.md).
+For the separate still images, use `npm run docs:capture` for the workspace and web terminal, or `npm run onboarding:capture` for the [onboarding screenshots](../onboarding-capture/README.md). `npm run docs:banner` draws the README banner from [banner.html](../banner.html), which you can also open in a browser.

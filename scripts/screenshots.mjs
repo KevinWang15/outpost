@@ -1,7 +1,6 @@
 // Refresh README images from the real app: a local-mode backend whose target is
 // a disposable home with fixture coding tools (tests/browser/server.ts).
 import { spawn } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
 import { chromium, devices } from '@playwright/test'
 
 const api = Number(process.env.OUTPOST_SCREENSHOT_PORT ?? 4193),
@@ -68,18 +67,6 @@ try {
   const page = await browser.newPage({ viewport: { width: 1360, height: 820 }, deviceScaleFactor: 2 })
   await page.addInitScript(() => globalThis.localStorage.setItem('outpost.onboarding.dismissed', '1'))
   await page.route('**/api/**', neutralize)
-  await page.setContent(
-    (await readFile(new URL('./banner.html', import.meta.url), 'utf8')).replace(
-      'src="/outpost.svg"',
-      `src="http://127.0.0.1:${web}/outpost.svg"`,
-    ),
-  )
-  await page.setViewportSize({ width: 1600, height: 560 })
-  await page.screenshot({
-    path: new URL('banner.png', images).pathname,
-    clip: { x: 0, y: 0, width: 1600, height: 560 },
-  })
-  await page.setViewportSize({ width: 1360, height: 820 })
   await page.goto(`http://127.0.0.1:${web}/?target=${target.id}`)
   await page.getByRole('row').filter({ hasText: 'Billing API refactor' }).waitFor()
   await page.locator('.card.software.ready').waitFor()

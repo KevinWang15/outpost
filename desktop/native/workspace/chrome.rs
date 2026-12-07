@@ -18,12 +18,12 @@ struct ChromeLayout {
 fn compute_chrome_layout(
     viewport_w: f32,
     slot_count: usize,
-    is_macos: bool,
+    traffic_lights: bool,
     is_windows: bool,
 ) -> ChromeLayout {
     let compact_bar = viewport_w < COMPACT_BAR_WIDTH;
     let drag_min = if compact_bar { 56. } else { 80. };
-    let left_pad = if is_macos { 78. } else { 8. };
+    let left_pad = if traffic_lights { 78. } else { 8. };
     let right_edge = if is_windows { 138. } else { 8. };
     let right_tools = if compact_bar { 0. } else { 30. * 3. + 4. * 3. };
     // Home (30) + gaps around strip/actions/drag + '+' (30) + optional '⌄' when compact (2+26).
@@ -506,7 +506,7 @@ impl Workspace {
         let layout = compute_chrome_layout(
             f32::from(w.viewport_size().width),
             slots.len(),
-            cfg!(target_os = "macos"),
+            self.traffic_lights,
             cfg!(windows),
         );
         if !layout.overflowing && f32::from(self.drag.strip.offset().x) != 0. {
@@ -838,7 +838,7 @@ impl Workspace {
             .h(px(40.))
             .flex_none()
             .px(px(8.))
-            .when(cfg!(target_os = "macos"), |e| e.pl(px(78.)))
+            .when(self.traffic_lights, |e| e.pl(px(78.)))
             .gap(px(4.))
             .bg(glass_tint)
             // Drawn behind the tab strip so the solid active tab seamlessly covers it.

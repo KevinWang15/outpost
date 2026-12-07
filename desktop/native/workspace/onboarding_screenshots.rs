@@ -40,6 +40,8 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
         cx.new(|cx| {
             let mut ws = Workspace::new(false, w, cx);
             ws.bridge = Some(bridge);
+            // The headless window has no macOS window buttons to make room for.
+            ws.traffic_lights = false;
             ws
         })
     })?;
@@ -546,7 +548,7 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
             root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
                 s.close_find(w, cx);
                 s.event(
-                    json!({"event":"opened","pane":13,"title":"Review the Machines page · gpu-02",
+                    json!({"event":"opened","pane":13,"title":"Session table on phones · gpu-02",
                     "server":local,"tool":"kimi","sessionKey":"w-indexer"}),
                     w,
                     cx,
@@ -560,7 +562,13 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
                     p.reset(120, 34);
                     p.grid_visible = true;
                     p.feed(
-                        b"\r\n  Review this screenshot of the Machines page.\r\n\r\n",
+                        concat!(
+                            "\x1b[?25l\r\n",
+                            "  \x1b[1;38;5;141mKimi Code\x1b[0m \x1b[90m· ~/src/web-app\x1b[0m\r\n",
+                            "  \x1b[90m──────────────────────────────────────────────────\x1b[0m\r\n\r\n",
+                            "  \x1b[1;37m> Make the session table fit on a phone. This is how it looks now:\x1b[0m\r\n\r\n  ",
+                        )
+                        .as_bytes(),
                         cx,
                     );
                 });
@@ -629,6 +637,163 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
                 Some(format!("inline-image:{IMAGE}").as_str())
             );
         })?;
+
+        // The README's opening scene: agents on three machines behind two servers.
+        // One finishes in view and one in a background tab, then the background tab
+        // opens on its result. Pane events and output are what the bridge delivers.
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.close_viewer(w, cx);
+                for id in s.panes.keys().copied().collect::<Vec<_>>() {
+                    s.remove_pane(id);
+                }
+                s.show(Page::Terminal, w, cx);
+                let open = |s: &mut Workspace, n: u64, title: &str, origin: &str, tool: &str, key: &str, detail: &str, w: &mut Window, cx: &mut Context<Workspace>| {
+                    s.event(
+                        json!({"event": "opened", "pane": n, "title": title, "server": origin, "tool": tool, "sessionKey": key}),
+                        w,
+                        cx,
+                    );
+                    s.event(json!({"event": "connection", "pane": n, "state": { "kind": "connected" }}), w, cx);
+                    s.event(
+                        json!({"event": "activity", "pane": n, "activity": { "state": "working", "detail": detail }}),
+                        w,
+                        cx,
+                    );
+                    *s.remote.get(&n).expect("opened pane")
+                };
+                let payments = open(s, 21, "Payments migration · build-01", local, "claude", "w-payments", "Running the migration tests", w, cx);
+                s.split_at = Some((payments, Axis::Across));
+                let docs = open(s, 22, "Open-source docs · Home workstation", server, "codex", "h-docs", "Checking links", w, cx);
+                let indexer = open(s, 23, "Search indexer · gpu-02", local, "kimi", "w-indexer", "Benchmarking", w, cx);
+                for (id, cols, output) in [
+                    (
+                        payments,
+                        64,
+                        concat!(
+                            "\x1b[?25l\r\n",
+                            "  \x1b[1;38;5;209mClaude Code\x1b[0m \x1b[90mv2.1 · ~/src/payments\x1b[0m\r\n",
+                            "  \x1b[90m──────────────────────────────────────────────────\x1b[0m\r\n\r\n",
+                            "  \x1b[1;37m> Move ledger writes to the new payments schema\x1b[0m\r\n\r\n",
+                            "  \x1b[32m●\x1b[0m \x1b[1mRead\x1b[0m \x1b[36mmigrations/0042_ledger.sql\x1b[0m\r\n",
+                            "  \x1b[32m●\x1b[0m \x1b[1mEdit\x1b[0m \x1b[36msrc/ledger/writer.ts\x1b[0m \x1b[32m+51\x1b[0m \x1b[31m-19\x1b[0m\r\n",
+                            "  \x1b[34m●\x1b[0m \x1b[1mBash\x1b[0m \x1b[90mmake test-migrations\x1b[0m\r\n",
+                            "    \x1b[32m✔\x1b[0m ledger rows keep their order \x1b[90m(41ms)\x1b[0m\r\n",
+                            "    \x1b[36m⠋\x1b[0m Running against the staging snapshot…"
+                        ),
+                    ),
+                    (
+                        docs,
+                        64,
+                        concat!(
+                            "\x1b[?25l\r\n",
+                            "  \x1b[1;38;5;75mOpenAI Codex\x1b[0m \x1b[90m· ~/oss/docs\x1b[0m\r\n",
+                            "  \x1b[90m──────────────────────────────────────────────────\x1b[0m\r\n\r\n",
+                            "  \x1b[1;37m> Rewrite the getting started guide\x1b[0m\r\n\r\n",
+                            "  \x1b[32m✓\x1b[0m Updated \x1b[36mdocs/getting-started.md\x1b[0m\r\n",
+                            "  \x1b[32m✓\x1b[0m Added \x1b[36mdocs/images/first-run.png\x1b[0m\r\n",
+                            "  \x1b[36m•\x1b[0m Checking links \x1b[90m(24 of 38)\x1b[0m"
+                        ),
+                    ),
+                    (
+                        indexer,
+                        120,
+                        concat!(
+                            "\x1b[?25l\r\n",
+                            "  \x1b[1;38;5;141mKimi Code\x1b[0m \x1b[90m· ~/src/search\x1b[0m\r\n",
+                            "  \x1b[90m──────────────────────────────────────────────────\x1b[0m\r\n\r\n",
+                            "  \x1b[1;37m> Find out why reindexing slows down after 10k documents\x1b[0m\r\n\r\n",
+                            "  \x1b[32m•\x1b[0m Read \x1b[36msrc/index/batch.rs\x1b[0m\r\n",
+                            "  \x1b[32m•\x1b[0m Ran \x1b[90mcargo bench --bench reindex\x1b[0m\r\n",
+                            "  \x1b[36m•\x1b[0m Comparing flush strategies…"
+                        ),
+                    ),
+                ] {
+                    s.panes[&id].update(cx, |p, cx| {
+                        p.reset(cols, 34);
+                        p.grid_visible = true;
+                        p.feed(output.as_bytes(), cx);
+                    });
+                }
+                s.select(payments, w, cx);
+                cx.notify();
+            });
+        })?;
+        frame("agents-start", &mut test)?;
+        let feed = |test: &mut HeadlessAppContext, pane: u64, output: &str| -> anyhow::Result<()> {
+            test.update_window(window.into(), |root, _, cx| {
+                root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                    let id = s.remote[&pane];
+                    s.panes[&id].update(cx, |p, cx| p.feed(output.as_bytes(), cx));
+                });
+            })
+        };
+        let activity = |test: &mut HeadlessAppContext,
+                        pane: u64,
+                        state: &str|
+         -> anyhow::Result<()> {
+            test.update_window(window.into(), |root, w, cx| {
+                root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                    s.event(
+                        json!({"event": "activity", "pane": pane, "activity": { "state": state }}),
+                        w,
+                        cx,
+                    );
+                });
+            })
+        };
+        // Replace the spinner line as a coding tool redraws its status.
+        let redraw = "\r\x1b[2K";
+        feed(
+            &mut test,
+            21,
+            &format!("{redraw}    \x1b[32m✔\x1b[0m refunds point at their original entry \x1b[90m(37ms)\x1b[0m\r\n    \x1b[36m⠙\x1b[0m Running against the staging snapshot…"),
+        )?;
+        feed(
+            &mut test,
+            22,
+            &format!("{redraw}  \x1b[36m•\x1b[0m Checking links \x1b[90m(31 of 38)\x1b[0m"),
+        )?;
+        frame("agents-step-0", &mut test)?;
+        feed(
+            &mut test,
+            21,
+            &format!("{redraw}    \x1b[32m✔\x1b[0m backfill can run twice safely \x1b[90m(112ms)\x1b[0m\r\n    \x1b[36m⠹\x1b[0m Running against the staging snapshot…"),
+        )?;
+        frame("agents-step-1", &mut test)?;
+        feed(
+            &mut test,
+            21,
+            concat!(
+                "\r\x1b[2K    \x1b[32m✔\x1b[0m staging snapshot migrates cleanly \x1b[90m(2.4s)\x1b[0m\r\n\r\n",
+                "  \x1b[32m●\x1b[0m Ledger writes now go to \x1b[36mpayments.ledger_entries\x1b[0m.\r\n",
+                "    All 14 migration tests pass. Ready for your review.\r\n\r\n",
+                "  \x1b[38;5;209m>\x1b[0m \x1b[?25h"
+            ),
+        )?;
+        activity(&mut test, 21, "finished")?;
+        frame("agents-payments-done", &mut test)?;
+        feed(
+            &mut test,
+            23,
+            concat!(
+                "\r\x1b[2K  \x1b[32m•\x1b[0m Compared flush strategies\r\n\r\n",
+                "  The batch writer flushes its whole buffer on every commit, so each commit\r\n",
+                "  costs more as the buffer grows. Flushing only the new segments brings a\r\n",
+                "  10k-document reindex from \x1b[1m48s\x1b[0m down to \x1b[1m6s\x1b[0m.\r\n\r\n",
+                "  Shall I open a pull request with the change?\r\n\r\n",
+                "  \x1b[38;5;141m>\x1b[0m \x1b[?25h"
+            ),
+        )?;
+        activity(&mut test, 23, "finished")?;
+        frame("agents-indexer-done", &mut test)?;
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                let id = s.remote[&23];
+                s.select(id, w, cx);
+            });
+        })?;
+        frame("agents-indexer", &mut test)?;
     }
 
     Ok(())

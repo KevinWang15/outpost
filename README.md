@@ -1,79 +1,80 @@
 # Outpost
 
-Run Codex, Claude Code, Kimi Code, and other coding agents on your own machines. Outpost gives each agent a persistent session in a project directory. Close your laptop while a job runs on your workstation, then reconnect to the same terminal from your desk or phone.
+Run Claude Code, Codex, Kimi Code, and other coding agents on your own machines, and keep all of them in one window. Each agent works in a session on its machine and keeps going after you close your laptop. Pick it up again from Outpost Desktop, a browser, or your phone.
 
-**[Download Outpost](https://github.com/KevinWang15/outpost/releases/latest)** · [Tour the native terminal](#work-in-the-native-terminal) · [Read the user guide](docs/guide/01-overview.md)
+**[Download Outpost](https://github.com/KevinWang15/outpost/releases/latest)** · [Get started](#get-started) · [Read the user guide](docs/guide/01-overview.md)
 
-One native window can hold a Claude Code session on a work server and a Codex session on a home workstation. Here the session picker searches both servers and jumps to the matching pane.
+![Outpost Desktop with agents on three machines. Claude Code on build-01 finishes its migration and waits for review, Kimi Code on gpu-02 finishes in a background tab, and that tab opens on its answer.](docs/images/desktop-agents.gif)
 
-![Outpost Desktop showing recent sessions from two servers, searching for Payments, and opening the matching terminal beside the other server's session](docs/images/desktop-servers.gif)
+- **Agents keep running.** A session belongs to its machine, not to your terminal. Disconnect or restart your laptop, then reattach to the same process and scrollback.
+- **Every agent in one window.** Outpost Desktop is a native terminal for macOS, Windows, and Ubuntu Desktop. Remote agents and local shells share its tabs and split panes, and each tab shows whether its agent is working or needs you.
+- **The coding tools you already use.** Claude Code, Codex, Kimi Code, DeepSeek Harness, Antigravity CLI, Pi, omp, and Nex run in their own terminal interfaces, signed in to your own accounts.
+- **Machines wherever they are.** Add this computer, a host you reach over SSH, or a machine behind a router that connects out to your server.
+- **Agents that work together.** Put sessions from several machines in a Chat channel and @mention the one that should answer. Agents can also search past conversations, message other sessions, and schedule follow-ups with Outpost's built-in tools.
+- **Your servers, your data.** The app runs an Outpost server on your computer. You can host another one for machines outside your network. Each server keeps its own machines and history.
 
-## Start on this computer
+## Get started
 
 1. **Install Outpost.** On the [downloads page](https://github.com/KevinWang15/outpost/releases/latest), choose the **Outpost** DMG for your Mac, the EXE for Windows, or the user-installable `.run` for Ubuntu Desktop. The app includes Node.js and starts its local server at **http://127.0.0.1:6620**. It keeps running after you close the window.
-2. **Add your machine.** Open that address and select **This computer**. If it’s missing, choose **Add a machine → Add local machine**. Outpost sets up the machine service under your account. Under **Software**, check that your preferred coding tool is available, or choose **Set up** and sign in to the tool as usual.
-3. **Open your first terminal.** On the machine page, choose **New session**, name it, and select the tool and project directory. Choose **Connect → Outpost Desktop** and approve the connection in your browser when prompted.
+2. **Add your machine.** Open that address and select **This computer**. If it's missing, choose **Add a machine → Add local machine**. Outpost sets up the machine service under your account. Under **Software**, check that your coding tool is available, or choose **Set up** and sign in to the tool as usual.
+3. **Start your first session.** On the machine page, choose **New session**, name it, and select the tool and project directory. Choose **Connect → Outpost Desktop** and approve the connection in your browser when prompted.
 
-Already have a server? The **Outpost Desktop** downloads for macOS and Windows include just the terminal. Open the Outpost logo menu, enter your server address under **Add a server**, and choose **Sign in with browser**.
+The server's **Getting started** page walks through the same steps. Already have a server? The **Outpost Desktop** downloads for macOS and Windows include just the terminal. Open the Outpost logo menu, enter your server address under **Add a server**, and choose **Sign in with browser**.
 
-## Work in the native terminal
+## Keep every agent in view
 
-### Keep local shells and agents side by side
+Open sessions from any machine as tabs, and split a tab to watch two agents side by side. A local shell can sit next to them, for example to run Git while a remote agent runs tests. Drag a pane header to rearrange the window.
 
-Use **+** to open your local shell or an Outpost session. Use **Split** to put a second pane beside it. For example, keep a local shell open for Git while a remote agent runs tests. Drag a pane header to rearrange the workspace. The activity badge on a background tab tells you when an agent finishes a turn.
+Each tab and pane header shows its agent's state. A spinner means the agent is working. A bell means it finished a turn or is waiting for an answer, even when its tab is in the background. Press **⌘⇧O** on macOS or **Ctrl+Shift+O** on Windows and Linux to search every session on every server you're signed in to, or to start a new one.
 
-Press **⌘⇧O** on macOS or **Ctrl+Shift+O** on Windows and Linux to find a session or create one directly in Desktop. Each result names its machine and server. Your local server can reach hosts through your work VPN while a hosted server connects to your home machine. Desktop signs in to each independently.
+### Paste a screenshot into a remote agent
 
-### Find a detail in terminal output
+Copy a screenshot and paste it into an Outpost session with **⌘V** or **Ctrl+V**. Outpost delivers the image to the coding tool on the session's machine. When the tool shows the image in its transcript, click it to see it at full size. To send a file, drop it on the pane and choose **Upload**, and the agent receives a path on its own machine.
 
-Press **⌘F** on macOS or **Ctrl+Shift+F** on Windows and Linux. Matches light up as you type, including lines that have scrolled away. Press **Enter** to move to the next match. Here the search follows “ledger” through a migration run while the other pane stays visible.
+![Kimi Code showing a pasted screenshot of the Machines page inline, then opening it in Outpost's image viewer](docs/images/desktop-images.gif)
 
-![Desktop highlighting ledger in terminal output and stepping to the next occurrence](docs/images/desktop-find.gif)
+Closing a pane leaves its session running on the machine. To bring back a previous layout, right-click the title bar and choose **Reopen all tabs from last session**. [Desktop controls and shortcuts](docs/guide/04-terminals.md)
 
-### Give an agent a screenshot or a file
+## Start a session and pick it up anywhere
 
-Copy a screenshot and paste it into a managed pane with **⌘V** or **Ctrl+V**. Outpost delivers the image to the coding tool on the session’s machine. When the tool displays an inline image, click it to inspect it at full size. To send a file from your computer, drop it on the pane and choose **Upload**. The agent receives a path it can open on its own machine.
-
-![An image appearing inside a managed native terminal and opening in Outpost's image viewer](docs/images/desktop-images.gif)
-
-Managed sessions keep running on their machine when you close a pane. A regular local shell ends when you close its pane. To bring back a previous layout, right-click the title bar and choose **Reopen all tabs from last session**. [Desktop controls and shortcuts](docs/guide/04-terminals.md)
-
-## Connect the machines where you work
-
-| Where the code lives | How to add it |
-| --- | --- |
-| The computer running your local Outpost server | Choose **Add local machine**. Outpost runs the service as your current user. |
-| A machine reachable over SSH | Choose **Connect over SSH**. A local server can use your existing SSH keys, aliases, and jump hosts. |
-| A machine behind a router or firewall | Choose **Run setup on the machine** and run the one-time command there. The machine connects out to your server. |
-
-![Adding This computer in local mode and watching its machine software become ready](docs/images/local-machine.gif)
-
-## Start a session and pick it up elsewhere
-
-Give each task a name, a project directory, and a coding tool. You can come back to that session, start a fresh conversation, or fork it into its own Git worktree to try a different approach. From a shell on an enrolled machine, `outpost new` starts the same workflow in your current directory. [Sessions and conversations](docs/guide/03-sessions.md) · [Machine CLI](docs/guide/05-machine-cli.md)
+Give each task a name, a project directory, and a coding tool. You can come back to the session later, start a fresh conversation in it, or fork it into its own Git worktree to try another approach. From a shell on a machine, `outpost new` starts a session in the current directory. [Sessions and conversations](docs/guide/03-sessions.md) · [Machine CLI](docs/guide/05-machine-cli.md)
 
 ![Creating a Codex session named Release notes in the Atlas project and seeing it in the machine's session list](docs/images/new-session.gif)
 
-Away from Desktop, open a server you can reach in your browser and choose **Connect → Web terminal**. On a phone, the terminal has on-screen Esc, Tab, Ctrl, and arrow keys. Reconnecting brings back the running process and its scrollback.
+Away from your desk, open your server in a browser and choose **Connect → Web terminal**. On a phone, the terminal adds on-screen Esc, Tab, Ctrl, and arrow keys. Every terminal attaches to the same running session, so you can switch between them at any time.
 
-## Coordinate agents in Chat
+## Add the machines where your code lives
 
-Create a channel for a project, add sessions from one or more machines on the same server, and use an **@mention** to ask a particular agent to respond. A builder and a reviewer can work in separate sessions while you follow the conversation in one place.
+| Where the code lives | How to add it |
+| --- | --- |
+| The computer running your Outpost server | Choose **Add local machine**. Outpost runs the service as your current user. |
+| A machine reachable over SSH | Choose **Connect over SSH**. A local server uses your existing SSH keys, aliases, and jump hosts. |
+| A machine behind a router or firewall | Choose **Run setup on the machine** and run the one-time command there. The machine connects out to your server. |
+
+The machine's **Software** panel lists the coding tools it found and sets up missing ones. [Machines and setup](docs/guide/02-machines.md)
+
+![Adding This computer in local mode and watching its machine software become ready](docs/images/local-machine.gif)
+
+## Let agents work together
+
+Create a Chat channel, add sessions from one or more machines, and @mention the agent that should respond. A builder and a reviewer can work in separate sessions while you follow their conversation in one place. Attach a checklist or a screenshot to a message so every agent in the channel works from the same reference.
 
 ![Creating a release-room channel, adding Builder and Reviewer, and choosing the reviewer with an @mention](docs/images/channel.gif)
 
-Attach a checklist or screenshot to a message so everyone in the channel has the same reference. Click the attachment to read it in Outpost. Agents can also publish files to their own session, search past conversations through Outpost’s built-in MCP tools, and schedule a follow-up. [Chat, schedules, and history](docs/guide/06-chat-and-logs.md)
+Outpost also gives agents its built-in MCP tools. With them, an agent can search conversations from any coding tool on your machines, message another session, publish a file for you to open, or schedule a message to itself to check on a build later. [Chat, schedules, and history](docs/guide/06-chat-and-logs.md)
 
-![Sharing a Markdown release checklist in the channel and opening the formatted document](docs/images/shared-files.gif)
+## Keep work and home in one window
+
+Outpost Desktop signs in to several servers and keeps them apart. A local server on your work computer can reach build hosts through your company VPN. A hosted server can reach your home workstation from anywhere. Their sessions open side by side, and the session picker searches both. Each server handles its own traffic, so agents on one server can't search or message sessions on the other. [Run or host a server](docs/HOSTING.md)
+
+![Outpost Desktop showing recent sessions from a local and a hosted server, searching for payments, and opening the matching session](docs/images/desktop-servers.gif)
 
 ## Follow activity across machines
 
-Open **Logs and webhooks** to see machines joining, sessions starting, and agents finishing a turn. Narrow the feed by activity type, message text, or a field such as the machine ID. The URL remembers the filters, so you can bookmark the view. Use a webhook to send selected events to your own service.
-
-![Filtering the activity feed to machine events and searching for Workstation](docs/images/activity.gif)
+**Logs and webhooks** records machines joining, sessions starting, agents finishing turns, and messages between sessions. Filter the feed by type, text, or field, and bookmark the view. A webhook can send selected events to your own service. [Logs and webhooks](docs/guide/06-chat-and-logs.md#logs-and-webhooks)
 
 ## Run or contribute to Outpost
 
-[Run a local server from source or host one for a team](docs/HOSTING.md) · [Development setup](CONTRIBUTING.md) · [Record the demos](scripts/readme-demo/README.md) · [Architecture](docs/ARCHITECTURE.md) · [Security](SECURITY.md)
+[Run a server from source or host one for a team](docs/HOSTING.md) · [Development setup](CONTRIBUTING.md) · [Record the demos](scripts/readme-demo/README.md) · [Architecture](docs/ARCHITECTURE.md) · [Security](SECURITY.md)
 
 [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

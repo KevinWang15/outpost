@@ -191,6 +191,10 @@ pub struct Workspace {
     startup_local: bool,
     startup_cloak: bool,
     startup_hint: bool,
+    /// macOS draws its window buttons over the window's top-left corner, so the
+    /// title bar and full-window viewers start to their right. A window without
+    /// them, such as the headless one in documentation captures, turns this off.
+    pub(crate) traffic_lights: bool,
     overlay: Option<OverlayMenu>,
     recent_filter: Option<RecentFilter>,
     strip_scroll_anim: Option<(std::time::Instant, f32, f32)>,
@@ -403,6 +407,7 @@ impl Workspace {
             startup_local,
             startup_cloak,
             startup_hint: false,
+            traffic_lights: cfg!(target_os = "macos"),
             overlay: None,
             files_offsets: HashMap::new(),
             files_drag: None,

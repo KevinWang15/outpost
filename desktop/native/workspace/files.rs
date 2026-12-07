@@ -667,7 +667,7 @@ impl Workspace {
                 .child(
                     row()
                         .px(px(14.))
-                        .when(cfg!(target_os = "macos"), |r| r.pl(px(82.)))
+                        .when(self.traffic_lights, |r| r.pl(px(82.)))
                         .py(px(8.))
                         .bg(rgb(0x191919))
                         .child(
@@ -982,7 +982,7 @@ impl Workspace {
                 .child(
                     row()
                         .px(px(14.))
-                        .when(cfg!(target_os = "macos"), |r| r.pl(px(82.)))
+                        .when(self.traffic_lights, |r| r.pl(px(82.)))
                         .py(px(8.))
                         .bg(rgb(0x191919))
                         .child(

@@ -1,3 +1,4 @@
+import { userInfo } from 'node:os'
 import type { Page } from '@playwright/test'
 import { test, expect } from '../../tests/browser/fixtures'
 import { record } from './record'
@@ -7,8 +8,28 @@ const project = '~/projects/atlas'
 const sessionName = 'Release notes'
 const machine = 'Workstation'
 
+// The fixture machines run as whoever records the demos, in temporary homes.
+// Show a neutral account and home instead. Requests and machine operations
+// still use the real disposable directories.
+const fixtureHome = /\/(?:[^/"\s]+\/)*outpost-browser-[^/"\s]+\/home with 'quotes/g
+const neutral = (text: string) =>
+  text
+    .replace(fixtureHome, '/home/dev')
+    .replaceAll(`"username":${JSON.stringify(userInfo().username)}`, '"username":"dev"')
+
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('outpost.onboarding.dismissed', '1'))
+  await page.route('**/api/**', async route => {
+    const response = await route.fetch()
+    if (!(response.headers()['content-type'] ?? '').includes('application/json')) return route.fulfill({ response })
+    await route.fulfill({ response, body: neutral(await response.text()) })
+  })
+  // Chat receives its sessions over a WebSocket.
+  await page.routeWebSocket(/\/api\/chat/, socket => {
+    const server = socket.connectToServer()
+    socket.onMessage(message => server.send(message))
+    server.onMessage(message => socket.send(typeof message === 'string' ? neutral(message) : message))
+  })
 })
 
 // Seed through the same API used by the web app. Each scene gets an empty,
@@ -17,15 +38,6 @@ async function workspace(page: Page, names: string[]) {
   const created = await page.request.post('/api/targets', { headers, data: { kind: 'local', name: machine } })
   expect(created.status()).toBe(201)
   const { id } = await created.json()
-  const { environment } = await (await page.request.get('/api/targets/' + id + '/software')).json()
-  // Make the temporary test account readable in the session table. Writes and
-  // all machine operations still use the real disposable directory.
-  await page.route('**/api/targets/*/sessions', async route => {
-    if (route.request().method() !== 'GET') return route.continue()
-    const response = await route.fetch()
-    const body = (await response.text()).replaceAll(JSON.stringify(environment.home).slice(1, -1), '/home/dev')
-    await route.fulfill({ response, body })
-  })
   await page.goto('/?target=' + id)
   await expect(page.getByRole('region', { name: 'Software' })).toContainText('Ready')
   for (const [index, name] of names.entries()) {

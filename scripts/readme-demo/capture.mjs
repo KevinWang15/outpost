@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
-const native = ['desktop-servers', 'desktop-find', 'desktop-images']
+const native = ['desktop-agents', 'desktop-servers', 'desktop-images', 'desktop-find']
 const web = ['local-machine', 'new-session', 'shared-files', 'channel', 'activity']
 const requested = process.argv.slice(2)
 const scenes = requested.length ? requested : [...native, ...web]
@@ -39,6 +39,14 @@ if (scenes.some(name => native.includes(name))) {
   // come from changing the input and selecting the match inside GPUI.
   const typing = (prefix, count) => Array.from({ length: count }, (_, i) => [prefix + i, i === count - 1 ? 1.7 : 0.16])
   const timelines = {
+    'desktop-agents': [
+      ['agents-start', 2.6],
+      ['agents-step-0', 0.9],
+      ['agents-step-1', 0.9],
+      ['agents-payments-done', 2.6],
+      ['agents-indexer-done', 2.2],
+      ['agents-indexer', 4],
+    ],
     'desktop-servers': [
       ['desktop-two-servers-split', 2.2],
       ['desktop-two-servers', 2.6],
@@ -73,6 +81,10 @@ if (scenes.some(name => native.includes(name))) {
       'concat',
       '-i',
       timeline,
+      // The concat format repeats the last image so its duration applies; stop
+      // at the timeline's end so that image is not held twice as long.
+      '-t',
+      String(shots.reduce((total, [, seconds]) => total + seconds, 0)),
       '-vf',
       crop +
         'fps=8,scale=1120:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle',

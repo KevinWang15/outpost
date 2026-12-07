@@ -9,11 +9,12 @@ const native = [
   'desktop-agents',
   'desktop-history',
   'desktop-files',
+  'desktop-upload',
   'desktop-servers',
   'desktop-images',
   'desktop-find',
 ]
-const web = ['local-machine', 'new-session', 'shared-files', 'channel', 'activity']
+const web = ['local-machine', 'new-session', 'shared-files', 'channel', 'activity', 'proxy', 'phone']
 const requested = process.argv.slice(2)
 const scenes = requested.length ? requested : [...native, ...web]
 for (const name of scenes) {
@@ -66,6 +67,16 @@ if (scenes.some(name => native.includes(name))) {
       ['files-panel', 2.2],
       ['files-image', 2.8],
       ['files-proposal', 4],
+    ],
+    'desktop-upload': [
+      ['upload-start', 2],
+      ['upload-menu', 2.6],
+      ['upload-progress-0', 0.5],
+      ['upload-progress-1', 0.5],
+      ['upload-progress-2', 0.5],
+      ['upload-progress-3', 0.5],
+      ['upload-pasted', 2.4],
+      ['upload-answer', 4.5],
     ],
     'desktop-servers': [
       ['desktop-two-servers-split', 2.2],

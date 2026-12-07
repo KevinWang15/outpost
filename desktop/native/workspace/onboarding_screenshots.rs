@@ -1023,6 +1023,123 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
         })?;
         draw(&mut test)?;
         frame("files-proposal", &mut test)?;
+
+        // Files dropped on a session upload to its machine, and the agent gets
+        // their paths there. The drop goes through the window's own file drop
+        // events; the session service's progress and paste are replayed.
+        let drops =
+            std::env::temp_dir().join(format!("outpost-readme-drop-{}", std::process::id()));
+        std::fs::create_dir_all(&drops)?;
+        let dropped = [
+            ("ci-run-4812.log", 1_884_160),
+            ("checkout-trace.zip", 3_565_158),
+        ]
+        .map(|(name, size)| {
+            let path = drops.join(name);
+            std::fs::write(&path, vec![0u8; size]).map(|_| (path, size as u64))
+        });
+        let dropped = dropped.into_iter().collect::<std::io::Result<Vec<_>>>()?;
+        solo(
+            &mut test,
+            33,
+            "Checkout test on CI · build-01",
+            concat!(
+                "\x1b[?25l\r\n",
+                "  \x1b[1;38;5;209mClaude Code\x1b[0m \x1b[90mv2.1 · ~/src/shop\x1b[0m\r\n",
+                "  \x1b[90m──────────────────────────────────────────────────\x1b[0m\r\n\r\n",
+                "  \x1b[38;5;209m>\x1b[0m The checkout test fails on CI but passes for me. Here's the log and the trace: \x1b[?25h"
+            ),
+        )?;
+        activity(&mut test, 33, "idle")?;
+        frame("upload-start", &mut test)?;
+        let position = test.update_window(window.into(), |root, _, cx| {
+            let s = root.downcast::<Workspace>().unwrap().read(cx);
+            let bounds = s.watches[&s.remote[&33]].1.bounds().unwrap();
+            point(
+                bounds.left() + bounds.size.width * 0.32,
+                bounds.top() + px(150.),
+            )
+        })?;
+        let paths: Vec<std::path::PathBuf> = dropped.iter().map(|(path, _)| path.clone()).collect();
+        for event in [
+            gpui::FileDropEvent::Entered {
+                position,
+                paths: gpui::ExternalPaths(paths.into()),
+            },
+            gpui::FileDropEvent::Pending { position },
+            gpui::FileDropEvent::Submit { position },
+        ] {
+            test.update_window(window.into(), |_, w, cx| {
+                w.dispatch_event(PlatformInput::FileDrop(event), cx);
+            })?;
+            draw(&mut test)?;
+        }
+        test.advance_clock(std::time::Duration::from_millis(400));
+        frame("upload-menu", &mut test)?;
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                assert!(matches!(s.overlay, Some(OverlayMenu::Dropped(..))));
+                let id = s.remote[&33];
+                s.upload_dropped(id, w, cx);
+            });
+        })?;
+        let total: u64 = dropped.iter().map(|(_, size)| size).sum();
+        let progress = |test: &mut HeadlessAppContext,
+                        index: usize,
+                        sent: u64|
+         -> anyhow::Result<()> {
+            test.update_window(window.into(), |root, w, cx| {
+                root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                    let name = dropped[index].0.file_name().unwrap().to_string_lossy();
+                    s.event(
+                        json!({"event": "upload", "pane": 33, "name": name, "index": index, "count": dropped.len(),
+                            "sent": sent, "total": total}),
+                        w,
+                        cx,
+                    );
+                });
+            })
+        };
+        for (step, (index, sent)) in [(0, 620_000), (0, 1_884_160), (1, 3_400_000), (1, 5_449_318)]
+            .into_iter()
+            .enumerate()
+        {
+            progress(&mut test, index, sent)?;
+            frame(&format!("upload-progress-{step}"), &mut test)?;
+        }
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.event(json!({"event": "upload", "pane": 33, "done": true}), w, cx);
+            });
+        })?;
+        // The session service pastes the paths on the machine into the prompt.
+        let stored = "/home/dev/.outpost/files/5f0c2a7e-91d4-4b8a-a3e6-0d4c7b2e9f15";
+        feed(
+            &mut test,
+            33,
+            &format!(
+                "{stored}/9b2e4d6f8a0c4e1b8d3f5a7c9e1b3d5f/content/ci-run-4812.log {stored}/3c5e7a9b1d2f4e6a8c0b2d4f6a8c0e2b/content/checkout-trace.zip "
+            ),
+        )?;
+        frame("upload-pasted", &mut test)?;
+        activity(&mut test, 33, "working")?;
+        feed(
+            &mut test,
+            33,
+            concat!(
+                "\r\n\r\n",
+                "  \x1b[32m●\x1b[0m \x1b[1mRead\x1b[0m \x1b[36mci-run-4812.log\x1b[0m \x1b[90m(18,214 lines)\x1b[0m\r\n",
+                "  \x1b[32m●\x1b[0m \x1b[1mBash\x1b[0m \x1b[90mnpx playwright show-trace --stdout checkout-trace.zip\x1b[0m\r\n\r\n",
+                "  \x1b[37m●\x1b[0m On CI the test clicks \x1b[1mPay\x1b[0m before the payment stub has started: the trace shows\r\n",
+                "    the request to \x1b[36m/stub/payments\x1b[0m failing after 50 ms, and line 9,402 of the log shows\r\n",
+                "    the stub ready 1.2 s later. Locally the stub is already running. I'll make the test wait\r\n",
+                "    for the stub's health check.\r\n\r\n",
+                "  \x1b[38;5;209m>\x1b[0m \x1b[?25h"
+            ),
+        )?;
+        activity(&mut test, 33, "finished")?;
+        frame("upload-answer", &mut test)?;
+        std::fs::remove_dir_all(&drops).ok();
     }
 
     Ok(())

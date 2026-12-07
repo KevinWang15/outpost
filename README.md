@@ -6,12 +6,12 @@ Run Claude Code, Codex, Kimi Code, and other coding agents on your own machines,
 
 ![Outpost Desktop with agents on three machines. Claude Code on build-01 finishes its migration and waits for review, Kimi Code on gpu-02 finishes in a background tab, and that tab opens on its answer.](docs/images/desktop-agents.gif)
 
-- **Agents keep running.** A session belongs to its machine, not to your terminal. Disconnect or restart your laptop, then reattach to the same process and scrollback.
+- **Agents keep running.** A session belongs to its machine, not to your terminal. Close or restart your laptop, then reattach to the same process and scrollback from Desktop, a browser, or your phone.
 - **Every agent in one window.** Outpost Desktop is a native terminal for macOS, Windows, and Ubuntu Desktop. Remote agents and local shells share its tabs and split panes, and each tab shows whether its agent is working or needs you.
 - **Search every agent's history.** Agents search past conversations from every coding tool on every machine, by keyword or by meaning, and read how an earlier session solved the same problem.
-- **Files from your agents.** An agent can send you screenshots or a document it wrote on its machine, and you open them in Outpost. You don't need a file server or `scp`.
+- **Files in both directions.** Drop files on a session to upload them to its machine, and let agents send you screenshots and documents back. You don't need a file server or `scp`.
 - **The coding tools you already use.** Claude Code, Codex, Kimi Code, DeepSeek Harness, Antigravity CLI, Pi, omp, and Nex run in their own terminal interfaces, signed in to your own accounts.
-- **Machines wherever they are.** Add this computer, a host you reach over SSH, or a machine behind a router that connects out to your server.
+- **Machines wherever they are.** Add this computer, a host you reach over SSH, or a machine behind a router that connects out to your server. A session can reach its model provider through an HTTP or SOCKS5 proxy.
 - **Agents that work together.** Put sessions from several machines in a Chat channel and @mention the one that should answer. Agents can also message other sessions and schedule follow-ups with Outpost's built-in tools.
 - **Your servers, your data.** The app runs an Outpost server on your computer. You can host another one for machines outside your network. Each server keeps its own machines and history.
 
@@ -29,13 +29,25 @@ Open sessions from any machine as tabs, and split a tab to watch two agents side
 
 Each tab and pane header shows its agent's state. A spinner means the agent is working. A bell means it finished a turn or is waiting for an answer, even when its tab is in the background. Press **⌘⇧O** on macOS or **Ctrl+Shift+O** on Windows and Linux to search every session on every server you're signed in to, or to start a new one.
 
+### Drop files on a remote agent
+
+Drag files from your computer onto an Outpost session. Outpost uploads them to the session's machine and pastes their paths there into the agent's prompt, so the agent can open them like its own files. A card in the corner shows the upload's progress while you keep working. Choose **Paste the paths on this computer** instead when you only want the local paths typed.
+
+![Dropping a CI log and a trace on a Claude Code session on build-01, uploading both, and the agent reading them to find why the test fails](docs/images/desktop-upload.gif)
+
 ### Paste a screenshot into a remote agent
 
-Copy a screenshot and paste it into an Outpost session with **⌘V** or **Ctrl+V**. Outpost delivers the image to the coding tool on the session's machine. When the tool shows the image in its transcript, click it to see it at full size. To send a file, drop it on the pane and choose **Upload**, and the agent receives a path on its own machine.
+Copy a screenshot and paste it into an Outpost session with **⌘V** or **Ctrl+V**. Outpost delivers the image to the coding tool on the session's machine. When the tool shows the image in its transcript, click it to see it at full size.
 
 ![Kimi Code showing a pasted screenshot of the Machines page inline, then opening it in Outpost's image viewer](docs/images/desktop-images.gif)
 
 Closing a pane leaves its session running on the machine. To bring back a previous layout, right-click the title bar and choose **Reopen all tabs from last session**. [Desktop controls and shortcuts](docs/guide/04-terminals.md)
+
+## Take your sessions to a browser or phone
+
+The web terminal attaches to the same running sessions as Desktop, in any browser. Open your server, choose **Connect → Web terminal**, and you get the process with its scrollback. It has search, session files, image paste, and uploads too. On a phone, a key bar adds Esc, Tab, Ctrl, Alt, and the arrow keys, and a message box stays above the on-screen keyboard. Check on an agent from your phone and answer its question, then continue at your desk where it left off.
+
+<p align="center"><img src="docs/images/phone.gif" width="320" alt="The web terminal on a phone showing Claude Code asking whether to push its branch, answering from the message box, and the agent opening a pull request"></p>
 
 ## Search every agent's history
 
@@ -53,13 +65,11 @@ An agent can send you files from its machine with Outpost's `publish_file` tool,
 
 Inside a session, the agent's shell and the scripts it runs can send a file with `outpost publish FILE` as well.
 
-## Start a session and pick it up anywhere
+## Start, resume, and fork sessions
 
 Give each task a name, a project directory, and a coding tool. You can come back to the session later, start a fresh conversation in it, or fork it into its own Git worktree to try another approach. From a shell on a machine, `outpost new` starts a session in the current directory. [Sessions and conversations](docs/guide/03-sessions.md) · [Machine CLI](docs/guide/05-machine-cli.md)
 
 ![Creating a Codex session named Release notes in the Atlas project and seeing it in the machine's session list](docs/images/new-session.gif)
-
-Away from your desk, open your server in a browser and choose **Connect → Web terminal**. On a phone, the terminal adds on-screen Esc, Tab, Ctrl, and arrow keys. Every terminal attaches to the same running session, so you can switch between them at any time.
 
 ## Add the machines where your code lives
 
@@ -72,6 +82,14 @@ Away from your desk, open your server in a browser and choose **Connect → Web 
 The machine's **Software** panel lists the coding tools it found and sets up missing ones. [Machines and setup](docs/guide/02-machines.md)
 
 ![Adding This computer in local mode and watching its machine software become ready](docs/images/local-machine.gif)
+
+### Reach model providers through a proxy
+
+If a machine can only reach the internet through a proxy, add it under the machine's **Proxies**. Outpost supports HTTP CONNECT proxies, reached directly or over TLS, and SOCKS5, with a username and password and a list of hosts to reach directly. **Test** fetches a page through the proxy the way a coding tool would. Then choose the proxy in a session's settings.
+
+![Adding an Office proxy at localhost:3128, testing it, and choosing it for a new session](docs/images/proxy.gif)
+
+While the session runs, Outpost opens a local proxy for it alone and gives its coding tool `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, and `NO_PROXY`. The tool's own TLS connection goes end to end, and the machine's connection to Outpost doesn't use the proxy. [Proxies](docs/guide/02-machines.md#proxies)
 
 ## Let agents work together
 

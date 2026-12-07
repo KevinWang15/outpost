@@ -1,6 +1,8 @@
+import { createServer, type Server } from 'node:net'
 import { userInfo } from 'node:os'
-import type { Page } from '@playwright/test'
+import { devices, type Page, type WebSocketRoute } from '@playwright/test'
 import { test, expect } from '../../tests/browser/fixtures'
+import { restoreEmptyTerminal } from '../../tests/browser/terminal-fixture'
 import { record } from './record'
 
 const headers = { 'x-outpost-request': '1' }
@@ -31,6 +33,9 @@ test.beforeEach(async ({ page }) => {
     server.onMessage(message => socket.send(typeof message === 'string' ? neutral(message) : message))
   })
 })
+
+// Background refreshes can still be in flight when a scene ends.
+test.afterEach(async ({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }))
 
 // Seed through the same API used by the web app. Each scene gets an empty,
 // disposable workspace even when recorded in isolation.
@@ -156,5 +161,148 @@ test('activity', async ({ page }, info) => {
     await search.pressSequentially(machine, { delay: 80 })
     await search.press('Enter')
     await expect(page).toHaveURL(/text=Workstation/)
+  })
+})
+
+// A proxy on this computer, like a corporate proxy client at localhost:3128. It
+// answers Outpost's test page itself, so recording needs no internet.
+async function localProxy(): Promise<Server> {
+  const proxy = createServer(client => {
+    client.once('data', data => {
+      const target = data.toString().split(' ')[1] ?? ''
+      if (!target.startsWith('captive.apple.com:')) return client.end('HTTP/1.1 403 Forbidden\r\n\r\n')
+      client.write('HTTP/1.1 200 Connection established\r\n\r\n')
+      const body = '<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>'
+      client.once('data', () => client.end(`HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\n\r\n${body}`))
+    })
+  })
+  await new Promise<void>((resolve, reject) => proxy.once('error', reject).listen(3128, '127.0.0.1', resolve))
+  return proxy
+}
+
+test('proxy', async ({ page }, info) => {
+  const proxy = await localProxy()
+  try {
+    await page.setViewportSize({ width: 1320, height: 740 })
+    await workspace(page, ['API review'])
+    const panel = page.getByRole('region', { name: 'Proxies' })
+    await record(page, info, async (click, point) => {
+      await click(panel.getByRole('button', { name: 'Add proxy' }))
+      const dialog = page.getByRole('dialog', { name: 'Add a proxy' })
+      const field = async (label: string, value: string) => {
+        const input = dialog.getByLabel(label, { exact: true })
+        await click(input)
+        await input.fill('')
+        await input.pressSequentially(value, { delay: 40 })
+      }
+      await field('Name', 'Office')
+      await field('Host', 'localhost')
+      await field('Port', '3128')
+      await click(dialog.getByRole('button', { name: 'Add proxy' }))
+      await expect(panel).toContainText('http://localhost:3128')
+      await click(panel.getByRole('button', { name: 'Test' }))
+      await expect(page.getByText(/Reached captive\.apple\.com through Office/)).toBeVisible()
+      await page.waitForTimeout(900)
+      await click(page.getByRole('button', { name: 'New session' }).first())
+      const create = page.getByRole('dialog', { name: 'New session' })
+      const name = create.getByLabel('Name', { exact: true })
+      await click(name)
+      await name.pressSequentially('Upgrade dependencies', { delay: 35 })
+      // Choose from the list without opening it: a headless browser draws an
+      // open list detached from its field.
+      const choice = create.getByLabel('Proxy')
+      await point(choice)
+      await choice.selectOption({ label: 'Office' })
+      await expect(create).toContainText('reaches the network through this proxy')
+    })
+  } finally {
+    proxy.close()
+  }
+})
+
+// The web terminal on a phone, attached to a running Claude Code session. Its
+// output is scripted; the page, the key bar and the composer are the app's own.
+test.describe(() => {
+  const { defaultBrowserType: _, ...phone } = devices['Pixel 7']
+  test.use({ ...phone, viewport: { width: 393, height: 740 }, deviceScaleFactor: 2 })
+  test('phone', async ({ page }, info) => {
+    let socket: WebSocketRoute | undefined
+    const output = (text: string) => socket!.send(Buffer.from(text))
+    const sent: string[] = []
+    await page.route('**/api/targets/build-01/sessions/payments/connect', route =>
+      route.fulfill({ json: { token: 'demo-ticket' } }),
+    )
+    await page.routeWebSocket(/\/api\/terminal\?/, ws => {
+      socket = ws
+      ws.onMessage(data => {
+        if (Buffer.isBuffer(data)) return
+        const message = JSON.parse(data)
+        if (message.type === 'resize')
+          ws.send(JSON.stringify({ type: 'geometry', cols: message.cols, rows: message.rows }))
+        if (message.type === 'ping' || message.type === 'send')
+          ws.send(JSON.stringify({ type: 'result', id: message.id, ok: true }))
+        if (message.type === 'send') sent.push(message.data)
+      })
+      ws.send(
+        JSON.stringify({
+          type: 'hello',
+          resume: 'demo-resume',
+          session: { id: 'payments', name: 'Payments migration', tool: 'claude' },
+          target: { id: 'build-01', name: 'build-01' },
+        }),
+      )
+      restoreEmptyTerminal(ws)
+    })
+    await page.goto('/terminal?target=build-01&session=payments')
+    await expect(page.getByRole('status', { name: 'Connected', exact: true })).toBeVisible()
+    output(
+      [
+        '\x1b[?2004h\x1b[?25l',
+        ' \x1b[1;38;5;209mClaude Code\x1b[0m \x1b[90m~/src/payments\x1b[0m',
+        '',
+        ' \x1b[1m> Move ledger writes to the new\x1b[0m',
+        ' \x1b[1m  payments schema\x1b[0m',
+        '',
+        ' \x1b[32m●\x1b[0m \x1b[1mEdit\x1b[0m \x1b[36msrc/ledger/writer.ts\x1b[0m',
+        ' \x1b[32m●\x1b[0m \x1b[1mBash\x1b[0m \x1b[90mmake test-migrations\x1b[0m',
+        '   \x1b[32m✔\x1b[0m 14 migration tests pass',
+        '',
+        ' \x1b[37m●\x1b[0m Ledger writes now go to',
+        '   \x1b[36mpayments.ledger_entries\x1b[0m.',
+        '   Shall I push the branch and',
+        '   open a pull request?',
+        '',
+        ' \x1b[38;5;209m>\x1b[0m \x1b[?25h',
+      ].join('\r\n'),
+    )
+    const composer = page.getByRole('textbox', { name: 'Message to the session' })
+    await expect(composer).toBeVisible()
+    await record(page, info, async click => {
+      await click(composer)
+      await composer.pressSequentially('Yes, push it and open the PR', { delay: 55 })
+      await click(page.getByRole('button', { name: 'Send', exact: true }))
+      await expect.poll(() => sent.length).toBe(1)
+      output(
+        [
+          'Yes, push it and open the PR',
+          '',
+          ' \x1b[32m●\x1b[0m \x1b[1mBash\x1b[0m \x1b[90mgit push -u origin\x1b[0m',
+          '   \x1b[90mledger-schema\x1b[0m',
+        ].join('\r\n') + '\r\n',
+      )
+      await page.waitForTimeout(900)
+      output(
+        [
+          ' \x1b[32m●\x1b[0m \x1b[1mBash\x1b[0m \x1b[90mgh pr create --fill\x1b[0m',
+          '',
+          ' \x1b[37m●\x1b[0m Opened pull request \x1b[1m#482\x1b[0m:',
+          '   \x1b[36mMove ledger writes to the\x1b[0m',
+          '   \x1b[36mpayments schema\x1b[0m',
+          '',
+          ' \x1b[38;5;209m>\x1b[0m ',
+        ].join('\r\n'),
+      )
+      await page.waitForTimeout(1200)
+    })
   })
 })

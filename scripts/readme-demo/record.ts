@@ -13,7 +13,7 @@ const fps = 8
 export async function record(
   page: Page,
   info: TestInfo,
-  scene: (click: (control: Locator) => Promise<void>) => Promise<void>,
+  scene: (click: (control: Locator) => Promise<void>, point: (control: Locator) => Promise<void>) => Promise<void>,
 ) {
   const frames = info.outputPath('frames')
   await mkdir(frames, { recursive: true })
@@ -40,7 +40,8 @@ export async function record(
   let x = 35,
     y = 42
   await page.mouse.move(x, y)
-  async function click(control: Locator) {
+  // Move the pointer onto a control, as a person would before using it.
+  async function point(control: Locator) {
     await control.click({ trial: true })
     const rect = await control.boundingBox()
     if (!rect) throw new Error('Cannot point to a hidden demo control')
@@ -56,6 +57,9 @@ export async function record(
     x = endX
     y = endY
     await pause(280)
+  }
+  async function click(control: Locator) {
+    await point(control)
     await control.click()
     await pause(520)
   }
@@ -73,7 +77,7 @@ export async function record(
       capture,
       (async () => {
         await pause(900)
-        await scene(click)
+        await scene(click, point)
         await pause(1800)
       })(),
     ])

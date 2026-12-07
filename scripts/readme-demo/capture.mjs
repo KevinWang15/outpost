@@ -5,7 +5,14 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
-const native = ['desktop-agents', 'desktop-servers', 'desktop-images', 'desktop-find']
+const native = [
+  'desktop-agents',
+  'desktop-history',
+  'desktop-files',
+  'desktop-servers',
+  'desktop-images',
+  'desktop-find',
+]
 const web = ['local-machine', 'new-session', 'shared-files', 'channel', 'activity']
 const requested = process.argv.slice(2)
 const scenes = requested.length ? requested : [...native, ...web]
@@ -46,6 +53,19 @@ if (scenes.some(name => native.includes(name))) {
       ['agents-payments-done', 2.6],
       ['agents-indexer-done', 2.2],
       ['agents-indexer', 4],
+    ],
+    'desktop-history': [
+      ['history-ask', 2.4],
+      ['history-search', 2.6],
+      ['history-context', 1.6],
+      ['history-answer', 5],
+    ],
+    'desktop-files': [
+      ['files-start', 1.8],
+      ['files-sent', 2.6],
+      ['files-panel', 2.2],
+      ['files-image', 2.8],
+      ['files-proposal', 4],
     ],
     'desktop-servers': [
       ['desktop-two-servers-split', 2.2],

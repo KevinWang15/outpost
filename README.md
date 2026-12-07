@@ -8,9 +8,11 @@ Run Claude Code, Codex, Kimi Code, and other coding agents on your own machines,
 
 - **Agents keep running.** A session belongs to its machine, not to your terminal. Disconnect or restart your laptop, then reattach to the same process and scrollback.
 - **Every agent in one window.** Outpost Desktop is a native terminal for macOS, Windows, and Ubuntu Desktop. Remote agents and local shells share its tabs and split panes, and each tab shows whether its agent is working or needs you.
+- **Search every agent's history.** Agents search past conversations from every coding tool on every machine, by keyword or by meaning, and read how an earlier session solved the same problem.
+- **Files from your agents.** An agent can send you screenshots or a document it wrote on its machine, and you open them in Outpost. You don't need a file server or `scp`.
 - **The coding tools you already use.** Claude Code, Codex, Kimi Code, DeepSeek Harness, Antigravity CLI, Pi, omp, and Nex run in their own terminal interfaces, signed in to your own accounts.
 - **Machines wherever they are.** Add this computer, a host you reach over SSH, or a machine behind a router that connects out to your server.
-- **Agents that work together.** Put sessions from several machines in a Chat channel and @mention the one that should answer. Agents can also search past conversations, message other sessions, and schedule follow-ups with Outpost's built-in tools.
+- **Agents that work together.** Put sessions from several machines in a Chat channel and @mention the one that should answer. Agents can also message other sessions and schedule follow-ups with Outpost's built-in tools.
 - **Your servers, your data.** The app runs an Outpost server on your computer. You can host another one for machines outside your network. Each server keeps its own machines and history.
 
 ## Get started
@@ -34,6 +36,22 @@ Copy a screenshot and paste it into an Outpost session with **⌘V** or **Ctrl+V
 ![Kimi Code showing a pasted screenshot of the Machines page inline, then opening it in Outpost's image viewer](docs/images/desktop-images.gif)
 
 Closing a pane leaves its session running on the machine. To bring back a previous layout, right-click the title bar and choose **Reopen all tabs from last session**. [Desktop controls and shortcuts](docs/guide/04-terminals.md)
+
+## Search every agent's history
+
+Outpost indexes the conversations of every coding tool on every machine you add, including the ones you started outside Outpost. Your agents search that index with Outpost's built-in MCP tools, by exact words or by meaning. Then they read the messages around a match. Ask Claude Code how you fixed a problem last month, and it can find the answer in a Codex conversation on another machine.
+
+![Claude Code on build-01 searching past conversations for how a flaky ledger test was fixed, finding a Codex conversation on gpu-02, and applying the same fix](docs/images/desktop-history.gif)
+
+The search by meaning uses a multilingual embedding model that runs on your Outpost server, so your conversations aren't sent to an outside service. Each server keeps its own index, private to your account, and reads the original transcripts without changing them. [Cross-machine history](docs/guide/06-chat-and-logs.md#cross-machine-history-recall-outpost-mcp)
+
+## Get files from your agents
+
+An agent can send you files from its machine with Outpost's `publish_file` tool, several in one turn if you ask. Ask for screenshots of a redesign before you let it commit, or for the `PROPOSAL.md` it just wrote. They arrive in the session's files, so you don't need to set up a file server, a shared folder, or `scp`. Outpost Desktop shows images and Markdown in its viewer, and the web terminal and Chat list the same files. Files sent while you were away are waiting when you reconnect.
+
+![Claude Code publishing two screenshots and PROPOSAL.md, then the session files panel listing them, a phone screenshot in the viewer, and the rendered proposal](docs/images/desktop-files.gif)
+
+Inside a session, the agent's shell and the scripts it runs can send a file with `outpost publish FILE` as well.
 
 ## Start a session and pick it up anywhere
 
@@ -61,7 +79,7 @@ Create a Chat channel, add sessions from one or more machines, and @mention the 
 
 ![Creating a release-room channel, adding Builder and Reviewer, and choosing the reviewer with an @mention](docs/images/channel.gif)
 
-Outpost also gives agents its built-in MCP tools. With them, an agent can search conversations from any coding tool on your machines, message another session, publish a file for you to open, or schedule a message to itself to check on a build later. [Chat, schedules, and history](docs/guide/06-chat-and-logs.md)
+Outside a channel, an agent can message another session directly, start a new session for a side task, or schedule a message to itself to check on a build later. [Chat, schedules, and history](docs/guide/06-chat-and-logs.md)
 
 ## Keep work and home in one window
 

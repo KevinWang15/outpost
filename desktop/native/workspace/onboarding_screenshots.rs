@@ -728,20 +728,18 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
                 });
             })
         };
-        let activity = |test: &mut HeadlessAppContext,
-                        pane: u64,
-                        state: &str|
-         -> anyhow::Result<()> {
-            test.update_window(window.into(), |root, w, cx| {
-                root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
-                    s.event(
+        let activity =
+            |test: &mut HeadlessAppContext, pane: u64, state: &str| -> anyhow::Result<()> {
+                test.update_window(window.into(), |root, w, cx| {
+                    root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                        s.event(
                         json!({"event": "activity", "pane": pane, "activity": { "state": state }}),
                         w,
                         cx,
                     );
-                });
-            })
-        };
+                    });
+                })
+            };
         // Replace the spinner line as a coding tool redraws its status.
         let redraw = "\r\x1b[2K";
         feed(
@@ -794,6 +792,233 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
             });
         })?;
         frame("agents-indexer", &mut test)?;
+
+        // One full-width session at a time, as the bridge opens it.
+        let solo = |test: &mut HeadlessAppContext,
+                    pane: u64,
+                    title: &str,
+                    output: &str|
+         -> anyhow::Result<()> {
+            test.update_window(window.into(), |root, w, cx| {
+                root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                    for id in s.panes.keys().copied().collect::<Vec<_>>() {
+                        s.remove_pane(id);
+                    }
+                    s.show(Page::Terminal, w, cx);
+                    s.event(
+                        json!({"event": "opened", "pane": pane, "title": title, "server": local, "tool": "claude", "sessionKey": "w-payments"}),
+                        w,
+                        cx,
+                    );
+                    s.event(json!({"event": "connection", "pane": pane, "state": { "kind": "connected" }}), w, cx);
+                    s.event(
+                        json!({"event": "activity", "pane": pane, "activity": { "state": "working" }}),
+                        w,
+                        cx,
+                    );
+                    s.active().unwrap().update(cx, |p, cx| {
+                        p.reset(120, 34);
+                        p.grid_visible = true;
+                        p.feed(output.as_bytes(), cx);
+                    });
+                    cx.notify();
+                });
+            })
+        };
+
+        // An agent finds how a past conversation on another machine, in another
+        // coding tool, solved the same problem. The tool calls are Outpost's MCP.
+        solo(
+            &mut test,
+            31,
+            "Flaky ledger test · build-01",
+            concat!(
+                "\x1b[?25l\r\n",
+                "  \x1b[1;38;5;209mClaude Code\x1b[0m \x1b[90mv2.1 · ~/src/payments\x1b[0m\r\n",
+                "  \x1b[90m──────────────────────────────────────────────────\x1b[0m\r\n\r\n",
+                "  \x1b[1;37m> The ledger ordering test is flaky again. We fixed this once on another machine.\x1b[0m\r\n",
+                "  \x1b[1;37m  Find out how, and do the same here.\x1b[0m\r\n\r\n",
+                "  \x1b[36m⠋\x1b[0m Searching past conversations…"
+            ),
+        )?;
+        frame("history-ask", &mut test)?;
+        feed(
+            &mut test,
+            31,
+            concat!(
+                "\r\x1b[2K  \x1b[32m●\x1b[0m \x1b[1moutpost - search_history\x1b[0m \x1b[90m(MCP)\x1b[0m(query: \"how did we fix the flaky ledger ordering test\", mode: \"semantic\")\r\n",
+                "    \x1b[90m⎿\x1b[0m  {\"results\":[{\"machine\":{\"name\":\"gpu-02\"},\"tool\":\"codex\",\"title\":\"Stabilize the ledger tests\",\r\n",
+                "       \"timestamp\":\"2026-11-14T16:02:11+08:00\",\"text\":\"Rows written in the same millisecond come back in…\r\n",
+                "       \x1b[90m… +41 lines (ctrl+o to expand)\x1b[0m\r\n\r\n",
+                "  \x1b[36m⠙\x1b[0m Reading the conversation…"
+            ),
+        )?;
+        frame("history-search", &mut test)?;
+        feed(
+            &mut test,
+            31,
+            concat!(
+                "\r\x1b[2K  \x1b[32m●\x1b[0m \x1b[1moutpost - read_context\x1b[0m \x1b[90m(MCP)\x1b[0m(cursor: \"271901.atrPmlTEMAF8Y\")\r\n",
+                "    \x1b[90m⎿\x1b[0m  {\"machine\":{\"name\":\"gpu-02\"},\"tool\":\"codex\",\"messages\":[{\"role\":\"user\",\"text\":\"The ledger…\r\n",
+                "       \x1b[90m… +87 lines (ctrl+o to expand)\x1b[0m\r\n\r\n",
+                "  \x1b[36m⠹\x1b[0m Thinking…"
+            ),
+        )?;
+        frame("history-context", &mut test)?;
+        feed(
+            &mut test,
+            31,
+            concat!(
+                "\r\x1b[2K  \x1b[37m●\x1b[0m On Nov 14 a Codex session on \x1b[1mgpu-02\x1b[0m found the cause: rows written in the same\r\n",
+                "    millisecond came back in any order. It sorted by \x1b[36m(created_at, id)\x1b[0m and froze the clock\r\n",
+                "    in the test. I made the same change here.\r\n\r\n",
+                "  \x1b[32m●\x1b[0m \x1b[1mEdit\x1b[0m \x1b[36msrc/ledger/query.ts\x1b[0m \x1b[32m+3\x1b[0m \x1b[31m-1\x1b[0m\r\n",
+                "  \x1b[32m●\x1b[0m \x1b[1mBash\x1b[0m \x1b[90mmake test-ledger RUNS=50\x1b[0m\r\n",
+                "    \x1b[32m✔\x1b[0m ledger rows keep their order \x1b[90m(50 of 50 runs)\x1b[0m\r\n\r\n",
+                "  \x1b[38;5;209m>\x1b[0m \x1b[?25h"
+            ),
+        )?;
+        activity(&mut test, 31, "finished")?;
+        frame("history-answer", &mut test)?;
+
+        // An agent sends screenshots and a proposal from its machine. Its session
+        // files arrive as the session service lists them, with their bytes.
+        let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/images");
+        let shots = [
+            (
+                "1d8e6b0c4f2a4e7bb1f0c9d2a3e4f5a6",
+                "machines-phone.png",
+                std::fs::read(docs.join("phone.png"))?,
+            ),
+            (
+                "7c1f2e3d4b5a49688f7e6d5c4b3a2918",
+                "machines-desktop.png",
+                std::fs::read(docs.join("workspace.png"))?,
+            ),
+        ];
+        const PROPOSAL_ID: &str = "e2b4c6d8f0a1430597b8c9dae0f1a2b3";
+        const PROPOSAL: &str = concat!(
+            "# Machines page on phones\n\n",
+            "## Problem\n\n",
+            "The session table needs 900 px. On a phone it scrolls sideways and hides **Connect**.\n\n",
+            "## Proposal\n\n",
+            "- Show each session as a card with its name, coding tool and status.\n",
+            "- Keep **Connect** on the card, within reach of a thumb.\n",
+            "- Move **Software** and **Proxies** below the sessions.\n\n",
+            "## Checked\n\n",
+            "- Phone widths from 360 px to 430 px\n",
+            "- No change above 760 px\n",
+        );
+        solo(
+            &mut test,
+            32,
+            "Machines page on phones · build-01",
+            concat!(
+                "\x1b[?25l\r\n",
+                "  \x1b[1;38;5;209mClaude Code\x1b[0m \x1b[90mv2.1 · ~/src/web-app\x1b[0m\r\n",
+                "  \x1b[90m──────────────────────────────────────────────────\x1b[0m\r\n\r\n",
+                "  \x1b[1;37m> Make the Machines page work on phones. Send me screenshots and a short\x1b[0m\r\n",
+                "  \x1b[1;37m  proposal before you commit.\x1b[0m\r\n\r\n",
+                "  \x1b[32m●\x1b[0m \x1b[1mEdit\x1b[0m \x1b[36mfrontend/workspace/Sessions.tsx\x1b[0m \x1b[32m+86\x1b[0m \x1b[31m-41\x1b[0m\r\n",
+                "  \x1b[32m●\x1b[0m \x1b[1mBash\x1b[0m \x1b[90mnpm run screenshots -- machines\x1b[0m\r\n",
+                "  \x1b[32m●\x1b[0m \x1b[1mWrite\x1b[0m \x1b[36mPROPOSAL.md\x1b[0m\r\n",
+                "  \x1b[36m⠋\x1b[0m Sending files…"
+            ),
+        )?;
+        frame("files-start", &mut test)?;
+        feed(
+            &mut test,
+            32,
+            concat!(
+                "\r\x1b[2K  \x1b[32m●\x1b[0m \x1b[1moutpost - publish_file\x1b[0m \x1b[90m(MCP)\x1b[0m(path: \"/home/dev/src/web-app/shots/machines-phone.png\")\r\n",
+                "  \x1b[32m●\x1b[0m \x1b[1moutpost - publish_file\x1b[0m \x1b[90m(MCP)\x1b[0m(path: \"/home/dev/src/web-app/shots/machines-desktop.png\")\r\n",
+                "  \x1b[32m●\x1b[0m \x1b[1moutpost - publish_file\x1b[0m \x1b[90m(MCP)\x1b[0m(path: \"/home/dev/src/web-app/PROPOSAL.md\")\r\n\r\n",
+                "  \x1b[37m●\x1b[0m I sent two screenshots and PROPOSAL.md to your session files. I'll commit\r\n",
+                "    once you're happy with them.\r\n\r\n",
+                "  \x1b[38;5;209m>\x1b[0m \x1b[?25h"
+            ),
+        )?;
+        let listed: Vec<Value> = shots
+            .iter()
+            .map(|(id, name, bytes)| {
+                json!({"id": id, "name": name, "size": bytes.len(), "createdAt": "2026-12-07T09:41:00.000Z",
+                    "mediaType": "image/png", "source": "published"})
+            })
+            .chain([json!({"id": PROPOSAL_ID, "name": "PROPOSAL.md", "size": PROPOSAL.len(),
+                "createdAt": "2026-12-07T09:41:00.000Z", "mediaType": "text/markdown", "source": "published"})])
+            .collect();
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.event(
+                    json!({"event": "files", "pane": 32, "files": listed}),
+                    w,
+                    cx,
+                );
+            });
+        })?;
+        activity(&mut test, 32, "finished")?;
+        frame("files-sent", &mut test)?;
+        // Open the panel. It asks for each image's thumbnail in turn.
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                let id = s.remote[&32];
+                s.open_files(id, w, cx);
+            });
+        })?;
+        let preview = |test: &mut HeadlessAppContext,
+                       id: &str,
+                       bytes: &[u8]|
+         -> anyhow::Result<()> {
+            draw(test)?;
+            test.update_window(window.into(), |root, w, cx| {
+                root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                    s.event(
+                        json!({"event": "preview", "pane": 32, "id": id, "kind": "image", "mime": "image/png",
+                            "data": STANDARD.encode(bytes)}),
+                        w,
+                        cx,
+                    );
+                });
+            })?;
+            draw(test)
+        };
+        for (id, _, bytes) in &shots {
+            preview(&mut test, id, bytes)?;
+        }
+        // The panel fades in on the app's clock; show it once it has.
+        test.advance_clock(std::time::Duration::from_millis(400));
+        draw(&mut test)?;
+        frame("files-panel", &mut test)?;
+        test.update_window(window.into(), |root, _, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                let id = s.remote[&32];
+                let file = items(&s.panes[&id].read(cx).files)[0].clone();
+                s.view_file(id, &file, cx);
+            });
+        })?;
+        preview(&mut test, shots[0].0, &shots[0].2)?;
+        frame("files-image", &mut test)?;
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                let id = s.remote[&32];
+                let file = items(&s.panes[&id].read(cx).files)[2].clone();
+                s.close_viewer(w, cx);
+                s.view_file(id, &file, cx);
+            });
+        })?;
+        draw(&mut test)?;
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.event(
+                    json!({"event": "preview", "pane": 32, "id": PROPOSAL_ID, "kind": "markdown",
+                        "data": STANDARD.encode(PROPOSAL)}),
+                    w,
+                    cx,
+                );
+            });
+        })?;
+        draw(&mut test)?;
+        frame("files-proposal", &mut test)?;
     }
 
     Ok(())

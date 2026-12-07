@@ -122,7 +122,7 @@ impl Workspace {
         self.focus.focus(w, cx);
         cx.notify();
     }
-    fn view_file(&mut self, id: Id, file: &Value, cx: &mut Context<Self>) {
+    pub(super) fn view_file(&mut self, id: Id, file: &Value, cx: &mut Context<Self>) {
         self.overlay = None;
         self.files.preview_id = Some(strval(file, "id"));
         let previews = &self.panes[&id].read(cx).file_previews;

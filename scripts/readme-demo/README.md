@@ -13,18 +13,19 @@ npx playwright install chromium
 npm run docs:demo
 ```
 
-The command writes nine looping GIFs to `docs/images/`. The README opens with `desktop-agents.gif`, and the README and the in-app guide share the rest. `desktop-find.gif`, `shared-files.gif`, and `activity.gif` appear only in the guide. Leave loopback ports 4197 and 4198 free. To use an installed Google Chrome instead of Playwright Chromium, set `OUTPOST_DEMO_BROWSER=chrome`.
+The command writes eleven looping GIFs to `docs/images/`. `desktop-agents.gif`, `desktop-history.gif`, and `desktop-files.gif` appear only in the README, and the README and the in-app guide share the rest. `desktop-find.gif`, `shared-files.gif`, and `activity.gif` appear only in the guide. Leave loopback ports 4197 and 4198 free. To use an installed Google Chrome instead of Playwright Chromium, set `OUTPOST_DEMO_BROWSER=chrome`.
 
 ## Update one section
 
 Pass one or more scene names to capture just those demos. Native-only runs need the Rust toolchain and FFmpeg. Web-only runs need the machine binary, browser, and FFmpeg.
 
 ```sh
-npm run docs:demo -- desktop-agents desktop-servers desktop-images desktop-find
+npm run docs:demo -- desktop-agents desktop-history desktop-files
+npm run docs:demo -- desktop-servers desktop-images desktop-find
 npm run docs:demo -- local-machine new-session
 npm run docs:demo -- channel shared-files activity
 ```
 
-Edit [the native capture](../../desktop/native/workspace/onboarding_screenshots.rs) for the agents overview, the multi-server picker, scrollback search, or the inline image viewer. Its headless window has no macOS window buttons, so the capture turns off the title bar space Desktop keeps for them; a Mac and a Linux machine record the same layout. Edit [the browser scenes](scenes.spec.ts) for machine setup, creating sessions, Chat, files, or activity. [The capture script](capture.mjs) controls native frame timing and scene selection. Intermediate PNGs live in the ignored `test-results/readme-demo/` directory. Open the GIF at README width and check the first frame, the interaction, and the end state before committing.
+Edit [the native capture](../../desktop/native/workspace/onboarding_screenshots.rs) for the agents overview, history search, files from an agent, the multi-server picker, scrollback search, or the inline image viewer. Its headless window has no macOS window buttons, so the capture turns off the title bar space Desktop keeps for them; a Mac and a Linux machine record the same layout. Edit [the browser scenes](scenes.spec.ts) for machine setup, creating sessions, Chat, files, or activity. [The capture script](capture.mjs) controls native frame timing and scene selection. Intermediate PNGs live in the ignored `test-results/readme-demo/` directory. Open the GIF at README width and check the first frame, the interaction, and the end state before committing.
 
 For the separate still images, use `npm run docs:capture` for the workspace and web terminal, or `npm run onboarding:capture` for the [onboarding screenshots](../onboarding-capture/README.md).

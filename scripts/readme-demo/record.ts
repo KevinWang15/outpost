@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { copyFile, mkdir } from 'node:fs/promises'
+import { copyFile, mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -7,6 +7,9 @@ import type { Locator, Page, TestInfo } from '@playwright/test'
 
 const destination = fileURLToPath(new URL('../../docs/images/', import.meta.url))
 const fps = 8
+// For the promo video: a directory for full-rate frames and the pointer's path.
+// GIFs and docs/images are left alone when it is set.
+const video = process.env.OUTPOST_DEMO_VIDEO
 
 // Capture only the browser viewport. The pointer is a recording aid. All clicks
 // and keystrokes below are dispatched by Playwright to the actual app controls.
@@ -15,6 +18,7 @@ export async function record(
   info: TestInfo,
   scene: (click: (control: Locator) => Promise<void>, point: (control: Locator) => Promise<void>) => Promise<void>,
 ) {
+  if (video) return recordVideo(page, join(video, info.title), scene)
   const frames = info.outputPath('frames')
   await mkdir(frames, { recursive: true })
   await page.evaluate(() => {
@@ -103,4 +107,69 @@ export async function record(
   ])
   await mkdir(destination, { recursive: true })
   await copyFile(gif, join(destination, info.title + '.gif'))
+}
+
+type Scene = Parameters<typeof record>[2]
+
+/**
+ * Record a scene for the promo video: every frame the page paints, through the
+ * DevTools screencast, with wall-clock times, and the pointer's moves and clicks.
+ * The video draws its own cursor from that path, so none is drawn in the page.
+ */
+async function recordVideo(page: Page, directory: string, scene: Scene) {
+  await mkdir(directory, { recursive: true })
+  const frames: { file: string; t: number }[] = []
+  const moves: { start: number; end: number; from: [number, number]; to: [number, number] }[] = []
+  const clicks: { t: number; x: number; y: number }[] = []
+  const writes: Promise<void>[] = []
+  const cdp = await page.context().newCDPSession(page)
+  cdp.on('Page.screencastFrame', frame => {
+    const file = String(frames.length).padStart(5, '0') + '.jpg'
+    frames.push({ file, t: frame.metadata.timestamp! * 1000 })
+    writes.push(writeFile(join(directory, file), Buffer.from(frame.data, 'base64')))
+    void cdp.send('Page.screencastFrameAck', { sessionId: frame.sessionId }).catch(() => {})
+  })
+  const size = page.viewportSize()!
+  const scale = await page.evaluate(() => devicePixelRatio)
+  await cdp.send('Page.startScreencast', {
+    format: 'jpeg',
+    quality: 94,
+    maxWidth: size.width * scale,
+    maxHeight: size.height * scale,
+    everyNthFrame: 1,
+  })
+  let x = 35,
+    y = 42
+  await page.mouse.move(x, y)
+  async function point(control: Locator) {
+    await control.click({ trial: true })
+    const rect = await control.boundingBox()
+    if (!rect) throw new Error('Cannot point to a hidden demo control')
+    const to: [number, number] = [rect.x + rect.width / 2, rect.y + rect.height / 2]
+    const start = Date.now()
+    for (let step = 1; step <= 10; step++) {
+      await page.mouse.move(x + (to[0] - x) * (step / 10), y + (to[1] - y) * (step / 10))
+      await pause(26)
+    }
+    moves.push({ start, end: Date.now(), from: [x, y], to })
+    ;[x, y] = to
+    await pause(280)
+  }
+  async function click(control: Locator) {
+    await point(control)
+    clicks.push({ t: Date.now(), x, y })
+    await control.click()
+    await pause(520)
+  }
+  const started = Date.now()
+  await pause(900)
+  await scene(click, point)
+  await pause(1800)
+  const ended = Date.now()
+  await cdp.send('Page.stopScreencast')
+  await Promise.all(writes)
+  await writeFile(
+    join(directory, 'recording.json'),
+    JSON.stringify({ size, scale, started, ended, frames, moves, clicks }, null, 2),
+  )
 }

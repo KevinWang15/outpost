@@ -1140,6 +1140,40 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
         activity(&mut test, 33, "finished")?;
         frame("upload-answer", &mut test)?;
         std::fs::remove_dir_all(&drops).ok();
+
+        // A screenshot pasted into Claude Code, which shows it in the prompt as a
+        // numbered placeholder. The promo video uses these frames; no GIF does.
+        solo(
+            &mut test,
+            34,
+            "Checkout on phones · build-01",
+            concat!(
+                "\x1b[?25l\r\n",
+                "  \x1b[1;38;5;209mClaude Code\x1b[0m \x1b[90mv2.1 · ~/src/shop\x1b[0m\r\n",
+                "  \x1b[90m──────────────────────────────────────────────────\x1b[0m\r\n\r\n",
+                "  \x1b[38;5;209m>\x1b[0m On phones, the Pay button covers the order total. Here's how it looks: \x1b[?25h"
+            ),
+        )?;
+        activity(&mut test, 34, "idle")?;
+        frame("paste-start", &mut test)?;
+        feed(&mut test, 34, "[Image #1] ")?;
+        frame("paste-image", &mut test)?;
+        activity(&mut test, 34, "working")?;
+        feed(
+            &mut test,
+            34,
+            concat!(
+                "\r\n\r\n",
+                "  \x1b[37m●\x1b[0m I can see it: below 400 px the sticky \x1b[1mPay\x1b[0m bar sits on top of the order total.\r\n",
+                "    I'll give the total its own row above the bar on small screens.\r\n\r\n",
+                "  \x1b[32m●\x1b[0m \x1b[1mEdit\x1b[0m \x1b[36msrc/checkout/PayBar.tsx\x1b[0m \x1b[32m+9\x1b[0m \x1b[31m-3\x1b[0m\r\n",
+                "  \x1b[32m●\x1b[0m \x1b[1mBash\x1b[0m \x1b[90mnpm run screenshots -- checkout\x1b[0m\r\n\r\n",
+                "  \x1b[37m●\x1b[0m The total now shows above the Pay bar at every width from 320 px up.\r\n\r\n",
+                "  \x1b[38;5;209m>\x1b[0m \x1b[?25h"
+            ),
+        )?;
+        activity(&mut test, 34, "finished")?;
+        frame("paste-answer", &mut test)?;
     }
 
     Ok(())

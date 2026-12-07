@@ -37,6 +37,10 @@ export default defineConfig([
     languageOptions: { globals: { ...globals.node, Bun: 'readonly' } },
   },
   {
+    files: ['scripts/promo-video/stage/**/*.js'],
+    languageOptions: { globals: globals.browser },
+  },
+  {
     files: ['public/terminal-notifications.js'],
     languageOptions: { globals: globals.serviceworker },
   },

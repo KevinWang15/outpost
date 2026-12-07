@@ -17,11 +17,15 @@ export default defineConfig({
     actionTimeout: 8000,
     channel: process.env.OUTPOST_DEMO_BROWSER || undefined,
     viewport: { width: 1120, height: 740 },
-    deviceScaleFactor: 1,
+    // The promo video records at twice the GIFs' resolution.
+    deviceScaleFactor: process.env.OUTPOST_DEMO_VIDEO ? 2 : 1,
     colorScheme: 'light',
     locale: 'en-US',
     timezoneId: 'UTC',
-    launchOptions: { args: ['--disable-webgl'] },
+    // The DevTools screencast paints at the screen's scale, which only this flag raises.
+    launchOptions: {
+      args: ['--disable-webgl', ...(process.env.OUTPOST_DEMO_VIDEO ? ['--force-device-scale-factor=2'] : [])],
+    },
   },
   webServer: [
     {

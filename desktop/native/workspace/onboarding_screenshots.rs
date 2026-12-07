@@ -745,7 +745,9 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
         feed(
             &mut test,
             21,
-            &format!("{redraw}    \x1b[32m✔\x1b[0m refunds point at their original entry \x1b[90m(37ms)\x1b[0m\r\n    \x1b[36m⠙\x1b[0m Running against the staging snapshot…"),
+            &format!(
+                "{redraw}    \x1b[32m✔\x1b[0m refunds point at their original entry \x1b[90m(37ms)\x1b[0m\r\n    \x1b[36m⠙\x1b[0m Running against the staging snapshot…"
+            ),
         )?;
         feed(
             &mut test,
@@ -756,7 +758,9 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
         feed(
             &mut test,
             21,
-            &format!("{redraw}    \x1b[32m✔\x1b[0m backfill can run twice safely \x1b[90m(112ms)\x1b[0m\r\n    \x1b[36m⠹\x1b[0m Running against the staging snapshot…"),
+            &format!(
+                "{redraw}    \x1b[32m✔\x1b[0m backfill can run twice safely \x1b[90m(112ms)\x1b[0m\r\n    \x1b[36m⠹\x1b[0m Running against the staging snapshot…"
+            ),
         )?;
         frame("agents-step-1", &mut test)?;
         feed(

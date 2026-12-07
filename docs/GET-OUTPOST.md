@@ -41,16 +41,18 @@ This setup has three parts:
 
 ### 1. Run the container
 
-The image is published as `ghcr.io/kevinwang15/outpost:v3` for x86-64 Linux. It runs in hosted mode, where every user signs in with an email address and a password. Hosted mode requires HTTPS and a way to send verification emails. Outpost sends them through [EngageLab](https://www.engagelab.com/).
+The image is published as `ghcr.io/kevinwang15/outpost:v3` for x86-64 Linux. It runs in hosted mode, where every user signs in with an email address and a password. Hosted mode requires HTTPS and a way to send verification and password reset emails: an SMTP server, a webhook to your own service, or EngageLab. For a trial only you use, Outpost can write the links to its log instead. [Account email](HOSTING.md#account-email)
 
 Put the settings in a file, for example `outpost.env`:
 
 ```dotenv
 PUBLIC_APP_URL=https://outpost.example.com
 OUTPOST_TRUST_PROXY=172.17.0.1
-ENGAGE_LAB_USERNAME=your-username
-ENGAGE_LAB_API_KEY=your-api-key
-ENGAGE_LAB_FROM_EMAIL=Outpost <no-reply@example.com>
+OUTPOST_EMAIL=smtp
+OUTPOST_EMAIL_FROM=Outpost <no-reply@example.com>
+OUTPOST_SMTP_HOST=smtp.example.com
+OUTPOST_SMTP_USERNAME=outpost
+OUTPOST_SMTP_PASSWORD=your-smtp-password
 ```
 
 `OUTPOST_TRUST_PROXY` is the address your HTTPS proxy connects from, as the container sees it. With the proxy on the same host and Docker's default network, that's usually `172.17.0.1`.

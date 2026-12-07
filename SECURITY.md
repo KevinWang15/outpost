@@ -15,7 +15,11 @@ Security fixes target the latest release branch.
 **Deployment modes.** `OUTPOST_MODE=local` (default) is a personal tool without
 accounts that accepts only loopback peers with a loopback `Host` header, also
 when reached through an SSH tunnel. `OUTPOST_MODE=hosted` is a multi-user
-service; production requires an HTTPS `PUBLIC_APP_URL` and verification email.
+service; production requires an HTTPS `PUBLIC_APP_URL` and an email provider
+(`OUTPOST_EMAIL`). With `OUTPOST_EMAIL=log`, verification and reset links are
+written to the server log, so anyone who can read it can take over accounts.
+SMTP delivery requires TLS unless `OUTPOST_SMTP_SECURITY=none`, and webhook
+delivery requires HTTPS except to the same host.
 Host and Origin must match the configured address, writes require the
 `X-Outpost-Request` header, and forwarding headers are trusted only from
 `OUTPOST_TRUST_PROXY`.

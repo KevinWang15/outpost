@@ -1,6 +1,10 @@
+# Outpost machine service 3.0.14
+
+Version 3.0.14 ships with Outpost 1.0.5. Image paste into Antigravity CLI and Nex terminals saves the image on the machine and pastes its path, and clipboard paste in other coding tools falls back to the same when the machine can't offer the image. All eight machine binaries and their checksums are attached to the official Outpost release.
+
 # Outpost machine service 3.0.13
 
-Version 3.0.13 ships with Outpost 1.0.4. All eight machine binaries and their checksums are attached to the official Outpost release.
+Version 3.0.13 shipped with Outpost 1.0.4.
 
 # Outpost machine service 3.0.12
 

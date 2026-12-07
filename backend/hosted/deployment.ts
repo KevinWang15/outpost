@@ -8,7 +8,7 @@ import { AppError } from '../errors'
 import { Workspace } from '../workspace'
 import { AccountStore, type AccountSession } from './store'
 import { AccountSshKeys } from './keys'
-import { accountEmail, engageLabMailer, type AccountMailer } from './email'
+import { accountEmail, accountMailer, emailProviders, type AccountMailer } from './email'
 import { hashPassword, verifyPassword } from './passwords'
 import { RateLimit } from '../rate-limit'
 
@@ -66,11 +66,9 @@ export class HostedDeployment implements Deployment {
     const production = options.production ?? (process.env.NODE_ENV === 'production' || !isLoopbackName(origin.hostname))
     if (production && origin.protocol !== 'https:')
       throw new Error('Hosted production mode requires an HTTPS PUBLIC_APP_URL.')
-    const mailer = options.mailer === undefined ? engageLabMailer() : options.mailer
+    const mailer = options.mailer === undefined ? accountMailer() : options.mailer
     if (production && !mailer)
-      throw new Error(
-        'Hosted production mode requires ENGAGE_LAB_USERNAME, ENGAGE_LAB_API_KEY, and ENGAGE_LAB_FROM_EMAIL.',
-      )
+      throw new Error(`Hosted production mode requires OUTPOST_EMAIL: ${emailProviders.join(', ')}.`)
     const dummyPassword = await hashPassword(randomBytes(32).toString('hex'))
     return new HostedDeployment(origin, production, await AccountStore.open(options.directory), mailer, dummyPassword)
   }

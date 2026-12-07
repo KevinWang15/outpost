@@ -9,7 +9,7 @@
 
 use gpui::RenderImage;
 use image::{Frame, ImageFormat};
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 const PREFIX: &[u8] = b"\x1b]7502;";
 const KITTY_PREFIX: &[u8] = b"\x1b_G";
@@ -18,6 +18,16 @@ const MAX_SEQUENCE: usize = 96;
 // Kitty sends image data in chunks of at most 4096 base64 bytes.
 const MAX_KITTY_FRAME: usize = 8192;
 const MAX_PIXELS: u64 = 64 * 1024 * 1024;
+/// Bound in-flight inline image fetches per pane, matching the web viewer and
+/// staying well below the server's concurrent transfer limit.
+pub const MAX_CONCURRENT_LOADS: usize = 2;
+/// Bounded automatic retries for transient inline image fetch failures.
+pub const MAX_AUTO_RETRIES: u8 = 3;
+
+pub fn retry_delay(failed_attempts: u8) -> Duration {
+    let shift = u32::from(failed_attempts.saturating_sub(1).min(4));
+    Duration::from_secs(1u64 << shift)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Placement {
@@ -213,7 +223,10 @@ pub fn parse_tile(uri: &str) -> Option<Tile> {
 }
 
 pub enum Loaded {
-    Loading,
+    Loading {
+        generation: u64,
+        attempts: u8,
+    },
     Ready {
         image: Arc<RenderImage>,
         /// The original bytes, for the image viewer.
@@ -221,7 +234,14 @@ pub enum Loaded {
         width: f32,
         height: f32,
     },
-    Failed,
+    /// Transient failure awaiting backoff (`waiting = true`) or ready to fetch again.
+    Retry {
+        attempts: u8,
+        waiting: bool,
+    },
+    Failed {
+        permanent: bool,
+    },
 }
 
 /// A click on an inline image: open it in the image viewer.
@@ -236,6 +256,9 @@ pub struct OpenInlineImage {
 pub struct InlineImages {
     pub images: HashMap<String, Loaded>,
     pub scanner: PlacementScanner,
+    /// Monotonic generation bumped on reset and reconnect so stale fetches or
+    /// backoff timers from an earlier connection cannot overwrite current state.
+    pub generation: u64,
     /// Whether this pane has shown an image since it was reset; until then
     /// painting skips looking for tiles.
     pub seen: bool,
@@ -378,5 +401,13 @@ mod tests {
         assert_eq!(&image.as_bytes(0).unwrap()[..4], &[0, 0, 255, 255]);
         assert!(decode("image/svg+xml", b"<svg/>").is_err());
         assert_eq!(fit(400., 200., 90., 90.), (90., 45.));
+    }
+
+    #[test]
+    fn retry_delay_backs_off_exponentially_and_caps() {
+        assert_eq!(retry_delay(1), Duration::from_secs(1));
+        assert_eq!(retry_delay(2), Duration::from_secs(2));
+        assert_eq!(retry_delay(3), Duration::from_secs(4));
+        assert_eq!(retry_delay(10), Duration::from_secs(16));
     }
 }

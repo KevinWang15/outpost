@@ -360,6 +360,7 @@ impl Workspace {
                                     p.grid_visible = true;
                                     p.command("files", json!({}));
                                     p.status.clear();
+                                    p.retry_inline_images(cx);
                                 } else {
                                     p.activity.clear();
                                     p.activity_blocked_kind = None;

@@ -341,7 +341,7 @@ impl Pane {
     /// Draw the image tiles the visible cells carry, over their text. Images not
     /// loaded yet are requested from the session once.
     fn paint_inline_images(&mut self, grid_origin: Point<Pixels>, w: &mut Window) {
-        use super::inline_image::{Loaded, TILE_SCHEME, Tile, fit, parse_tile};
+        use super::inline_image::{Loaded, MAX_CONCURRENT_LOADS, TILE_SCHEME, Tile, fit, parse_tile};
         if !self.inline_images.seen {
             return;
         }
@@ -405,17 +405,40 @@ impl Pane {
                         false,
                     );
                 }
+                Some(Loaded::Retry { waiting: false, .. }) | None => wanted.push(tile.id),
                 Some(_) => {}
-                None => wanted.push(tile.id),
             }
         }
+        if self.connection != super::ConnectionState::Connected {
+            return;
+        }
+        let mut in_flight = self
+            .inline_images
+            .images
+            .values()
+            .filter(|state| matches!(state, Loaded::Loading { .. }))
+            .count();
         for id in wanted {
-            if !self.inline_images.images.contains_key(&id) {
-                self.inline_images
-                    .images
-                    .insert(id.clone(), Loaded::Loading);
-                self.command("inlineImage", serde_json::json!({ "id": id }));
+            if in_flight >= MAX_CONCURRENT_LOADS {
+                break;
             }
+            let attempts = match self.inline_images.images.get(&id) {
+                None => 0,
+                Some(Loaded::Retry {
+                    attempts,
+                    waiting: false,
+                }) => *attempts,
+                Some(_) => continue,
+            };
+            self.inline_images.images.insert(
+                id.clone(),
+                Loaded::Loading {
+                    generation: self.inline_images.generation,
+                    attempts,
+                },
+            );
+            in_flight += 1;
+            self.command("inlineImage", serde_json::json!({ "id": id }));
         }
     }
 

@@ -211,7 +211,7 @@ mod tests {
         );
         let decode = images.feed(b"m=0,q=2;ZGVm", position).unwrap();
         assert_eq!(decode.encoded, b"YWJjZGVm");
-        images.decoded(decode.id, decode.revision, Loaded::Failed);
+        images.decoded(decode.id, decode.revision, Loaded::Failed { permanent: true });
         assert_eq!(
             images.visible(false).next().unwrap().0,
             Placement {
@@ -271,7 +271,7 @@ mod tests {
         let transmit = b"a=T,f=100,q=2,C=1,c=4,r=2,i=13;YWJj";
         let decode = images.feed(transmit, position).unwrap();
         assert_eq!(decode.encoded, b"YWJj");
-        images.decoded(decode.id, decode.revision, Loaded::Failed);
+        images.decoded(decode.id, decode.revision, Loaded::Failed { permanent: true });
         assert_eq!(images.visible(false).count(), 1);
         images.feed(b"a=d,d=a,q=2", position);
         assert_eq!(images.visible(false).count(), 0);

@@ -29,6 +29,7 @@ use tokio::io::AsyncReadExt;
 pub const ABORTED: &str = "This operation was aborted";
 const TIMED_OUT: &str = "The operation was aborted due to timeout";
 const CHANGED: &str = "The terminal connection changed.";
+const IMAGE_UNAVAILABLE: &str = "This image is no longer available.";
 const RECONNECTED: &str = "The terminal reconnected during the upload. Upload the file again.";
 /// The service allows four reads at once: keep one free.
 const READ_LANES: usize = 3;
@@ -354,6 +355,11 @@ pub async fn delete_all(
     Ok(())
 }
 
+enum InlineImageError {
+    Transient,
+    Permanent,
+}
+
 /// The bytes of an image the terminal shows inline, for the pane to draw.
 pub fn inline_image(link: Link, attempt: Option<u64>, id: Value) -> Work {
     let Some(id) = id.as_str().filter(|id| inline_image_id(id)).map(str::to_owned) else {
@@ -365,7 +371,10 @@ pub fn inline_image(link: Link, attempt: Option<u64>, id: Value) -> Work {
                 "inlineImage",
                 json!({ "id": id, "mime": mime, "data": STANDARD.encode(bytes) }),
             ),
-            Err(_) => link.emit("inlineImageFailed", json!({ "id": id })),
+            Err(error) => link.emit_if_current(
+                "inlineImageFailed",
+                json!({ "id": id, "retryable": matches!(error, InlineImageError::Transient) }),
+            ),
         }
         Ok(())
     })
@@ -375,37 +384,42 @@ async fn read_inline_image(
     link: &Link,
     attempt: Option<u64>,
     image: &str,
-) -> Result<(String, Vec<u8>), ServiceError> {
-    let attempt = attempt.ok_or_else(|| ServiceError::new("The terminal is not connected."))?;
+) -> Result<(String, Vec<u8>), InlineImageError> {
+    let attempt = attempt.ok_or(InlineImageError::Transient)?;
     let guard = Some(Guard { attempt, error: CHANGED });
-    let incomplete = || ServiceError::new("The session sent an incomplete image.");
     let deadline = Instant::now() + Duration::from_secs(120);
     let (mut size, mut mime, mut parts) = (None, String::new(), Vec::new());
     let mut offset = 0;
     while size.is_none_or(|size| offset < size) {
         if Instant::now() >= deadline {
-            return Err(ServiceError::new(TIMED_OUT));
+            return Err(InlineImageError::Transient);
         }
         let message = json!({ "type": "image-read", "image": image, "offset": offset });
-        let reply =
-            link.request(message, guard, REQUEST_TIMEOUT).await?.check("Could not read the image.")?;
+        let reply = link
+            .request(message, guard, REQUEST_TIMEOUT)
+            .await
+            .map_err(|_| InlineImageError::Transient)?;
+        if !reply.ok {
+            let gone = reply.message.as_deref() == Some(IMAGE_UNAVAILABLE);
+            return Err(if gone { InlineImageError::Permanent } else { InlineImageError::Transient });
+        }
         let length =
             reply.size.as_ref().and_then(integer).filter(|s| (0..=MAX_IMAGE_BYTES as i64).contains(s));
         let (Some(length), Some(kind)) =
             (length, reply.mime.filter(|m| IMAGE_MEDIA_TYPES.contains(&m.as_str())))
         else {
-            return Err(incomplete());
+            return Err(InlineImageError::Permanent);
         };
         let length = length as usize;
         match size {
             None => (size, mime) = (Some(length), kind),
             Some(size) if size != length || mime != kind => {
-                return Err(ServiceError::new("The image changed while loading."));
+                return Err(InlineImageError::Permanent);
             }
             Some(_) => {}
         }
         let bytes = decode(reply.chunk.as_ref(), FILE_CHUNK.min(length - offset.min(length)))
-            .ok_or_else(incomplete)?;
+            .ok_or(InlineImageError::Permanent)?;
         parts.extend(bytes);
         offset += FILE_CHUNK;
     }

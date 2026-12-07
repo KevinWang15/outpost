@@ -3,10 +3,17 @@ import { fitImage, inlineImageOsc, parseImageCommand } from '../../shared/inline
 import { imageLinks, placeImage, removeImages, rowImageTiles, terminalCellSize } from '../../shared/terminalCheckpoint'
 import type { ViewedImage } from '../files/ImageViewer'
 
+const maxAutoRetries = 3
+const imageUnavailable = 'This image is no longer available.'
+const retryDelay = (failedAttempts: number) => 1000 * 2 ** Math.min(4, Math.max(0, failedAttempts - 1))
+
+class DecodeError extends Error {}
+
 type Loaded =
-  | { state: 'loading'; abort: AbortController }
+  | { state: 'loading'; abort: AbortController; attempts: number }
   | { state: 'ready'; bitmap: ImageBitmap; blob: Blob }
-  | { state: 'failed' }
+  | { state: 'retry'; attempts: number; waiting: boolean; timer?: number }
+  | { state: 'failed'; permanent: boolean }
 
 /** Show the images a session's program placed (OSC 7502, see shared/inlineImages.ts)
  * on a layer above the text. Each frame draws the tiles that cells on screen
@@ -27,19 +34,42 @@ export function attachInlineImages(
   let frame = 0
   let shown = false
 
-  const load = (id: string) => {
+  const load = (id: string, attempts = 0) => {
     const abort = new AbortController()
-    images.set(id, { state: 'loading', abort })
+    const entry: Loaded = { state: 'loading', abort, attempts }
+    images.set(id, entry)
     void read(id, abort.signal)
-      .then(async blob => ({ blob, bitmap: await createImageBitmap(blob) }))
+      .then(async blob => {
+        try {
+          return { blob, bitmap: await createImageBitmap(blob) }
+        } catch {
+          throw new DecodeError('Could not decode the image.')
+        }
+      })
       .then(
         ({ blob, bitmap }) => {
-          if (images.get(id)?.state !== 'loading') return bitmap.close()
+          if (images.get(id) !== entry) return bitmap.close()
           images.set(id, { state: 'ready', bitmap, blob })
           schedule()
         },
-        () => {
-          if (images.get(id)?.state === 'loading') images.set(id, { state: 'failed' })
+        error => {
+          if (images.get(id) !== entry || abort.signal.aborted) return
+          const permanent =
+            error instanceof DecodeError || (error instanceof Error && error.message === imageUnavailable)
+          if (!permanent && attempts < maxAutoRetries) {
+            const next = attempts + 1
+            const retryEntry: Loaded = { state: 'retry', attempts: next, waiting: true }
+            retryEntry.timer = window.setTimeout(() => {
+              if (images.get(id) !== retryEntry) return
+              retryEntry.waiting = false
+              retryEntry.timer = undefined
+              schedule()
+            }, retryDelay(next))
+            images.set(id, retryEntry)
+          } else {
+            images.set(id, { state: 'failed', permanent })
+          }
+          schedule()
         },
       )
   }
@@ -68,10 +98,10 @@ export function attachInlineImages(
     for (let row = 0; row < terminal.rows; row++) {
       for (const { tile, start, end } of rowImageTiles(terminal, row, links)) {
         const image = images.get(tile.id)
-        if (!image) {
+        if (!image || (image.state === 'retry' && !image.waiting)) {
           if (loads < 2) {
             loads++
-            load(tile.id)
+            load(tile.id, image?.state === 'retry' ? image.attempts : 0)
           }
           continue
         }
@@ -89,6 +119,7 @@ export function attachInlineImages(
   }
   const forget = (id: string, image: Loaded) => {
     if (image.state === 'loading') image.abort.abort()
+    if (image.state === 'retry' && image.timer !== undefined) window.clearTimeout(image.timer)
     if (image.state === 'ready') image.bitmap.close()
     images.delete(id)
   }
@@ -146,9 +177,12 @@ export function attachInlineImages(
   screen.addEventListener('mousedown', down, true)
   screen.addEventListener('click', click)
   return {
-    /** Try images that failed to load again, e.g. after reconnecting. */
+    /** Try images that failed transiently or were interrupted again, e.g. after reconnecting. */
     retry() {
-      for (const [id, image] of images) if (image.state === 'failed') images.delete(id)
+      for (const [id, image] of [...images]) {
+        if (image.state === 'ready' || (image.state === 'failed' && image.permanent)) continue
+        forget(id, image)
+      }
       schedule()
     },
     dispose() {

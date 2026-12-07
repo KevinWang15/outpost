@@ -734,10 +734,11 @@ impl Pane {
         self.osc7501_scanner.reset();
         self.inline_images.scanner.reset();
         self.inline_images.seen = false;
+        self.inline_images.generation = self.inline_images.generation.wrapping_add(1);
         self.kitty_images.clear();
         self.inline_images
             .images
-            .retain(|_, image| !matches!(image, inline_image::Loaded::Failed));
+            .retain(|_, image| matches!(image, inline_image::Loaded::Ready { .. }));
         self.ssh_bridge.clear();
         self.ssh_paste_timeout = None;
         self.term = Term::new(
@@ -1152,7 +1153,8 @@ impl Pane {
             return;
         };
         let decoded = cx.background_spawn(async move {
-            kitty_image::load(work.encoded).unwrap_or(inline_image::Loaded::Failed)
+            kitty_image::load(work.encoded)
+                .unwrap_or(inline_image::Loaded::Failed { permanent: true })
         });
         cx.spawn(async move |pane, cx| {
             let loaded = decoded.await;
@@ -1164,21 +1166,82 @@ impl Pane {
         .detach();
     }
 
+    /// Retry inline images that failed transiently or were interrupted by a disconnect.
+    pub fn retry_inline_images(&mut self, cx: &mut Context<Self>) {
+        self.inline_images.generation = self.inline_images.generation.wrapping_add(1);
+        let before = self.inline_images.images.len();
+        self.inline_images.images.retain(|_, image| {
+            matches!(
+                image,
+                inline_image::Loaded::Ready { .. } | inline_image::Loaded::Failed { permanent: true }
+            )
+        });
+        if self.inline_images.seen || self.inline_images.images.len() != before {
+            cx.notify();
+        }
+    }
+
     /// A session's image arrived, or could not be read.
     pub fn inline_image_event(&mut self, event: &serde_json::Value, cx: &mut Context<Self>) {
         let Some(id) = event["id"].as_str().map(str::to_owned) else {
             return;
         };
-        if !matches!(
-            self.inline_images.images.get(&id),
-            Some(inline_image::Loaded::Loading)
-        ) {
+        let Some(&inline_image::Loaded::Loading {
+            generation,
+            attempts,
+        }) = self.inline_images.images.get(&id)
+        else {
+            return;
+        };
+        if generation != self.inline_images.generation {
             return;
         }
         if event["event"] != "inlineImage" {
-            self.inline_images
-                .images
-                .insert(id, inline_image::Loaded::Failed);
+            let retryable = event["retryable"].as_bool().unwrap_or(true);
+            if retryable && attempts < inline_image::MAX_AUTO_RETRIES {
+                let next = attempts + 1;
+                self.inline_images.images.insert(
+                    id.clone(),
+                    inline_image::Loaded::Retry {
+                        attempts: next,
+                        waiting: true,
+                    },
+                );
+                let delay = inline_image::retry_delay(next);
+                cx.spawn(async move |pane, cx| {
+                    cx.background_executor().timer(delay).await;
+                    let _ = pane.update(cx, |p, cx| {
+                        if p.inline_images.generation != generation {
+                            return;
+                        }
+                        if matches!(
+                            p.inline_images.images.get(&id),
+                            Some(inline_image::Loaded::Retry {
+                                attempts,
+                                waiting: true
+                            }) if *attempts == next
+                        ) {
+                            p.inline_images.images.insert(
+                                id,
+                                inline_image::Loaded::Retry {
+                                    attempts: next,
+                                    waiting: false,
+                                },
+                            );
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+            } else {
+                self.inline_images.images.insert(
+                    id,
+                    inline_image::Loaded::Failed {
+                        permanent: !retryable,
+                    },
+                );
+            }
+            cx.notify();
             return;
         }
         let mime = event["mime"].as_str().unwrap_or_default().to_owned();
@@ -1192,11 +1255,14 @@ impl Pane {
             let _ = pane.update(cx, |p, cx| {
                 if !matches!(
                     p.inline_images.images.get(&id),
-                    Some(inline_image::Loaded::Loading)
+                    Some(inline_image::Loaded::Loading {
+                        generation: current,
+                        ..
+                    }) if *current == generation && p.inline_images.generation == generation
                 ) {
                     return;
                 }
-                let loaded = result.unwrap_or(inline_image::Loaded::Failed);
+                let loaded = result.unwrap_or(inline_image::Loaded::Failed { permanent: true });
                 p.inline_images.images.insert(id, loaded);
                 cx.notify();
             });

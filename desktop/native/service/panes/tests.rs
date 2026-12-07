@@ -189,6 +189,23 @@ async fn serve(listener: TcpListener, script: Script, state: Arc<Mutex<ServerSta
                                 Some(ok(json!({"chunk": STANDARD.encode(chunk)})))
                             }
                         }
+                        "image-read" => {
+                            let img = message["image"].as_str().unwrap_or("");
+                            if img == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" {
+                                Some(json!({"type": "result", "id": id, "ok": false,
+                                    "message": "Too many concurrent attachment requests."}))
+                            } else if img == "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" {
+                                Some(json!({"type": "result", "id": id, "ok": false,
+                                    "message": "This image is no longer available."}))
+                            } else {
+                                let bytes = b"\x89PNG\r\n\x1a\n";
+                                Some(ok(json!({
+                                    "chunk": STANDARD.encode(bytes),
+                                    "size": bytes.len(),
+                                    "mime": "image/png"
+                                })))
+                            }
+                        }
                         "resize" => Some(
                             json!({"type": "geometry", "cols": message["cols"], "rows": message["rows"]}),
                         ),
@@ -625,4 +642,31 @@ async fn server_signals_reach_the_pane_and_an_invalid_message_closes_it() {
     h.command(pane, "close", json!({})).await.unwrap().unwrap();
     assert!(h.panes.session(pane).is_err());
     assert!(h.command(pane, "submit", json!({"text": "gone"})).await.unwrap().is_ok(), "a closed pane ignores commands");
+}
+
+#[tokio::test]
+async fn inline_image_failures_distinguish_transient_and_permanent_errors() {
+    let mut h = Harness::new(Script::default()).await;
+    let pane = h.open().await;
+
+    // Transient server error -> retryable: true.
+    let transient = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    h.command(pane, "inlineImage", json!({"id": transient}));
+    let failed = h.named("inlineImageFailed").await;
+    assert_eq!(failed["id"], transient);
+    assert_eq!(failed["retryable"], true);
+
+    // Explicit machine eviction -> retryable: false.
+    let evicted = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    h.command(pane, "inlineImage", json!({"id": evicted}));
+    let failed = h.named("inlineImageFailed").await;
+    assert_eq!(failed["id"], evicted);
+    assert_eq!(failed["retryable"], false);
+
+    // Valid image succeeds.
+    let ok_id = "cccccccccccccccccccccccccccccccc";
+    h.command(pane, "inlineImage", json!({"id": ok_id}));
+    let loaded = h.named("inlineImage").await;
+    assert_eq!(loaded["id"], ok_id);
+    assert_eq!(loaded["mime"], "image/png");
 }

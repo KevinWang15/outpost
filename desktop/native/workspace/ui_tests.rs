@@ -1064,6 +1064,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         let pane = ws.read(cx).active().unwrap();
         pane.update(cx, |p, cx| {
             p.reset(40, 8);
+            p.connection = ConnectionState::Connected;
             p.grid_visible = true;
             // Inside a synchronized update, as Kimi Code draws: the held output
             // applies before the image, so it sits where the program moved to.
@@ -1258,6 +1259,174 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         });
     })?;
     assert!(!preview_visible(&mut test)?);
+    // Transient inline image failures, reconnects during an in-flight load, and
+    // concurrent placements recover cleanly without getting stuck blank.
+    {
+        const RETRY_A: &str = "2223456789abcdef0123456789abcdef";
+        const RETRY_B: &str = "3323456789abcdef0123456789abcdef";
+        const RETRY_C: &str = "4423456789abcdef0123456789abcdef";
+        const GONE: &str = "5523456789abcdef0123456789abcdef";
+        let drain_inline = || {
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .filter(|c| c["op"] == "inlineImage")
+                .map(|c| c["id"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let _ = drain_inline();
+
+        // While reconnecting, painting does not fire inlineImage fetches prematurely.
+        test.update_window(remote_window.into(), |root, w, cx| {
+            let ws = root.downcast::<Workspace>().unwrap();
+            ws.update(cx, |s, cx| {
+                s.event(
+                    json!({"event":"connection","pane":2,"state":{"kind":"reconnecting"}}),
+                    w,
+                    cx,
+                );
+            });
+            let pane = ws.read(cx).active().unwrap();
+            pane.update(cx, |p, cx| {
+                p.feed(b"\x1b[1;1H", cx);
+                p.feed(format!("\x1b]7502;{RETRY_A};2;1;fixed\x07").as_bytes(), cx);
+            });
+            w.draw(cx).clear(cx);
+        })?;
+        test.run_until_parked();
+        assert!(drain_inline().is_empty(), "must not fetch inline images while reconnecting");
+
+        // Connecting triggers the deferred fetch; a transient failure recovers on the next connect.
+        test.update_window(remote_window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.event(
+                    json!({"event":"connection","pane":2,"state":{"kind":"connected"}}),
+                    w,
+                    cx,
+                );
+            });
+            w.draw(cx).clear(cx);
+        })?;
+        test.run_until_parked();
+        assert_eq!(drain_inline(), vec![RETRY_A]);
+
+        // Transient failure backs off automatically, then retries without needing a reconnect.
+        test.update_window(remote_window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.event(
+                    json!({"event":"inlineImageFailed","pane":2,"id":RETRY_A,"retryable":true}),
+                    w,
+                    cx,
+                );
+            });
+            w.draw(cx).clear(cx);
+        })?;
+        test.run_until_parked();
+        assert!(drain_inline().is_empty(), "must wait for backoff before retrying");
+        test.advance_clock(std::time::Duration::from_secs(1));
+        test.run_until_parked();
+        test.update_window(remote_window.into(), |_, w, cx| w.draw(cx).clear(cx))?;
+        test.run_until_parked();
+        assert_eq!(drain_inline(), vec![RETRY_A]);
+
+        // Reconnecting bypasses any remaining backoff and retries immediately.
+        test.update_window(remote_window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.event(
+                    json!({"event":"inlineImageFailed","pane":2,"id":RETRY_A,"retryable":true}),
+                    w,
+                    cx,
+                );
+                s.event(
+                    json!({"event":"connection","pane":2,"state":{"kind":"connected"}}),
+                    w,
+                    cx,
+                );
+            });
+            w.draw(cx).clear(cx);
+        })?;
+        test.run_until_parked();
+        assert_eq!(drain_inline(), vec![RETRY_A]);
+
+        // A reset while Loading must NOT leave the image stuck in Loading.
+        test.update_window(remote_window.into(), |root, w, cx| {
+            let ws = root.downcast::<Workspace>().unwrap();
+            let pane = ws.read(cx).active().unwrap();
+            pane.update(cx, |p, cx| {
+                p.reset(40, 8);
+                p.grid_visible = true;
+                p.feed(b"\x1b[1;1H", cx);
+                p.feed(format!("\x1b]7502;{RETRY_A};2;1;fixed\x07").as_bytes(), cx);
+                p.feed(b"\x1b[2;1H", cx);
+                p.feed(format!("\x1b]7502;{RETRY_B};2;1;fixed\x07").as_bytes(), cx);
+                p.feed(b"\x1b[3;1H", cx);
+                p.feed(format!("\x1b]7502;{RETRY_C};2;1;fixed\x07").as_bytes(), cx);
+            });
+            w.draw(cx).clear(cx);
+        })?;
+        test.run_until_parked();
+        // Concurrency cap limits initial simultaneous fetches to 2.
+        let batch1 = drain_inline();
+        assert_eq!(batch1, vec![RETRY_A, RETRY_B]);
+
+        // Completing one fetch unlocks the 3rd queued image on the next draw.
+        test.update_window(remote_window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.event(
+                    json!({"event":"inlineImage","pane":2,"id":RETRY_A,"mime":"image/png","data":encoded}),
+                    w,
+                    cx,
+                );
+                s.event(
+                    json!({"event":"inlineImage","pane":2,"id":RETRY_B,"mime":"image/png","data":encoded}),
+                    w,
+                    cx,
+                );
+            });
+        })?;
+        test.run_until_parked();
+        test.update_window(remote_window.into(), |_, w, cx| w.draw(cx).clear(cx))?;
+        test.run_until_parked();
+        assert_eq!(drain_inline(), vec![RETRY_C]);
+        test.update_window(remote_window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.event(
+                    json!({"event":"inlineImage","pane":2,"id":RETRY_C,"mime":"image/png","data":encoded}),
+                    w,
+                    cx,
+                );
+            });
+        })?;
+        test.run_until_parked();
+
+        // Permanent failure (retryable: false) is not retried on reconnect.
+        test.update_window(remote_window.into(), |root, w, cx| {
+            let ws = root.downcast::<Workspace>().unwrap();
+            let pane = ws.read(cx).active().unwrap();
+            pane.update(cx, |p, cx| {
+                p.feed(b"\x1b[4;1H", cx);
+                p.feed(format!("\x1b]7502;{GONE};2;1;fixed\x07").as_bytes(), cx);
+            });
+            w.draw(cx).clear(cx);
+        })?;
+        test.run_until_parked();
+        assert_eq!(drain_inline(), vec![GONE]);
+        test.update_window(remote_window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.event(
+                    json!({"event":"inlineImageFailed","pane":2,"id":GONE,"retryable":false}),
+                    w,
+                    cx,
+                );
+                s.event(
+                    json!({"event":"connection","pane":2,"state":{"kind":"connected"}}),
+                    w,
+                    cx,
+                );
+            });
+            w.draw(cx).clear(cx);
+        })?;
+        test.run_until_parked();
+        assert!(drain_inline().is_empty(), "permanent failure must not spin retries");
+    }
     // A publication on a background tab must refresh that pane while Files is closed.
     test.update_window(remote_window.into(), |root, w, cx| {
         let ws = root.downcast::<Workspace>().unwrap();
@@ -1463,6 +1632,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             .unwrap();
         pane.update(cx, |p, cx| {
             p.reset(40, 8);
+            p.connection = ConnectionState::Connected;
             p.grid_visible = true;
             p.feed(b"\x1b[?2004hhello world\r\nsecond line", cx);
         });

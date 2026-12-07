@@ -10,6 +10,7 @@ pub(super) struct Gesture {
     item: DragItem,
     start: Point<Pixels>,
     cursor: Point<Pixels>,
+    tab_grab_x: Option<Pixels>,
     outside: bool,
     active: bool,
     generation: Id,
@@ -25,6 +26,16 @@ pub(super) struct DragState {
     pub(super) preview: Option<Preview>,
 }
 impl DragState {
+    /// The left edge of the local tab, in window coordinates, while reordering.
+    pub(super) fn floating_tab(&self) -> Option<(Id, Pixels)> {
+        let g = self.gesture.as_ref()?;
+        let p = self.preview.as_ref()?;
+        if !g.active || matches!(p.destination, Destination::Split(..)) {
+            return None;
+        }
+        Some((p.moving_tab?, g.cursor.x - g.tab_grab_x?))
+    }
+
     pub(super) fn is_active(&self) -> bool {
         self.gesture.as_ref().is_some_and(|g| g.active)
     }
@@ -170,6 +181,14 @@ impl Workspace {
             },
             start,
             cursor: start,
+            tab_grab_x: if whole {
+                self.drag
+                    .strip
+                    .bounds_for_item(self.current)
+                    .map(|b| start.x - (b.left() + self.drag.strip.offset().x))
+            } else {
+                None
+            },
             outside: false,
             active: false,
             generation: next_id(),
@@ -227,9 +246,8 @@ impl Workspace {
                             s.drag_tick(w, cx);
                             cx.notify();
                         } else if g.active && g.cursor != e.position {
-                            let show_local_badge = !g.item.whole && !g.outside;
                             g.cursor = e.position;
-                            if show_local_badge {
+                            if !g.outside {
                                 cx.notify();
                             }
                         }
@@ -323,7 +341,7 @@ impl Workspace {
         if old != target {
             self.clear_preview(old, cx);
             cx.notify();
-        } else if cursor_changed && show_cursor_badge && !outside {
+        } else if cursor_changed && !outside {
             cx.notify();
         }
         if let Landing::Place(h, destination, bounds) = landing {
@@ -608,6 +626,20 @@ impl Workspace {
                 self.detach_transfer(g.item.transfer_ref(), placement, w, cx);
             }
             Landing::Place(h, dest, _) if AnyWindowHandle::from(h) == w.window_handle() => {
+                if g.item.whole
+                    && self.page == Page::Terminal
+                    && self.tabs.get(self.current).is_some_and(|t| t.active == g.item.pane)
+                    && let Some(index) = self.tab_drop_index(dest, Some(self.current))
+                {
+                    // The panes already belong to this window. Keep their focus and subscriptions.
+                    if self.current != index {
+                        let tab = self.tabs.remove(self.current);
+                        self.tabs.insert(index, tab);
+                        self.current = index;
+                        self.drag.strip.scroll_to_item(index);
+                    }
+                    return;
+                }
                 if let Destination::Before(at) = dest
                     && self
                         .tabs
@@ -712,28 +744,38 @@ impl Workspace {
             let _ = h.update(cx, |_, w, _| w.remove_window());
         }
     }
-    // A provisional tab participates in layout, while the underlying ownership
-    // tree stays intact. Hit testing its own slot keeps the previous anchor.
+    fn tab_drop_index(&self, destination: Destination, source: Option<usize>) -> Option<usize> {
+        let anchor = match destination {
+            Destination::Before(id) => self
+                .tabs
+                .iter()
+                .position(|t| t.id == id)
+                .unwrap_or(self.tabs.len()),
+            Destination::Tab => self.tabs.len(),
+            Destination::Split(..) => return None,
+        };
+        Some(anchor - usize::from(source.is_some_and(|i| i < anchor)))
+    }
+
+    // Keep the real local tab in the provisional order so its measured size is stable.
+    // An incoming pane or tab needs a new placeholder until ownership transfers on release.
     pub(super) fn strip_slots(&self) -> Vec<Option<usize>> {
         let mut slots: Vec<_> = (0..self.tabs.len()).map(Some).collect();
         let Some(p) = &self.drag.preview else {
             return slots;
         };
-        if matches!(p.destination, Destination::Split(..)) {
+        let source = self.tabs.iter().position(|t| Some(t.id) == p.moving_tab);
+        let Some(index) = self.tab_drop_index(p.destination, source) else {
             return slots;
-        }
-        let anchor = match p.destination {
-            Destination::Before(id) => self.tabs.iter().position(|t| t.id == id),
-            _ => None,
         };
-        let mut index = anchor.unwrap_or(slots.len());
-        if let Some(source) = self.tabs.iter().position(|t| Some(t.id) == p.moving_tab) {
+        let mut slot = None;
+        if let Some(source) = source {
             slots.remove(source);
-            if source < index {
-                index -= 1;
+            if self.drag.gesture.as_ref().is_some_and(|g| g.item.whole) {
+                slot = Some(source);
             }
         }
-        slots.insert(index, None);
+        slots.insert(index, slot);
         slots
     }
     pub(super) fn drag_overlay(&self, w: &Window) -> Option<AnyElement> {

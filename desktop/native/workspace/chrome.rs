@@ -6,6 +6,65 @@ const TAB_MIN_W: f32 = 108.;
 const TAB_GAP: f32 = 2.;
 const COMPACT_BAR_WIDTH: f32 = 760.;
 
+/// Lay out the real tab in its drop slot, then paint it above its neighbors at the grab point.
+struct FloatingTab {
+    tab: Option<AnyElement>,
+    left: Pixels,
+}
+
+impl Element for FloatingTab {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        w: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.tab.as_mut().unwrap().request_layout(w, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        slot: Bounds<Pixels>,
+        _: &mut (),
+        w: &mut Window,
+        _: &mut App,
+    ) {
+        let clip = w.content_mask();
+        let min = clip.bounds.left();
+        let max = (clip.bounds.right() - slot.size.width).max(min);
+        let left = self.left.clamp(min, max);
+        let offset = w.element_offset() + point(left - slot.left(), -px(2.));
+        w.defer_draw(self.tab.take().unwrap(), offset, 0, Some(clip));
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        slot: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        w: &mut Window,
+        _: &mut App,
+    ) {
+        w.paint_quad(fill(slot.inset(px(2.)), rgba(0xffffff09)).corner_radii(px(5.)));
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct ChromeLayout {
     compact_bar: bool,
@@ -538,6 +597,7 @@ impl Workspace {
                     s.open_title_bar_menu(e.position, cx);
                 }),
             );
+        let floating_tab = self.drag.floating_tab();
         for (pos, &slot) in slots.iter().enumerate() {
             let Some(i) = slot else {
                 let preview = self.drag.preview.as_ref().expect("preview slot");
@@ -565,6 +625,12 @@ impl Workspace {
             };
             let tab = &self.tabs[i];
             let tab_id = tab.id;
+            let floating_left = floating_tab.filter(|&(id, _)| id == tab_id).map(|(_, x)| x);
+            let cursor = if floating_left.is_some() {
+                CursorStyle::ClosedHand
+            } else {
+                CursorStyle::PointingHand
+            };
             let id = tab.active;
             let active = active_tab_idx == Some(i);
             let hovered = !active && self.hovered_tab == Some(tab_id);
@@ -586,7 +652,9 @@ impl Workspace {
                     div()
                         .id(("tab-status", tab.id))
                         .flex_none()
-                        .tooltip(move |w, cx| Tooltip::text(status_tip.clone(), w, cx))
+                        .when(floating_left.is_none(), |e| {
+                            e.tooltip(move |w, cx| Tooltip::text(status_tip.clone(), w, cx))
+                        })
                         .child(badge)
                 });
             let tab_tip = title.clone();
@@ -596,7 +664,9 @@ impl Workspace {
                 .aria_selected(active)
                 .focusable()
                 .tab_stop(i == self.current)
-                .tooltip(move |w, cx| Tooltip::text(tab_tip.clone(), w, cx))
+                .when(floating_left.is_none(), |e| {
+                    e.tooltip(move |w, cx| Tooltip::text(tab_tip.clone(), w, cx))
+                })
                 .on_click(cx.listener(move |s, e: &ClickEvent, w, cx| {
                     if !matches!(e, ClickEvent::Mouse(_)) {
                         s.select(id, w, cx);
@@ -607,7 +677,7 @@ impl Workspace {
                 .h_full()
                 .pl(px(8.))
                 .gap(px(5.))
-                .cursor_pointer()
+                .cursor(cursor)
                 .aria_label(format!("Select or drag tab {title}"))
                 .on_mouse_down(
                     MouseButton::Left,
@@ -648,7 +718,8 @@ impl Workspace {
                 .border_t_1()
                 .border_l_1()
                 .border_r_1()
-                .cursor_pointer()
+                .cursor(cursor)
+                .when(floating_left.is_some(), |e| e.occlude().shadow_md())
                 .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
                 .on_hover(cx.listener(move |s, &is_hovered, _, cx| {
                     if is_hovered {
@@ -701,10 +772,11 @@ impl Workspace {
                         ("tab-close", tab.id),
                         LucideIcon::X,
                         "Close tab",
-                        true,
+                        floating_left.is_none(),
                         cx.listener(move |s, _, w, cx| s.close_tab(id, w, cx)),
                     )
                     .size(px(22.))
+                    .cursor(cursor)
                     .text_color(if active {
                         rgba(0xffffff99)
                     } else {
@@ -723,7 +795,14 @@ impl Workspace {
                         s.open_tab_menu(tab_id, e.position, cx);
                     }),
                 );
-            strip = strip.child(tab)
+            strip = if let Some(left) = floating_left {
+                strip.child(FloatingTab {
+                    tab: Some(tab.into_any_element()),
+                    left,
+                })
+            } else {
+                strip.child(tab)
+            };
         }
         let scroll_btn = |id: &'static str,
                           glyph: LucideIcon,

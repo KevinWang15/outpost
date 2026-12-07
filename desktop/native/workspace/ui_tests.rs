@@ -5,6 +5,85 @@ use std::{
     time::{Duration, Instant},
 };
 
+// Move within the active tab's slot. Its face, including the close button, follows
+// the grab point while the strip, other tabs, window controls and terminal stay put.
+fn check_tab_drag(ws: &Entity<Workspace>, w: &mut Window, cx: &mut App) -> anyhow::Result<()> {
+    let geometry = |s: &Workspace| {
+        (
+            (0..s.tabs.len())
+                .map(|i| s.drag.strip.bounds_for_item(i).unwrap())
+                .collect::<Vec<_>>(),
+            s.drag.strip.offset(),
+            s.drag.strip.bounds(),
+            s.drag.empty_bar.bounds(),
+            s.watches[&s.tabs[s.current].active].1.bounds(),
+        )
+    };
+    let initial = geometry(ws.read(cx));
+    let mut tab = initial.0[ws.read(cx).current];
+    tab.origin += initial.1;
+    let tab_start = tab.origin + point(tab.size.width * 0.4, tab.size.height * 0.5);
+    let scale = w.scale_factor();
+    let face = |frame: &image::RgbaImage, origin: Point<Pixels>| {
+        let device = |v: Pixels| (f32::from(v) * scale).round() as u32;
+        let size = tab.size;
+        image::imageops::crop_imm(
+            frame,
+            device(origin.x + px(3.)),
+            device(origin.y + px(7.)),
+            device(size.width - px(6.)),
+            device(size.height - px(14.)),
+        )
+        .to_image()
+    };
+    let resting_face = face(&w.render_to_image()?, tab.origin);
+    w.dispatch_event(
+        PlatformInput::MouseDown(MouseDownEvent {
+            position: tab_start,
+            button: MouseButton::Left,
+            modifiers: Default::default(),
+            click_count: 1,
+            first_mouse: false,
+        }),
+        cx,
+    );
+    for dx in [-12., -28.] {
+        let delta = point(px(dx), px(0.));
+        w.dispatch_event(
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position: tab_start + delta,
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Default::default(),
+            }),
+            cx,
+        );
+        w.draw(cx).clear(cx);
+        assert_eq!(
+            geometry(ws.read(cx)),
+            initial,
+            "dragging resized the title bar or pane"
+        );
+        let origin = tab.origin + delta - point(px(0.), px(2.));
+        let moving_face = face(&w.render_to_image()?, origin);
+        assert!(
+            resting_face == moving_face,
+            "the dragged tab face changed or lost the pointer"
+        );
+    }
+    w.dispatch_event(
+        PlatformInput::MouseUp(MouseUpEvent {
+            position: tab_start - point(px(28.), px(0.)),
+            button: MouseButton::Left,
+            modifiers: Default::default(),
+            click_count: 1,
+        }),
+        cx,
+    );
+    w.draw(cx).clear(cx);
+    assert_eq!(geometry(ws.read(cx)), initial);
+    Ok(())
+}
+
 pub fn exercise_workspace() -> anyhow::Result<()> {
     let mut test = HeadlessAppContext::with_platform(
         gpui_platform::current_platform(true).text_system(),
@@ -2318,6 +2397,9 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
                 "active last tab should auto-scroll into view on frame 0, got {:?}",
                 ws.read(cx).drag.strip.offset().x
             );
+            // Let the edge fades reflect the scroll offset measured on the first frame.
+            w.draw(cx).clear(cx);
+            check_tab_drag(&ws, w, cx).unwrap();
             ws.update(cx, |s, cx| s.select(first_pane, w, cx));
             w.draw(cx).clear(cx);
             assert_eq!(
@@ -3208,6 +3290,9 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             [s.tabs[0].id, s.tabs[1].id],
         )
     })?;
+    test.update_window(window.into(), |root, w, cx| {
+        check_tab_drag(&root.downcast::<Workspace>().unwrap(), w, cx)
+    })??;
     gesture(&mut test, window.into(), tab_start, before, false)?;
     draw(&mut test);
     test.update_window(window.into(), |root, _, cx| {

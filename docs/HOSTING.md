@@ -37,4 +37,4 @@ proxy_set_header Connection "upgrade";
 proxy_read_timeout 75s;
 ```
 
-For a container deployment, `docker build -t outpost .` builds the hosted image. It serves on port 3000 as user 1000. Mount a writable persistent volume at `/state`, run one instance per data directory, and back up the whole directory, including accounts, workspace data, SSH keys, and the server secret. [Configuration example](../.env.example) · [Security](../SECURITY.md)
+For a container deployment, use the published image as described in [Get Outpost](GET-OUTPOST.md#host-a-server-for-machines-anywhere), or build it with `docker build -t outpost .`. It serves on port 3000 as user 1000. Mount a writable persistent volume at `/state`, run one instance per data directory, and back up the whole directory, including accounts, workspace data, SSH keys, and the server secret. [Configuration example](../.env.example) · [Security](../SECURITY.md)

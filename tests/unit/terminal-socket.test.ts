@@ -411,7 +411,21 @@ test('an explicit image path request returns a path', async t => {
   await settle()
   const paste = socket.requests().find(m => m.type === 'image-paste')
   assert.equal(paste.mode, 'path')
-  socket.message({ type: 'result', id: paste.id, ok: true, mode: 'path' })
+  socket.message({ type: 'result', id: paste.id, ok: true, mode: 'path', delivery: 'path' })
+  assert.equal(await pasted, 'path')
+})
+
+test('an attachment request fulfilled via file path reports path delivery', async t => {
+  const { client, socket } = setup(t)
+  readyForImages(socket)
+  const pasted = client.pasteImage(screenshot(), 'attachment')
+  await new Promise<void>(resolve => setImmediate(resolve))
+  const write = socket.requests().find(m => m.type === 'image-write')
+  socket.message({ type: 'result', id: write.id, ok: true })
+  await settle()
+  const paste = socket.requests().find(m => m.type === 'image-paste')
+  assert.equal(paste.mode, 'attachment')
+  socket.message({ type: 'result', id: paste.id, ok: true, mode: 'attachment', delivery: 'path' })
   assert.equal(await pasted, 'path')
 })
 

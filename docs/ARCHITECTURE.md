@@ -272,21 +272,24 @@ ID and bounds outstanding memory. A complete upload stays private to its viewer
 for up to 30 seconds. An `image-paste` request consumes that transfer once,
 on the same connection. Disconnect cancels an uncommitted paste.
 
-In a native Codex, Claude Code, Kimi, Pi or omp session, the worker starts an authenticated
-Xvfb display with TCP disabled. A GTK selection owner offers the image on that
-display and the worker sends Ctrl+V to the agent. Success requires a request for
-pixels. Listing clipboard formats alone does not acknowledge delivery. The owner
-serves repeat reads briefly, releases expired data, and exits when the worker
-closes its pipe. On macOS and Windows the worker offers the image on the
-execution account's system clipboard and replays the harness paste shortcut.
-Only the explicit file-path action writes a machine-local image path into the draft.
+Each coding harness declares its terminal `imagePaste` strategy in `shared/harnesses.ts`
+(`'clipboard'`, `'path'`, or `'none'`). In a `'clipboard'` session (Codex, Claude Code, Kimi,
+Pi or omp), the worker starts an authenticated Xvfb display with TCP disabled on Linux (or uses
+the execution account's system clipboard on macOS and Windows), offers the image, and sends
+Ctrl+V to the agent. Success requires a request for pixels; listing clipboard formats alone
+does not acknowledge delivery. When a harness uses `'path'` (Antigravity CLI, Nex), when a
+machine lacks clipboard support, or when clipboard delivery cannot complete, normal image paste
+seamlessly falls back to saving the image on the machine and pasting its file path, while
+operational errors (exited tool, message delivery in flight, busy clipboard, or cancellation)
+still fail without touching terminal input. The explicit file-path action always skips the
+clipboard and writes the saved image path directly.
 
 An ACP terminal stages image files privately in the viewer's draft. Backspace on an
 empty line removes an image. Cancelling or disconnecting discards the draft's
 files. Enter commits the files and submits their IDs with the text through the same prompt path as Chat.
 The chat host sends image content when the agent advertises that capability;
 when the agent does not accept inline images or an image exceeds 5 MiB,
-the draft reports an attachment error.
+normal image paste falls back to pasting the saved file path so pasting images works consistently.
 Local Desktop panes use normal text paste and forward the application's own
 clipboard key.
 

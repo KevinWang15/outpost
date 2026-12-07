@@ -349,6 +349,7 @@ pub struct Reply {
     pub mime: Option<String>,
     pub files: Option<Value>,
     pub mode: Option<String>,
+    pub delivery: Option<String>,
     pub file: Option<Value>,
     pub path: Option<String>,
 }

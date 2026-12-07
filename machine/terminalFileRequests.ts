@@ -1,3 +1,4 @@
+import type { HarnessImagePaste } from '../shared/harnesses'
 import { sessionFileId } from '../shared/sessionFiles'
 import {
   validFileEnd,
@@ -5,6 +6,7 @@ import {
   validImagePaste,
   validInlineImageRead,
   type ImagePaste,
+  type ImagePasteDelivery,
   type ImagePasteMode,
 } from '../shared/terminalFiles'
 import { listFiles, readFileChunk, removeFile } from './files'
@@ -16,33 +18,44 @@ export interface TerminalClipboard {
   paste(image: TerminalImage, signal: AbortSignal, sendKey: () => void): Promise<boolean>
 }
 
-/** Only an explicit path paste may write an image path into the PTY. */
+/** Deliver a pasted image using the harness's declared strategy:
+ * - explicit `path` mode always saves the image and pastes its file path;
+ * - `'clipboard'` harnesses try the session clipboard first and fall back to a
+ *   saved file path when clipboard delivery is unavailable or declines;
+ * - `'path'` harnesses paste the saved file path directly.
+ * Operational errors (tool exited, message delivery in flight, busy clipboard,
+ * or cancellation) always fail without writing into PTY input. */
 export async function pasteTerminalImage(
   image: TerminalImage,
   mode: ImagePasteMode,
   signal: AbortSignal,
   options: {
+    strategy?: HarnessImagePaste
     exited: () => boolean
     held: () => boolean
     clipboard: TerminalClipboard | null
     sendKey: () => void
     pastePath: (image: TerminalImage) => void
   },
-): Promise<ImagePasteMode> {
-  signal.throwIfAborted()
-  if (options.exited()) throw new Error('The coding tool exited.')
-  if (mode === 'path') {
+): Promise<ImagePasteDelivery> {
+  const strategy = options.strategy ?? 'clipboard'
+  const deliverPath = (): ImagePasteDelivery => {
+    signal.throwIfAborted()
+    if (options.exited()) throw new Error('The coding tool exited.')
+    if (options.held()) throw new Error('The agent is receiving a message. Paste again in a moment.')
     options.pastePath(image)
     return 'path'
   }
-  if (!options.clipboard) throw new Error('Image clipboard unavailable for this tool or machine.')
+  signal.throwIfAborted()
+  if (options.exited()) throw new Error('The coding tool exited.')
+  if (strategy === 'none') throw new Error('This coding tool does not accept terminal image pastes.')
+  if (mode === 'path' || strategy === 'path' || !options.clipboard) return deliverPath()
   const delivered = await options.clipboard.paste(image, signal, () => {
     if (options.exited()) throw new Error('The coding tool exited.')
     if (options.held()) throw new Error('The agent is receiving a message. Paste again in a moment.')
     options.sendKey()
   })
-  if (!delivered) throw new Error('The coding tool did not read the clipboard image.')
-  return 'attachment'
+  return delivered ? 'clipboard' : deliverPath()
 }
 
 /** File and clipboard requests have the same limits on every terminal attachment. */
@@ -59,7 +72,7 @@ export class TerminalFileRequests {
       image: TerminalImage,
       mode: ImagePasteMode,
       signal: AbortSignal,
-    ) => ImagePasteMode | void | Promise<ImagePasteMode | void>,
+    ) => ImagePasteDelivery | void | Promise<ImagePasteDelivery | void>,
     private inline?: InlineImageStore,
   ) {
     this.uploads = new TerminalUploads(session)
@@ -93,7 +106,7 @@ export class TerminalFileRequests {
         void this.images
           .paste(request.transfer, image => this.paste(image, request.mode, this.lifetime.signal))
           .then(
-            mode => ok({ mode: mode ?? request.mode }),
+            delivery => ok({ mode: request.mode, ...(delivery ? { delivery } : {}) }),
             error => fail((error as Error).message),
           )
         break

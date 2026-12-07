@@ -5,6 +5,7 @@ import { createServer } from 'node:net'
 import test, { type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { chatHost } from '../../shared/chatHost'
+import { harnessImagePaste, type HarnessImagePaste } from '../../shared/harnesses'
 import { FrameDecoder, terminalControl } from '../../shared/node/terminalFrames'
 import { terminalFileChunk, type ImagePasteMode } from '../../shared/terminalFiles'
 import { ChatTerminal, pasteChatImage } from '../../machine/chatTerminal'
@@ -44,7 +45,16 @@ async function waitForResult(messages: Record<string, unknown>[], id: string): P
   throw new Error(`Timed out waiting for result ${id}`)
 }
 
-test('pasteTerminalImage never inserts a file path for an attachment', async () => {
+test('pasteTerminalImage delivers via harness strategy with transparent path fallback and strict operational errors', async () => {
+  assert.equal(harnessImagePaste('claude'), 'clipboard')
+  assert.equal(harnessImagePaste('codex'), 'clipboard')
+  assert.equal(harnessImagePaste('kimi'), 'clipboard')
+  assert.equal(harnessImagePaste('pi'), 'clipboard')
+  assert.equal(harnessImagePaste('omp'), 'clipboard')
+  assert.equal(harnessImagePaste('antigravity'), 'path')
+  assert.equal(harnessImagePaste('nex'), 'path')
+  assert.equal(harnessImagePaste('deepseek'), 'none')
+
   const sent: string[] = []
   const paths: TerminalImage[] = []
   const working: TerminalClipboard = {
@@ -54,6 +64,7 @@ test('pasteTerminalImage never inserts a file path for an attachment', async () 
     },
   }
   const messages: Record<string, unknown>[] = []
+  let activeStrategy: HarnessImagePaste = 'clipboard'
   let activeClipboard: TerminalClipboard | null = working
   let exited = false
   let held = false
@@ -63,6 +74,7 @@ test('pasteTerminalImage never inserts a file path for an attachment', async () 
     () => {},
     (item, mode, signal) =>
       pasteTerminalImage(item, mode, signal, {
+        strategy: activeStrategy,
         exited: () => exited,
         held: () => held,
         clipboard: activeClipboard,
@@ -71,13 +83,14 @@ test('pasteTerminalImage never inserts a file path for an attachment', async () 
       }),
   )
 
-  // Dedicated clipboard works -> attachment mode, no file path written.
+  // Dedicated clipboard works -> clipboard delivery, no file path written.
   uploadAndPaste(files, png, 'attachment', 'ok-clipboard')
   assert.deepEqual(await waitForResult(messages, 'ok-clipboard'), {
     type: 'result',
     id: 'ok-clipboard',
     ok: true,
     mode: 'attachment',
+    delivery: 'clipboard',
   })
   assert.deepEqual(sent, ['ctrl-v'])
   assert.equal(paths.length, 0)
@@ -89,22 +102,39 @@ test('pasteTerminalImage never inserts a file path for an attachment', async () 
     id: 'explicit-path',
     ok: true,
     mode: 'path',
+    delivery: 'path',
   })
   assert.equal(sent.length, 1)
   assert.equal(paths.length, 1)
 
-  // Tool without clipboard shortcut or machine without Xvfb/GTK fails without touching input.
+  // Path-strategy harness (e.g. Antigravity CLI, Nex) delivers directly as file path without needing clipboard.
+  activeStrategy = 'path'
+  activeClipboard = null
+  uploadAndPaste(files, png, 'attachment', 'path-harness')
+  assert.deepEqual(await waitForResult(messages, 'path-harness'), {
+    type: 'result',
+    id: 'path-harness',
+    ok: true,
+    mode: 'attachment',
+    delivery: 'path',
+  })
+  assert.equal(sent.length, 1)
+  assert.equal(paths.length, 2)
+
+  // Clipboard-strategy harness on a machine without Xvfb/GTK transparently falls back to file path.
+  activeStrategy = 'clipboard'
   activeClipboard = null
   uploadAndPaste(files, png, 'attachment', 'no-clipboard')
   assert.deepEqual(await waitForResult(messages, 'no-clipboard'), {
     type: 'result',
     id: 'no-clipboard',
-    ok: false,
-    message: 'Image clipboard unavailable for this tool or machine.',
+    ok: true,
+    mode: 'attachment',
+    delivery: 'path',
   })
-  assert.equal(paths.length, 1)
+  assert.equal(paths.length, 3)
 
-  // Clipboard helper unable to deliver (helper died / timed out) fails without touching input.
+  // Clipboard helper unable to deliver (helper died / timed out) falls back to file path.
   activeClipboard = {
     async paste() {
       return false
@@ -114,19 +144,20 @@ test('pasteTerminalImage never inserts a file path for an attachment', async () 
   assert.deepEqual(await waitForResult(messages, 'clipboard-declined'), {
     type: 'result',
     id: 'clipboard-declined',
-    ok: false,
-    message: 'The coding tool did not read the clipboard image.',
+    ok: true,
+    mode: 'attachment',
+    delivery: 'path',
   })
-  assert.equal(paths.length, 1)
+  assert.equal(paths.length, 4)
 
-  // Operational errors (delivery in flight, exited tool, busy clipboard) do not fall back to path.
+  // Operational errors (delivery in flight, busy clipboard, exited tool) never write into PTY input.
   activeClipboard = working
   held = true
   uploadAndPaste(files, png, 'attachment', 'held-error')
   const heldResult = await waitForResult(messages, 'held-error')
   assert.equal(heldResult.ok, false)
   assert.match(String(heldResult.message), /receiving a message/)
-  assert.equal(paths.length, 1)
+  assert.equal(paths.length, 4)
   held = false
 
   activeClipboard = {
@@ -138,14 +169,14 @@ test('pasteTerminalImage never inserts a file path for an attachment', async () 
   const busyResult = await waitForResult(messages, 'busy-error')
   assert.equal(busyResult.ok, false)
   assert.match(String(busyResult.message), /previous image/)
-  assert.equal(paths.length, 1)
+  assert.equal(paths.length, 4)
 
   exited = true
   uploadAndPaste(files, png, 'attachment', 'exited-error')
   const exitedResult = await waitForResult(messages, 'exited-error')
   assert.equal(exitedResult.ok, false)
   assert.match(String(exitedResult.message), /coding tool exited/)
-  assert.equal(paths.length, 1)
+  assert.equal(paths.length, 4)
 
   files.close()
 })
@@ -263,16 +294,17 @@ test('pasteChatImage keeps attachment and path requests separate', async () => {
       }),
   )
 
-  // Agent without image capability returns an error.
+  // Agent without image capability transparently falls back to file path.
   uploadAndPaste(files, png, 'attachment', 'chat-no-images')
   assert.deepEqual(await waitForResult(messages, 'chat-no-images'), {
     type: 'result',
     id: 'chat-no-images',
-    ok: false,
-    message: 'This agent does not accept image attachments.',
+    ok: true,
+    mode: 'attachment',
+    delivery: 'path',
   })
   assert.equal(attached, 0)
-  assert.equal(pastedPaths, 0)
+  assert.equal(pastedPaths, 1)
 
   // Agent with image capability & image <= 5 MiB -> inline draft attachment.
   imagesEnabled = true
@@ -282,9 +314,10 @@ test('pasteChatImage keeps attachment and path requests separate', async () => {
     id: 'chat-inline',
     ok: true,
     mode: 'attachment',
+    delivery: 'inline',
   })
   assert.equal(attached, 1)
-  assert.equal(pastedPaths, 0)
+  assert.equal(pastedPaths, 1)
 
   // Explicit path mode skips inline attachment even when supported.
   uploadAndPaste(files, png, 'path', 'chat-explicit-path')
@@ -293,22 +326,24 @@ test('pasteChatImage keeps attachment and path requests separate', async () => {
     id: 'chat-explicit-path',
     ok: true,
     mode: 'path',
+    delivery: 'path',
   })
   assert.equal(attached, 1)
-  assert.equal(pastedPaths, 1)
+  assert.equal(pastedPaths, 2)
 
-  // Image larger than 5 MiB returns an error.
+  // Image larger than 5 MiB falls back to file path.
   const oversized = Buffer.alloc(chatHost.maxImageBytes + 1024, 0x7a)
   png.copy(oversized)
   uploadAndPaste(files, oversized, 'attachment', 'chat-oversized')
   assert.deepEqual(await waitForResult(messages, 'chat-oversized'), {
     type: 'result',
     id: 'chat-oversized',
-    ok: false,
-    message: 'Chat images must be 5 MiB or smaller.',
+    ok: true,
+    mode: 'attachment',
+    delivery: 'path',
   })
   assert.equal(attached, 1)
-  assert.equal(pastedPaths, 1)
+  assert.equal(pastedPaths, 3)
 
   // Prompt draft limit still errors cleanly instead of silently mixing modes.
   draftCount = chatHost.maxFiles
@@ -316,26 +351,27 @@ test('pasteChatImage keeps attachment and path requests separate', async () => {
   const limitResult = await waitForResult(messages, 'chat-limit')
   assert.equal(limitResult.ok, false)
   assert.match(String(limitResult.message), /Attach at most/)
-  assert.equal(pastedPaths, 1)
+  assert.equal(pastedPaths, 3)
 
   files.close()
 })
 
 test(
-  'ChatTerminal reports unsupported attachments without inserting a path',
+  'ChatTerminal attaches inline images when supported and falls back to file path otherwise',
   { skip: process.platform === 'win32' && 'Unix domain sockets require POSIX' },
   async t => {
     const previousCwd = process.cwd()
     t.after(() => process.chdir(previousCwd))
-    // Agent without image support returns an error.
+    // Agent without image support falls back to pasting a saved file path.
     const withoutImages = await startChatTerminal(t, false)
     assert.deepEqual(await withoutImages.paste(png, 'attachment', 'no-images'), {
       type: 'result',
       id: 'no-images',
-      ok: false,
-      message: 'This agent does not accept image attachments.',
+      ok: true,
+      mode: 'attachment',
+      delivery: 'path',
     })
-    assert.doesNotMatch(withoutImages.output(), /clipboard.*\.png/)
+    assert.match(withoutImages.output(), /clipboard.*\.png/)
 
     // A capable agent receives the image in its draft.
     const withImages = await startChatTerminal(t, true)
@@ -344,6 +380,7 @@ test(
       id: 'inline',
       ok: true,
       mode: 'attachment',
+      delivery: 'inline',
     })
     assert.match(withImages.output(), /\[Image 1\]/)
 
@@ -352,15 +389,16 @@ test(
     assert.deepEqual(await withImages.paste(oversized, 'attachment', 'oversized'), {
       type: 'result',
       id: 'oversized',
-      ok: false,
-      message: 'Chat images must be 5 MiB or smaller.',
+      ok: true,
+      mode: 'attachment',
+      delivery: 'path',
     })
-    assert.doesNotMatch(withImages.output(), /clipboard.*\.png/)
-    assert.equal((await withImages.paste(png, 'path', 'explicit')).mode, 'path')
+    assert.match(withImages.output(), /clipboard.*\.png/)
+    assert.equal((await withImages.paste(png, 'path', 'explicit')).delivery, 'path')
     const dir = statePath('clipboard', withImages.session.id)
-    const [name] = readdirSync(dir)
-    assert.match(name, /\.png$/)
-    assert.deepEqual(readFileSync(statePath('clipboard', withImages.session.id, name)), png)
+    const filesInDir = readdirSync(dir)
+    assert.ok(filesInDir.length >= 2)
+    assert.ok(filesInDir.some(name => readFileSync(statePath('clipboard', withImages.session.id, name)).equals(png)))
   },
 )
 

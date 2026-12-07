@@ -318,7 +318,14 @@ test('SshImageReceiver reassembles chunked images and delivers via clipboard or 
   await new Promise(resolve => setTimeout(resolve, 20))
   assert.equal(pastedImageSize, samplePng.length)
   assert.equal(sentKey, 1)
-  assert.deepEqual(replies1.at(-1), { v: 1, t: 'img.done', id: 'tx-1', ok: true, mode: 'attachment' })
+  assert.deepEqual(replies1.at(-1), {
+    v: 1,
+    t: 'img.done',
+    id: 'tx-1',
+    ok: true,
+    mode: 'attachment',
+    delivery: 'clipboard',
+  })
 
   // 2. Explicit path mode saves the exact PNG file to disk.
   const replies2: SshRemoteMessage[] = []
@@ -344,7 +351,14 @@ test('SshImageReceiver reassembles chunked images and delivers via clipboard or 
   await new Promise(resolve => setTimeout(resolve, 20))
   assert.ok(savedPath && existsSync(savedPath))
   assert.deepEqual(readFileSync(savedPath), samplePng)
-  assert.deepEqual(replies2.at(-1), { v: 1, t: 'img.done', id: 'tx-2', ok: true, mode: 'path' })
+  assert.deepEqual(replies2.at(-1), {
+    v: 1,
+    t: 'img.done',
+    id: 'tx-2',
+    ok: true,
+    mode: 'path',
+    delivery: 'path',
+  })
 
   // 3. img.cancel aborts an in-flight clipboard paste without emitting img.done or falling back to path.
   const replies3: SshRemoteMessage[] = []

@@ -38,6 +38,7 @@ pub enum SshRemoteMessage {
         id: String,
         ok: bool,
         mode: Option<String>,
+        delivery: Option<String>,
         message: Option<String>,
     },
 }
@@ -88,6 +89,8 @@ struct WireRemote {
     ok: Option<bool>,
     #[serde(default)]
     mode: Option<String>,
+    #[serde(default)]
+    delivery: Option<String>,
     #[serde(default)]
     message: Option<String>,
 }
@@ -149,10 +152,14 @@ pub fn parse_ssh_bridge_payload(data: &str) -> Option<SshRemoteMessage> {
             let ok = wire.ok?;
             if ok {
                 let mode = wire.mode.filter(|m| m == "attachment" || m == "path")?;
+                let delivery = wire
+                    .delivery
+                    .filter(|d| d == "clipboard" || d == "inline" || d == "path");
                 Some(SshRemoteMessage::ImgDone {
                     id,
                     ok: true,
                     mode: Some(mode),
+                    delivery,
                     message: None,
                 })
             } else {
@@ -164,6 +171,7 @@ pub fn parse_ssh_bridge_payload(data: &str) -> Option<SshRemoteMessage> {
                     id,
                     ok: false,
                     mode: None,
+                    delivery: None,
                     message: Some(message),
                 })
             }

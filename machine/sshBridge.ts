@@ -128,9 +128,10 @@ export async function runSshWrap(toolArg: string | undefined, userArgs: string[]
   }
   const sendBridge = (message: SshRemoteMessage) => writeOuter(encodeSshBridgeOsc(message, 'bel'))
 
-  const clipboard = adapter.definition.clipboard
-    ? await openTerminalClipboard(agentEnv, osc52 => writeOuter(osc52))
-    : null
+  const clipboard =
+    adapter.definition.imagePaste === 'clipboard'
+      ? await openTerminalClipboard(agentEnv, osc52 => writeOuter(osc52))
+      : null
   configureClipboard(agentEnv, clipboard)
 
   const sessionNonce = randomUUID().replace(/-/g, '')
@@ -169,6 +170,7 @@ export async function runSshWrap(toolArg: string | undefined, userArgs: string[]
   }
 
   const receiver = new SshImageReceiver(sessionNonce, sendBridge, {
+    strategy: adapter.definition.imagePaste,
     exited: () => childExited,
     clipboard,
     sendKey: () => writePty('\x16'),

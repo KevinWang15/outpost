@@ -8,7 +8,7 @@ import { chatHost, type ChatEntry, type ChatHostMessage, type ChatHostRequest } 
 import { imageExtensions } from '../shared/images'
 import { FrameDecoder, terminalControl } from '../shared/node/terminalFrames'
 import { checkpoint } from '../shared/terminalCheckpoint'
-import type { ImagePasteMode } from '../shared/terminalFiles'
+import type { ImagePasteDelivery, ImagePasteMode } from '../shared/terminalFiles'
 import { terminalSize } from '../shared/terminalService'
 import { removeFile, saveImage, StoredFile } from './files'
 import { chatSocket, socketAddress } from './state'
@@ -27,7 +27,8 @@ const pasteStart = Buffer.from('\x1b[200~')
 const pasteEnd = Buffer.from('\x1b[201~')
 type Permission = Extract<ChatEntry, { kind: 'permission' }>
 
-/** An attachment must enter the ACP draft as an image. */
+/** Prefer inline ACP image attachment when supported and within the size limit;
+ * fall back to a saved file path otherwise so pasting images always works. */
 export function pasteChatImage(
   image: TerminalImage,
   mode: ImagePasteMode,
@@ -37,16 +38,14 @@ export function pasteChatImage(
     attach: (image: TerminalImage) => void
     pastePath: (image: TerminalImage) => void
   },
-): ImagePasteMode {
-  if (mode === 'path') {
+): ImagePasteDelivery {
+  if (mode === 'path' || !options.imagesEnabled || image.bytes.length > chatHost.maxImageBytes) {
     options.pastePath(image)
     return 'path'
   }
-  if (!options.imagesEnabled) throw Error('This agent does not accept image attachments.')
-  if (image.bytes.length > chatHost.maxImageBytes) throw Error('Chat images must be 5 MiB or smaller.')
   if (options.draftCount >= chatHost.maxFiles) throw Error(`Attach at most ${chatHost.maxFiles} images per prompt.`)
   options.attach(image)
-  return 'attachment'
+  return 'inline'
 }
 
 /** An interactive terminal client of the existing ACP host. Each viewer owns its draft. */

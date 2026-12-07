@@ -94,7 +94,8 @@ export async function serveTerminal() {
     for (let offset = 0; offset < osc52.length; offset += 65536)
       broadcast(terminalFrame('O', osc52.subarray(offset, offset + 65536)))
   }
-  const clipboard = adapter.definition.clipboard ? await openTerminalClipboard(launch.env, forwardClipboard) : null
+  const clipboard =
+    adapter.definition.imagePaste === 'clipboard' ? await openTerminalClipboard(launch.env, forwardClipboard) : null
   // The session's proxy: a CONNECT listener for as long as this terminal runs.
   const proxy = launch.proxy ? await openSessionProxy(launch.proxy) : null
   const agentEnv: Record<string, string> = { ...launch.env, ...proxy?.environment() }
@@ -355,6 +356,7 @@ export async function serveTerminal() {
         const delay = Math.ceil(nextImagePaste - performance.now())
         if (mode === 'attachment' && delay > 0) await wait(delay, undefined, { signal })
         const delivered = await pasteTerminalImage(image, mode, signal, {
+          strategy: adapter.definition.imagePaste,
           exited: () => childExited || ended,
           held: () => Boolean(held),
           clipboard,
@@ -372,7 +374,7 @@ export async function serveTerminal() {
         })
         // Codex suppresses a repeated paste key within 250 ms. Start the interval
         // at clipboard receipt, when the previous key has reached the composer.
-        if (delivered === 'attachment' && record.tool === 'codex') nextImagePaste = performance.now() + 250
+        if (delivered === 'clipboard' && record.tool === 'codex') nextImagePaste = performance.now() + 250
         return delivered
       },
       inline,

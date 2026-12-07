@@ -194,17 +194,17 @@ impl SshBridgePane {
                 id,
                 ok,
                 mode,
+                delivery,
                 message,
             } => {
                 let matches = self.transfer.as_ref().is_some_and(|t| t.id == id);
                 if !matches {
                     return actions;
                 }
-                let as_path = self.transfer.take().unwrap().as_path;
-                if ok && mode.as_deref().is_some_and(|reported| reported != if as_path { "path" } else { "attachment" }) {
-                    actions.error = Some("The SSH session returned an unexpected image paste result.".into());
-                } else if ok {
-                    actions.notice = Some(if mode.as_deref() == Some("path") {
+                self.transfer.take();
+                if ok {
+                    let pasted_path = delivery.as_deref() == Some("path") || mode.as_deref() == Some("path");
+                    actions.notice = Some(if pasted_path {
                         "Image path pasted".into()
                     } else {
                         "Image attached".into()
@@ -260,15 +260,28 @@ mod tests {
             id: "img-1".into(),
             ok: true,
             mode: Some("attachment".into()),
+            delivery: Some("clipboard".into()),
             message: None,
         });
         assert_eq!(done.notice.as_deref(), Some("Image attached"));
         assert!(!pane.has_transfer());
 
+        // Path delivery for a normal attachment paste reports Image path pasted without error.
+        let (_hs_path, _) = pane.begin_paste("image/png", vec![2; 1024], false).unwrap();
+        let done_path = pane.handle_remote(SshRemoteMessage::ImgDone {
+            id: "img-2".into(),
+            ok: true,
+            mode: Some("attachment".into()),
+            delivery: Some("path".into()),
+            message: None,
+        });
+        assert_eq!(done_path.notice.as_deref(), Some("Image path pasted"));
+        assert!(!pane.has_transfer());
+
         // If ImgDone never arrives, only the latest timeout token cancels the transfer.
         let (hs2, _) = pane.begin_paste("image/png", vec![1; 1024], false).unwrap();
         let ack2 = pane.handle_remote(SshRemoteMessage::ImgAck {
-            id: "img-2".into(),
+            id: "img-3".into(),
             next: 0,
             chunk_size: Some(16_384),
         });

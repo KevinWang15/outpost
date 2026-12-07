@@ -55,6 +55,8 @@ export type TerminalFileReader = (
 ) => Promise<Blob>
 
 export type ImagePasteMode = 'attachment' | 'path'
+/** How the machine actually delivered a pasted image under the hood. */
+export type ImagePasteDelivery = 'clipboard' | 'inline' | 'path'
 export interface ImagePaste {
   type: 'image-paste'
   id: string

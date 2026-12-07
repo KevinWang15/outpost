@@ -8,6 +8,7 @@ import type {
   FileRead,
   FileWrite,
   ImagePaste,
+  ImagePasteDelivery,
   ImagePasteMode,
   ImageWrite,
   InlineImageRead,
@@ -90,6 +91,7 @@ export type ServerMessage =
       mime?: string
       files?: SessionFile[]
       mode?: ImagePasteMode
+      delivery?: ImagePasteDelivery
       /** `file-commit`: the stored file and its path on the machine. */
       file?: SessionFile
       path?: string

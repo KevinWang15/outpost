@@ -5,6 +5,13 @@ import { quote } from './shell'
 const uuid = '^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
 const formatPreviewArg = (arg: string) => (/^[A-Za-z0-9_./:@=+-]+$|^<[a-z-]+>$/.test(arg) ? arg : quote(arg))
 
+/** How a coding tool receives pasted images in a managed terminal:
+ * - `'clipboard'`: prefers the session clipboard (Ctrl+V) when available,
+ *   falling back to a saved file path when the machine lacks clipboard support or delivery fails.
+ * - `'path'`: saves the image on the machine and pastes its file path directly.
+ * - `'none'`: no terminal interface (images go through Outpost Chat / ACP). */
+export type HarnessImagePaste = 'clipboard' | 'path' | 'none'
+
 export const harnesses = [
   {
     id: 'claude',
@@ -27,7 +34,7 @@ export const harnesses = [
     instructions: ['terminal', 'chat'],
     servers: ['terminal', 'chat'],
     terminal: true,
-    clipboard: true,
+    imagePaste: 'clipboard',
     chatAdapter: 'claude-agent-acp',
     preview: {
       instructions: (value: string) => ['--append-system-prompt', value],
@@ -49,7 +56,7 @@ export const harnesses = [
     instructions: ['terminal', 'chat'],
     servers: ['terminal', 'chat'],
     terminal: true,
-    clipboard: true,
+    imagePaste: 'clipboard',
     chatAdapter: null,
     preview: {
       instructions: (value: string) => ['-c', `developer_instructions=${JSON.stringify(value)}`],
@@ -72,7 +79,7 @@ export const harnesses = [
     // Terminals get Outpost's server from a plugin shared by every Kimi session.
     servers: ['chat'],
     terminal: true,
-    clipboard: true,
+    imagePaste: 'clipboard',
     chatAdapter: null,
     preview: {
       instructions: null,
@@ -94,7 +101,7 @@ export const harnesses = [
     instructions: [],
     servers: ['chat'],
     terminal: false,
-    clipboard: false,
+    imagePaste: 'none',
     chatAdapter: null,
     acpArgs: ['--profile', 'acp'],
     preview: null,
@@ -113,7 +120,7 @@ export const harnesses = [
     // Terminals get Outpost's server from a plugin shared by every Antigravity session.
     servers: ['chat'],
     terminal: true,
-    clipboard: false,
+    imagePaste: 'path',
     chatAdapter: null,
     preview: {
       instructions: null,
@@ -135,7 +142,7 @@ export const harnesses = [
     instructions: ['terminal', 'chat'],
     servers: ['terminal', 'chat'],
     terminal: true,
-    clipboard: true,
+    imagePaste: 'clipboard',
     chatAdapter: null,
     preview: {
       instructions: (value: string) => ['--append-system-prompt', value],
@@ -158,7 +165,7 @@ export const harnesses = [
     instructions: ['terminal'],
     servers: ['terminal', 'chat'],
     terminal: true,
-    clipboard: true,
+    imagePaste: 'clipboard',
     chatAdapter: null,
     preview: {
       instructions: (value: string) => ['--append-system-prompt', value],
@@ -184,7 +191,7 @@ export const harnesses = [
     // A Nex terminal connects MCP servers only when the user turns them on (/mcp).
     servers: ['chat'],
     terminal: true,
-    clipboard: false,
+    imagePaste: 'path',
     chatAdapter: null,
     preview: {
       instructions: null,
@@ -205,6 +212,7 @@ export const harnessLabel = (id: HarnessId) => harnessDefinition(id).label
 export const validNativeId = (id: HarnessId, value: string) => new RegExp(harnessDefinition(id).nativeId).test(value)
 export const nativeIdHint = (id: HarnessId) => harnessDefinition(id).nativeIdHint
 export const supportsTerminal = (id: HarnessId) => harnessDefinition(id).terminal
+export const harnessImagePaste = (id: HarnessId): HarnessImagePaste => harnessDefinition(id).imagePaste
 
 type Driver = 'terminal' | 'chat'
 /** Where a session's instructions or extra MCP servers apply for this tool. */

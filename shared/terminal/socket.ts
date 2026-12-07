@@ -735,8 +735,8 @@ export class TerminalSocket {
         throw new Error('The terminal changed before the image was pasted. Attach it again.')
       const result = await this.request({ type: 'image-paste', id: crypto.randomUUID(), transfer, mode })
       if (!result.ok) throw new Error(result.message)
-      if (result.mode && result.mode !== mode) throw new Error('The machine returned an unexpected image paste result.')
-      return mode
+      if (result.delivery === 'path' || result.mode === 'path') return 'path'
+      return 'attachment'
     } finally {
       clearTimeout(timeout)
       if (this.upload === controller) this.upload = null

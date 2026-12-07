@@ -13,7 +13,7 @@
 import historyTools from './historyTools.json' with { type: 'json' }
 import type { HarnessId } from './harnesses'
 import { imageExtensions, maxImageBytes, type ImageMediaType } from './images'
-import type { ImagePasteMode } from './terminalFiles'
+import type { ImagePasteDelivery, ImagePasteMode } from './terminalFiles'
 
 const isImageMediaType = (value: unknown): value is ImageMediaType =>
   typeof value === 'string' && Object.prototype.hasOwnProperty.call(imageExtensions, value)
@@ -45,7 +45,7 @@ export type SshRemoteMessage =
   | { v: 1; t: 'bye'; session: string }
   | { v: 1; t: 'shell' }
   | { v: 1; t: 'img.ack'; id: string; next: number; chunkSize?: number }
-  | { v: 1; t: 'img.done'; id: string; ok: true; mode: ImagePasteMode }
+  | { v: 1; t: 'img.done'; id: string; ok: true; mode: ImagePasteMode; delivery?: ImagePasteDelivery }
   | { v: 1; t: 'img.done'; id: string; ok: false; message: string }
 
 /** Desktop -> Remote wrapper messages. */

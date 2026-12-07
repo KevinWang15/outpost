@@ -3,7 +3,7 @@
 // import it cleanly without pulling Bun PTY/clipboard bindings into Node.
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { delimiter, join, resolve } from 'node:path'
-import { isHarnessId } from '../shared/harnesses'
+import { isHarnessId, type HarnessImagePaste } from '../shared/harnesses'
 import { quote } from '../shared/shell'
 import {
   encodeSshBridgeOsc,
@@ -212,6 +212,7 @@ export class SshImageReceiver {
     private sessionNonce: string,
     private send: (message: SshRemoteMessage) => void,
     private options: {
+      strategy?: HarnessImagePaste
       exited: () => boolean
       clipboard: TerminalClipboard | null
       sendKey: () => void
@@ -277,6 +278,7 @@ export class SshImageReceiver {
           void this.images
             .paste(id, image =>
               pasteTerminalImage(image, mode, signal, {
+                strategy: this.options.strategy,
                 exited: this.options.exited,
                 held: () => false,
                 clipboard: this.options.clipboard,
@@ -285,9 +287,9 @@ export class SshImageReceiver {
               }),
             )
             .then(
-              usedMode => {
+              delivery => {
                 if (this.activePaste?.id === id) this.activePaste = undefined
-                this.send({ v: 1, t: 'img.done', id, ok: true, mode: usedMode })
+                this.send({ v: 1, t: 'img.done', id, ok: true, mode, delivery })
               },
               error => {
                 if (this.activePaste?.id === id) this.activePaste = undefined

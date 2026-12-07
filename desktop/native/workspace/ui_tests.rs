@@ -24,8 +24,8 @@ fn check_tab_drag(ws: &Entity<Workspace>, w: &mut Window, cx: &mut App) -> anyho
     tab.origin += initial.1;
     let tab_start = tab.origin + point(tab.size.width * 0.4, tab.size.height * 0.5);
     let scale = w.scale_factor();
+    let device = |v: Pixels| (f32::from(v) * scale).round() as u32;
     let face = |frame: &image::RgbaImage, origin: Point<Pixels>| {
-        let device = |v: Pixels| (f32::from(v) * scale).round() as u32;
         let size = tab.size;
         image::imageops::crop_imm(
             frame,
@@ -71,6 +71,20 @@ fn check_tab_drag(ws: &Entity<Workspace>, w: &mut Window, cx: &mut App) -> anyho
             "the dragged tab face changed or lost the pointer"
         );
     }
+    // The exposed end of the drop slot stays filled through its last row and corner.
+    let frame = w.render_to_image()?;
+    let right = device(tab.right()) - 1;
+    let bottom = device(tab.bottom()) - 1;
+    let inset = device(px(8.));
+    let fill = frame.get_pixel(right - inset, bottom - inset);
+    assert_eq!(
+        frame.get_pixel(right - inset, bottom), fill,
+        "gap below the drop slot"
+    );
+    assert_eq!(
+        frame.get_pixel(right, bottom), fill,
+        "rounded bottom of the drop slot"
+    );
     w.dispatch_event(
         PlatformInput::MouseUp(MouseUpEvent {
             position: tab_start - point(px(28.), px(0.)),

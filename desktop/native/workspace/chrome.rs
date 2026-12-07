@@ -4,6 +4,7 @@ const TAB_IDEAL_W: f32 = 210.;
 const TAB_MAX_W: f32 = 240.;
 const TAB_MIN_W: f32 = 108.;
 const TAB_GAP: f32 = 2.;
+const TAB_TOP_RADIUS: f32 = 7.;
 const COMPACT_BAR_WIDTH: f32 = 760.;
 
 /// Lay out the real tab in its drop slot, then paint it above its neighbors at the grab point.
@@ -61,7 +62,12 @@ impl Element for FloatingTab {
         w: &mut Window,
         _: &mut App,
     ) {
-        w.paint_quad(fill(slot.inset(px(2.)), rgba(0xffffff09)).corner_radii(px(5.)));
+        // An opaque slot covers the title-bar divider all the way to the terminal edge.
+        w.paint_quad(fill(slot, rgb(0x242426)).corner_radii(Corners {
+            top_left: px(TAB_TOP_RADIUS),
+            top_right: px(TAB_TOP_RADIUS),
+            ..Default::default()
+        }));
     }
 }
 
@@ -611,7 +617,7 @@ impl Workspace {
                         .pl(px(8.))
                         .pr(px(29.))
                         .items_center()
-                        .rounded_t(px(7.))
+                        .rounded_t(px(TAB_TOP_RADIUS))
                         .bg(rgb(0x151515))
                         .border_t_1()
                         .border_l_1()
@@ -714,7 +720,7 @@ impl Workspace {
                 .max_w(px(TAB_MAX_W))
                 .pr(px(5.))
                 .gap(px(2.))
-                .rounded_t(px(7.))
+                .rounded_t(px(TAB_TOP_RADIUS))
                 .border_t_1()
                 .border_l_1()
                 .border_r_1()

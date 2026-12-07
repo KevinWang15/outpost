@@ -4,6 +4,8 @@ Run Claude Code, Codex, Kimi Code, and other coding agents on your own machines,
 
 **[Get Outpost](docs/GET-OUTPOST.md)** · [Get started](#get-started) · [Read the user guide](docs/guide/01-overview.md)
 
+https://github.com/user-attachments/assets/f6474a30-8b8b-4def-b9a0-7112dba6d0eb
+
 ![Outpost Desktop with agents on three machines. Claude Code on build-01 finishes its migration and waits for review, Kimi Code on gpu-02 finishes in a background tab, and that tab opens on its answer.](docs/images/desktop-agents.gif)
 
 - **Agents keep running.** A session belongs to its machine, not to your terminal. Close or restart your laptop, then reattach to the same process and scrollback from Desktop, a browser, or your phone.

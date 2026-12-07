@@ -6,6 +6,7 @@ export class BoundedWriter {
   private queue: (Buffer | undefined)[] = []
   private first = 0
   private bytes = 0
+  private waiting: (() => void)[] = []
   private blocked = false
   private disposed = false
   private timer: ReturnType<typeof setTimeout> | undefined
@@ -32,6 +33,11 @@ export class BoundedWriter {
     return !this.disposed
   }
 
+  /** Bulk senders wait here between batches while the underlying stream is backed up. */
+  whenDrained() {
+    if (this.blocked && !this.disposed) return new Promise<void>(resolve => this.waiting.push(resolve))
+  }
+
   private flush(data: Buffer) {
     if (this.stream.write(data)) return
     this.blocked = true
@@ -56,6 +62,7 @@ export class BoundedWriter {
       this.queue = this.queue.slice(this.first)
       this.first = 0
     }
+    if (!this.blocked) for (const resolve of this.waiting.splice(0)) resolve()
   }
 
   private fail(message: string) {
@@ -66,6 +73,7 @@ export class BoundedWriter {
 
   dispose() {
     this.disposed = true
+    for (const resolve of this.waiting.splice(0)) resolve()
     clearTimeout(this.timer)
     this.stream.off('drain', this.drain)
     this.queue = []

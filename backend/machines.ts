@@ -7,6 +7,7 @@ import { createHmac, randomUUID } from 'node:crypto'
 import {
   machineProtocol,
   nodeMagic,
+  streamWindow,
   type AgentCall,
   type MachineMessage,
   type RemoteError,
@@ -84,10 +85,37 @@ class MachineStream implements Stream {
   write(bytes: Buffer) {
     if (!this.closed) this.connection.data(this.id, bytes)
   }
-  end() {
+  /** Send a buffered file in bounded batches, then wait for the machine to commit it. */
+  async upload(bytes: Buffer, signal: AbortSignal) {
+    const listeners = new AbortController()
+    const reply = new Promise<unknown>((resolve, reject) => {
+      this.onClose((error, result) => (error ? reject(error) : resolve(result)))
+      const cancel = () => {
+        const message = 'The upload was cancelled.'
+        this.end({ message, status: 499 })
+        reject(new MachineError(message, 499))
+      }
+      if (signal.aborted) cancel()
+      else signal.addEventListener('abort', cancel, { signal: listeners.signal })
+    })
+    const send = async () => {
+      for (let offset = 0; offset < bytes.length && !this.closed; offset += streamWindow) {
+        this.write(bytes.subarray(offset, offset + streamWindow))
+        await this.connection.whenDrained()
+      }
+      this.end()
+    }
+    try {
+      const [result] = await Promise.all([reply, send()])
+      return result
+    } finally {
+      listeners.abort()
+    }
+  }
+  end(error?: RemoteError) {
     if (this.closed) return
     this.closed = true
-    this.connection.send({ type: 'close', stream: this.id })
+    this.connection.send({ type: 'close', stream: this.id, error })
   }
   pause() {
     this.paused = true
@@ -367,6 +395,9 @@ export class MachineConnection {
 
   send(message: MachineMessage) {
     this.writer?.write(terminalControl(message))
+  }
+  whenDrained() {
+    return this.writer?.whenDrained()
   }
   data(stream: number, bytes: Buffer) {
     for (let offset = 0; offset < bytes.length; offset += 64 * 1024) {

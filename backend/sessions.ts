@@ -21,16 +21,6 @@ export function launchSize(input: { env?: Record<string, string>; args?: string 
     throw new AppError('Environment variables and arguments must fit within 16 KiB.', 400)
 }
 
-/** Send a whole buffer on a stream and wait for the node's answer. */
-export function upload(stream: Stream, data: Buffer, signal?: AbortSignal) {
-  return new Promise<unknown>((resolve, reject) => {
-    stream.onClose((error, result) => (error ? reject(error) : resolve(result)))
-    signal?.addEventListener('abort', () => reject(new AppError('The upload was cancelled.', 499)), { once: true })
-    stream.write(data)
-    stream.end()
-  })
-}
-
 /** Sessions live on their machine; every operation asks its node. */
 export class SessionClient {
   list({ machine }: TargetContext, signal?: AbortSignal) {

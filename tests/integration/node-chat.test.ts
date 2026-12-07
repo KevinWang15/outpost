@@ -306,6 +306,34 @@ test(
   },
 )
 
+test(
+  'a 256 MiB chat attachment reaches the machine intact and one extra byte is refused',
+  { timeout: 120_000 },
+  async t => {
+    const { context, create, files } = await machine(t)
+    const session = await create()
+    const signal = AbortSignal.timeout(90_000)
+    const size = 256 * 1024 * 1024
+    const bytes = Buffer.alloc(size + 1, 0x5a)
+    const attachment = bytes.subarray(0, size)
+    attachment.write('last bytes', size - 10)
+    const stored = await files.receive(context, session.id, 'attachment.bin', attachment, signal)
+    assert.equal(stored.size, size)
+    const stream = await context.machine.open('file-read', { session: session.id, file: stored.id }, signal)
+    const hash = createHash('sha256')
+    stream.onData(chunk => hash.update(chunk))
+    await new Promise<void>((resolve, reject) => stream.onClose(error => (error ? reject(error) : resolve())))
+    assert.equal(hash.digest('hex'), createHash('sha256').update(attachment).digest('hex'))
+
+    await assert.rejects(files.receive(context, session.id, 'oversized.bin', bytes, signal), { statusCode: 413 })
+    await assert.rejects(
+      context.machine.open('file-receive', { session: session.id, name: 'oversized.bin', size: bytes.length }, signal),
+      { statusCode: 413 },
+    )
+    assert.deepEqual(await files.list(context, session.id, signal), [stored])
+  },
+)
+
 test('a lost machine connection removes a partially uploaded file', { timeout: 20_000 }, async t => {
   const { home, context, create } = await machine(t)
   const session = await create()

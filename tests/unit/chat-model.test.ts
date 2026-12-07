@@ -105,8 +105,8 @@ test('channel prompts: attributed header, newest messages within bounds', () => 
     channel,
     'coder',
     [{ ...message(1), files: [{ ...file, source: 'received' }] }],
-    ['big.zip (Files must be at most 32 MiB)'],
+    ['big.zip (Files must be at most 256 MiB)'],
   )
   assert.ok(attached.includes('the user: note 1 [attached: plan.pdf]'))
-  assert.ok(attached.includes('Files that could not be attached: big.zip (Files must be at most 32 MiB).'))
+  assert.ok(attached.includes('Files that could not be attached: big.zip (Files must be at most 256 MiB).'))
 })

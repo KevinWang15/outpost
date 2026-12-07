@@ -129,7 +129,7 @@ export default function Composer({
     const valid: File[] = []
     for (const file of list) {
       if (file.size > maxSessionFileBytes) {
-        showError('Could not attach the file', `${file.name} is larger than ${maxSessionFileBytes / 1024 / 1024} MB.`)
+        showError('Could not attach the file', `${file.name} is larger than ${maxSessionFileBytes / 1024 / 1024} MiB.`)
         continue
       }
       valid.push(file)

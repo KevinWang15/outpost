@@ -25,6 +25,7 @@ import {
 import { basename, isAbsolute, join } from 'node:path'
 import {
   maxSessionFileBytes,
+  sessionFileSizeError,
   maxSessionFiles,
   maxUploadBytes,
   parseSessionFile,
@@ -89,7 +90,7 @@ export class StoredFile {
     this.size += data.length
     if (this.source === 'uploaded' ? this.size > maxUploadBytes : this.size > maxSessionFileBytes)
       throw new RegistryError(
-        this.source === 'uploaded' ? 'Uploads must be at most 512 MiB.' : 'Files must be at most 32 MiB.',
+        this.source === 'uploaded' ? 'Uploads must be at most 512 MiB.' : sessionFileSizeError,
         413,
       )
     if (this.prefix.length < 16) this.prefix = Buffer.concat([this.prefix, data.subarray(0, 16)])
@@ -150,7 +151,7 @@ export async function publish(session: string, path: unknown, name?: unknown) {
   if (!isAbsolute(path)) throw new RegistryError('Use an absolute path for the file to publish', 400)
   const before = statSync(path)
   if (!before.isFile()) throw new RegistryError('Only regular files can be published', 400)
-  if (before.size > maxSessionFileBytes) throw new RegistryError('Files must be at most 32 MiB.', 413)
+  if (before.size > maxSessionFileBytes) throw new RegistryError(sessionFileSizeError, 413)
   const stored = new StoredFile(session, typeof name === 'string' ? name : basename(path), 'published')
   try {
     const descriptor = openSync(path, 'r')

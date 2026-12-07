@@ -6,7 +6,8 @@ import { imageMediaTypes } from './images'
 /** Session files are immutable snapshots, owned by one managed session: files
  * its agent published, files sent to it in a message, and files uploaded to it
  * from a terminal. */
-export const maxSessionFileBytes = 32 * 1024 * 1024
+export const maxSessionFileBytes = 256 * 1024 * 1024
+export const sessionFileSizeError = `Files must be at most ${maxSessionFileBytes / 1024 / 1024} MiB.`
 /** A file uploaded from a terminal is written to disk as it arrives, so it may be larger. */
 export const maxUploadBytes = 512 * 1024 * 1024
 export const maxSessionFiles = 100

@@ -3,6 +3,7 @@ import { mkdir, open, readFile, readdir, rename, rm, stat } from 'node:fs/promis
 import { join } from 'node:path'
 import {
   maxSessionFileBytes,
+  sessionFileSizeError,
   parseSessionFile,
   sessionFileId,
   sessionFileName,
@@ -31,7 +32,7 @@ export class ChannelFiles {
 
   async stage(name: string, data: Buffer): Promise<SessionFile> {
     if (!sessionFileName(name)) throw new AppError('Use a filename without folders or control characters.')
-    if (data.length > maxSessionFileBytes) throw new AppError('Files must be at most 32 MiB.', 413)
+    if (data.length > maxSessionFileBytes) throw new AppError(sessionFileSizeError, 413)
     await this.sweep()
     const file: SessionFile = {
       id: randomUUID().replace(/-/g, ''),
@@ -72,10 +73,11 @@ export class ChannelFiles {
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
   }
 
-  async read(channelId: string, id: string) {
+  async read(channelId: string, id: string, limit = Infinity) {
     if (!sessionFileId(id)) throw new AppError('Invalid file ID.')
     const file = await this.metadata(this.stored(channelId, id))
     if (!file) throw new AppError('File not found.', 404)
+    if (file.size > limit) throw new AppError('This file is too large to preview.', 413)
     const bytes = await readFile(join(this.stored(channelId, id), 'content'))
     if (bytes.length !== file.size) throw new AppError('The stored file is incomplete.', 500)
     return { file, bytes }

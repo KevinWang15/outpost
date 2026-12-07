@@ -2,13 +2,13 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, truncateSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { argsSelectSession, previewStartCommand } from '../../shared/harnesses'
 import type { Session, SessionInput } from '../../shared/model'
 import { driverStatus } from '../../machine/drivers'
-import { contentPath, saveImage, StoredFile } from '../../machine/files'
+import { contentPath, publish, readFileChunk, saveImage, StoredFile } from '../../machine/files'
 import { prepare } from '../../machine/launch'
 import { changeRegistry, readRegistry, switchConversation } from '../../machine/registry'
 import {
@@ -379,7 +379,6 @@ test('an attached viewer reads bounded file ranges scoped to its own session', a
   const owner = record(home, 'codex', crypto.randomUUID())
   const other = record(home, 'codex', crypto.randomUUID())
   await register(owner, other)
-  const { publish, readFileChunk } = await import('../../machine/files')
   const bytes = Buffer.alloc(65539, 0x2d)
   const path = join(home, 'report.bin')
   writeFileSync(path, bytes)
@@ -388,6 +387,19 @@ test('an attached viewer reads bounded file ranges scoped to its own session', a
   assert.deepEqual(await readFileChunk(owner.id, file.id, 65536), bytes.subarray(65536))
   await assert.rejects(readFileChunk(other.id, file.id, 0), /not found/)
   await assert.rejects(readFileChunk(owner.id, file.id, bytes.length + 1), /offset/)
+})
+
+test('published files can exceed 32 MiB and reject sizes above 256 MiB', async t => {
+  const home = machine(t)
+  const session = record(home, 'codex', crypto.randomUUID())
+  await register(session)
+  const path = join(home, 'archive.bin')
+  writeFileSync(path, '')
+  const size = 32 * 1024 * 1024 + 1
+  truncateSync(path, size)
+  assert.equal((await publish(session.id, path)).size, size)
+  truncateSync(path, 256 * 1024 * 1024 + 1)
+  await assert.rejects(publish(session.id, path), { status: 413, message: 'Files must be at most 256 MiB.' })
 })
 
 test('finishing one file transfer leaves a concurrent transfer writable', async t => {

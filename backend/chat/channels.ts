@@ -390,11 +390,11 @@ export class ChannelManager {
     return account.files.list(channelId)
   }
 
-  async readChannelFile(owner: Owner, channelId: string, fileId: string) {
+  async readChannelFile(owner: Owner, channelId: string, fileId: string, limit?: number) {
     const account = await this.hub.account(owner)
     if (!account.store.channels.channels.some(channel => channel.id === channelId))
       throw new AppError('Channel not found.', 404)
-    return account.files.read(channelId, fileId)
+    return account.files.read(channelId, fileId, limit)
   }
 
   async channelReply(

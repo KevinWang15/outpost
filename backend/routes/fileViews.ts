@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { uuidRegex } from '../../shared/schemas'
-import { maxSessionFileBytes, sessionFileId } from '../../shared/sessionFiles'
+import previews from '../../shared/filePreviews.json' with { type: 'json' }
+import { sessionFileId } from '../../shared/sessionFiles'
 import type { ChatServer } from '../chat/socket'
 import { AppError } from '../errors'
 import { sendFileView, type FileViews } from '../fileViews'
@@ -31,13 +32,13 @@ export function fileViewRoutes(app: FastifyInstance, services: Services, chat: C
         const { file } = view
         const { file: stored, bytes } =
           'channelId' in file
-            ? await chat.hub.readChannelFile(view.owner, file.channelId, file.fileId)
+            ? await chat.hub.readChannelFile(view.owner, file.channelId, file.fileId, previews.maxPageBytes)
             : await services.files.read(
                 await services.resolve(view.owner, file.targetId),
                 file.sessionId,
                 file.fileId,
                 signal,
-                maxSessionFileBytes,
+                previews.maxPageBytes,
               )
         reply.raw.once('close', release)
         return sendFileView(reply, stored, bytes)

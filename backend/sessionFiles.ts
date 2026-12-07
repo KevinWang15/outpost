@@ -1,6 +1,12 @@
-import { maxSessionFiles, parseSessionFile, type SessionFile } from '../shared/sessionFiles'
+import {
+  maxSessionFileBytes,
+  maxSessionFiles,
+  sessionFileSizeError,
+  parseSessionFile,
+  type SessionFile,
+} from '../shared/sessionFiles'
 import { AppError } from './errors'
-import { upload, type TargetContext } from './sessions'
+import type { TargetContext } from './sessions'
 
 /** A session's files on its machine, over the machine connection. File bytes
  * travel as streams and never enter a terminal or the model's context. */
@@ -15,8 +21,9 @@ export class SessionFileClient {
   }
   /** Store a file sent to the session's agent. */
   async receive({ machine }: TargetContext, id: string, name: string, data: Buffer, signal: AbortSignal) {
+    if (data.length > maxSessionFileBytes) throw new AppError(sessionFileSizeError, 413)
     const stream = await machine.open('file-receive', { session: id, name, size: data.length }, signal)
-    return parseSessionFile(await upload(stream, data, signal))
+    return parseSessionFile(await stream.upload(data, signal))
   }
   /** A file's bytes, refused before they arrive when it is larger than `limit`. */
   async read({ machine }: TargetContext, id: string, fileId: string, signal: AbortSignal, limit = Infinity) {

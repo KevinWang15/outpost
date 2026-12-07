@@ -26,6 +26,7 @@ import {
 import { BoundedWriter } from '../shared/node/boundedWriter'
 import { FrameDecoder, terminalControl, terminalFrame } from '../shared/node/terminalFrames'
 import { terminalService } from '../shared/terminalService'
+import { maxSessionFileBytes, sessionFileSizeError } from '../shared/sessionFiles'
 import { errorDetails } from '../shared/errors'
 import { request } from './drivers'
 import { eventsDirectory, readEvents } from './events'
@@ -212,6 +213,7 @@ export async function serveNode(socketName: string) {
       },
       async 'file-receive'(stream: number, args: FileReceiveArgs) {
         if (!Number.isSafeInteger(args.size) || args.size < 0) throw new RegistryError('Invalid file size', 400)
+        if (args.size > maxSessionFileBytes) throw new RegistryError(sessionFileSizeError, 413)
         const stored = new StoredFile(args.session, args.name, 'received')
         uploads.add(stored)
         let received = 0

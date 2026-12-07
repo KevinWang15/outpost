@@ -410,8 +410,8 @@ export class ChatHub implements HubRuntime {
   channelFiles(owner: Owner, channelId: string) {
     return this.channels.channelFiles(owner, channelId)
   }
-  readChannelFile(owner: Owner, channelId: string, fileId: string) {
-    return this.channels.readChannelFile(owner, channelId, fileId)
+  readChannelFile(owner: Owner, channelId: string, fileId: string, limit?: number) {
+    return this.channels.readChannelFile(owner, channelId, fileId, limit)
   }
   saveSchedule(owner: Owner, input: ScheduleInput) {
     return this.schedules.saveSchedule(owner, input)

@@ -942,8 +942,9 @@ message (`source: received`), and files uploaded from a terminal
 to a private temporary directory, checks the size (and, when publishing, that
 the source did not change), then publishes content and metadata together by
 atomic rename. Per-session locks serialize quota checks and removal without
-holding the session registry lock through file transfer. Limits are 32 MiB per
-file (512 MiB for uploads) and 100 files / 2 GiB per managed session. File IDs are random
+holding the session registry lock through file transfer. Published files and chat
+attachments can be up to 256 MiB each, and terminal uploads can be up to 512 MiB
+each. A managed session holds up to 100 files totaling at most 2 GiB. File IDs are random
 identifiers; clients never provide remote filesystem paths for download or
 removal. A `file-receive` stream stores exactly the declared number of bytes;
 a `file-read` stream sends one file's metadata, then its bytes. Removing a file

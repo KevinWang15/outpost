@@ -49,7 +49,9 @@ export function workspaceRoutes(
           added.kind === 'ssh'
             ? `${added.user}@${added.host}`
             : added.kind === 'wsl'
-              ? `WSL · ${added.distro}`
+              ? added.user
+                ? `${added.user} in WSL (${added.distro})`
+                : `WSL · ${added.distro}`
               : machineSetupLabels[added.kind],
       },
     })

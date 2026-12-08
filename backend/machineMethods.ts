@@ -17,11 +17,8 @@ export async function availableMachineMethods(
     if (!existing.some(machine => machine.kind === 'local')) {
       methods.push({ kind: 'local' })
     }
-    const existingWsl = new Set(
-      existing.filter(machine => machine.kind === 'wsl').map(machine => machine.distro.toLowerCase()),
-    )
     const listDistros = discovery.listWslDistros ?? listWslDistros
-    const distros = (await listDistros()).filter(distro => !existingWsl.has(distro.toLowerCase()))
+    const distros = await listDistros()
     if (distros.length > 0) {
       methods.push({ kind: 'wsl', distros })
     }

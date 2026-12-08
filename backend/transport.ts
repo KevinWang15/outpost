@@ -192,7 +192,15 @@ class WslTransport implements Transport {
   shell(script: string): Command {
     return {
       executable: wslExecutable(),
-      args: ['-d', this.target.distro, '--exec', 'sh', '-c', script],
+      args: [
+        '-d',
+        this.target.distro,
+        ...(this.target.user ? ['-u', this.target.user] : []),
+        '--exec',
+        'sh',
+        '-c',
+        script,
+      ],
       label: this.label,
     }
   }

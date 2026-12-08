@@ -140,7 +140,9 @@ export class HistoryHub {
           : target.kind === 'local'
             ? 'localhost'
             : target.kind === 'wsl'
-              ? `wsl:${target.distro}`
+              ? target.user
+                ? `wsl:${target.user}@${target.distro}`
+                : `wsl:${target.distro}`
               : target.name,
     }))
     for (const id of account.states.keys()) if (!targets.some(target => target.id === id)) account.states.delete(id)

@@ -96,6 +96,7 @@ const registry: { [K in MachineKind]: MachineMethodSpec<K> } = {
       kind: 'wsl',
       name: formText(data, 'name'),
       distro: formText(data, 'distro'),
+      ...(formText(data, 'user') && { user: formText(data, 'user') }),
     }),
   },
   ssh: {

@@ -8,7 +8,6 @@ import type { DesktopAccount } from '../shared/desktopAuth'
 import { isLoopbackAddress, isLoopbackName, parseHostHeader, parseOriginHeader } from './loopback'
 import type { SshIdentity } from './transport'
 import { Workspace } from './workspace'
-import { defaultWslDistro } from './wsl'
 
 /** Who a request or terminal connection belongs to. `loginId` ties hosted
  * grants to one login so signing out revokes them. */
@@ -80,11 +79,7 @@ export class LocalDeployment implements Deployment {
   ) {
     this.store = new Workspace(directory)
   }
-  static async open(
-    directory: string,
-    machineOrigin?: string,
-    options?: { seedLocal?: boolean; hostname?: string; wslDistro?: string | null },
-  ) {
+  static async open(directory: string, machineOrigin?: string, options?: { seedLocal?: boolean; hostname?: string }) {
     if (machineOrigin) {
       const address = new URL(machineOrigin)
       if (address.protocol !== 'https:' || address.origin !== machineOrigin || isLoopbackName(address.hostname))
@@ -92,8 +87,7 @@ export class LocalDeployment implements Deployment {
     }
     const deployment = new LocalDeployment(directory, await serverSecret(directory), machineOrigin)
     if (options?.seedLocal) {
-      const wslDistro = options.wslDistro !== undefined ? options.wslDistro : await defaultWslDistro()
-      await deployment.store.seedLocalIfNew(options.hostname ?? osHostname(), { wslDistro })
+      await deployment.store.seedLocalIfNew(options.hostname ?? osHostname())
     }
     return deployment
   }

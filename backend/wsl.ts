@@ -64,13 +64,3 @@ export async function listWslDistros(options?: {
     return []
   }
 }
-
-/** Returns the default user WSL distribution name on Windows, or `null` if none is installed. */
-export async function defaultWslDistro(options?: {
-  platform?: NodeJS.Platform
-  executable?: string
-  timeoutMs?: number
-}): Promise<string | null> {
-  const distros = await listWslDistros(options)
-  return distros[0] ?? null
-}

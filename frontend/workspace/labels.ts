@@ -20,7 +20,9 @@ export const address = (target: Target) =>
       : target.kind === 'wsl'
         ? target.environment?.username
           ? `${target.environment.username} in WSL (${target.distro})`
-          : `WSL · ${target.distro}`
+          : target.user
+            ? `${target.user} in WSL (${target.distro})`
+            : `WSL · ${target.distro}`
         : target.environment?.username
           ? `${target.environment.username} on the Outpost server`
           : machineSetupLabels.local

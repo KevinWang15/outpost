@@ -4,7 +4,11 @@ import type { MachineMethodOption } from '../../shared/model'
 import AccountKey from '../auth/AccountKey'
 import type { MachineKind, MethodOption } from './machineMethods'
 
-const defaultWslName = (distro: string) => (distro ? `${distro} (WSL)` : '')
+const defaultWslName = (distro: string, user = '') => {
+  if (!distro) return ''
+  const trimmed = user.trim()
+  return trimmed ? `${distro} (WSL · ${trimmed})` : `${distro} (WSL)`
+}
 
 function NameField({ defaultValue, placeholder = 'dev-box' }: { defaultValue?: string; placeholder?: string }) {
   return (
@@ -17,10 +21,12 @@ function NameField({ defaultValue, placeholder = 'dev-box' }: { defaultValue?: s
 
 function WslFields({ option, draft }: { option: MethodOption<'wsl'>; draft: Record<string, string> }) {
   const initialDistro = draft.distro && option.distros.includes(draft.distro) ? draft.distro : (option.distros[0] ?? '')
+  const initialUser = draft.user ?? ''
   const [distro, setDistro] = useState(initialDistro)
-  const [name, setName] = useState(() => draft.name ?? defaultWslName(initialDistro))
+  const [user, setUser] = useState(initialUser)
+  const [name, setName] = useState(() => draft.name ?? defaultWslName(initialDistro, initialUser))
   const [customName, setCustomName] = useState(() =>
-    Boolean(draft.name && draft.name !== defaultWslName(initialDistro)),
+    Boolean(draft.name && draft.name !== defaultWslName(initialDistro, initialUser)),
   )
 
   return (
@@ -34,7 +40,7 @@ function WslFields({ option, draft }: { option: MethodOption<'wsl'>; draft: Reco
           onChange={event => {
             const nextDistro = event.target.value
             setDistro(nextDistro)
-            if (!customName) setName(defaultWslName(nextDistro))
+            if (!customName) setName(defaultWslName(nextDistro, user))
           }}
         >
           {option.distros.map(item => (
@@ -46,6 +52,28 @@ function WslFields({ option, draft }: { option: MethodOption<'wsl'>; draft: Reco
         <small>Outpost connects directly through wsl.exe without requiring SSH.</small>
       </label>
       <label className="field">
+        <span className="label">
+          User <em>optional</em>
+        </span>
+        <input
+          name="user"
+          spellCheck={false}
+          autoCapitalize="off"
+          maxLength={32}
+          pattern="[A-Za-z_][A-Za-z0-9._-]*"
+          value={user}
+          onChange={event => {
+            const nextUser = event.target.value
+            setUser(nextUser)
+            if (!customName) setName(defaultWslName(distro, nextUser))
+          }}
+          placeholder="Default WSL user (e.g. root)"
+        />
+        <small>
+          Leave blank for the distribution’s default user, or enter a Linux user such as root (no password required).
+        </small>
+      </label>
+      <label className="field">
         <span className="label">Name</span>
         <input
           name="name"
@@ -55,7 +83,7 @@ function WslFields({ option, draft }: { option: MethodOption<'wsl'>; draft: Reco
           onChange={event => {
             const nextName = event.target.value
             setName(nextName)
-            setCustomName(Boolean(nextName.trim() && nextName !== defaultWslName(distro)))
+            setCustomName(Boolean(nextName.trim() && nextName !== defaultWslName(distro, user)))
           }}
           placeholder="Ubuntu (WSL)"
         />

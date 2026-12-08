@@ -46,6 +46,8 @@ const wsl = {
   kind: Type.Literal('wsl'),
   name,
   distro: Type.String({ minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._ -]+$' }),
+  /** Optional Linux user (`wsl.exe -u <user>`); omitted uses the distribution's default user. */
+  user: Type.Optional(Type.String({ minLength: 1, maxLength: 32, pattern: '^[A-Za-z_][A-Za-z0-9._-]*$' })),
 }
 const outbound = { kind: Type.Literal('outbound'), name }
 export const environment = Type.Object(

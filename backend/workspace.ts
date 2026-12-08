@@ -38,12 +38,14 @@ export class Workspace {
   }
   private async read(): Promise<WorkspaceFile> {
     const data = await readStateFile(this.path, { version: 3, targets: [] }, validFile)
-    const wslDistros = data.targets.filter(target => target.kind === 'wsl').map(target => target.distro.toLowerCase())
+    const wslKeys = data.targets
+      .filter(target => target.kind === 'wsl')
+      .map(target => `${target.distro.toLowerCase()}\0${target.user ?? ''}`)
     if (
       new Set(data.targets.map(target => target.id)).size !== data.targets.length ||
       new Set(data.targets.map(target => target.name.toLowerCase())).size !== data.targets.length ||
       data.targets.filter(target => target.kind === 'local').length > 1 ||
-      new Set(wslDistros).size !== wslDistros.length
+      new Set(wslKeys).size !== wslKeys.length
     ) {
       throw new AppError('Duplicate machines in workspace.json. No data was modified.', 409)
     }
@@ -96,9 +98,19 @@ export class Workspace {
         throw new AppError('The Outpost server is already in this workspace.', 409)
       if (
         target.kind === 'wsl' &&
-        data.targets.some(item => item.kind === 'wsl' && item.distro.toLowerCase() === target.distro.toLowerCase())
+        data.targets.some(
+          item =>
+            item.kind === 'wsl' &&
+            item.distro.toLowerCase() === target.distro.toLowerCase() &&
+            (item.user ?? '') === (target.user ?? ''),
+        )
       )
-        throw new AppError(`WSL distribution "${target.distro}" is already in this workspace.`, 409)
+        throw new AppError(
+          target.user
+            ? `WSL distribution "${target.distro}" as "${target.user}" is already in this workspace.`
+            : `WSL distribution "${target.distro}" is already in this workspace.`,
+          409,
+        )
       if (data.targets.some(item => item.id === target.id))
         throw new AppError('A machine with this ID already exists', 409)
       if (data.targets.some(item => item.name.toLowerCase() === target.name.toLowerCase()))
@@ -121,9 +133,8 @@ export class Workspace {
       data.targets = data.targets.filter(item => item.id !== id)
     })
   }
-  /** Seed this computer (and optionally its default Windows WSL distro) once on a brand-new workspace.
-   * No-op once workspace.json exists. */
-  seedLocalIfNew(rawName: string, options?: { wslDistro?: string | null }): Promise<Target | null> {
+  /** Seed this computer once on a brand-new workspace. No-op once workspace.json exists. */
+  seedLocalIfNew(rawName: string): Promise<Target | null> {
     const work = this.queue.then(async () => {
       await mkdir(this.directory, { recursive: true, mode: 0o700 })
       await chmod(this.directory, 0o700)
@@ -150,24 +161,7 @@ export class Workspace {
       }
       validateSettings(localTarget)
       this.deploymentPolicy?.(localTarget)
-      const targets: Target[] = [localTarget]
-      const distro = options?.wslDistro?.trim()
-      if (distro) {
-        const wslNameBase = `${distro} (WSL)`.slice(0, 80)
-        const wslName =
-          wslNameBase.toLowerCase() === localTarget.name.toLowerCase() ? `${distro} WSL`.slice(0, 80) : wslNameBase
-        const wslTarget: Target = {
-          kind: 'wsl',
-          id: randomUUID(),
-          name: wslName,
-          distro,
-          createdAt: now,
-        }
-        validateSettings(wslTarget)
-        this.deploymentPolicy?.(wslTarget)
-        targets.push(wslTarget)
-      }
-      await writeJsonFile(this.path, { version: 3, targets } satisfies WorkspaceFile)
+      await writeJsonFile(this.path, { version: 3, targets: [localTarget] } satisfies WorkspaceFile)
       return localTarget
     })
     this.queue = work.catch(() => {})

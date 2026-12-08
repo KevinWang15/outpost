@@ -1,7 +1,7 @@
 import type { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { terminalService } from '../../shared/terminalService'
-import { refreshTerminalMetrics } from '../../shared/terminalCheckpoint'
+import { refreshTerminalMetrics } from './xtermHelpers'
 
 /** Measure the local viewport; only the ordered connection stream resizes the
  * terminal buffer. Cell metrics can change without a container resize (DPI,

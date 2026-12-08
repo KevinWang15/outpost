@@ -5,7 +5,7 @@ import type { CheckpointBuffer } from "./CheckpointBuffer";
  * Clean engine-neutral Checkpoint v1 streamed from `outpost-vt` to both Desktop (`alacritty_terminal`)
  * and Web (`xterm.js`) without xterm 6.0 packed-cell bitfields.
  */
-export type Checkpoint = { "phase": "begin", version: number, cols: number, rows: number, alt_screen: boolean, title?: string | null, } | { "phase": "data", buffer: CheckpointBuffer, data: string, } | { "phase": "end", 
+export type Checkpoint = { "phase": "begin", version: number, cols: number, rows: number, altScreen: boolean, title?: string | null, } | { "phase": "data", buffer: CheckpointBuffer, data: string, } | { "phase": "end", 
 /**
  * Final VT control suffix restoring exact cursor, saved cursor, margins, modes, and tab stops.
  */

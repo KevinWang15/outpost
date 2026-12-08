@@ -1,6 +1,6 @@
 import type { Terminal } from '@xterm/xterm'
 import { fitImage, inlineImageOsc, parseImageCommand } from '../../shared/inlineImages'
-import { imageLinks, placeImage, removeImages, rowImageTiles, terminalCellSize } from '../../shared/terminalCheckpoint'
+import { imageLinks, placeImage, removeImages, rowImageTiles, terminalCellSize } from './xtermHelpers'
 import type { ViewedImage } from '../files/ImageViewer'
 
 const maxAutoRetries = 3

@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const TERMINAL_PROTOCOL_VERSION: u32 = 1;
+pub const CHECKPOINT_VERSION: u8 = 1;
+pub const MAX_CHECKPOINT_CHUNK_BYTES: usize = 64 * 1024;
 pub const DEFAULT_SCROLLBACK: u32 = 10_000;
 pub const MAX_SCROLLBACK_LINES: u32 = 1_000_000;
 pub const MAX_TERMINAL_COLS: u16 = 400;
@@ -146,6 +148,7 @@ pub enum CloseReason {
 #[serde(tag = "phase", rename_all = "lowercase")]
 pub enum Checkpoint {
     /// Begins a restore, resetting the viewer to `cols × rows` and applying initial palette/modes.
+    #[serde(rename_all = "camelCase")]
     Begin {
         version: u8,
         cols: u16,

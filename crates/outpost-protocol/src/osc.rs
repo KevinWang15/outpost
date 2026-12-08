@@ -203,6 +203,59 @@ fn valid_ssh_id(s: &str) -> bool {
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
+pub fn parse_ssh_remote_payload(data: &str) -> Option<SshRemoteMessage> {
+    if data.len() > MAX_SSH_BRIDGE_PAYLOAD_BYTES {
+        return None;
+    }
+    let encoded = data.strip_prefix(SSH_BRIDGE_PREFIX)?.trim_end_matches('=');
+    if encoded.is_empty() {
+        return None;
+    }
+    let bytes = URL_SAFE_NO_PAD.decode(encoded.as_bytes()).ok()?;
+    let msg: SshRemoteMessage = serde_json::from_slice(&bytes).ok()?;
+    match &msg {
+        SshRemoteMessage::Ready { v, session, .. } => {
+            if *v != 1 || !valid_ssh_id(session) {
+                return None;
+            }
+        }
+        SshRemoteMessage::Bye { v, session } => {
+            if *v != 1 || !valid_ssh_id(session) {
+                return None;
+            }
+        }
+        SshRemoteMessage::Shell { v } => {
+            if *v != 1 {
+                return None;
+            }
+        }
+        SshRemoteMessage::ImgAck { v, id, next, chunk_size } => {
+            if *v != 1 || !valid_ssh_id(id) || *next > MAX_IMAGE_BYTES {
+                return None;
+            }
+            if let Some(sz) = chunk_size
+                && !(512..=SSH_IMAGE_CHUNK_BYTES).contains(sz)
+            {
+                return None;
+            }
+        }
+        SshRemoteMessage::ImgDone { v, id, ok, delivery, message } => {
+            if *v != 1 || !valid_ssh_id(id) {
+                return None;
+            }
+            if *ok && delivery.is_none() {
+                return None;
+            }
+            if let Some(m) = message
+                && m.len() > 512
+            {
+                return None;
+            }
+        }
+    }
+    Some(msg)
+}
+
 pub fn parse_ssh_desktop_payload(data: &str) -> Option<SshDesktopMessage> {
     if data.len() > MAX_SSH_BRIDGE_PAYLOAD_BYTES {
         return None;

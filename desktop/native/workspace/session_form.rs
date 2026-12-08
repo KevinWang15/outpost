@@ -1157,23 +1157,43 @@ impl Workspace {
         });
     }
 
+    pub(super) fn incompatible_provider_warning(&self) -> Option<String> {
+        if self.form.tool.is_empty() || self.form.provider.is_empty() {
+            return None;
+        }
+        let api_id = items(&self.form.options["providers"])
+            .into_iter()
+            .find(|p| strval(p, "id") == self.form.provider)
+            .map(|p| strval(p, "api"))?;
+        let tool_name = harness_label(&self.form.tool);
+        super::providers::provider_compatibility_warning(&api_id, &self.form.tool, tool_name)
+    }
+
     pub(super) fn sync_provider_select(&mut self, cx: &mut Context<Self>) {
         let mut options = vec![ComboBoxOption::new(String::new(), "Default · tool’s own provider")
             .icon(LucideIcon::Server)];
         let listed = items(&self.form.options["providers"]);
+        let tool_name = if self.form.tool.is_empty() {
+            "the coding tool"
+        } else {
+            harness_label(&self.form.tool)
+        };
         for provider in listed {
             let api_id = strval(provider, "api");
             let api = super::providers::provider_api_label(&api_id);
             let compatible = self.form.tool.is_empty()
                 || super::providers::provider_supports_tool(&api_id, &self.form.tool);
-            let suffix = if compatible { "" } else { " · incompatible" };
-            options.push(
-                ComboBoxOption::new(
-                    strval(provider, "id"),
-                    format!("{} · {api}{suffix}", strval(provider, "name")),
-                )
-                .icon(if compatible { LucideIcon::Server } else { LucideIcon::CircleExclamationPoint }),
-            );
+            let mut opt = ComboBoxOption::new(
+                strval(provider, "id"),
+                format!("{} · {api}", strval(provider, "name")),
+            )
+            .icon(if compatible { LucideIcon::Server } else { LucideIcon::CircleExclamationPoint });
+            if !compatible {
+                opt = opt
+                    .description(format!("Incompatible with {tool_name}"))
+                    .disabled(true);
+            }
+            options.push(opt);
         }
         let chosen = self.form.provider.clone();
         if !chosen.is_empty() && !listed.iter().any(|p| strval(p, "id") == chosen) {
@@ -1930,14 +1950,7 @@ impl Workspace {
             );
         }
         let provider_problem = self.form.field_problem("provider", cx);
-        let chosen_provider_api = items(&self.form.options["providers"])
-            .into_iter()
-            .find(|p| strval(p, "id") == self.form.provider)
-            .map(|p| strval(p, "api"));
-        let provider_warning = chosen_provider_api
-            .as_deref()
-            .filter(|_| !self.form.tool.is_empty())
-            .and_then(|api| super::providers::provider_compatibility_warning(api, &self.form.tool, &tool_name));
+        let provider_warning = self.incompatible_provider_warning();
         let tool_protocol_hint = (!self.form.tool.is_empty())
             .then(|| super::providers::tool_provider_hint(&self.form.tool, &tool_name));
         let (provider_hint, provider_hint_color) = if let Some(warning) = provider_warning {
@@ -2327,6 +2340,9 @@ impl Workspace {
                 "Saving…"
             }),
             Some(e) if !e.loaded => Some("Loading session settings…"),
+            Some(_) if !self.form.source_open && self.incompatible_provider_warning().is_some() => {
+                Some("Choose a compatible provider or Default.")
+            }
             Some(_) => None,
             None if self.form.targets.is_null() => Some(if self.form.lookup_failed {
                 "Could not load machines."
@@ -2342,6 +2358,9 @@ impl Workspace {
             None if !missing.is_empty() => Some("Set up machine software first."),
             None if self.form.tool.is_empty() => {
                 Some("Install a coding tool on this machine first.")
+            }
+            _ if !self.form.source_open && self.incompatible_provider_warning().is_some() => {
+                Some("Choose a compatible provider or Default.")
             }
             None => None,
         };

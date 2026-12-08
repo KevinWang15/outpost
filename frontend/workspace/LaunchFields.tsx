@@ -208,9 +208,9 @@ export default function LaunchFields({
           {(providers ?? []).map(provider => {
             const compatible = !tool || providerSupportsTool(provider.api, tool)
             return (
-              <option key={provider.id} value={provider.id}>
+              <option key={provider.id} value={provider.id} disabled={!compatible}>
                 {provider.name} · {providerApiLabels[provider.api]}
-                {compatible ? '' : ' (incompatible protocol)'}
+                {compatible ? '' : ' (incompatible)'}
               </option>
             )
           })}

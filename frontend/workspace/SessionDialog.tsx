@@ -1,7 +1,8 @@
 import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Download, LoaderCircle } from 'lucide-react'
 import { coreSoftware, type Session, type SessionInput, type SoftwareId, type Target } from '../../shared/model'
-import type { ProviderChoice } from '../../shared/providers'
+import { providerCompatibilityWarning, type ProviderChoice } from '../../shared/providers'
+import { FieldError } from '../../shared/errors'
 import { harnessLabel, type HarnessId } from '../../shared/harnesses'
 import { ToolIcon } from '../ui/ToolIcon'
 import { Confirm, Dialog } from '../ui/Dialog'
@@ -91,6 +92,8 @@ export default function SessionDialog({
   const branchId = useId()
   const [copied, setCopied] = useState('')
   const copyId = useId()
+  const chosenProvider = (providers ?? []).find(provider => provider.id === launch.provider)
+  const providerProblem = chosenProvider && tool ? providerCompatibilityWarning(chosenProvider, tool) : null
   const available = target && Boolean(tool)
   const coreSetupRunning = settingUpTools.some(id => coreSoftware.includes(id))
   const installable = onSetupTool ? unavailableTools : []
@@ -107,6 +110,7 @@ export default function SessionDialog({
     let input: SessionInput | null = null
     try {
       if (!tool) throw new Error('Install a coding tool on this machine first.')
+      if (providerProblem) throw new FieldError(providerProblem, 'provider')
       input = newSessionInput(
         {
           tool,
@@ -141,7 +145,11 @@ export default function SessionDialog({
           <button className="button" type="button" disabled={busy} onClick={onClose}>
             Cancel
           </button>
-          <button className="button primary" form="session-form" disabled={busy || !available}>
+          <button
+            className="button primary"
+            form="session-form"
+            disabled={busy || !available || Boolean(providerProblem)}
+          >
             {busy ? 'Creating…' : fork ? 'Fork session' : 'Create session'}
           </button>
         </>

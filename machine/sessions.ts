@@ -5,7 +5,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
-import { argsSelectSession, nativeIdHint } from '../shared/harnesses'
+import { argsSelectSession, nativeIdHint, type HarnessId } from '../shared/harnesses'
+import { providerCompatibilityWarning } from '../shared/providers'
 import {
   compareSessionsByRecency,
   type Conversation,
@@ -71,9 +72,13 @@ export async function getSession(id: unknown) {
   return describe(findSession(registry, id), registry)
 }
 
-function validLaunch({ env, args, mcpServers, proxy, provider }: LaunchSettings) {
+function validLaunch({ env, args, mcpServers, proxy, provider }: LaunchSettings, tool: HarnessId) {
   if (proxy) sessionProxy(proxy)
-  if (provider) sessionProvider(provider)
+  if (provider) {
+    const resolved = sessionProvider(provider)
+    const problem = providerCompatibilityWarning(resolved, tool)
+    if (problem) throw new RegistryError(problem, 400, { field: 'provider' })
+  }
   if (Buffer.byteLength(JSON.stringify({ env, args, mcpServers })) > 32 * 1024)
     throw new RegistryError('Environment variables, arguments and MCP servers must fit within 32 KiB.', 400)
   const problem = validateBashArgs(args)
@@ -155,7 +160,7 @@ async function create(input: Creation, creationKey?: string): Promise<Session> {
     }
     const name = input.name.trim()
     uniqueName(before, name)
-    validLaunch(input.launch)
+    validLaunch(input.launch, input.tool)
     const path = expandHomePath(input.rootDir)
     if (!isAbsolute(path))
       throw new RegistryError('Root directory must be absolute or begin with ~/', 400, { field: 'rootDir' })
@@ -256,14 +261,14 @@ export async function updateSession(id: unknown, update: SessionUpdate) {
     }
     if (update.delivery !== undefined) record.delivery = update.delivery
 
-    const { revision, ...currentLaunch } = record.config
-    const launch = launchOf({ ...currentLaunch, ...pick(update, launchKeys) })
-    const launchChanged = JSON.stringify(launch) !== JSON.stringify(launchOf(currentLaunch))
-    if (launchChanged) validLaunch(launch)
-
     const previousTool = record.tool
     const nextTool = update.tool ?? record.tool
     const toolChanged = nextTool !== previousTool
+
+    const { revision, ...currentLaunch } = record.config
+    const launch = launchOf({ ...currentLaunch, ...pick(update, launchKeys) })
+    const launchChanged = JSON.stringify(launch) !== JSON.stringify(launchOf(currentLaunch))
+    if (launchChanged || toolChanged) validLaunch(launch, nextTool)
     const nextRootDir = resolvedRootDir ?? record.rootDir
     const rootDirChanged = nextRootDir !== record.rootDir
     const previousConversation = current(record)?.id ?? null

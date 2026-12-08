@@ -272,6 +272,8 @@ pub(super) struct ProviderView {
     base_url: String,
     #[serde(deserialize_with = "Option::deserialize")]
     model: Option<String>,
+    #[serde(default)]
+    skip_tls_verify: bool,
     has_api_key: bool,
 }
 

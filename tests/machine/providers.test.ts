@@ -394,3 +394,26 @@ test('harness protocol compatibility helpers match single- and multi-protocol to
   )
   assert.equal(providerCompatibilityWarning({ name: 'OpenAI GW', api: 'openai-responses' }, 'codex'), null)
 })
+
+test('createSession and updateSession reject incompatible provider protocols', async t => {
+  const home = machine(t)
+  tools(t, home)
+  const anthropic = await saveProvider(anthropicInput)
+  await assert.rejects(
+    createSession({ name: 'Wrong Protocol', rootDir: home, tool: 'codex', provider: anthropic.id }),
+    (error: Error & { field?: string }) =>
+      error.field === 'provider' && /Codex uses OpenAI \(Responses\), not Anthropic/.test(error.message),
+  )
+
+  const claudeSession = await createSession({
+    name: 'Claude OK',
+    rootDir: home,
+    tool: 'claude',
+    provider: anthropic.id,
+  })
+  await assert.rejects(
+    updateSession(claudeSession.id, { revision: claudeSession.config.revision, tool: 'codex' }),
+    (error: Error & { field?: string }) =>
+      error.field === 'provider' && /Codex uses OpenAI \(Responses\), not Anthropic/.test(error.message),
+  )
+})

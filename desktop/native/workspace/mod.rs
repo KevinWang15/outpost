@@ -1513,6 +1513,7 @@ impl Workspace {
     fn form_ready(&self) -> bool {
         !self.form.busy
             && !self.form.tool.is_empty()
+            && (self.form.source_open || self.incompatible_provider_warning().is_none())
             && match &self.form.editing {
                 Some(editing) => editing.loaded,
                 None => {

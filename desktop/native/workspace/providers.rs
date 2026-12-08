@@ -158,10 +158,14 @@ impl Workspace {
         self.call(self.providers.scope("providers"));
     }
 
-    /// Back to the session form, choosing any provider added here.
+    /// Back to the session form, choosing any compatible provider added here.
     pub(super) fn close_providers(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(added) = self.providers.added.take()
-            && items(&self.form.options["providers"]).iter().any(|p| p["id"] == added.as_str())
+            && let Some(entry) = items(&self.form.options["providers"])
+                .into_iter()
+                .find(|p| p["id"] == added.as_str())
+            && (self.form.tool.is_empty()
+                || provider_supports_tool(&strval(entry, "api"), &self.form.tool))
         {
             self.form.provider = added;
         }

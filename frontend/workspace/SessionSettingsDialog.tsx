@@ -1,7 +1,8 @@
 import { useId, useRef, useState, type FormEvent } from 'react'
 import { Braces, ListChecks, RotateCcw, X } from 'lucide-react'
 import type { Session, SessionSettings, SessionUpdate } from '../../shared/model'
-import type { ProviderChoice } from '../../shared/providers'
+import { providerCompatibilityWarning, type ProviderChoice } from '../../shared/providers'
+import { FieldError } from '../../shared/errors'
 import { harnessIds, harnessLabel, previewStartCommand, supportsTerminal, type HarnessId } from '../../shared/harnesses'
 import { Dialog } from '../ui/Dialog'
 import { useShowError } from '../ui/error-context'
@@ -113,11 +114,15 @@ export default function SessionSettingsDialog({
     }
   }
 
+  const chosenProvider = (providers ?? []).find(provider => provider.id === launch.provider)
+  const providerProblem = source === null && chosenProvider ? providerCompatibilityWarning(chosenProvider, tool) : null
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy) return
     errors.clear()
     try {
+      if (providerProblem) throw new FieldError(providerProblem, 'provider')
       const settings = source === null ? formSettings(fields(), launch) : parseSource(source)
       const { update, restart } = settingsChange(session, settings)
       if (!update) {
@@ -206,7 +211,7 @@ export default function SessionSettingsDialog({
           <button className="button" type="button" disabled={busy} onClick={onClose}>
             Cancel
           </button>
-          <button className="button primary" form="session-settings" disabled={busy}>
+          <button className="button primary" form="session-settings" disabled={busy || Boolean(providerProblem)}>
             {busy ? 'Saving…' : 'Save'}
           </button>
         </>

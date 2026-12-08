@@ -3,6 +3,7 @@
 // default model ID. Stored owner-only on the machine; clients never see tokens.
 import Type, { type Static } from 'typebox'
 import { Value } from 'typebox/value'
+import { harnessLabel, type HarnessId } from './harnesses'
 
 export const providerApis = ['anthropic', 'openai-responses', 'openai-completions', 'gemini'] as const
 export type ProviderApi = (typeof providerApis)[number]
@@ -11,6 +12,43 @@ export const providerApiLabels: Record<ProviderApi, string> = {
   'openai-responses': 'OpenAI (Responses)',
   'openai-completions': 'OpenAI (Chat Completions)',
   gemini: 'Google Gemini',
+}
+
+/** Which wire protocols each coding tool natively supports for 3rd-party providers. */
+export const harnessProviderApis: Record<HarnessId, readonly ProviderApi[]> = {
+  claude: ['anthropic'],
+  codex: ['openai-responses'],
+  kimi: ['openai-completions', 'anthropic'],
+  deepseek: ['anthropic', 'openai-responses', 'openai-completions'],
+  antigravity: ['openai-completions', 'gemini'],
+  pi: ['anthropic', 'openai-responses', 'openai-completions', 'gemini'],
+  omp: ['anthropic', 'openai-responses', 'openai-completions', 'gemini'],
+  nex: ['openai-completions'],
+}
+
+export function providerSupportsTool(api: ProviderApi, tool: HarnessId): boolean {
+  return harnessProviderApis[tool].includes(api)
+}
+
+function listLabels(apis: readonly ProviderApi[]) {
+  const names = apis.map(api => providerApiLabels[api])
+  if (names.length <= 1) return names[0] ?? ''
+  if (names.length === 2) return `${names[0]} or ${names[1]}`
+  return `${names.slice(0, -1).join(', ')}, or ${names.at(-1)}`
+}
+
+/** Short guidance shown under a session's provider picker for the selected coding tool. */
+export function toolProviderHint(tool: HarnessId): string {
+  return `${harnessLabel(tool)} uses ${listLabels(harnessProviderApis[tool])}.`
+}
+
+/** Warning shown when a session picks a provider whose protocol does not match its coding tool. */
+export function providerCompatibilityWarning(
+  provider: Pick<ProviderChoice, 'name' | 'api'>,
+  tool: HarnessId,
+): string | null {
+  if (providerSupportsTool(provider.api, tool)) return null
+  return `${harnessLabel(tool)} uses ${listLabels(harnessProviderApis[tool])}, not ${providerApiLabels[provider.api]}.`
 }
 
 /** How sessions and clients name a provider. */
@@ -33,12 +71,13 @@ const fields = {
   api: Type.Enum(providerApis),
   baseUrl,
   model: Type.Union([plain(200), Type.Null()]),
+  skipTlsVerify: Type.Optional(Type.Boolean()),
 }
 const strict = { additionalProperties: false } as const
 
 /** A provider as the machine stores it, API token included. */
 export const providerSchema = Type.Object({ id: providerId, ...fields, apiKey: plain(4096) }, strict)
-export type Provider = Static<typeof providerSchema>
+export type Provider = Omit<Static<typeof providerSchema>, 'skipTlsVerify'> & { skipTlsVerify: boolean }
 
 /** A provider as clients see it: never the API token. */
 export type ProviderView = Omit<Provider, 'apiKey'> & { hasApiKey: boolean }
@@ -49,6 +88,7 @@ export type ProviderInput = Static<typeof providerInputSchema>
 
 export const providerView = ({ apiKey, ...provider }: Provider): ProviderView => ({
   ...provider,
+  skipTlsVerify: Boolean(provider.skipTlsVerify),
   hasApiKey: apiKey.length > 0,
 })
 
@@ -59,6 +99,7 @@ export interface ProviderForm {
   baseUrl: string
   apiKey: string
   model: string
+  skipTlsVerify: boolean
 }
 
 /** What a provider form saves. On an edit, an empty API key field keeps the stored token. */
@@ -69,6 +110,7 @@ export function providerFormInput(form: ProviderForm, editing: boolean): Provide
     api: form.api,
     baseUrl: form.baseUrl.trim(),
     model: form.model.trim() || null,
+    skipTlsVerify: Boolean(form.skipTlsVerify),
     ...(apiKey ? { apiKey } : editing ? {} : { apiKey: '' }),
   }
 }
@@ -79,6 +121,7 @@ export function providerSummary(provider: ProviderView) {
     providerApiLabels[provider.api],
     provider.baseUrl,
     ...(provider.model ? [`model ${provider.model}`] : []),
+    ...(provider.skipTlsVerify ? ['skip TLS'] : []),
   ].join(' · ')
 }
 

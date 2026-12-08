@@ -26,7 +26,7 @@ import {
 import { driverStatus } from './drivers'
 import { installSshHelpers } from './sshBridgeCore'
 import { sessionProxy } from './proxies'
-import { sessionProvider } from './providers'
+import { resolveProviderTlsEnv, sessionProvider } from './providers'
 
 type Driver = SessionBinding['driver']
 
@@ -162,6 +162,10 @@ export async function prepare(session: SessionRecord, driver: Driver) {
     provider,
   }
   const providerConfig: ProviderLaunch = provider ? await adapter.provider(launch, provider) : {}
+  if (provider?.skipTlsVerify) {
+    const tlsEnv = await resolveProviderTlsEnv(provider)
+    providerConfig.env = { ...tlsEnv, ...providerConfig.env }
+  }
   if (providerConfig.unset?.length) {
     for (const key of providerConfig.unset) {
       if (process.platform === 'win32') {

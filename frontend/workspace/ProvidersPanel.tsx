@@ -147,6 +147,7 @@ function ProviderDialog({
         baseUrl: text('baseUrl'),
         apiKey: text('apiKey'),
         model: text('model'),
+        skipTlsVerify: data.get('skipTlsVerify') === 'on',
       },
       provider !== null,
     )
@@ -199,6 +200,10 @@ function ProviderDialog({
               </option>
             ))}
           </select>
+          <small>
+            Outpost does not convert protocols — match the endpoint’s native protocol (Claude: Anthropic; Codex: OpenAI
+            Responses; Nex: OpenAI Chat Completions; Kimi, DeepSeek, Antigravity, Pi and omp support multiple).
+          </small>
         </label>
         <label className="field">
           <span className="label">Base URL</span>
@@ -210,6 +215,10 @@ function ProviderDialog({
             defaultValue={provider?.baseUrl}
             placeholder="https://gateway.example.com/v1"
           />
+        </label>
+        <label className="check">
+          <input type="checkbox" name="skipTlsVerify" defaultChecked={provider?.skipTlsVerify ?? false} />
+          Skip TLS certificate verification (trust self-signed or internal corporate gateways)
         </label>
         <label className="field">
           <span className="label">API token</span>

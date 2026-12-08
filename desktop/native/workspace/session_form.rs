@@ -437,6 +437,7 @@ impl SessionForm {
                     let next = values.first().cloned().unwrap_or_default();
                     if s.form.tool != next {
                         s.form.tool = next;
+                        s.sync_provider_select(cx);
                         s.form.follow_tool_conversation(cx);
                         s.request_start_command(cx);
                         cx.notify();
@@ -1163,12 +1164,15 @@ impl Workspace {
         for provider in listed {
             let api_id = strval(provider, "api");
             let api = super::providers::provider_api_label(&api_id);
+            let compatible = self.form.tool.is_empty()
+                || super::providers::provider_supports_tool(&api_id, &self.form.tool);
+            let suffix = if compatible { "" } else { " · incompatible" };
             options.push(
                 ComboBoxOption::new(
                     strval(provider, "id"),
-                    format!("{} · {api}", strval(provider, "name")),
+                    format!("{} · {api}{suffix}", strval(provider, "name")),
                 )
-                .icon(LucideIcon::Server),
+                .icon(if compatible { LucideIcon::Server } else { LucideIcon::CircleExclamationPoint }),
             );
         }
         let chosen = self.form.provider.clone();
@@ -1926,12 +1930,36 @@ impl Workspace {
             );
         }
         let provider_problem = self.form.field_problem("provider", cx);
-        let provider_hint = if items(&self.form.options["providers"]).is_empty() && !self.form.options.is_null() {
-            "This machine has no 3rd-party providers yet. Add one with Manage providers.".to_owned()
+        let chosen_provider_api = items(&self.form.options["providers"])
+            .into_iter()
+            .find(|p| strval(p, "id") == self.form.provider)
+            .map(|p| strval(p, "api"));
+        let provider_warning = chosen_provider_api
+            .as_deref()
+            .filter(|_| !self.form.tool.is_empty())
+            .and_then(|api| super::providers::provider_compatibility_warning(api, &self.form.tool, &tool_name));
+        let tool_protocol_hint = (!self.form.tool.is_empty())
+            .then(|| super::providers::tool_provider_hint(&self.form.tool, &tool_name));
+        let (provider_hint, provider_hint_color) = if let Some(warning) = provider_warning {
+            (warning, 0xe3b341)
+        } else if items(&self.form.options["providers"]).is_empty() && !self.form.options.is_null() {
+            (
+                match tool_protocol_hint {
+                    Some(h) => format!("{h} Add 3rd-party providers with Manage providers."),
+                    None => "This machine has no 3rd-party providers yet. Add one with Manage providers.".to_owned(),
+                },
+                0x7e7e7e,
+            )
         } else if self.form.provider.is_empty() {
-            format!("{tool_name} uses its own default provider and credentials.")
+            (
+                match tool_protocol_hint {
+                    Some(h) => format!("{h} Currently using {tool_name}’s default provider."),
+                    None => format!("{tool_name} uses its own default provider and credentials."),
+                },
+                0x7e7e7e,
+            )
         } else {
-            format!("{tool_name} uses this 3rd-party provider for this session.")
+            (format!("{tool_name} uses this 3rd-party provider for this session."), 0x7e7e7e)
         };
         let mut provider_label = row().w_full().justify_between().child(field_label("Provider"));
         if !self.form.target.is_empty() && (self.form.options.is_object() || editing.is_some_and(|e| e.loaded)) {
@@ -1951,7 +1979,7 @@ impl Workspace {
                 .child(provider_label)
                 .child(marked(styled_select(&self.form.provider_select), &provider_problem))
                 .children(provider_problem.map(|m| field_problem_note(m, &self.form.reveal)))
-                .child(text(provider_hint, 11.5, 0x7e7e7e)),
+                .child(text(provider_hint, 11.5, provider_hint_color)),
         );
         let proxy_problem = self.form.field_problem("proxy", cx);
         let proxy_hint = if items(&self.form.options["proxies"]).is_empty() && !self.form.options.is_null() {

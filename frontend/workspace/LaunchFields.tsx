@@ -3,7 +3,13 @@ import { ChevronRight, Plus, Trash2 } from 'lucide-react'
 import { appliesIn, harnessLabel, supportsTerminal, type HarnessId } from '../../shared/harnesses'
 import { envRow, type LaunchDraft } from '../../shared/sessionSettings'
 import type { ErrorField } from '../../shared/errors'
-import { providerApiLabels, type ProviderChoice } from '../../shared/providers'
+import {
+  providerApiLabels,
+  providerCompatibilityWarning,
+  providerSupportsTool,
+  toolProviderHint,
+  type ProviderChoice,
+} from '../../shared/providers'
 import { FieldMessage } from '../ui/FieldMessage'
 
 const where = (drivers: readonly string[]) =>
@@ -199,23 +205,35 @@ export default function LaunchFields({
           aria-invalid={invalid('provider')}
         >
           <option value="">Default · {label}’s own provider</option>
-          {(providers ?? []).map(provider => (
-            <option key={provider.id} value={provider.id}>
-              {provider.name} · {providerApiLabels[provider.api]}
-            </option>
-          ))}
+          {(providers ?? []).map(provider => {
+            const compatible = !tool || providerSupportsTool(provider.api, tool)
+            return (
+              <option key={provider.id} value={provider.id}>
+                {provider.name} · {providerApiLabels[provider.api]}
+                {compatible ? '' : ' (incompatible protocol)'}
+              </option>
+            )
+          })}
           {value.provider && providers && !providers.some(provider => provider.id === value.provider) && (
             <option value={value.provider}>A removed provider</option>
           )}
         </select>
         <FieldMessage text={errorFor('provider')} />
-        <small>
-          {providers && providers.length === 0
-            ? 'Add 3rd-party providers under Providers on the machine page.'
-            : value.provider
-              ? `${label} uses this 3rd-party provider for this session.`
-              : `${label} uses its own default provider and credentials.`}
-        </small>
+        {(() => {
+          const chosen = (providers ?? []).find(provider => provider.id === value.provider)
+          const warning = chosen && tool ? providerCompatibilityWarning(chosen, tool) : null
+          if (warning) return <small className="warning">{warning}</small>
+          const protocolHint = tool ? `${toolProviderHint(tool)} ` : ''
+          return (
+            <small>
+              {providers && providers.length === 0
+                ? `${protocolHint}Add 3rd-party providers under Providers on the machine page.`
+                : value.provider
+                  ? `${label} uses this 3rd-party provider for this session.`
+                  : `${protocolHint}Currently using ${label}’s default provider.`}
+            </small>
+          )
+        })()}
       </label>
       <label className="field" data-error-field="proxy">
         <span className="label">Proxy</span>

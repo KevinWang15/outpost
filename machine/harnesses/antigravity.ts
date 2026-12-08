@@ -402,6 +402,7 @@ export class Antigravity extends Harness {
       env: {
         AGY_LLM_GATEWAY_URL: provider.baseUrl,
         AGY_LLM_GATEWAY_API_KEY: provider.apiKey,
+        AGY_LLM_GATEWAY_WIRE_PROTOCOL: 'openai',
         ...(effectiveModel ? { AGY_LLM_GATEWAY_MODELS: effectiveModel } : {}),
       },
       ...(model ? { args: ['--model', model] } : {}),

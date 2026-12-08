@@ -118,6 +118,7 @@ export const providerForm = Type.Object(
         baseUrl: text(2048),
         apiKey: text(4096),
         model: text(256),
+        skipTlsVerify: Type.Optional(Type.Boolean()),
       },
       strict,
     ),
@@ -241,8 +242,11 @@ export function proxyInput(form: ProxyForm, editing: boolean) {
 }
 
 /** A provider form as the machine's providers take it, or a 400 saying what is wrong. */
-export function providerInput(form: ProviderForm, editing: boolean) {
-  const input = providerFormInput(form, editing)
+export function providerInput(
+  form: Omit<ProviderForm, 'skipTlsVerify'> & { skipTlsVerify?: boolean },
+  editing: boolean,
+) {
+  const input = providerFormInput({ ...form, skipTlsVerify: Boolean(form.skipTlsVerify) }, editing)
   const problem = providerProblem(input, editing)
   if (problem) throw new AppError(problem, 400)
   return input

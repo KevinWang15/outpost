@@ -4,11 +4,24 @@ import assert from 'node:assert/strict'
 import { lstatSync, mkdirSync, readFileSync, readlinkSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import type { Provider, ProviderInput } from '../../shared/providers'
+import {
+  providerCompatibilityWarning,
+  providerSummary,
+  providerSupportsTool,
+  type Provider,
+  type ProviderInput,
+} from '../../shared/providers'
 import { harness } from '../../machine/harnesses'
 import { approveClaudeApiKey } from '../../machine/harnesses/claude'
 import type { Launch } from '../../machine/harnesses/harness'
-import { listProviders, readProviders, removeProvider, saveProvider, sessionProvider } from '../../machine/providers'
+import {
+  listProviders,
+  readProviders,
+  removeProvider,
+  resolveProviderTlsEnv,
+  saveProvider,
+  sessionProvider,
+} from '../../machine/providers'
 import { readRegistry } from '../../machine/registry'
 import { createSession, updateSession } from '../../machine/sessions'
 import { statePath } from '../../machine/state'
@@ -125,6 +138,7 @@ test('Claude Code approves last 20 chars in .claude.json and configures env vars
     baseUrl: 'https://gw.example.com/anthropic',
     apiKey: token,
     model: 'claude-sonnet-4-6',
+    skipTlsVerify: false,
   }
   const launch = makeLaunch('claude', claudeDir, provider)
   const result = await harness('claude').provider(launch, provider)
@@ -154,6 +168,7 @@ test('Codex configures -c model_provider for terminal and CODEX_CONFIG for chat 
     baseUrl: 'https://gw.example.com/v1',
     apiKey: 'sk-secret-codex',
     model: 'gpt-5.4',
+    skipTlsVerify: false,
   }
   const launch = makeLaunch('codex', join(home, '.codex'), provider)
   const result = await harness('codex').provider(launch, provider)
@@ -188,6 +203,7 @@ test('Kimi Code uses KIMI_MODEL_* env overlay and skips --model CLI flag', async
     baseUrl: 'https://gw.example.com/anthropic',
     apiKey: 'sk-kimi-secret',
     model: null,
+    skipTlsVerify: false,
   }
   const launch = makeLaunch('kimi', kimiDir, provider, 'custom-k3')
   const adapter = harness('kimi')
@@ -214,6 +230,7 @@ test('DeepSeek Harness writes a content-hashed Cordis patch YAML without secrets
     baseUrl: 'https://gw.example.com/v1',
     apiKey: 'sk-dsh-secret',
     model: 'qwen3-coder',
+    skipTlsVerify: false,
   }
   const launch = makeLaunch('deepseek', join(home, '.dsh'), provider)
   const first = await harness('deepseek').provider(launch, provider)
@@ -237,6 +254,7 @@ test('Antigravity CLI uses content-hashed --settings for Gemini and gateway env 
     baseUrl: 'https://gemini-gw.example.com',
     apiKey: 'sk-gemini-secret',
     model: 'gemini-3-flash',
+    skipTlsVerify: false,
   }
   const geminiResult = await harness('antigravity').provider(
     makeLaunch('antigravity', join(home, '.gemini'), gemini),
@@ -258,6 +276,7 @@ test('Antigravity CLI uses content-hashed --settings for Gemini and gateway env 
   )
   assert.equal(gwResult.env?.AGY_LLM_GATEWAY_URL, gateway.baseUrl)
   assert.equal(gwResult.env?.AGY_LLM_GATEWAY_API_KEY, gateway.apiKey)
+  assert.equal(gwResult.env?.AGY_LLM_GATEWAY_WIRE_PROTOCOL, 'openai')
   assert.equal(gwResult.env?.AGY_LLM_GATEWAY_MODELS, 'gemini-3-flash')
 })
 
@@ -270,6 +289,7 @@ test('Pi and omp configure extension env vars and omp chat switches to --mode ac
     baseUrl: 'http://127.0.0.1:8000/v1',
     apiKey: 'sk-vllm',
     model: 'qwen3-8b',
+    skipTlsVerify: false,
   }
   const piLaunch = makeLaunch('pi', join(home, '.pi', 'agent'), provider)
   const piResult = await harness('pi').provider(piLaunch, provider)
@@ -312,6 +332,7 @@ test('Nex generates a content-hashed overlay HOME with patched config.json and s
     baseUrl: 'https://new.example.com/v1',
     apiKey: 'sk-nex-secret',
     model: 'kimi-k3[max]',
+    skipTlsVerify: false,
   }
   const launch = makeLaunch('nex', home, provider)
   const first = await harness('nex').provider(launch, provider)
@@ -332,4 +353,44 @@ test('Nex generates a content-hashed overlay HOME with patched config.json and s
   // Real user config.json was never modified.
   const original = JSON.parse(readFileSync(join(nexDir, 'config.json'), 'utf8'))
   assert.equal(original.provider.base_url, 'https://old.example.com')
+})
+
+test('skipTlsVerify persists, summarizes, defaults on legacy records, and sets TLS env', async t => {
+  machine(t)
+  const saved = await saveProvider({ ...anthropicInput, skipTlsVerify: true })
+  assert.equal(saved.skipTlsVerify, true)
+  assert.match(providerSummary(saved), /skip TLS/)
+
+  // Legacy providers.json entries without skipTlsVerify upgrade cleanly to false.
+  const providersFile = statePath('providers.json')
+  const raw = JSON.parse(readFileSync(providersFile, 'utf8'))
+  delete raw[0].skipTlsVerify
+  writeFileSync(providersFile, JSON.stringify(raw, null, 2))
+  assert.equal(readProviders()[0]!.skipTlsVerify, false)
+
+  const disabledEnv = await resolveProviderTlsEnv(readProviders()[0]!)
+  assert.deepEqual(disabledEnv, {})
+
+  const httpSkipEnv = await resolveProviderTlsEnv({
+    ...readProviders()[0]!,
+    baseUrl: 'http://127.0.0.1:8000/v1',
+    skipTlsVerify: true,
+  })
+  assert.equal(httpSkipEnv.NODE_TLS_REJECT_UNAUTHORIZED, '0')
+})
+
+test('harness protocol compatibility helpers match single- and multi-protocol tools', () => {
+  assert.equal(providerSupportsTool('anthropic', 'claude'), true)
+  assert.equal(providerSupportsTool('openai-responses', 'claude'), false)
+  assert.equal(providerSupportsTool('openai-responses', 'codex'), true)
+  assert.equal(providerSupportsTool('anthropic', 'codex'), false)
+  assert.equal(providerSupportsTool('openai-completions', 'kimi'), true)
+  assert.equal(providerSupportsTool('anthropic', 'kimi'), true)
+  assert.equal(providerSupportsTool('gemini', 'antigravity'), true)
+  assert.equal(providerSupportsTool('openai-completions', 'antigravity'), true)
+  assert.match(
+    providerCompatibilityWarning({ name: 'Anthropic GW', api: 'anthropic' }, 'codex') ?? '',
+    /Codex uses OpenAI \(Responses\), not Anthropic \(Messages\)/,
+  )
+  assert.equal(providerCompatibilityWarning({ name: 'OpenAI GW', api: 'openai-responses' }, 'codex'), null)
 })

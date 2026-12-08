@@ -17,6 +17,49 @@ pub(super) fn provider_api_label(api: &str) -> &str {
         .unwrap_or(api)
 }
 
+pub(super) fn harness_provider_apis(tool: &str) -> &'static [&'static str] {
+    match tool {
+        "claude" => &["anthropic"],
+        "codex" => &["openai-responses"],
+        "kimi" => &["openai-completions", "anthropic"],
+        "deepseek" => &["anthropic", "openai-responses", "openai-completions"],
+        "antigravity" => &["openai-completions", "gemini"],
+        "pi" | "omp" => &["anthropic", "openai-responses", "openai-completions", "gemini"],
+        "nex" => &["openai-completions"],
+        _ => &["anthropic", "openai-responses", "openai-completions", "gemini"],
+    }
+}
+
+pub(super) fn provider_supports_tool(api: &str, tool: &str) -> bool {
+    harness_provider_apis(tool).contains(&api)
+}
+
+fn format_api_list(apis: &[&str]) -> String {
+    let labels: Vec<&str> = apis.iter().map(|a| provider_api_label(a)).collect();
+    match labels.as_slice() {
+        [] => String::new(),
+        [only] => (*only).to_owned(),
+        [a, b] => format!("{a} or {b}"),
+        [head @ .., last] => format!("{}, or {last}", head.join(", ")),
+    }
+}
+
+pub(super) fn tool_provider_hint(tool: &str, tool_name: &str) -> String {
+    format!("{tool_name} uses {}.", format_api_list(harness_provider_apis(tool)))
+}
+
+pub(super) fn provider_compatibility_warning(api: &str, tool: &str, tool_name: &str) -> Option<String> {
+    if provider_supports_tool(api, tool) {
+        None
+    } else {
+        Some(format!(
+            "{tool_name} uses {}, not {}.",
+            format_api_list(harness_provider_apis(tool)),
+            provider_api_label(api),
+        ))
+    }
+}
+
 /// The machine whose 3rd-party providers the page shows, and its Add/Edit form.
 pub(super) struct ProviderManager {
     pub(super) origin: String,
@@ -41,6 +84,7 @@ pub(super) struct ProviderEditor {
     title: String,
     has_api_key: bool,
     pub(super) api: String,
+    pub(super) skip_tls: bool,
 }
 
 impl ProviderManager {
@@ -87,6 +131,7 @@ impl ProviderManager {
             "baseUrl": value(&self.base_url),
             "apiKey": value(&self.api_key),
             "model": value(&self.model),
+            "skipTlsVerify": editor.skip_tls,
         })
     }
 }
@@ -181,6 +226,7 @@ impl Workspace {
             title: "Add a provider".into(),
             has_api_key: false,
             api: "anthropic".into(),
+            skip_tls: false,
         });
         manager.name.read(cx).focus_handle(cx).focus(w, cx);
         cx.notify();
@@ -205,6 +251,7 @@ impl Workspace {
             title: format!("Edit {}", strval(provider, "name")),
             has_api_key,
             api: strval(provider, "api"),
+            skip_tls: provider["skipTlsVerify"] == true,
         });
         manager.name.read(cx).focus_handle(cx).focus(w, cx);
         cx.notify();
@@ -395,9 +442,31 @@ impl Workspace {
             .child(card_divider())
             .child(section().child(field_label("Name")).child(field(&manager.name)))
             .child(card_divider())
-            .child(section().child(field_label("API protocol")).child(row().child(api_group)))
+            .child(
+                section()
+                    .child(field_label("API protocol"))
+                    .child(row().child(api_group))
+                    .child(hint(
+                        "No protocol conversion is done — match the endpoint’s native protocol (Claude: Anthropic; Codex: OpenAI Responses; Nex: OpenAI Chat; others support multiple).",
+                    )),
+            )
             .child(card_divider())
-            .child(section().child(field_label("Base URL")).child(mono_field(&manager.base_url)))
+            .child(
+                section()
+                    .child(field_label("Base URL"))
+                    .child(mono_field(&manager.base_url))
+                    .child(
+                        checkbox("provider-skip-tls", editor.skip_tls)
+                            .label("Skip TLS certificate verification")
+                            .on_change(cx.listener(|s, checked: &bool, _, cx| {
+                                if let Some(editor) = s.providers.editor.as_mut() {
+                                    editor.skip_tls = *checked;
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(hint("Trust self-signed or internal corporate TLS certificates for this endpoint.")),
+            )
             .child(card_divider())
             .child(
                 section()

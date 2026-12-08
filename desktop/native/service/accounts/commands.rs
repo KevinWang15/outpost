@@ -617,10 +617,34 @@ impl Accounts {
                         && listed.target_id == session.target_id
                 })
                 .collect();
-            let taken: Vec<String> = here.iter().map(|choice| session_name(&choice.title).to_owned()).collect();
-            let titled = here.iter().find(|choice| choice.title.contains(" · ")).map(|choice| choice.title.as_str());
-            let machine =
-                titled.and_then(|title| title.rsplit_once(" · ")).map_or("", |(_, machine)| machine).to_owned();
+            let machine = here
+                .iter()
+                .find_map(|choice| choice.machine.as_deref().filter(|m| !m.is_empty()))
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    let prefix = format!("{} · ", loaded.form.name);
+                    here.iter()
+                        .find(|choice| choice.session.session_id == session.session_id)
+                        .and_then(|choice| choice.title.strip_prefix(&prefix))
+                        .or_else(|| {
+                            here.iter()
+                                .find_map(|choice| choice.title.split_once(" · ").map(|(_, m)| m))
+                        })
+                        .unwrap_or("")
+                        .to_owned()
+                });
+            let suffix = (!machine.is_empty()).then(|| format!(" · {machine}"));
+            let taken: Vec<String> = here
+                .iter()
+                .map(|choice| {
+                    suffix
+                        .as_deref()
+                        .and_then(|s| choice.title.strip_suffix(s))
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or_else(|| session_name(&choice.title))
+                        .to_owned()
+                })
+                .collect();
             (taken, machine)
         };
         let mut event = serde_json::to_value(&loaded.form)?;

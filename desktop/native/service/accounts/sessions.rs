@@ -63,7 +63,7 @@ pub(super) enum Delivery {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct EditForm {
-    name: String,
+    pub(super) name: String,
     tool: String,
     root_dir: String,
     /// The conversation to resume, or empty for a new one.
@@ -416,7 +416,7 @@ impl<'a> SessionServer<'a> {
             }
         });
         match created {
-            Ok(created) => Ok(created.choice(&self.login.origin, &self.login.account.id)),
+            Ok(created) => Ok(created.choice(&self.login.origin, &self.login.account.id, "")),
             Err(error) if error.status.is_some_and(|status| (400..500).contains(&status) && status != 408) => {
                 Err(error)
             }

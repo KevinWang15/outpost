@@ -160,7 +160,11 @@ impl Accounts {
                     {
                         let rows = &mut found.lock().unwrap()[index];
                         rows.retain(|choice| choice.session.target_id != target.id);
-                        rows.extend(listed.into_iter().map(|session| session.choice(&login.origin, &login.account.id)));
+                        rows.extend(
+                            listed
+                                .into_iter()
+                                .map(|session| session.choice(&login.origin, &login.account.id, &target.name)),
+                        );
                     }
                     update();
                 }))

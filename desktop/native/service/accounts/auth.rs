@@ -221,7 +221,7 @@ impl ListedSession {
     }
 
     /// The session as the catalogue lists it, on the account that asked.
-    pub fn choice(self, server: &str, account_id: &str) -> SessionChoice {
+    pub fn choice(self, server: &str, account_id: &str, machine: &str) -> SessionChoice {
         let session = SessionRef {
             server: server.to_owned(),
             account_id: account_id.to_owned(),
@@ -232,6 +232,7 @@ impl ListedSession {
             id: session.key(),
             session,
             title: self.title,
+            machine: (!machine.is_empty()).then(|| machine.to_owned()),
             detail: self.detail,
             tool: self.tool,
             last_used_at: self.last_used_at,
@@ -247,6 +248,8 @@ pub struct SessionChoice {
     pub session: SessionRef,
     pub id: String,
     pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
     pub detail: String,
     pub tool: String,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -61,7 +61,10 @@ export function* lines(
     return
   }
   try {
-    const block = Buffer.alloc(1024 * 1024)
+    // Start small so single-line metadata peeks do not read 1 MiB per transcript,
+    // ramping up to 1 MiB when a caller streams the whole file.
+    let blockSize = 16 * 1024
+    let block = Buffer.allocUnsafe(blockSize)
     let pending: Buffer[] = []
     let pendingSize = 0
     let oversized = false
@@ -91,6 +94,10 @@ export function* lines(
       if (pendingSize > maxLine) oversized = true
       if (!oversized) pending.push(Buffer.from(rest))
       else pending = []
+      if (read === block.length && blockSize < 1024 * 1024) {
+        blockSize = Math.min(1024 * 1024, blockSize * 4)
+        block = Buffer.allocUnsafe(blockSize)
+      }
     }
   } finally {
     closeSync(descriptor)

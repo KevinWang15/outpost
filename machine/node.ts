@@ -31,7 +31,7 @@ import { errorDetails } from '../shared/errors'
 import { request } from './drivers'
 import { eventsDirectory, readEvents } from './events'
 import { listFiles, readFile, removeFile, StoredFile } from './files'
-import { catalog, readBatch, readMessage } from './history'
+import { catalogAsync, readBatchAsync, readMessage } from './history'
 import { readRegistry, RegistryError, session as findSession } from './registry'
 import { directories } from './search'
 import {
@@ -339,8 +339,8 @@ export async function serveNode(socketName: string) {
         await removeFile(String(args.session), args.file)
         return null
       },
-      'history.catalog': args => catalog(sessions(), args.after ?? null, args.limit ?? 100),
-      'history.read': args => readBatch(sessions(), args.sources),
+      'history.catalog': args => catalogAsync(sessions(), args.after ?? null, args.limit ?? 100),
+      'history.read': args => readBatchAsync(sessions(), args.sources),
       'history.message': args => readMessage(sessions(), args),
       events: args => readEvents(args.after),
     }

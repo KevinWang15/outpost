@@ -1,7 +1,8 @@
 // Bounded native-history reads for Outpost's index. Source files are never
 // modified; the server owns indexing, embeddings and account boundaries.
 import { createHash, randomUUID } from 'node:crypto'
-import { closeSync, openSync, readSync, statSync } from 'node:fs'
+import { closeSync, lstatSync, openSync, readSync, statSync } from 'node:fs'
+import { sep } from 'node:path'
 import {
   historyMessagePage,
   type HistoryBatch,
@@ -17,6 +18,23 @@ import { confined, decode, maxLine, Scan, SearchLimit } from './stores'
 
 const maxText = 1024 * 1024
 const digest = (data: string | Buffer) => createHash('sha256').update(data).digest('hex')
+const yieldSliceMs = 4
+const yieldEventLoop = () => new Promise<void>(resolve => setImmediate(resolve))
+
+interface DescribedEntry {
+  size: number
+  modified: string
+  source: HistorySource
+  format: string
+}
+const maxDescribeCache = 10_000
+const describeCache = new Map<string, DescribedEntry>()
+
+/** Harnesses whose historySession() metadata depends solely on `path` itself (no sibling files). */
+function isSelfContainedSource(adapter: Harness, path: string) {
+  if (adapter.id === 'codex' || adapter.id === 'pi' || adapter.id === 'omp' || adapter.id === 'nex') return true
+  return adapter.id === 'claude' && !path.includes(`${sep}subagents${sep}`)
+}
 
 /** Every native store a session (or the default environment) points at. */
 function roots(sessions: SessionRecord[]) {
@@ -74,9 +92,23 @@ function describe(
   cache: Map<string, unknown>,
 ): { source: HistorySource; format: string } {
   confined(home, path)
+  const cacheable = isSelfContainedSource(adapter, path)
+  const cacheKey = cacheable ? `${adapter.id}\0${home}\0${path}` : ''
+  if (cacheable) {
+    const cached = describeCache.get(cacheKey)
+    if (cached) {
+      const info = lstatSync(path, { bigint: true })
+      if (info.isFile() && Number(info.size) === cached.size && info.mtimeNs.toString() === cached.modified) {
+        return { source: { ...cached.source }, format: cached.format }
+      }
+      describeCache.delete(cacheKey)
+    }
+  }
   const conversation = adapter.historySession(path, home, scan, cache)
   const info = statSync(path, { bigint: true })
-  return {
+  const size = Number(info.size)
+  const modified = info.mtimeNs.toString()
+  const described = {
     source: {
       id: digest(`${adapter.id}\0${home}\0${path}`),
       tool: adapter.id,
@@ -87,11 +119,16 @@ function describe(
       cwd: conversation.root,
       forkedFrom: conversation.forkedFrom ?? null,
       managedSessionId: null,
-      size: Number(info.size),
-      modified: info.mtimeNs.toString(),
+      size,
+      modified,
     },
     format: conversation.format,
   }
+  if (cacheable) {
+    if (describeCache.size >= maxDescribeCache) describeCache.clear()
+    describeCache.set(cacheKey, { size, modified, source: { ...described.source }, format: described.format })
+  }
+  return described
 }
 
 /** Attribute a source to the Outpost session whose timeline holds it. */
@@ -130,6 +167,60 @@ export function catalog(sessions: SessionRecord[], after: unknown, limit: unknow
       warnings.push('An unreadable or invalid native history source was skipped.')
     }
     last = key
+  }
+  return {
+    sources,
+    next: last !== null && (candidates.length > limit || sources.length < page.length) ? last : null,
+    warnings: [...new Set(warnings)].slice(0, 10),
+  }
+}
+
+/** Cooperative version of `catalog` for the live machine node so terminal I/O
+ * never stalls behind synchronous filesystem walks. */
+export async function catalogAsync(
+  sessions: SessionRecord[],
+  after: unknown,
+  limit: unknown = 100,
+): Promise<HistoryCatalog> {
+  if (after !== null && after !== undefined && (typeof after !== 'string' || after.length > 8192))
+    throw new RegistryError('Invalid history catalog cursor', 400)
+  if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 200)
+    throw new RegistryError('Invalid history catalog limit', 400)
+  const candidates: { key: string; adapter: Harness; home: string; path: string }[] = []
+  let sliceStart = performance.now()
+  for (const { adapter, home } of roots(sessions).values()) {
+    for (const path of adapter.historyPaths(home)) {
+      const key = `${adapter.id}\0${home}\0${path}`
+      if (!after || key > after) candidates.push({ key, adapter, home, path })
+      if (performance.now() - sliceStart >= yieldSliceMs) {
+        await yieldEventLoop()
+        sliceStart = performance.now()
+      }
+    }
+  }
+  candidates.sort((a, b) => (a.key < b.key ? -1 : 1))
+  const scan = new Scan(15, 32 * 1024 * 1024)
+  const cache = new Map<string, unknown>()
+  const sources: HistorySource[] = []
+  const warnings: string[] = []
+  let last: string | null = null
+  const page = candidates.slice(0, limit)
+  sliceStart = performance.now()
+  for (const { key, adapter, home, path } of page) {
+    try {
+      sources.push(managed(sessions, describe(adapter, home, path, scan, cache).source))
+    } catch (error) {
+      if (error instanceof SearchLimit) {
+        warnings.push('History metadata scan reached its limit; the next refresh continues this page.')
+        break
+      }
+      warnings.push('An unreadable or invalid native history source was skipped.')
+    }
+    last = key
+    if (performance.now() - sliceStart >= yieldSliceMs) {
+      await yieldEventLoop()
+      sliceStart = performance.now()
+    }
   }
   return {
     sources,
@@ -288,6 +379,32 @@ export function readBatch(sessions: SessionRecord[], sources: unknown): HistoryB
         break
       }
       warnings.push((error as Error).message.slice(0, 200))
+    }
+  }
+  return { files, warnings: [...new Set(warnings)].slice(0, 10) }
+}
+
+/** Cooperative version of `readBatch` for the live machine node: yields between
+ * sources so terminal I/O frames are not starved during backfill reads. */
+export async function readBatchAsync(sessions: SessionRecord[], sources: unknown): Promise<HistoryBatch> {
+  if (!Array.isArray(sources) || sources.length > 100)
+    throw new RegistryError('Provide at most 100 history sources', 400)
+  const files: HistoryBatch['files'] = []
+  const warnings: string[] = []
+  const deadline = performance.now() + 12_000
+  let total = 0
+  let sliceStart = performance.now()
+  for (const item of sources) {
+    if (total >= 8 * 1024 * 1024 || performance.now() >= deadline) break
+    const part = readBatch(sessions, [item])
+    for (const file of part.files) {
+      for (const message of file.messages) total += message.text.length
+      files.push(file)
+    }
+    warnings.push(...part.warnings)
+    if (performance.now() - sliceStart >= yieldSliceMs) {
+      await yieldEventLoop()
+      sliceStart = performance.now()
     }
   }
   return { files, warnings: [...new Set(warnings)].slice(0, 10) }

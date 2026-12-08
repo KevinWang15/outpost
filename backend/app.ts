@@ -164,6 +164,7 @@ export async function createApp(options: AppOptions) {
   const upgrades = app.server.listeners('upgrade') as ((...args: unknown[]) => void)[]
   app.server.removeAllListeners('upgrade')
   app.server.on('upgrade', (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+    if ('setNoDelay' in socket && typeof socket.setNoDelay === 'function') socket.setNoDelay(true)
     if (!log.handlesUpgrade(request, socket, head))
       for (const listener of upgrades) listener.call(app.server, request, socket, head)
   })

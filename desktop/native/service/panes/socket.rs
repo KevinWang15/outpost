@@ -779,8 +779,9 @@ async fn run_wire(
     }
     let config =
         WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE));
-    // A redirect is a failed upgrade: it is never followed.
-    let Ok((socket, _)) = tokio_tungstenite::connect_async_with_config(request, Some(config), false).await
+    // A redirect is a failed upgrade: it is never followed. Disable Nagle so
+    // interactive keystrokes do not stall on Windows's 200ms delayed ACK.
+    let Ok((socket, _)) = tokio_tungstenite::connect_async_with_config(request, Some(config), true).await
     else {
         return report(WireEvent::Closed(1006, String::new()));
     };

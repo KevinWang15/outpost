@@ -1,5 +1,5 @@
 use super::*;
-use crate::service::accounts::LOCAL_SERVER_ORIGIN;
+use crate::service::accounts::{LOCAL_SERVER_ORIGIN, is_local_server_origin};
 
 impl Workspace {
     pub(super) fn panel(&self, page: Page, cx: &mut Context<Self>) -> AnyElement {
@@ -513,7 +513,7 @@ impl Workspace {
         items(&self.accounts["accounts"])
             .iter()
             .chain(items(&self.accounts["signIns"]))
-            .any(|entry| matches!(entry["origin"].as_str(), Some(LOCAL_SERVER_ORIGIN | "http://localhost:6620")))
+            .any(|entry| entry["origin"].as_str().is_some_and(is_local_server_origin))
     }
 
     pub(super) fn can_add_local_server(&self) -> bool {
@@ -705,7 +705,7 @@ impl Workspace {
             };
             let status = strval(acc, "status");
             let local_starting = self.is_starting_local_server()
-                && matches!(origin.as_str(), LOCAL_SERVER_ORIGIN | "http://localhost:6620")
+                && is_local_server_origin(&origin)
                 && !matches!(status.as_str(), "connected" | "expired" | "signing-out");
             let (dot, detail, detail_color) = if local_starting {
                 (0xd29922, "Starting local Outpost server…".into(), MUTED)

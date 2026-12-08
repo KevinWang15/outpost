@@ -121,6 +121,9 @@ impl Accounts {
             if signal.is_cancelled() || !self.valid(login) {
                 return;
             }
+            if error.status.is_none() && self.is_starting_local_server_for(&login.origin) {
+                return;
+            }
             let place = target.map_or_else(String::new, |name| format!(" · {name}"));
             errors.lock().unwrap().push(format!("{}{place}: {}", login.origin, error.message));
             update();
@@ -128,7 +131,7 @@ impl Accounts {
         futures_util::future::join_all(servers.iter().enumerate().map(|(index, login)| {
             let (queue, found, update, failed) = (&queue, &found, &update, &failed);
             async move {
-                if !self.valid(login) {
+                if !self.valid(login) || self.is_starting_local_server_for(&login.origin) {
                     return;
                 }
                 let targets = self.queued(queue, signal, login, "/targets".into()).await.and_then(parse_targets);

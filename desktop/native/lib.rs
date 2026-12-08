@@ -59,10 +59,11 @@ fn run_desktop(launch_local_server: Option<LocalServerLauncher>) {
         menu::init(cx);
         workspace::record_open_tabs(cx);
         let local = queue.is_empty();
-        hub::Hub::start(queue, cx);
+        hub::Hub::start(queue, launch_local_server.is_some(), cx);
         let window = open_workspace(local, cx).expect("Open Outpost window");
         if let Some(launch) = launch_local_server {
             let bridge = cx.global::<hub::Hub>().bridge.clone();
+            let err_bridge = bridge.clone();
             let (done_tx, done_rx) = async_channel::bounded::<Result<(), String>>(1);
             let worker_tx = done_tx.clone();
             let spawn_result = std::thread::Builder::new()
@@ -87,6 +88,12 @@ fn run_desktop(launch_local_server: Option<LocalServerLauncher>) {
                     let _ = worker_tx.send_blocking(result);
                 });
             if let Err(err) = spawn_result {
+                if let Some(b) = &err_bridge {
+                    b.call(serde_json::json!({
+                        "op": "localServerState",
+                        "starting": false,
+                    }));
+                }
                 let _ = done_tx.send_blocking(Err(format!("Could not start local server thread: {err}")));
             }
             cx.spawn(async move |cx| {

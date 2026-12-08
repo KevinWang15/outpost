@@ -16,9 +16,9 @@ pub struct Hub {
 }
 impl Global for Hub {}
 impl Hub {
-    pub fn start(links: async_channel::Receiver<String>, cx: &mut App) {
+    pub fn start(links: async_channel::Receiver<String>, local_server_starting: bool, cx: &mut App) {
         let mut error = String::new();
-        let bridge = match Bridge::start() {
+        let bridge = match Bridge::start(local_server_starting) {
             Ok((bridge, events, mut service)) => {
                 cx.on_app_quit(move |_| {
                     // Keep the profile lock until the service finishes its disk writes.

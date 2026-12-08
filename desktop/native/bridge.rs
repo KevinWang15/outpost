@@ -19,8 +19,9 @@ pub struct Bridge {
 }
 impl Bridge {
     /// Start the session service for this profile, in this process.
-    pub fn start() -> Result<(Self, async_channel::Receiver<Value>, ServiceHandle)> {
-        let (send, events, service) = crate::service::start(data_dir())?;
+    pub fn start(local_server_starting: bool) -> Result<(Self, async_channel::Receiver<Value>, ServiceHandle)> {
+        let (send, events, service) =
+            crate::service::start_with_local_server(data_dir(), local_server_starting)?;
         Ok((Self { send }, events, service))
     }
     #[cfg(feature = "ui-tests")]

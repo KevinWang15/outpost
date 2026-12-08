@@ -195,10 +195,11 @@ impl ServiceHandle {
     }
 }
 
-/// Start the service for the profile in `dir`. Commands go in through the sender;
-/// events come out of the receiver.
-pub fn start(
+/// Start the service for the profile in `dir`, optionally marking the bundled
+/// local server as starting before the first snapshot and refresh run.
+pub fn start_with_local_server(
     dir: PathBuf,
+    local_server_starting: bool,
 ) -> anyhow::Result<(async_channel::Sender<Value>, async_channel::Receiver<Value>, ServiceHandle)> {
     // HTTPS and WSS share one crypto provider; the dependencies enable more than one.
     let _ = rustls::crypto::ring::default_provider().install_default();
@@ -213,7 +214,7 @@ pub fn start(
     let thread = thread::Builder::new()
         .name("outpost-service".into())
         .spawn(move || {
-            runtime.block_on(run(dir, outbox, requests));
+            runtime.block_on(run(dir, outbox, requests, local_server_starting));
             // Disk writes have finished; anything else still running ends with the runtime.
             runtime.shutdown_timeout(Duration::from_secs(1));
         })?;
@@ -221,8 +222,19 @@ pub fn start(
     Ok((commands, received, handle))
 }
 
-async fn run(dir: PathBuf, outbox: Outbox, requests: async_channel::Receiver<Value>) {
-    let accounts = match accounts::Accounts::start(outbox.clone(), dir).await {
+async fn run(
+    dir: PathBuf,
+    outbox: Outbox,
+    requests: async_channel::Receiver<Value>,
+    local_server_starting: bool,
+) {
+    let accounts = match accounts::Accounts::start_with_local_server(
+        outbox.clone(),
+        dir,
+        local_server_starting,
+    )
+    .await
+    {
         Ok(accounts) => accounts,
         Err(error) => {
             report(&outbox, json!({}), error);

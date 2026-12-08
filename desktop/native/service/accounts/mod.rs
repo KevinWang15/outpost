@@ -43,6 +43,10 @@ use trust::Trust;
 
 pub(crate) const LOCAL_SERVER_ORIGIN: &str = "http://127.0.0.1:6620";
 
+pub(crate) fn is_local_server_origin(origin: &str) -> bool {
+    matches!(origin, LOCAL_SERVER_ORIGIN | "http://localhost:6620")
+}
+
 /// What the accounts ask of the session panes: `Panes`, or a double in tests.
 trait PaneSet: Send + Sync {
     fn session(&self, pane: u64) -> Result<SessionRef, ServiceError>;
@@ -149,7 +153,11 @@ fn now_ms() -> i64 {
 impl Accounts {
     /// Load the profile in `dir` (trust, logins, Recent sessions, preferences) and
     /// send the first `prefs` and `accounts` events.
-    pub async fn start(outbox: Outbox, dir: PathBuf) -> Result<Arc<Self>, ServiceError> {
+    pub async fn start_with_local_server(
+        outbox: Outbox,
+        dir: PathBuf,
+        local_server_starting: bool,
+    ) -> Result<Arc<Self>, ServiceError> {
         store::create_private_dir(&dir)?;
         let client = api::client()?;
         let trust = Trust::new(dir.join("server-trust.json"), outbox.clone());
@@ -162,6 +170,7 @@ impl Accounts {
         let prefs = Prefs::new(dir.join("preferences.json"));
         prefs.load().await?;
         let profiles = serde_json::to_value(shells::shell_profiles())?;
+        let state = State { local_server_starting, ..State::default() };
         let accounts = Arc::new_cyclic(|me| Self {
             me: me.clone(),
             outbox,
@@ -174,7 +183,7 @@ impl Accounts {
             panes: OnceLock::new(),
             lifetime: CancellationToken::new(),
             writes: TaskTracker::new(),
-            state: Mutex::default(),
+            state: Mutex::new(state),
         });
         accounts.emit_prefs();
         accounts.snapshot();
@@ -242,6 +251,13 @@ impl Accounts {
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap()
+    }
+
+    /// Whether the bundled local server is still starting and has not come up yet,
+    /// so background checks for it should wait instead of surfacing connection errors.
+    pub(super) fn is_starting_local_server_for(&self, origin: &str) -> bool {
+        let state = self.state();
+        state.local_server_starting && !state.local_server_running && is_local_server_origin(origin)
     }
 
     fn panes(&self) -> &dyn PaneSet {

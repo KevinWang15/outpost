@@ -229,9 +229,15 @@ struct Harness {
 
 impl Harness {
     async fn start(dir: &Path) -> Self {
+        Self::start_with_local_server(dir, false).await
+    }
+
+    async fn start_with_local_server(dir: &Path, local_server_starting: bool) -> Self {
         let (sender, events) = async_channel::unbounded();
         let outbox = Outbox::new(sender);
-        let accounts = Accounts::start(outbox.clone(), dir.to_owned()).await.unwrap();
+        let accounts = Accounts::start_with_local_server(outbox.clone(), dir.to_owned(), local_server_starting)
+            .await
+            .unwrap();
         let panes = Arc::new(FakePanes {
             outbox: outbox.clone(),
             host: Arc::downgrade(&accounts),
@@ -508,6 +514,42 @@ async fn local_server_state_command_toggles_starting_flag() {
 
     h.send(json!({ "op": "localServerState", "starting": false }));
     h.wait(|e| e["event"] == "accounts" && e["localServerStarting"] == false).await;
+    h.quit().await;
+}
+
+#[tokio::test]
+async fn starting_local_server_suppresses_connection_errors_during_refresh() {
+    let dir = tempfile::tempdir().unwrap();
+    let remote = Server::answering(|_, req| match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/api/desktop/account") => Reply::Json(200, login("remote")),
+        ("GET", "/api/desktop/targets") => Reply::Json(200, json!([{ "id": "t1", "name": "box" }])),
+        ("GET", "/api/desktop/targets/t1/sessions") => Reply::Json(200, json!([listed("t1", "s1", "work", "codex")])),
+        _ => Reply::Json(404, json!({ "error": "not found" })),
+    })
+    .await;
+    seed(
+        dir.path(),
+        &[
+            (super::LOCAL_SERVER_ORIGIN, &token('l'), "local"),
+            (&remote.origin, &token('r'), "remote"),
+        ],
+    );
+    let mut h = Harness::start_with_local_server(dir.path(), true).await;
+    let initial = h.wait(|e| e["event"] == "accounts").await;
+    assert_eq!(initial["localServerStarting"], true);
+
+    h.accounts.refresh().await;
+    let refreshed = h.wait(|e| e["event"] == "accounts" && count(&e["sessions"]) == 1).await;
+    assert_eq!(refreshed["sessions"][0]["title"], "work");
+    assert_eq!(refreshed["localServerStarting"], true);
+
+    let mut errors: Vec<Value> = h.pending.drain(..).filter(|e| e["event"] == "error").collect();
+    while let Ok(event) = h.events.try_recv() {
+        if event["event"] == "error" {
+            errors.push(event);
+        }
+    }
+    assert!(errors.is_empty(), "expected no error events while local server is starting, got {errors:?}");
     h.quit().await;
 }
 

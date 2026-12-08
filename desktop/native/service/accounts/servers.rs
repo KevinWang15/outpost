@@ -301,8 +301,12 @@ impl Accounts {
                 .get_or_insert_with(|| {
                     async move {
                         let queue = Semaphore::new(4);
-                        let logins: Vec<SavedLogin> =
-                            this.logins.list().into_iter().filter(|login| this.current(login)).collect();
+                        let logins: Vec<SavedLogin> = this
+                            .logins
+                            .list()
+                            .into_iter()
+                            .filter(|login| this.current(login) && !this.is_starting_local_server_for(&login.origin))
+                            .collect();
                         futures_util::future::join_all(logins.iter().map(|login| async {
                             let _turn = queue.acquire().await;
                             let _ = this.check(login).await;

@@ -21,7 +21,8 @@ import {
   type OutboundEnrollment,
 } from './installation'
 import { installBootStart } from './bootStart'
-import { LockBusy } from './state'
+import { LockBusy, state } from './state'
+import { startWslKeepalive } from '../shared/node/wslKeepalive'
 
 async function readLine(prompt: string) {
   if (process.stdin.isTTY) process.stderr.write(prompt)
@@ -190,11 +191,17 @@ export async function runOutbound() {
     const stop = new AbortController()
     const shutdown = () => stop.abort()
     const unwatch = watchInstallation(enrollment, shutdown)
+    const wslKeepalive = startWslKeepalive({
+      stateDir: state.directory,
+      label: 'outbound',
+      onWarning: message => console.error(`outpost: ${message}`),
+    })
     process.once('SIGTERM', shutdown)
     process.once('SIGINT', shutdown)
     try {
       await maintainConnection(enrollment, stop.signal)
     } finally {
+      wslKeepalive.stop()
       unwatch()
       process.off('SIGTERM', shutdown)
       process.off('SIGINT', shutdown)

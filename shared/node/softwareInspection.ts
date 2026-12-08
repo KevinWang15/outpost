@@ -5,6 +5,7 @@ import { machineSoftware, type ExecutionEnvironment, type SoftwareId, type Softw
 import { terminalService } from '../terminalService'
 import chatAgents from '../chatAgents.json' with { type: 'json' }
 import type { CommandResult } from './process'
+import { wslKeepaliveWarning } from './wslKeepalive'
 
 // Read-only, POSIX sh: it must work before Bash is installed.
 export function inspectionScript(ids: readonly SoftwareId[], marker: string, machineSocket?: string) {
@@ -72,7 +73,39 @@ if [ "$(uname -s)" = Linux ]; then
     [ -z "$missing" ] || clipboard="missing:$missing"
   fi
 fi
-printf 'END\\000CLIPBOARD\\000%s\\000' "$clipboard"
+wsl_keepalive='not-wsl'
+if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
+  interop_ok=''
+  for f in /proc/sys/fs/binfmt_misc/WSLInterop /proc/sys/fs/binfmt_misc/WSLInterop-late; do
+    if [ -r "$f" ] && head -n 1 "$f" 2>/dev/null | grep -qx enabled; then
+      interop_ok=1
+      break
+    fi
+  done
+  if [ -z "$interop_ok" ]; then
+    wsl_keepalive='interop-disabled'
+  else
+    wsl_exe=''
+    if command -v wslpath >/dev/null 2>&1; then
+      wsl_exe=$(wslpath -u 'C:\\Windows\\System32\\wsl.exe' 2>/dev/null || true)
+    fi
+    [ -n "$wsl_exe" ] && [ -e "$wsl_exe" ] || wsl_exe='/mnt/c/Windows/System32/wsl.exe'
+    has_sock=''
+    for s in /run/WSL/*_interop; do
+      if [ -S "$s" ]; then has_sock=1; break; fi
+    done
+    if [ ! -e "$wsl_exe" ]; then
+      wsl_keepalive='missing-wsl-exe'
+    elif [ -z "$has_sock" ]; then
+      wsl_keepalive='no-interop-socket'
+    elif [ -r "$HOME/.outpost/run/wsl-keepalive.json" ] && grep -q '"ok":false' "$HOME/.outpost/run/wsl-keepalive.json" 2>/dev/null; then
+      wsl_keepalive='failed'
+    else
+      wsl_keepalive='ok'
+    fi
+  fi
+fi
+printf 'END\\000CLIPBOARD\\000%s\\000WSL_KEEPALIVE\\000%s\\000' "$clipboard" "$wsl_keepalive"
 `
 }
 
@@ -144,15 +177,25 @@ export function softwareReport(ids: readonly SoftwareId[], marker: string, { cod
   )
     throw new Error('Invalid execution environment response')
   const warnings: string[] = []
-  if (fields[1] === 'CLIPBOARD' && typeof fields[2] === 'string' && fields[2].startsWith('missing:')) {
-    const packages = fields[2]
-      .slice('missing:'.length)
-      .split(',')
-      .filter(pkg => /^[a-z0-9.+-]+$/i.test(pkg))
-    if (packages.length)
-      warnings.push(
-        `Native image clipboard is unavailable (missing ${packages.join(', ')}). Pasted images fall back to file paths; ask an administrator to install ${packages.join(' ')} for native clipboard attachments.`,
-      )
+  for (let i = 1; i + 1 < fields.length; i += 2) {
+    const key = fields[i]
+    const value = fields[i + 1]
+    if (!key || typeof value !== 'string') continue
+    if (key === 'CLIPBOARD' && value.startsWith('missing:')) {
+      const packages = value
+        .slice('missing:'.length)
+        .split(',')
+        .filter(pkg => /^[a-z0-9.+-]+$/i.test(pkg))
+      if (packages.length)
+        warnings.push(
+          `Native image clipboard is unavailable (missing ${packages.join(', ')}). Pasted images fall back to file paths; ask an administrator to install ${packages.join(' ')} for native clipboard attachments.`,
+        )
+    } else if (key === 'WSL_KEEPALIVE') {
+      if (value === 'interop-disabled') warnings.push(wslKeepaliveWarning('interop-disabled'))
+      else if (value === 'missing-wsl-exe') warnings.push(wslKeepaliveWarning('missing-wsl-exe'))
+      else if (value === 'no-interop-socket') warnings.push(wslKeepaliveWarning('no-interop-socket'))
+      else if (value === 'failed') warnings.push(wslKeepaliveWarning('spawn-failed'))
+    }
   }
   return {
     environment,

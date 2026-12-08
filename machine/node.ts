@@ -45,9 +45,10 @@ import {
   terminateSession,
   updateSession,
 } from './sessions'
-import { socketAddress, statePath, terminalSocket } from './state'
+import { socketAddress, state, statePath, terminalSocket } from './state'
 import { installSshHelpers } from './sshBridgeCore'
 import { listProxies, removeProxy, saveProxy, testProxy } from './proxies'
+import { startWslKeepalive } from '../shared/node/wslKeepalive'
 
 function remoteError(error: unknown): RemoteError {
   if (error instanceof RegistryError) return { message: error.message, status: error.status, ...errorDetails(error) }
@@ -74,6 +75,10 @@ export async function serveNode(socketName: string) {
       /* Optional SSH bridge helpers never block node startup. */
     }
     const unwatch = watchInstallation(owner, () => process.exit(0))
+    const wslKeepalive = startWslKeepalive({
+      stateDir: state.directory,
+      label: 'node',
+    })
     process.umask(0o077)
     const writer = new BoundedWriter(process.stdout, 256 * 1024 * 1024, 120_000, () => process.exit(1))
     const send = (message: MachineMessage) => writer.write(terminalControl(message))
@@ -477,6 +482,7 @@ export async function serveNode(socketName: string) {
     })
     // Outpost disconnected: end this node. Sessions keep running.
     const shutdown = () => {
+      wslKeepalive.stop()
       unwatch()
       endpoint.close()
       events.close()

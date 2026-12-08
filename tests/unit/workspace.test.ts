@@ -342,4 +342,20 @@ test('softwareReport surfaces missing Linux clipboard packages as non-blocking w
     stderr: '',
   })
   assert.equal(legacy.warnings, undefined)
+
+  // WSL keepalive warnings are surfaced alongside clipboard warnings without breaking existing fields.
+  const wslDisabled = softwareReport(['bash'], marker, {
+    code: 0,
+    stdout: [...base, 'CLIPBOARD', 'ok', 'WSL_KEEPALIVE', 'interop-disabled', ''].join('\0'),
+    stderr: '',
+  })
+  assert.equal(wslDisabled.warnings?.length, 1)
+  assert.match(wslDisabled.warnings![0], /WSL interop is disabled/)
+
+  const wslOk = softwareReport(['bash'], marker, {
+    code: 0,
+    stdout: [...base, 'CLIPBOARD', 'ok', 'WSL_KEEPALIVE', 'ok', ''].join('\0'),
+    stderr: '',
+  })
+  assert.equal(wslOk.warnings, undefined)
 })

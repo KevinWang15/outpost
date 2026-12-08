@@ -7,6 +7,7 @@ import { createApp } from './app'
 import { LocalDeployment, type Deployment } from './deployment'
 import { HostedDeployment } from './hosted/deployment'
 import { loopbackHost } from './loopback'
+import { isWsl, startWslKeepalive } from '../shared/node/wslKeepalive'
 
 const port = Number(process.env.PORT ?? 3000)
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('PORT must be an integer between 0 and 65535')
@@ -25,6 +26,20 @@ const deployment: Deployment =
       })
     : await LocalDeployment.open(directory, process.env.OUTPOST_MACHINE_ORIGIN, { seedLocal: true })
 const production = deployment instanceof HostedDeployment && deployment.production
+// WSL forwards Windows' localhost only to wildcard listeners. Forwarded
+// connections arrive from 127.0.0.1, and the request guard still admits only
+// loopback peers, so the WSL network address itself stays unusable.
+const wsl = isWsl()
+const pendingWarnings: string[] = []
+let logWarning: (message: string) => void = message => pendingWarnings.push(message)
+// Start WSL keepalive before createApp() so child local machine nodes inherit OUTPOST_WSL_KEEPALIVE=1.
+const wslKeepalive = wsl
+  ? startWslKeepalive({
+      stateDir: directory,
+      label: 'server',
+      onWarning: message => logWarning(message),
+    })
+  : null
 const app = await createApp({
   deployment,
   logger: true,
@@ -38,10 +53,8 @@ const app = await createApp({
     : {}),
   ...(built ? { frontendRoot } : {}),
 })
-// WSL forwards Windows' localhost only to wildcard listeners. Forwarded
-// connections arrive from 127.0.0.1, and the request guard still admits only
-// loopback peers, so the WSL network address itself stays unusable.
-const wsl = Boolean(process.env.WSL_DISTRO_NAME) || existsSync('/proc/sys/fs/binfmt_misc/WSLInterop')
+logWarning = message => app.log.warn(message)
+for (const warning of pendingWarnings.splice(0)) app.log.warn(warning)
 const host = production
   ? (process.env.HOST ?? '0.0.0.0')
   : process.env.HOST
@@ -64,6 +77,9 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
         app.log.error(error)
         process.exitCode = 1
       })
-      .finally(() => clearTimeout(deadline))
+      .finally(() => {
+        wslKeepalive?.stop()
+        clearTimeout(deadline)
+      })
   })
 }

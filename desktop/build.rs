@@ -6,9 +6,13 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=packaging/outpost.rc");
     println!("cargo:rerun-if-changed=packaging/outpost.ico");
+    let mut bins = vec!["outpost"];
+    if std::env::var_os("CARGO_FEATURE_ALL_IN_ONE").is_some() {
+        bins.push("outpost-all-in-one");
+    }
     embed_resource::compile_for(
         "packaging/outpost.rc",
-        ["outpost"],
+        bins,
         embed_resource::ParamsIncludeDirs(["packaging"]),
     )
     .manifest_required()

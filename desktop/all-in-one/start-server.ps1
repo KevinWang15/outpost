@@ -1,17 +1,6 @@
 # Per-user Windows launcher. The file handle serializes extraction and supervision.
 $ErrorActionPreference = 'Stop'
 $state = Join-Path $env:USERPROFILE '.outpost'
-$legacy = Join-Path (Split-Path $PSScriptRoot) 'local-server'
-if (!(Test-Path (Join-Path $state 'workspace.json')) -and
-    (Test-Path (Join-Path $legacy 'runtime.tar.gz')) -and
-    (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -Name DefaultDistribution -ErrorAction SilentlyContinue)) {
-  # An upgrade may still own projects, sessions and credentials in the original WSL account.
-  & wsl.exe --exec /bin/sh -c 'test -f ~/.outpost/workspace.json && test -d ~/.outpost/all-in-one'
-  if ($LASTEXITCODE -eq 0) {
-    & wsl.exe --cd $legacy --exec /bin/sh ./start-server.sh .
-    exit $LASTEXITCODE
-  }
-}
 
 $cache = Join-Path $env:LOCALAPPDATA 'Outpost All-in-One\runtimes'
 [void][IO.Directory]::CreateDirectory($cache)

@@ -2,11 +2,14 @@
 // owns its native identity, store format, and launch integration; nothing
 // outside an adapter branches on harness names.
 import type * as acp from '@agentclientprotocol/sdk'
+import { createHash } from 'node:crypto'
+import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { harnesses, type HarnessId } from '../../shared/harnesses'
 import type { SessionRecord } from '../../shared/model'
 import { shellJoin } from '../../shared/shell'
+import { writeFile } from '../state'
 import type { Scan } from '../stores'
 
 export interface NativeConversation {
@@ -169,6 +172,78 @@ export const acpServer = (server: McpServer): acp.McpServer =>
 export function hookCommand(words: string[], platform = process.platform): string {
   if (platform !== 'win32') return shellJoin(words)
   return words.map(word => (/^[A-Za-z0-9._-]+$/.test(word) ? word : `"${word.replaceAll('"', '\\"')}"`)).join(' ')
+}
+
+/** Materialize a plugin-local `./` entry for a stdio MCP server whose host requires
+ * commands to resolve inside the plugin directory (Kimi Code, omp).
+ *
+ * - On POSIX: writes a tiny `#!/bin/sh` `exec` wrapper (single process, no `env` hack).
+ * - On Windows: hard-links an existing `.exe` directly into `pluginRoot` (zero extra disk
+ *   space, zero `cmd.exe` wrapper process, version-hashed so running older processes never
+ *   block upgrades), falling back to a `.cmd` shim only for non-`.exe` or cross-volume targets. */
+export function pluginMcpCommand(
+  pluginRoot: string,
+  baseName: string,
+  server: Pick<McpStdioServer, 'command' | 'args'>,
+  platform = process.platform,
+): { command: string; args?: string[] } {
+  mkdirSync(pluginRoot, { recursive: true, mode: 0o700 })
+  if (platform !== 'win32') {
+    const dest = join(pluginRoot, baseName)
+    const content = `#!/bin/sh\nexec ${shellJoin([server.command, ...server.args])} "$@"\n`
+    if (!existsSync(dest) || readFileSync(dest, 'utf8') !== content) writeFile(dest, content, 0o700)
+    return { command: `./${baseName}` }
+  }
+  if (/\.exe$/i.test(server.command) && existsSync(server.command)) {
+    try {
+      const targetStat = statSync(server.command, { bigint: true })
+      const hash = createHash('sha256')
+        .update(`${server.command}:${targetStat.dev}:${targetStat.ino}`)
+        .digest('hex')
+        .slice(0, 8)
+      const filename = `${baseName}-${hash}.exe`
+      const dest = join(pluginRoot, filename)
+      const alreadyLinked =
+        existsSync(dest) &&
+        (() => {
+          try {
+            const current = statSync(dest, { bigint: true })
+            return current.dev === targetStat.dev && current.ino === targetStat.ino
+          } catch {
+            return false
+          }
+        })()
+      if (!alreadyLinked) {
+        try {
+          rmSync(dest, { force: true })
+        } catch {
+          /* Best-effort before linking. */
+        }
+        linkSync(server.command, dest)
+      }
+      // Best-effort cleanup of stale hard links from earlier binary versions.
+      for (const entry of readdirSync(pluginRoot)) {
+        if (entry !== filename && entry.startsWith(`${baseName}-`) && entry.endsWith('.exe')) {
+          try {
+            rmSync(join(pluginRoot, entry), { force: true })
+          } catch {
+            /* Still in use by an earlier session. */
+          }
+        }
+      }
+      return { command: `./${filename}`, ...(server.args.length ? { args: [...server.args] } : {}) }
+    } catch {
+      /* Cross-volume (EXDEV) or unsupported filesystem: fall back to a plugin-local .cmd shim. */
+    }
+  }
+  const filename = `${baseName}.cmd`
+  const dest = join(pluginRoot, filename)
+  const cmdTarget = /^[A-Za-z0-9._-]+$/.test(server.command)
+    ? server.command
+    : `"${server.command.replaceAll('%', '%%')}"`
+  const content = `@echo off\r\n${cmdTarget} %*\r\n`
+  if (!existsSync(dest) || readFileSync(dest, 'utf8') !== content) writeFile(dest, content, 0o700)
+  return { command: `./${filename}`, ...(server.args.length ? { args: [...server.args] } : {}) }
 }
 
 /** A native record message with its text extracted. */

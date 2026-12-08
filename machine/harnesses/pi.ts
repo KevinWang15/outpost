@@ -7,10 +7,16 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import type { SessionRecord } from '../../shared/model'
-import { shellJoin } from '../../shared/shell'
 import { machineExecutable, statePath, writeFile } from '../state'
 import { glob, isRecord, lines, newest, timestamp } from '../stores'
-import { Harness, historyMessage, type Launch, type McpServer, type NativeConversation } from './harness'
+import {
+  Harness,
+  historyMessage,
+  pluginMcpCommand,
+  type Launch,
+  type McpServer,
+  type NativeConversation,
+} from './harness'
 
 /** Entry types and roles that carry the conversation. */
 const finished = new Set(['stop', 'length', 'error', 'aborted'])
@@ -218,13 +224,11 @@ export class Omp extends PiFamily {
       JSON.stringify({ $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json', name: 'outpost' }) + '\n',
       0o600,
     )
-    // A plugin's stdio server runs a command in the plugin itself (./name), so each
-    // gets a script there that runs the server's own command.
+    // A plugin's stdio server runs a command in the plugin itself (./name).
     const servers = [launch.outpost, ...launch.servers].map((server, index) => {
       if ('url' in server) return [server.name, mcpEntry(server)]
-      const script = `server-${index}`
-      writeFile(join(root, script), `#!/bin/sh\nexec ${shellJoin([server.command, ...server.args])} "$@"\n`, 0o700)
-      return [server.name, { type: 'stdio', command: `./${script}`, env: server.env }]
+      const entry = pluginMcpCommand(root, `server-${index}`, server)
+      return [server.name, { type: 'stdio', ...entry, env: server.env }]
     })
     writeFile(
       join(root, 'mcp.json'),

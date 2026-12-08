@@ -12,6 +12,7 @@ import {
   Harness,
   historyMessage,
   hookCommand,
+  pluginMcpCommand,
   type Launch,
   type McpStdioServer,
   type NativeConversation,
@@ -19,9 +20,13 @@ import {
 
 const pluginId = 'outpost'
 
-/** Build Kimi Code's plugin manifest. Plugin MCP commands must be bare PATH names,
- * so POSIX uses `env` and Windows uses `cmd /d /c` to run the exact executable. */
-export function kimiPluginManifest(outpost: McpStdioServer, hook: string[], platform = process.platform) {
+/** Build Kimi Code's plugin manifest and materialize its plugin-local `./` MCP launcher. */
+export function kimiPluginManifest(
+  pluginRoot: string,
+  outpost: McpStdioServer,
+  hook: string[],
+  platform = process.platform,
+) {
   const command = hookCommand(hook, platform)
   return {
     name: pluginId,
@@ -30,10 +35,7 @@ export function kimiPluginManifest(outpost: McpStdioServer, hook: string[], plat
     interface: { displayName: 'Outpost' },
     hooks: ['SessionStart', 'UserPromptSubmit'].map(event => ({ event, command, timeout: 2 })),
     mcpServers: {
-      [outpost.name]:
-        platform === 'win32'
-          ? { command: 'cmd', args: ['/d', '/c', outpost.command, ...outpost.args] }
-          : { command: 'env', args: [outpost.command, ...outpost.args] },
+      [outpost.name]: pluginMcpCommand(pluginRoot, 'outpost-mcp', outpost, platform),
     },
   }
 }
@@ -143,10 +145,10 @@ export class Kimi extends Harness {
    * ordinary Kimi launch, with no binding, sees no Outpost tools. */
   private async installPlugin(home: string, outpost: McpStdioServer, hook: string[]) {
     const root = statePath('integrations', 'kimi')
-    const manifest = kimiPluginManifest(outpost, hook)
     const registry = join(home, 'plugins', 'installed.json')
     const key = createHash('sha256').update(home).digest('hex').slice(0, 16)
     await locked(`kimi-plugins-${key}`, () => {
+      const manifest = kimiPluginManifest(root, outpost, hook)
       const data = readJson<unknown>(registry, null)
       const current = data ?? { version: 1, plugins: [] }
       if (

@@ -464,8 +464,7 @@ impl Workspace {
                                 }
                                 cx.notify();
                             })),
-                    )
-                    .child(hint("Trust self-signed or internal corporate TLS certificates for this endpoint.")),
+                    ),
             )
             .child(card_divider())
             .child(

@@ -218,7 +218,7 @@ function ProviderDialog({
         </label>
         <label className="check">
           <input type="checkbox" name="skipTlsVerify" defaultChecked={provider?.skipTlsVerify ?? false} />
-          Skip TLS certificate verification (trust self-signed or internal corporate gateways)
+          Skip TLS certificate verification
         </label>
         <label className="field">
           <span className="label">API token</span>

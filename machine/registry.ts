@@ -116,7 +116,22 @@ function validate(data: unknown): Registry {
 }
 
 export function readRegistry(): Registry {
-  return validate(readJson<unknown>(path(), { version: 4, sessions: [], creations: {} }))
+  const raw = readJson<unknown>(path(), { version: 4, sessions: [], creations: {} })
+  // Upgrade existing schema v4 sessions saved before `config.provider` existed.
+  if (typeof raw === 'object' && raw !== null && 'sessions' in raw && Array.isArray(raw.sessions)) {
+    for (const item of raw.sessions) {
+      if (
+        typeof item === 'object' &&
+        item !== null &&
+        'config' in item &&
+        typeof item.config === 'object' &&
+        item.config !== null &&
+        !('provider' in item.config)
+      )
+        (item.config as Record<string, unknown>).provider = null
+    }
+  }
+  return validate(raw)
 }
 
 /** Change the registry under its lock; `change` sees the latest file. */

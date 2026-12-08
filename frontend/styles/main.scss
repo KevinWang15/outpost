@@ -1168,6 +1168,10 @@ textarea.code,
   grid-template-columns: minmax(0, 1fr) auto auto auto;
   gap: 6px;
 }
+.software-details li.provider-row {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 6px;
+}
 .proxy-name {
   display: grid;
   gap: 2px;

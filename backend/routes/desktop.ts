@@ -10,6 +10,7 @@ import type { Services } from '../services'
 import { softwareLabel } from '../../shared/model'
 import { directoryQuery } from '../../shared/schemas'
 import { proxyDefaultPorts, defaultNoProxy, proxySummary, proxyTestMessage } from '../../shared/proxies'
+import { providerSummary } from '../../shared/providers'
 import { settingsChange } from '../../shared/sessionSettings'
 import {
   createForm,
@@ -17,6 +18,8 @@ import {
   newSession,
   proxyForm,
   proxyInput,
+  providerForm,
+  providerInput,
   readSource,
   readSourceForm,
   saveForm,
@@ -33,6 +36,7 @@ import {
 } from '../desktop-forms'
 import type { TargetContext } from '../sessions'
 import { listProxies, proxyParams, removeProxy, saveProxy, testProxy } from '../proxy-actions'
+import { listProviders, providerParams, removeProvider, saveProvider } from '../provider-actions'
 import {
   createSession,
   desktopSession,
@@ -47,6 +51,7 @@ const strict = { additionalProperties: false }
 type TargetParams = { targetId: string }
 type SessionParams = TargetParams & { sessionId: string }
 type ProxyParams = TargetParams & { proxyId: string }
+type ProviderParams = TargetParams & { providerId: string }
 
 /** App bearers can browse, create and edit sessions and issue scoped terminal launches.
  * Browser credentials alone can approve access; app credentials cannot approve themselves. */
@@ -226,6 +231,40 @@ export function desktopRoutes(app: FastifyInstance, services: Services, access: 
         if (!proxy) throw new AppError('Proxy not found.', 404)
         return { message: proxyTestMessage(proxy, await testProxy(context, proxyId)) }
       }),
+  )
+  // The machine's 3rd-party providers, managed from the session form's Provider field.
+  const providerList = async (context: TargetContext, signal?: AbortSignal) => ({
+    providers: (await listProviders(context, signal)).map(provider => ({
+      ...provider,
+      summary: providerSummary(provider),
+    })),
+  })
+  app.get<{ Params: TargetParams }>('/api/desktop/targets/:targetId/providers', async (request, reply) =>
+    withRequestSignal(reply, signal => asApp(request, context => providerList(context, signal))),
+  )
+  app.post<{ Params: TargetParams; Body: Static<typeof providerForm> }>(
+    '/api/desktop/targets/:targetId/providers',
+    { schema: { body: providerForm } },
+    async (request, reply) =>
+      reply
+        .code(201)
+        .send(await asApp(request, context => saveProvider(context, providerInput(request.body.form, false)))),
+  )
+  app.put<{ Params: ProviderParams; Body: Static<typeof providerForm> }>(
+    '/api/desktop/targets/:targetId/providers/:providerId',
+    { schema: { params: providerParams, body: providerForm } },
+    async request =>
+      asApp(request, context =>
+        saveProvider(context, providerInput(request.body.form, true), request.params.providerId),
+      ),
+  )
+  app.delete<{ Params: ProviderParams }>(
+    '/api/desktop/targets/:targetId/providers/:providerId',
+    { schema: { params: providerParams } },
+    async (request, reply) => {
+      await asApp(request, context => removeProvider(context, request.params.providerId))
+      return reply.code(204).send()
+    },
   )
   // Session forms: the server checks and words them with the web's code.
   app.post<{ Body: StartCommandForm }>(

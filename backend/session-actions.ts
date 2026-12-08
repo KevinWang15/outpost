@@ -7,6 +7,7 @@ import { AppError } from './errors'
 import type { Services } from './services'
 import { launchSize, type TargetContext } from './sessions'
 import { listProxies } from './proxy-actions'
+import { listProviders } from './provider-actions'
 import { sessionCreationOptions, type SessionFormOptions } from '../shared/sessionCreation'
 
 const machine = (context: TargetContext) => ({ id: context.target.id, name: context.target.name })
@@ -25,6 +26,8 @@ function describeChanges(update: SessionUpdate) {
     update.mcpServers !== undefined && 'MCP servers',
     update.args !== undefined && 'arguments',
     update.env !== undefined && 'environment',
+    update.proxy !== undefined && 'proxy',
+    update.provider !== undefined && 'provider',
     update.delivery !== undefined && 'message delivery',
   ].filter(Boolean) as string[]
 }
@@ -175,18 +178,23 @@ export function desktopSession(session: Session, target: { id: string; name: str
 }
 
 /** A session form's options for Chat and Outpost Desktop: the machine's coding tools,
- * what it is missing, and its proxies. */
+ * what it is missing, its proxies, and its 3rd-party providers. */
 export async function sessionFormOptions(
   services: Services,
   context: TargetContext,
   signal: AbortSignal,
 ): Promise<SessionFormOptions> {
   await services.installations.waitForCore(context.owner, context.target.id, signal)
-  const [report, proxies] = await Promise.all([
+  const [report, proxies, providers] = await Promise.all([
     inspectTargetSoftware(services, context, signal),
     listProxies(context, signal),
+    listProviders(context, signal),
   ])
-  return { ...sessionCreationOptions(report.software), proxies: proxies.map(({ id, name }) => ({ id, name })) }
+  return {
+    ...sessionCreationOptions(report.software),
+    proxies: proxies.map(({ id, name }) => ({ id, name })),
+    providers: providers.map(({ id, name, api }) => ({ id, name, api })),
+  }
 }
 
 export async function inspectTargetSoftware(services: Services, context: TargetContext, signal: AbortSignal) {

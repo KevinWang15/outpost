@@ -21,6 +21,7 @@ import { TerminalBroker } from './terminal/broker'
 import { ConnectTokens } from './terminal/tokens'
 import { sessionRoutes } from './routes/sessions'
 import { proxyRoutes } from './routes/proxies'
+import { providerRoutes } from './routes/providers'
 import { terminalRoutes } from './routes/terminal'
 import { enrollmentRoutes } from './enrollment'
 import { workspaceRoutes } from './routes/workspace'
@@ -247,6 +248,7 @@ export async function createApp(options: AppOptions) {
   })
   sessionRoutes(app, services, hub)
   proxyRoutes(app, services)
+  providerRoutes(app, services)
   terminalRoutes(app, services)
   const views = new FileViews(deployment.secret)
   chatRoutes(app, services, chat, views)

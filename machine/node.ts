@@ -48,6 +48,7 @@ import {
 import { socketAddress, state, statePath, terminalSocket } from './state'
 import { installSshHelpers } from './sshBridgeCore'
 import { listProxies, removeProxy, saveProxy, testProxy } from './proxies'
+import { listProviders, removeProvider, saveProvider } from './providers'
 import { startWslKeepalive } from '../shared/node/wslKeepalive'
 
 function remoteError(error: unknown): RemoteError {
@@ -293,6 +294,12 @@ export async function serveNode(socketName: string) {
         return {}
       },
       'proxies.test': args => testProxy(args.id),
+      'providers.list': () => ({ providers: listProviders() }),
+      'providers.save': args => saveProvider(args.input, args.id),
+      'providers.remove': async args => {
+        await removeProvider(args.id)
+        return {}
+      },
       'sessions.list': async () => ({ sessions: await listSessions() }),
       'sessions.get': args => getSession(args.id),
       'sessions.create': async args => {

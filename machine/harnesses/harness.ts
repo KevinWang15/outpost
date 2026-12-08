@@ -8,6 +8,7 @@ import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { harnesses, type HarnessId } from '../../shared/harnesses'
 import type { SessionRecord } from '../../shared/model'
+import type { Provider } from '../../shared/providers'
 import { shellJoin } from '../../shared/shell'
 import { writeFile } from '../state'
 import type { Scan } from '../stores'
@@ -57,6 +58,24 @@ export interface Launch {
   servers: McpServer[]
   /** argv of the session-selection hook; it reads the binding from its environment. */
   hook: string[]
+  /** The 3rd-party provider selected for this session, or null for the tool's own default. */
+  provider: Provider | null
+}
+
+/** How a harness adapter enables a 3rd-party provider for one launch. */
+export interface ProviderLaunch {
+  /** Extra CLI arguments for terminal launches. */
+  args?: string[]
+  /** Extra environment variables for both terminal and chat launches. */
+  env?: Record<string, string>
+  /** Environment variables to unset so ambient credentials do not shadow the provider. */
+  unset?: string[]
+  /** Extra environment variables for chat (ACP) launches only. */
+  chatEnv?: Record<string, string>
+  /** Extra CLI arguments appended to the chat (ACP) adapter command. */
+  chatArgs?: string[]
+  /** Override the model name ChatHost selects via ACP configOptions (null skips selection). */
+  chatModel?: string | null
 }
 
 export abstract class Harness {
@@ -134,8 +153,12 @@ export abstract class Harness {
   abstract hooks(launch: Launch): Promise<string[]>
   /** Arguments that open exactly this conversation. */
   abstract resume(session: SessionRecord, conversation: string): string[]
+  /** Configure a 3rd-party provider for this launch (terminal and chat). */
+  async provider(_launch: Launch, _provider: Provider): Promise<ProviderLaunch> {
+    return {}
+  }
   /** The tool's Agent Client Protocol server for Outpost Chat. */
-  abstract chat(executable: string): { command: string[]; env: Record<string, string> }
+  abstract chat(executable: string, launch?: Launch): { command: string[]; env: Record<string, string> }
   /** Whether `session/load` can open it; otherwise chat starts it with `session/new`. */
   chatResumable(_session: SessionRecord, _conversation: string) {
     return true

@@ -9,8 +9,8 @@ impl Workspace {
             .mx_auto()
             .gap(px(11.))
             .py(px(55.));
-        // Manage proxies returns to the session form it came from.
-        let back = if page == Page::Proxies {
+        // Manage proxies / providers return to the session form they came from.
+        let back = if page == Page::Proxies || page == Page::Providers {
             Some(if self.form.editing.is_some() {
                 "Back to Edit session"
             } else {
@@ -43,6 +43,8 @@ impl Workspace {
                         .on_click(cx.listener(|s, _, w, cx| {
                             if s.page == Page::Proxies {
                                 s.close_proxies(w, cx)
+                            } else if s.page == Page::Providers {
+                                s.close_providers(w, cx)
                             } else {
                                 s.show(Page::Terminal, w, cx)
                             }
@@ -66,6 +68,9 @@ impl Workspace {
             }
             Page::Proxies => {
                 content = content.child(self.proxies_view(cx));
+            }
+            Page::Providers => {
+                content = content.child(self.providers_view(cx));
             }
             Page::Compose => {}
             Page::Terminal => {}

@@ -5,6 +5,7 @@ import Type, { type Static } from 'typebox'
 import { harnessIds, harnessLabel, previewStartCommand } from '../shared/harnesses'
 import type { Session, SessionSettings } from '../shared/model'
 import { proxyFormInput, proxyProblem, proxyTypes, type ProxyForm } from '../shared/proxies'
+import { providerApis, providerFormInput, providerProblem, type ProviderForm } from '../shared/providers'
 import {
   formSettings,
   launchDraft,
@@ -30,6 +31,7 @@ const draft = Type.Object(
     args: text(8192),
     env: Type.Array(Type.Object({ name: text(256), value: text(4096) }, strict), { maxItems: 64 }),
     proxy: text(64),
+    provider: Type.Optional(text(64)),
   },
   strict,
 )
@@ -107,6 +109,22 @@ export const proxyForm = Type.Object(
   strict,
 )
 
+export const providerForm = Type.Object(
+  {
+    form: Type.Object(
+      {
+        name: text(256),
+        api: Type.Enum(providerApis),
+        baseUrl: text(2048),
+        apiKey: text(4096),
+        model: text(256),
+      },
+      strict,
+    ),
+  },
+  strict,
+)
+
 /** Reading a form fails only on what was typed: a 400, naming the field it can. */
 function checked<T>(work: () => T): T {
   try {
@@ -153,7 +171,9 @@ export function editSessionForm(session: Session) {
 /** What saving a form changes: the settings it says, checked. */
 export function savedSettings(body: SaveForm): SessionSettings {
   return checked(() =>
-    'source' in body ? parseSource(body.source) : formSettings(editFields(body.form), body.form.draft),
+    'source' in body
+      ? parseSource(body.source)
+      : formSettings(editFields(body.form), { ...body.form.draft, provider: body.form.draft.provider ?? '' }),
   )
 }
 
@@ -182,7 +202,7 @@ export function newSession(form: CreateForm['form']) {
           ? { fork: { session: fork.session, ...(fork.branch?.trim() ? { branch: fork.branch.trim() } : {}) } }
           : {}),
       },
-      values,
+      { ...values, provider: values.provider ?? '' },
     ),
   )
 }
@@ -201,7 +221,13 @@ export function startCommand(body: StartCommandForm) {
 
 /** Edit source: the form's settings as the web's Edit source shows them, unchecked. */
 export function sessionSource(form: EditForm) {
-  return checked(() => JSON.stringify({ ...editFields(form), ...readDraft(form.draft) }, null, 2))
+  return checked(() =>
+    JSON.stringify(
+      { ...editFields(form), ...readDraft({ ...form.draft, provider: form.draft.provider ?? '' }) },
+      null,
+      2,
+    ),
+  )
 }
 
 export const readSource = (source: string) => checked(() => formOf(parseSource(source)))
@@ -210,6 +236,14 @@ export const readSource = (source: string) => checked(() => formOf(parseSource(s
 export function proxyInput(form: ProxyForm, editing: boolean) {
   const input = proxyFormInput(form, editing)
   const problem = proxyProblem(input)
+  if (problem) throw new AppError(problem, 400)
+  return input
+}
+
+/** A provider form as the machine's providers take it, or a 400 saying what is wrong. */
+export function providerInput(form: ProviderForm, editing: boolean) {
+  const input = providerFormInput(form, editing)
+  const problem = providerProblem(input, editing)
   if (problem) throw new AppError(problem, 400)
   return input
 }

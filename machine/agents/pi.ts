@@ -90,6 +90,13 @@ class PiSession {
     )
     const servers = piServers(neutral)
     const args = ['--mode', 'rpc', '--session-id', sessionId, '-e', piExtension()]
+    try {
+      const provider = JSON.parse(process.env.OUTPOST_PI_PROVIDER || 'null')
+      if (isRecord(provider) && typeof provider.model === 'string' && provider.model)
+        args.push('--provider', 'outpost', '--model', provider.model)
+    } catch {
+      /* Ignore malformed provider env. */
+    }
     if (systemPrompt) args.push('--append-system-prompt', systemPrompt)
     this.child = spawn(...platformCommand(executable, args), {
       windowsHide: true,

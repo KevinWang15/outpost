@@ -1,6 +1,7 @@
 import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Download, LoaderCircle } from 'lucide-react'
 import { coreSoftware, type Session, type SessionInput, type SoftwareId, type Target } from '../../shared/model'
+import type { ProviderChoice } from '../../shared/providers'
 import { harnessLabel, type HarnessId } from '../../shared/harnesses'
 import { ToolIcon } from '../ui/ToolIcon'
 import { Confirm, Dialog } from '../ui/Dialog'
@@ -47,6 +48,7 @@ export default function SessionDialog({
   copyFrom = [],
   fork,
   proxies = null,
+  providers = null,
   onSave,
   onClose,
 }: {
@@ -64,6 +66,8 @@ export default function SessionDialog({
   fork?: ForkSource
   /** The machine's proxies for the Proxy field, or null while they load. */
   proxies?: readonly { id: string; name: string }[] | null
+  /** The machine's 3rd-party providers for the Provider field, or null while they load. */
+  providers?: readonly ProviderChoice[] | null
   onSave: (input: SessionInput) => Promise<void>
   onClose: () => void
 }) {
@@ -294,6 +298,7 @@ export default function SessionDialog({
                 value={launch}
                 onChange={setLaunch}
                 proxies={proxies}
+                providers={providers}
                 errorFor={errors.errorFor}
               />
             </>

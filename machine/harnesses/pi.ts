@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import type { SessionRecord } from '../../shared/model'
+import type { Provider, ProviderApi } from '../../shared/providers'
 import { machineExecutable, statePath, writeFile } from '../state'
 import { glob, isRecord, lines, newest, timestamp } from '../stores'
 import {
@@ -16,6 +17,7 @@ import {
   type Launch,
   type McpServer,
   type NativeConversation,
+  type ProviderLaunch,
 } from './harness'
 
 /** Entry types and roles that carry the conversation. */
@@ -65,6 +67,30 @@ export default function outpost(pi) {
   const servers = parse('OUTPOST_PI_MCP')
   if (servers && typeof pi.registerMcpServer === 'function')
     for (const [name, config] of Object.entries(servers)) pi.registerMcpServer(name, config)
+  // Pi and omp: optional 3rd-party provider selected for this session.
+  const provider = parse('OUTPOST_PI_PROVIDER')
+  if (provider && typeof pi.registerProvider === 'function') {
+    const apiKey = process.env.OUTPOST_PROVIDER_API_KEY || ''
+    if (provider.model) {
+      pi.registerProvider('outpost', {
+        baseUrl: provider.baseUrl,
+        apiKey,
+        api: provider.api,
+        models: [
+          {
+            id: provider.model,
+            name: provider.model,
+            reasoning: true,
+            input: ['text', 'image'],
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+            contextWindow: 200000,
+            maxTokens: 16384,
+          },
+        ],
+      })
+    }
+    if (provider.builtin) pi.registerProvider(provider.builtin, { baseUrl: provider.baseUrl, apiKey })
+  }
   // A terminal: tell Outpost which conversation the tool is in.
   const hook = parse('OUTPOST_PI_HOOK')
   const report = (ctx, source) => {
@@ -165,12 +191,41 @@ abstract class PiFamily extends Harness {
   async hooks(_launch: Launch): Promise<string[]> {
     return []
   }
-  settings({ session }: Launch) {
+  settings({ session, provider }: Launch) {
     const options: string[] = []
     const instructions = session.config.instructions?.trim()
     if (instructions) options.push('--append-system-prompt', instructions)
-    if (session.config.model?.trim()) options.push('--model', session.config.model.trim())
+    const model = session.config.model?.trim()
+    if (model && !provider) options.push('--model', model)
     return options
+  }
+
+  override async provider(launch: Launch, provider: Provider): Promise<ProviderLaunch> {
+    const map: Record<ProviderApi, { api: string; builtin: string }> = {
+      anthropic: { api: 'anthropic-messages', builtin: 'anthropic' },
+      'openai-completions': { api: 'openai-completions', builtin: 'openai' },
+      'openai-responses': { api: 'openai-responses', builtin: 'openai' },
+      gemini: { api: 'google-generative-ai', builtin: 'google' },
+    }
+    const { api, builtin } = map[provider.api]
+    const model = launch.session.config.model?.trim() || provider.model?.trim() || null
+    const args = model
+      ? this.id === 'pi'
+        ? ['--provider', 'outpost', '--model', model]
+        : ['--model', `outpost/${model}`]
+      : []
+    return {
+      env: {
+        OUTPOST_PROVIDER_API_KEY: provider.apiKey,
+        OUTPOST_PI_PROVIDER: JSON.stringify({
+          baseUrl: provider.baseUrl,
+          api,
+          builtin,
+          ...(model ? { model } : {}),
+        }),
+      },
+      ...(args.length ? { args } : {}),
+    }
   }
 }
 
@@ -257,8 +312,11 @@ export class Omp extends PiFamily {
   chatResumable(session: SessionRecord, conversation: string) {
     return this.transcript(session, conversation) !== null
   }
-  chat(executable: string) {
-    return { command: [executable, 'acp'], env: {} }
+  chat(executable: string, launch?: Launch) {
+    return {
+      command: launch?.provider ? [executable, '--mode', 'acp', '-e', piExtension()] : [executable, 'acp'],
+      env: {},
+    }
   }
 
   override isInteractiveInvocation(args: readonly string[]) {

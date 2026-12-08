@@ -10,6 +10,7 @@ mod last_session;
 mod panes;
 mod picker;
 mod proxies;
+mod providers;
 mod session_form;
 mod settings;
 mod shortcuts;
@@ -64,6 +65,8 @@ enum Page {
     SessionForm,
     /// Manage proxies, from the session form's Proxy field.
     Proxies,
+    /// Manage 3rd-party providers, from the session form's Provider field.
+    Providers,
     Compose,
 }
 
@@ -227,6 +230,7 @@ pub struct Workspace {
     resizing: Option<(Id, Axis)>,
     form: SessionForm,
     proxies: proxies::ProxyManager,
+    providers: providers::ProviderManager,
     picker: PickerState,
     files: FilesState,
     /// How far each pane's session files button was dragged from its corner, for
@@ -399,6 +403,7 @@ impl Workspace {
             .detach();
         let form = SessionForm::new(w, cx);
         let proxies = proxies::ProxyManager::new(cx);
+        let providers = providers::ProviderManager::new(cx);
         Self {
             watches: HashMap::new(),
             drag: DragState::default(),
@@ -452,6 +457,7 @@ impl Workspace {
             resizing: None,
             form,
             proxies,
+            providers,
             picker: PickerState {
                 index: 0,
                 scroll: ScrollHandle::new(),
@@ -1518,6 +1524,7 @@ impl Workspace {
     fn submit(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         match self.page {
             Page::Proxies => self.save_proxy(cx),
+            Page::Providers => self.save_provider(cx),
             Page::Home => {
                 let origin = self.address.read(cx).value().trim().to_owned();
                 self.call(json!({"op":"login","origin":origin}));
@@ -1594,6 +1601,14 @@ impl Workspace {
                 cx.notify();
             } else {
                 self.close_proxies(w, cx);
+            }
+            return;
+        }
+        if self.page == Page::Providers {
+            if self.providers.editor.take().is_some() {
+                cx.notify();
+            } else {
+                self.close_providers(w, cx);
             }
             return;
         }

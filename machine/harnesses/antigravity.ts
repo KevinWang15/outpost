@@ -6,7 +6,9 @@ import { basename, join, relative, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import type { SessionRecord } from '../../shared/model'
+import type { Provider } from '../../shared/providers'
 import { terminalService } from '../../shared/terminalService'
+import { writeHashedProviderFile } from '../providers'
 import { withRpc } from '../rpc'
 import { locked, machineExecutable, readJson, statePath, writeFile, writeJson } from '../state'
 import { confined, glob, isRecord, lines, timestamp, type Scan } from '../stores'
@@ -17,6 +19,7 @@ import {
   type Launch,
   type McpStdioServer,
   type NativeConversation,
+  type ProviderLaunch,
 } from './harness'
 
 const pluginId = 'outpost'
@@ -374,6 +377,35 @@ export class Antigravity extends Harness {
 
   settings({ session: { config } }: Launch) {
     return config.model ? ['--model', config.model] : []
+  }
+
+  override async provider(launch: Launch, provider: Provider): Promise<ProviderLaunch> {
+    const model = !launch.session.config.model && provider.model ? provider.model : null
+    if (provider.api === 'gemini') {
+      const settingsPath = writeHashedProviderFile(
+        'antigravity',
+        'settings',
+        'json',
+        JSON.stringify({ modelProvider: 'gemini' }, null, 2) + '\n',
+      )
+      return {
+        env: {
+          GEMINI_API_KEY: provider.apiKey,
+          GOOGLE_GEMINI_BASE_URL: provider.baseUrl,
+        },
+        unset: ['GOOGLE_API_KEY', 'AGY_LLM_GATEWAY_URL', 'AGY_LLM_GATEWAY_API_KEY'],
+        args: ['--settings', settingsPath, ...(model ? ['--model', model] : [])],
+      }
+    }
+    const effectiveModel = launch.session.config.model?.trim() || provider.model?.trim() || null
+    return {
+      env: {
+        AGY_LLM_GATEWAY_URL: provider.baseUrl,
+        AGY_LLM_GATEWAY_API_KEY: provider.apiKey,
+        ...(effectiveModel ? { AGY_LLM_GATEWAY_MODELS: effectiveModel } : {}),
+      },
+      ...(model ? { args: ['--model', model] } : {}),
+    }
   }
 
   resume(session: SessionRecord, conversation: string) {

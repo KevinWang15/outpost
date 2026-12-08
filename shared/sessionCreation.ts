@@ -1,6 +1,7 @@
 import { harnessIds, type HarnessId } from './harnesses'
 import { coreSoftware, type SoftwareId, type SoftwareStatus } from './model'
 import type { ProxyChoice } from './proxies'
+import type { ProviderChoice } from './providers'
 
 interface SessionCreationOptions {
   /** Coding harnesses detected as installed on the machine. */
@@ -9,10 +10,11 @@ interface SessionCreationOptions {
   missing: SoftwareId[]
 }
 
-/** What Chat and Outpost Desktop load for a session form: readiness and the
- * machine's proxies. The web workspace has both on the machine page already. */
+/** What Chat and Outpost Desktop load for a session form: readiness, the machine's
+ * proxies and its 3rd-party providers. The web workspace has all three on the machine page. */
 export interface SessionFormOptions extends SessionCreationOptions {
   proxies: ProxyChoice[]
+  providers: ProviderChoice[]
 }
 
 /** The web workspace, chat and desktop creator use the same readiness criteria. */

@@ -1,8 +1,10 @@
 // Kimi Code: wire transcripts, ACP allocation, and one installed Outpost plugin
 // for hooks and MCP (Kimi has no invocation-only configuration).
 import { createHash } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import type { SessionRecord } from '../../shared/model'
+import type { Provider } from '../../shared/providers'
 import { terminalService } from '../../shared/terminalService'
 import { withRpc } from '../rpc'
 import { locked, machineExecutable, readJson, statePath, writeJson } from '../state'
@@ -16,9 +18,28 @@ import {
   type Launch,
   type McpStdioServer,
   type NativeConversation,
+  type ProviderLaunch,
 } from './harness'
 
 const pluginId = 'outpost'
+
+/** Best-effort model ID from Kimi's config.toml when neither session nor provider specifies one. */
+function defaultKimiModel(home: string): string {
+  const file = join(home, 'config.toml')
+  if (!existsSync(file)) return 'kimi-for-coding'
+  try {
+    const text = readFileSync(file, 'utf8')
+    const defMatch = /^\s*default_model\s*=\s*"([^"]+)"/m.exec(text)
+    if (!defMatch) return 'kimi-for-coding'
+    const alias = defMatch[1]!
+    const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const section = new RegExp(`\\[models\\."${escaped}"\\]([\\s\\S]*?)(?:\\n\\[|$)`).exec(text)
+    const modelMatch = section ? /^\s*model\s*=\s*"([^"]+)"/m.exec(section[1]!) : null
+    return modelMatch?.[1] || alias.split('/').at(-1) || 'kimi-for-coding'
+  } catch {
+    return 'kimi-for-coding'
+  }
+}
 
 /** Build Kimi Code's plugin manifest and materialize its plugin-local `./` MCP launcher. */
 export function kimiPluginManifest(
@@ -208,8 +229,27 @@ export class Kimi extends Harness {
     return [] // The plugin installed by mcp() carries them.
   }
 
-  settings({ session: { config } }: Launch) {
-    return config.model ? ['--model', config.model] : []
+  settings({ session: { config }, provider }: Launch) {
+    // Kimi's KIMI_MODEL_* env overlay registers its model under __kimi_env_model__
+    // and selects it as defaultModel; passing --model would look up config.toml instead.
+    return !provider && config.model ? ['--model', config.model] : []
+  }
+
+  override async provider(launch: Launch, provider: Provider): Promise<ProviderLaunch> {
+    const model =
+      launch.session.config.model?.trim() || provider.model?.trim() || defaultKimiModel(this.storeOf(launch.session))
+    const providerType = provider.api === 'anthropic' ? 'anthropic' : 'openai'
+    return {
+      env: {
+        KIMI_MODEL_NAME: model,
+        KIMI_MODEL_API_KEY: provider.apiKey,
+        KIMI_MODEL_BASE_URL: provider.baseUrl,
+        KIMI_MODEL_PROVIDER_TYPE: providerType,
+        KIMI_MODEL_DISPLAY_NAME: `${provider.name} / ${model}`,
+      },
+      // KIMI_MODEL_* already sets defaultModel to __kimi_env_model__.
+      chatModel: null,
+    }
   }
 
   resume(_session: SessionRecord, conversation: string) {

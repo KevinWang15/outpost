@@ -116,6 +116,7 @@ test('launches: Pi names its session and loads Outpost’s extension; omp gets a
       args: '',
       env: {},
       proxy: null,
+      provider: null,
     },
   })
   const launch = {
@@ -134,6 +135,7 @@ test('launches: Pi names its session and loads Outpost’s extension; omp gets a
       { name: 'local', command: '/usr/bin/local mcp', args: ['--stdio'], env: {} },
     ],
     hook: ['/bin/outpost-terminal', 'hook'],
+    provider: null,
   } satisfies Launch
   assert.match((await pi.create('/projects', {}, '/bin/pi')) ?? '', /^[0-9a-f-]{36}$/)
   assert.deepEqual(pi.resume(session, uuid), ['--session-id', uuid])

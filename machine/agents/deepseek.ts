@@ -12,7 +12,9 @@ export function deepseekAgent(executable: string) {
   const initializing = new Set<unknown>()
   const reopen = resumeAsLoad(sessionId => harness.messages(harness.home(process.env), sessionId), 'DeepSeek')
   let resume = false
-  return relay(executable, ['--profile', 'acp'], {
+  const patch = process.env.OUTPOST_DSH_PATCH
+  const args = patch ? ['--profile', 'acp', '--patch', patch] : ['--profile', 'acp']
+  return relay(executable, args, {
     toAgent(message) {
       if (message.method === 'initialize' && 'id' in message) initializing.add(message.id)
       if (resume) reopen.toAgent(message)

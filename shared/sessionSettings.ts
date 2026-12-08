@@ -18,6 +18,8 @@ export interface LaunchDraft {
   env: EnvRow[]
   /** The machine proxy's ID, or empty for none. */
   proxy: string
+  /** The machine 3rd-party provider's ID, or empty for none. */
+  provider: string
 }
 interface EnvRow {
   /** Identifies the row while it is edited; never sent. */
@@ -39,6 +41,7 @@ export const launchDraft = (settings?: LaunchSettings): LaunchDraft => ({
   args: settings?.args ?? '',
   env: Object.entries(settings?.env ?? {}).map(([name, value]) => envRow(name, value)),
   proxy: settings?.proxy ?? '',
+  provider: settings?.provider ?? '',
 })
 
 /** The settings a draft holds. Throws when the form cannot express them. */
@@ -60,6 +63,7 @@ export function readDraft(draft: LaunchDraftValues): LaunchSettings {
     args: draft.args,
     env: Object.fromEntries(draft.env.map(row => [row.name, row.value])),
     proxy: draft.proxy || null,
+    provider: draft.provider || null,
   }
 }
 
@@ -76,6 +80,7 @@ const hints: Record<string, string> = {
   env: 'env maps variable names (letters, digits and _) to string values',
   mcpServers: 'mcpServers maps names (letters, digits, _ and -; not “outpost”, Outpost’s own) to servers, at most 16',
   proxy: "proxy is the ID of one of this machine's proxies, or null for none",
+  provider: "provider is the ID of one of this machine's 3rd-party providers, or null for none",
 }
 
 /** What is wrong with session settings, in words and naming the field, or null when
@@ -172,6 +177,7 @@ const restartKeys = new Set<keyof SessionSettings>([
   'args',
   'env',
   'proxy',
+  'provider',
 ])
 
 /** What saving `settings` changes on `session`: the update to send, null when nothing

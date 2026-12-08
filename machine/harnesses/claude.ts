@@ -1,9 +1,10 @@
 // Claude Code: project transcripts, exact session IDs, launch-scoped MCP and hooks.
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { accessSync, constants, statSync } from 'node:fs'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import type { SessionRecord } from '../../shared/model'
-import { statePath } from '../state'
+import type { Provider } from '../../shared/providers'
+import { locked, readJson, statePath, writeJson } from '../state'
 import { glob, isRecord, lines, newest, strings, timestamp } from '../stores'
 import {
   Harness,
@@ -13,7 +14,39 @@ import {
   type McpServer,
   type McpStdioServer,
   type NativeConversation,
+  type ProviderLaunch,
 } from './harness'
+
+/** Programmatically approve an ANTHROPIC_API_KEY in Claude Code's `.claude.json`
+ * so interactive launches skip the custom-key confirmation prompt. */
+export async function approveClaudeApiKey(configDir: string, apiKey: string) {
+  const suffix = apiKey.slice(-20)
+  if (!suffix) return
+  const configPath = join(configDir, '.claude.json')
+  const key = createHash('sha256').update(configPath).digest('hex').slice(0, 16)
+  await locked(`claude-config-${key}`, () => {
+    const raw = readJson<unknown>(configPath, {})
+    const current = isRecord(raw) ? raw : {}
+    const responses = isRecord(current.customApiKeyResponses) ? current.customApiKeyResponses : {}
+    const approved = Array.isArray(responses.approved)
+      ? responses.approved.filter((item): item is string => typeof item === 'string')
+      : []
+    const rejected = Array.isArray(responses.rejected)
+      ? responses.rejected.filter((item): item is string => typeof item === 'string')
+      : []
+    const nextApproved = approved.includes(suffix) ? approved : [...approved, suffix]
+    const nextRejected = rejected.filter(item => item !== suffix)
+    if (nextApproved.length === approved.length && nextRejected.length === rejected.length) return
+    writeJson(configPath, {
+      ...current,
+      customApiKeyResponses: {
+        ...responses,
+        approved: nextApproved,
+        ...(rejected.length || 'rejected' in responses ? { rejected: nextRejected } : {}),
+      },
+    })
+  })
+}
 
 export class Claude extends Harness {
   readonly id = 'claude' as const
@@ -164,6 +197,20 @@ export class Claude extends Harness {
       ...(config.instructions ? ['--append-system-prompt', config.instructions] : []),
       ...(config.model ? ['--model', config.model] : []),
     ]
+  }
+
+  override async provider(launch: Launch, provider: Provider): Promise<ProviderLaunch> {
+    await approveClaudeApiKey(this.storeOf(launch.session), provider.apiKey)
+    const model = !launch.session.config.model && provider.model ? provider.model : null
+    return {
+      env: {
+        ANTHROPIC_BASE_URL: provider.baseUrl,
+        ANTHROPIC_API_KEY: provider.apiKey,
+        ...(model ? { ANTHROPIC_MODEL: model } : {}),
+      },
+      unset: ['ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'],
+      ...(model ? { args: ['--model', model] } : {}),
+    }
   }
 
   async hooks(launch: Launch) {

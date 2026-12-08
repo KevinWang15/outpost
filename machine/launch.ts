@@ -10,7 +10,7 @@ import { basename, delimiter, extname, join } from 'node:path'
 import { argsSelectSession } from '../shared/harnesses'
 import type { SessionRecord } from '../shared/model'
 import { quote, shellJoin } from '../shared/shell'
-import type { Launch, McpServer, McpStdioServer } from './harnesses/harness'
+import type { Launch, McpServer, McpStdioServer, ProviderLaunch } from './harnesses/harness'
 import { harness } from './harnesses'
 import { changeRegistry, current, readRegistry, RegistryError, switchConversation } from './registry'
 import {
@@ -26,6 +26,7 @@ import {
 import { driverStatus } from './drivers'
 import { installSshHelpers } from './sshBridgeCore'
 import { sessionProxy } from './proxies'
+import { sessionProvider } from './providers'
 
 type Driver = SessionBinding['driver']
 
@@ -131,8 +132,9 @@ export async function prepare(session: SessionRecord, driver: Driver) {
     )
   }
   const adapter = harness(session.tool)
-  // A removed proxy stops the start rather than going out without it.
+  // A removed proxy or provider stops the start rather than silently falling back.
   if (session.config.proxy) sessionProxy(session.config.proxy)
+  const provider = session.config.provider ? sessionProvider(session.config.provider) : null
   const environment = environmentFor(session)
   const executable = which(adapter.command, environment.PATH)
   if (!executable)
@@ -157,12 +159,25 @@ export async function prepare(session: SessionRecord, driver: Driver) {
     outpost: outpost(session, driver),
     servers: servers(session),
     hook: [machineExecutable(), 'hook'],
+    provider,
   }
-  return { adapter, launch }
+  const providerConfig: ProviderLaunch = provider ? await adapter.provider(launch, provider) : {}
+  if (providerConfig.unset?.length) {
+    for (const key of providerConfig.unset) {
+      if (process.platform === 'win32') {
+        for (const existing of Object.keys(launch.environment))
+          if (existing.toLowerCase() === key.toLowerCase()) delete launch.environment[existing]
+      } else {
+        delete launch.environment[key]
+      }
+    }
+  }
+  if (providerConfig.env) Object.assign(launch.environment, providerConfig.env)
+  return { adapter, launch, providerConfig }
 }
 
 /** Bash runs the launch so the user's arguments keep their shell syntax. */
-function launchScript(launch: Launch, options: string[]) {
+function launchScript(launch: Launch, options: string[], providerConfig: ProviderLaunch) {
   const { session } = launch
   const adapter = harness(session.tool)
   const exports = {
@@ -170,12 +185,15 @@ function launchScript(launch: Launch, options: string[]) {
     ...session.config.env,
     ...session.storage,
     ...binding(session, 'terminal'),
+    ...providerConfig.env,
   }
+  const unsetLine = providerConfig.unset?.length ? [`unset -- ${providerConfig.unset.join(' ')}`] : []
   const resumeArgs = launch.conversation ? adapter.resume(session, launch.conversation) : []
   return [
     `cd -- ${quote(session.rootDir)}`,
     `export PATH=${quote(statePath('bin'))}:"$PATH"`,
     `export -- COLORTERM=truecolor BROWSER=${quote(statePath('bin', 'outpost-browser'))}`,
+    ...unsetLine,
     `export -- ${Object.entries(exports)
       .filter(
         ([key]) =>
@@ -226,7 +244,7 @@ async function daemon(
 }
 
 export async function startTerminal(session: SessionRecord, cols: number, rows: number, scrollback?: Scrollback) {
-  const { adapter, launch } = await prepare(session, 'terminal')
+  const { adapter, launch, providerConfig } = await prepare(session, 'terminal')
   if (!adapter.terminal)
     throw new RegistryError('This coding tool has no terminal interface. Open this session in Outpost Chat.')
   const bash = process.platform === 'win32' ? windowsShell() : which('bash', launch.environment.PATH)
@@ -241,7 +259,7 @@ export async function startTerminal(session: SessionRecord, cols: number, rows: 
   }
   if (validateBashArgs(session.config.args, bash))
     throw new RegistryError('The session arguments are not valid shell syntax. Edit the session to fix them.')
-  const options = [...(await adapter.mcp(launch)), ...adapter.settings(launch)]
+  const options = [...(await adapter.mcp(launch)), ...adapter.settings(launch), ...(providerConfig.args ?? [])]
   try {
     options.push(...(await adapter.hooks(launch)))
   } catch {
@@ -260,6 +278,7 @@ export async function startTerminal(session: SessionRecord, cols: number, rows: 
     COLORTERM: 'truecolor',
     ...(windows && {
       ...adapter.terminalEnvironment?.(launch),
+      ...providerConfig.env,
       PATH: statePath('bin') + ';' + launch.environment.PATH,
       BROWSER: statePath('bin', 'outpost-browser.cmd'),
     }),
@@ -277,7 +296,7 @@ export async function startTerminal(session: SessionRecord, cols: number, rows: 
             [...options, ...(launch.conversation ? adapter.resume(session, launch.conversation) : [])],
             session.config.args,
           ).flat()
-        : [...terminalPrefix, bash, '-c', launchScript(launch, options)],
+        : [...terminalPrefix, bash, '-c', launchScript(launch, options, providerConfig)],
       cwd: session.rootDir,
       env: environment,
       cols,
@@ -292,8 +311,8 @@ export async function startTerminal(session: SessionRecord, cols: number, rows: 
 }
 
 export async function startChat(session: SessionRecord) {
-  const { adapter, launch } = await prepare(session, 'chat')
-  const chat = adapter.chat(launch.executable)
+  const { adapter, launch, providerConfig } = await prepare(session, 'chat')
+  const chat = adapter.chat(launch.executable, launch)
   mkdirSync(statePath('chats'), { recursive: true, mode: 0o700 })
   rmSync(statePath(chatSocket(session.id)), { force: true })
   await daemon(
@@ -302,17 +321,21 @@ export async function startChat(session: SessionRecord) {
       socket: chatSocket(session.id),
       session: session.id,
       revision: session.config.revision,
-      command: chat.command,
+      command: [...chat.command, ...(providerConfig.chatArgs ?? [])],
       cwd: session.rootDir,
       env: {
         ...launch.environment,
         ...chat.env,
+        ...providerConfig.chatEnv,
         PATH: `${statePath('bin')}${delimiter}${launch.environment.PATH ?? ''}`,
       },
       resume: launch.conversation && adapter.chatResumable(session, launch.conversation) ? launch.conversation : null,
       mcpServers: await adapter.chatServers(launch),
       instructions: session.config.instructions,
-      model: session.config.model,
+      model:
+        providerConfig.chatModel !== undefined
+          ? providerConfig.chatModel
+          : (session.config.model ?? launch.provider?.model ?? null),
       mode: session.config.mode,
       proxy: session.config.proxy,
     },

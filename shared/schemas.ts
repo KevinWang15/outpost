@@ -3,6 +3,7 @@
 // drift. Strings exclude control characters unless they carry free text.
 import Type from 'typebox'
 import { proxyId } from './proxies'
+import { providerId } from './providers'
 import { harnesses, harnessIds } from './harnesses'
 
 const strict = { additionalProperties: false } as const
@@ -125,8 +126,10 @@ const mcpServers = Type.Record(Type.String(), mcpServer, {
 })
 /** One of the machine's proxies, or null for none. */
 const proxy = Type.Union([proxyId, Type.Null()])
+/** One of the machine's 3rd-party providers, or null for the tool's own default. */
+const provider = Type.Union([providerId, Type.Null()])
 /** What a session's coding tool starts with. */
-const launch = { instructions, model: choice, mode: choice, mcpServers, args, env, proxy }
+const launch = { instructions, model: choice, mode: choice, mcpServers, args, env, proxy, provider }
 /** Native store location, e.g. { CLAUDE_CONFIG_DIR: '/home/me/.claude' }. */
 const storage = Type.Record(Type.String(), absolutePath, { minProperties: 1, maxProperties: 1 })
 // Each harness pins its own storage variable.

@@ -1,6 +1,7 @@
 import { useId, useRef, useState, type FormEvent } from 'react'
 import { Braces, ListChecks, RotateCcw, X } from 'lucide-react'
 import type { Session, SessionSettings, SessionUpdate } from '../../shared/model'
+import type { ProviderChoice } from '../../shared/providers'
 import { harnessIds, harnessLabel, previewStartCommand, supportsTerminal, type HarnessId } from '../../shared/harnesses'
 import { Dialog } from '../ui/Dialog'
 import { useShowError } from '../ui/error-context'
@@ -27,6 +28,7 @@ export default function SessionSettingsDialog({
   tools,
   directories,
   proxies = null,
+  providers = null,
   onSave,
   onRestart,
   onClose,
@@ -34,6 +36,8 @@ export default function SessionSettingsDialog({
   session: Session
   /** The machine's proxies for the Proxy field, or null while they load. */
   proxies?: readonly { id: string; name: string }[] | null
+  /** The machine's 3rd-party providers for the Provider field, or null while they load. */
+  providers?: readonly ProviderChoice[] | null
   /** Installed coding tools on the machine (all harnesses shown when omitted). */
   tools?: HarnessId[]
   /** Live directory suggestions on the machine, if available. */
@@ -342,6 +346,7 @@ export default function SessionSettingsDialog({
               value={launch}
               onChange={setLaunch}
               proxies={proxies}
+              providers={providers}
               errorFor={errors.errorFor}
             />
           </fieldset>
@@ -359,7 +364,7 @@ export default function SessionSettingsDialog({
             />
             <small>
               JSON with name, tool, rootDir, conversation (or null), delivery ("auto" or "manual"), instructions, model,
-              mode, mcpServers, args, env and proxy (or null).
+              mode, mcpServers, args, env, proxy (or null) and provider (or null).
             </small>
           </label>
         )}

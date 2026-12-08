@@ -81,6 +81,7 @@ export function NewSessionDialog({
     <SessionDialog
       target={options ? target : null}
       proxies={options?.proxies ?? null}
+      providers={options?.providers ?? null}
       tools={options && !options.missing.length ? options.tools : []}
       fork={
         fork
@@ -180,6 +181,7 @@ export function SessionSettingsChatDialog({ target: selected, onClose }: { targe
       tools={options?.tools}
       directories={directories}
       proxies={options?.proxies ?? null}
+      providers={options?.providers ?? null}
       onClose={onClose}
       onSave={update => client.call<Session>({ type: 'session-update', ...target, update })}
       onRestart={async () => {

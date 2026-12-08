@@ -50,6 +50,7 @@ export function record(
       args: '',
       env: {},
       proxy: null,
+      provider: null,
     },
     conversation,
     conversations: [{ id: conversation, tool, startedAt: '2026-10-01T00:00:00.000Z', movedTo: null }],

@@ -18,6 +18,7 @@ const errorFields = [
   'args',
   'env',
   'proxy',
+  'provider',
 ] as const
 export type ErrorField = (typeof errorFields)[number]
 export const errorField = (value: unknown): value is ErrorField => (errorFields as readonly unknown[]).includes(value)

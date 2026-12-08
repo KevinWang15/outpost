@@ -4,6 +4,7 @@ import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { SessionRecord } from '../../shared/model'
+import type { Provider } from '../../shared/providers'
 import { terminalService } from '../../shared/terminalService'
 import { machineExecutable } from '../state'
 import { withRpc } from '../rpc'
@@ -16,6 +17,7 @@ import {
   type McpServer,
   type McpStdioServer,
   type NativeConversation,
+  type ProviderLaunch,
 } from './harness'
 
 /** The small JSON-shaped subset of TOML that Codex's -c overrides take. */
@@ -215,6 +217,35 @@ export class Codex extends Harness {
       // Root -c overrides reach `resume` too.
       ...(config.model ? ['-c', `model=${toml(config.model)}`] : []),
     ]
+  }
+
+  override async provider(launch: Launch, provider: Provider): Promise<ProviderLaunch> {
+    const entry = {
+      name: provider.name,
+      base_url: provider.baseUrl,
+      wire_api: 'responses',
+      env_key: 'OUTPOST_PROVIDER_API_KEY',
+    }
+    const model = !launch.session.config.model && provider.model ? provider.model : null
+    return {
+      env: { OUTPOST_PROVIDER_API_KEY: provider.apiKey },
+      unset: ['OPENAI_API_KEY', 'CODEX_API_KEY', 'OPENAI_BASE_URL'],
+      args: [
+        '-c',
+        `model_provider=${toml('outpost')}`,
+        '-c',
+        `model_providers.outpost=${toml(entry)}`,
+        ...(model ? ['-c', `model=${toml(model)}`] : []),
+      ],
+      chatEnv: {
+        MODEL_PROVIDER: 'outpost',
+        CODEX_CONFIG: JSON.stringify({
+          model_provider: 'outpost',
+          model_providers: { outpost: entry },
+          ...(model ? { model } : {}),
+        }),
+      },
+    }
   }
 
   /** Hooks from the command line need Codex's trust. Ask Codex for the keys and

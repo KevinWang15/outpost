@@ -230,6 +230,7 @@ test('Machines detects installed coding tools, offers auto-setup for unavailable
       args: '',
       env: {},
       proxy: null,
+      provider: null,
     },
     conversation: crypto.randomUUID(),
     conversations: [{ id: crypto.randomUUID(), tool: 'deepseek', startedAt: now, movedTo: null }],
@@ -735,4 +736,51 @@ test('a machine defines proxies; sessions choose one, and a proxy in use is kept
   await failure.getByRole('button', { name: 'OK', exact: true }).click()
   await page.getByRole('dialog', { name: 'Remove Office?' }).getByRole('button', { name: 'Cancel' }).click()
   await expect(panel).toContainText('1 proxy')
+})
+
+test('a machine defines 3rd-party providers; sessions choose one, and a provider in use is kept', async ({ page }) => {
+  await addMachine(page, 'Provider box')
+  const panel = page.getByRole('region', { name: 'Providers' })
+  await expect(panel).toContainText('None · sessions use tool defaults')
+  await panel.getByRole('button', { name: 'Add provider' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add a provider' })
+  await dialog.getByLabel('Name', { exact: true }).fill('Bifrost')
+  await dialog.getByRole('combobox', { name: 'API protocol' }).selectOption('anthropic')
+  await dialog.getByLabel('Base URL', { exact: true }).fill('https://gw.example.com/anthropic')
+  await dialog.getByLabel('API token', { exact: true }).fill('sk-ant-test-token-1234567890')
+  await dialog.getByLabel(/^Default model/).fill('claude-sonnet-4-6')
+  await dialog.getByRole('button', { name: 'Add provider' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(panel).toContainText('1 provider')
+  await expect(panel).toContainText('Anthropic (Messages) · https://gw.example.com/anthropic · model claude-sonnet-4-6')
+
+  // New session offers the machine's providers; default is empty.
+  await page.getByRole('button', { name: 'New session' }).first().click()
+  const create = page.getByRole('dialog', { name: 'New session' })
+  const field = create.getByLabel('Provider')
+  await expect(field).toHaveValue('')
+  await field.selectOption({ label: 'Bifrost · Anthropic (Messages)' })
+  await create.getByLabel('Name', { exact: true }).fill('Via Bifrost')
+  await create.getByRole('combobox', { name: 'Project directory' }).fill('~/via-bifrost')
+  await create.getByRole('button', { name: 'Create session' }).click()
+  await page
+    .getByRole('dialog', { name: 'Create the directory?' })
+    .getByRole('button', { name: 'Create directory' })
+    .click()
+  await expect(page.getByRole('row').filter({ hasText: 'Via Bifrost' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'More actions for Via Bifrost' }).click()
+  await page.getByRole('menuitem', { name: 'Edit session' }).click()
+  const edit = page.getByRole('dialog', { name: 'Edit Via Bifrost' })
+  await expect(edit.getByLabel('Provider').locator('option:checked')).toHaveText('Bifrost · Anthropic (Messages)')
+  await edit.getByRole('button', { name: 'Cancel' }).click()
+
+  // A provider a session uses cannot be removed.
+  await panel.getByRole('button', { name: 'Remove Bifrost' }).click()
+  await page.getByRole('dialog', { name: 'Remove Bifrost?' }).getByRole('button', { name: 'Remove provider' }).click()
+  const failure = page.getByRole('alertdialog', { name: 'Could not remove the provider' })
+  await expect(failure).toContainText('used by Via Bifrost')
+  await failure.getByRole('button', { name: 'OK', exact: true }).click()
+  await page.getByRole('dialog', { name: 'Remove Bifrost?' }).getByRole('button', { name: 'Cancel' }).click()
+  await expect(panel).toContainText('1 provider')
 })

@@ -110,6 +110,7 @@ export class FakeSessions implements SessionService {
         args: input.args ?? '',
         env: input.env ?? {},
         proxy: input.proxy ?? null,
+        provider: input.provider ?? null,
       },
       conversation,
       conversations: [{ id: conversation, tool: input.tool, startedAt: now, movedTo: null }],

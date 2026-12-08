@@ -182,6 +182,9 @@ impl Workspace {
                 if let Some(op @ ("proxies" | "saveProxy" | "removeProxy" | "testProxy")) = e["op"].as_str() {
                     self.proxy_failed(op);
                 }
+                if let Some(op @ ("providers" | "saveProvider" | "removeProvider")) = e["op"].as_str() {
+                    self.provider_failed(op);
+                }
                 if e["code"] == "directory-missing" && self.page == Page::SessionForm {
                     self.confirm_directory_creation(w, cx);
                     return;
@@ -258,6 +261,8 @@ impl Workspace {
             "proxies" => self.handle_proxies(&e, cx),
             "proxySaved" => self.handle_proxy_saved(&e, cx),
             "proxyTested" => self.handle_proxy_tested(&e, cx),
+            "providers" => self.handle_providers(&e, cx),
+            "providerSaved" => self.handle_provider_saved(&e, cx),
             "startCommand" => {
                 if let Some(&id) = self.remote.get(&n) {
                     self.handle_start_command(id, &e, cx);

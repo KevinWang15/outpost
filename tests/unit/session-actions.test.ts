@@ -31,6 +31,7 @@ function fixtureSession(id: string): Session {
       args: '',
       env: {},
       proxy: null,
+      provider: null,
     },
     conversation: 'conv-1',
     conversations: [{ id: 'conv-1', tool: 'claude', startedAt: '2026-01-01T00:00:00.000Z', movedTo: null }],

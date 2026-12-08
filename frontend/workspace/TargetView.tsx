@@ -23,6 +23,8 @@ import { useToast } from '../ui/toast-context'
 import ConversationsDialog from './ConversationsDialog'
 import { ProxiesPanel } from './ProxiesPanel'
 import { useProxies } from './useProxies'
+import { ProvidersPanel } from './ProvidersPanel'
+import { useProviders } from './useProviders'
 import SessionDialog from './SessionDialog'
 import { DeleteConfirm, StopConfirm } from './SessionMenu'
 import SessionSettingsDialog from './SessionSettingsDialog'
@@ -56,6 +58,7 @@ export default function TargetView({
   const [available, setAvailable] = useState(target.kind !== 'outbound')
   const { sessions, error, refreshing, refresh } = useSessions(target.id, available)
   const proxies = useProxies(target.id, available)
+  const providers = useProviders(target.id, available)
   const connectFlow = useConnect(target, refresh)
   const software = useSoftware(target.id, available)
   const [panel, setPanel] = useState<Panel | null>(null)
@@ -173,6 +176,7 @@ export default function TargetView({
         <>
           <SoftwarePanel target={target} state={software} onInstalled={() => void refresh()} />
           <ProxiesPanel targetId={target.id} state={proxies} />
+          <ProvidersPanel targetId={target.id} state={providers} />
           <SessionTable
             sessions={sessions}
             error={missing.length > 0 ? '' : error}
@@ -226,6 +230,7 @@ export default function TargetView({
           }
           directories={directories}
           proxies={proxies.proxies}
+          providers={providers.providers}
           copyFrom={[...(sessions ?? [])].sort(compareSessionsByRecency).map(session => ({
             key: session.id,
             label: `${session.name} · ${harnessLabel(session.tool)}`,
@@ -246,6 +251,7 @@ export default function TargetView({
           tools={ready ? tools : undefined}
           directories={directories}
           proxies={proxies.proxies}
+          providers={providers.providers}
           onClose={close}
           onSave={async (update: SessionUpdate) => {
             const updated = await api<Session>(sessionPath(panel.session), 'PATCH', update)

@@ -4,11 +4,69 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { zstdDecompressSync } from 'node:zlib'
 import type { SessionRecord } from '../../shared/model'
+import type { Provider } from '../../shared/providers'
 import { terminalService } from '../../shared/terminalService'
+import { writeHashedProviderFile } from '../providers'
 import { machineExecutable } from '../state'
 import { withRpc } from '../rpc'
 import { decode, glob, isRecord, lines, strings, timestamp } from '../stores'
-import { Harness, historyMessage, type NativeConversation } from './harness'
+import { Harness, historyMessage, type Launch, type NativeConversation, type ProviderLaunch } from './harness'
+
+/** Build a Cordis `--patch` YAML overlay that routes DeepSeek Harness to a 3rd-party provider.
+ * The API token stays in `OUTPOST_PROVIDER_API_KEY` and is never written to the patch file. */
+export function deepseekProviderPatch(provider: Provider, model: string | null): string {
+  const quote = (value: string) => JSON.stringify(value)
+  if (provider.api === 'gemini') {
+    const resolvedModel = model || 'gemini-2.5-pro'
+    return [
+      '- id: llm-pi-ai',
+      '  config:',
+      '    providers:',
+      '      google:',
+      `        displayName: ${quote(provider.name)}`,
+      '        apiKeyEnv: OUTPOST_PROVIDER_API_KEY',
+      `        baseURL: ${quote(provider.baseUrl)}`,
+      '- id: agent-default-model',
+      '  config:',
+      '    provider: google',
+      `    model: ${quote(resolvedModel)}`,
+      '- id: acp',
+      '  config:',
+      '    provider: google',
+      `    model: ${quote(resolvedModel)}`,
+      '',
+    ].join('\n')
+  }
+  const api =
+    provider.api === 'anthropic'
+      ? 'anthropic-messages'
+      : provider.api === 'openai-responses'
+        ? 'openai-responses'
+        : 'openai-completions'
+  const resolvedModel = model || 'deepseek-v4-flash'
+  return [
+    '- id: llm-pi-ai',
+    '  config:',
+    '    providers:',
+    '      outpost:',
+    `        displayName: ${quote(provider.name)}`,
+    '        apiKeyEnv: OUTPOST_PROVIDER_API_KEY',
+    `        api: ${quote(api)}`,
+    `        baseURL: ${quote(provider.baseUrl)}`,
+    '        models:',
+    `          - id: ${quote(resolvedModel)}`,
+    `            name: ${quote(resolvedModel)}`,
+    '- id: agent-default-model',
+    '  config:',
+    '    provider: outpost',
+    `    model: ${quote(resolvedModel)}`,
+    '- id: acp',
+    '  config:',
+    '    provider: outpost',
+    `    model: ${quote(resolvedModel)}`,
+    '',
+  ].join('\n')
+}
 
 const generation = /^session(?:\.v([0-9]+))?\.jsonl(?:\.zstd)?$/
 const maxDecoded = 256 * 1024 * 1024
@@ -215,6 +273,16 @@ export class DeepSeek extends Harness {
   }
   settings() {
     return []
+  }
+
+  override async provider(launch: Launch, provider: Provider): Promise<ProviderLaunch> {
+    const model = launch.session.config.model?.trim() || provider.model?.trim() || null
+    const yaml = deepseekProviderPatch(provider, model)
+    const patchPath = writeHashedProviderFile('deepseek', 'patch', 'yml', yaml)
+    return {
+      env: { OUTPOST_PROVIDER_API_KEY: provider.apiKey },
+      chatEnv: { OUTPOST_DSH_PATCH: patchPath },
+    }
   }
   resume(): string[] {
     throw new Error('DeepSeek Harness has no terminal interface. Open this session in Outpost Chat.')

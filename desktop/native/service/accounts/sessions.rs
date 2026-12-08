@@ -22,6 +22,9 @@ use tokio_util::sync::CancellationToken;
 
 /// The most proxies a machine defines (`maxProxies`).
 const MAX_PROXIES: usize = 32;
+/// The most 3rd-party providers a machine defines (`maxProviders`).
+const MAX_PROVIDERS: usize = 32;
+const PROVIDER_APIS: &[&str] = &["anthropic", "openai-responses", "openai-completions", "gemini"];
 /// A machine allows a proxy test 30 seconds, and the server 45.
 const PROXY_TEST_TIMEOUT: Duration = Duration::from_secs(50);
 
@@ -37,6 +40,9 @@ pub(super) struct Draft {
     env: Vec<EnvVar>,
     /// The machine proxy's id, or empty for none.
     proxy: String,
+    /// The machine 3rd-party provider's id, or empty for none.
+    #[serde(default)]
+    provider: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -175,12 +181,21 @@ struct Options {
     tools: Vec<String>,
     missing: Vec<String>,
     proxies: Vec<ProxyChoice>,
+    #[serde(default)]
+    providers: Vec<ProviderChoice>,
 }
 
 #[derive(Debug, Deserialize)]
 struct ProxyChoice {
     id: String,
     name: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ProviderChoice {
+    id: String,
+    name: String,
+    api: String,
 }
 
 /// A proxy as the server shows it (`ProxyView`): whether it has a password, never
@@ -242,9 +257,44 @@ struct ProxyTest {
     message: String,
 }
 
-/// How sessions and clients name a proxy: 32 lowercase hex digits.
+/// How sessions and clients name a proxy or provider: 32 lowercase hex digits.
 pub(super) fn valid_proxy_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// A 3rd-party provider as the server shows it (`ProviderView`): never its token.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ProviderView {
+    pub(super) id: String,
+    name: String,
+    api: String,
+    base_url: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    model: Option<String>,
+    has_api_key: bool,
+}
+
+impl ProviderView {
+    fn valid(&self) -> bool {
+        valid_proxy_id(&self.id)
+            && text(&self.name, 80)
+            && PROVIDER_APIS.contains(&self.api.as_str())
+            && text(&self.base_url, 2048)
+            && self.model.as_deref().is_none_or(|model| text(model, 200))
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct ListedProvider {
+    #[serde(flatten)]
+    view: ProviderView,
+    summary: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ProviderList {
+    providers: Vec<ListedProvider>,
 }
 
 fn target_path(target_id: &str) -> Result<String> {
@@ -266,6 +316,14 @@ fn proxy_path(target_id: &str, proxy_id: Option<&str>) -> Result<String> {
         Some(id) if !valid_proxy_id(id) => Err(ServiceError::new("Choose a proxy.")),
         Some(id) => Ok(format!("{}/proxies/{id}", target_path(target_id)?)),
         None => Ok(format!("{}/proxies", target_path(target_id)?)),
+    }
+}
+
+fn provider_path(target_id: &str, provider_id: Option<&str>) -> Result<String> {
+    match provider_id {
+        Some(id) if !valid_proxy_id(id) => Err(ServiceError::new("Choose a provider.")),
+        Some(id) => Ok(format!("{}/providers/{id}", target_path(target_id)?)),
+        None => Ok(format!("{}/providers", target_path(target_id)?)),
     }
 }
 
@@ -299,7 +357,12 @@ impl<'a> SessionServer<'a> {
             && options.missing.len() <= 32
             && options.missing.iter().all(|label| text(label, 80))
             && options.proxies.len() <= MAX_PROXIES
-            && options.proxies.iter().all(|proxy| valid_proxy_id(&proxy.id));
+            && options.proxies.iter().all(|proxy| valid_proxy_id(&proxy.id))
+            && options.providers.len() <= MAX_PROVIDERS
+            && options
+                .providers
+                .iter()
+                .all(|provider| valid_proxy_id(&provider.id) && PROVIDER_APIS.contains(&provider.api.as_str()));
         if !valid {
             return Err(ServiceError::new(invalid));
         }
@@ -308,7 +371,18 @@ impl<'a> SessionServer<'a> {
             .iter()
             .map(|proxy| json!({ "id": proxy.id, "name": proxy.name.chars().take(80).collect::<String>() }))
             .collect();
-        Ok(json!({ "tools": options.tools, "missing": options.missing, "proxies": proxies }))
+        let providers: Vec<Value> = options
+            .providers
+            .iter()
+            .map(|provider| {
+                json!({
+                    "id": provider.id,
+                    "name": provider.name.chars().take(80).collect::<String>(),
+                    "api": provider.api,
+                })
+            })
+            .collect();
+        Ok(json!({ "tools": options.tools, "missing": options.missing, "proxies": proxies, "providers": providers }))
     }
 
     /// Directories on the machine that start with `prefix`.
@@ -446,6 +520,34 @@ impl<'a> SessionServer<'a> {
             true => Ok(tested.message),
             false => Err(ServiceError::new("Invalid proxy test response.")),
         }
+    }
+
+    /// The machine's 3rd-party providers, each with its one-line summary.
+    pub(super) async fn providers(&self, target_id: &str) -> Result<Value> {
+        let invalid = "Invalid provider response.";
+        let list: ProviderList = parse(self.call(Call::get(provider_path(target_id, None)?), None).await?, invalid)?;
+        let valid = list.providers.len() <= MAX_PROVIDERS
+            && list.providers.iter().all(|provider| provider.view.valid() && text(&provider.summary, 1024));
+        if !valid {
+            return Err(ServiceError::new(invalid));
+        }
+        Ok(serde_json::to_value(&list.providers)?)
+    }
+
+    /// Add a 3rd-party provider from the form as typed, or change the one with `id`.
+    pub(super) async fn save_provider(&self, target_id: &str, form: Value, id: Option<&str>) -> Result<ProviderView> {
+        let method = if id.is_some() { Method::PUT } else { Method::POST };
+        let call = Call::new(method, provider_path(target_id, id)?).json(json!({ "form": form }));
+        let saved: ProviderView = parse(self.call(call, None).await?, "Invalid provider response.")?;
+        match saved.valid() {
+            true => Ok(saved),
+            false => Err(ServiceError::new("Invalid provider response.")),
+        }
+    }
+
+    pub(super) async fn remove_provider(&self, target_id: &str, id: &str) -> Result<()> {
+        let call = Call::new(Method::DELETE, provider_path(target_id, Some(id))?);
+        self.call(call, None).await.map(drop)
     }
 }
 

@@ -2,12 +2,86 @@
 // the working directory on its first line. Nex names a session itself when it
 // starts and offers no hooks, so a terminal learns its conversation from the
 // session file the running process holds open. Chat uses `nex acp`.
-import { readdirSync, readFileSync, readlinkSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, symlinkSync } from 'node:fs'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import type { SessionRecord } from '../../shared/model'
-import { machineExecutable } from '../state'
+import type { Provider } from '../../shared/providers'
+import { machineExecutable, statePath, writeFile } from '../state'
 import { glob, isRecord, lines, strings, timestamp } from '../stores'
-import { Harness, historyMessage, type Launch, type NativeConversation } from './harness'
+import { Harness, historyMessage, type Launch, type NativeConversation, type ProviderLaunch } from './harness'
+
+function ensureSymlink(target: string, linkPath: string) {
+  try {
+    lstatSync(linkPath)
+    return
+  } catch {
+    /* Does not exist yet. */
+  }
+  try {
+    const isDir = lstatSync(target).isDirectory()
+    symlinkSync(target, linkPath, process.platform === 'win32' && isDir ? 'junction' : undefined)
+  } catch {
+    /* Best-effort mirror of non-essential entries. */
+  }
+}
+
+/** Build a content-hashed overlay HOME for Nex whose `.config/nex/config.json`
+ * points at the 3rd-party provider (referencing `${OUTPOST_PROVIDER_API_KEY}` so
+ * no token is written to disk) while symlinking `.config/nex/sessions` and other
+ * home entries back to the real store. */
+export function prepareNexProviderHome(realHome: string, provider: Provider, model: string | null): string {
+  const realNexDir = join(realHome, '.config', 'nex')
+  const realConfigPath = join(realNexDir, 'config.json')
+  let base: Record<string, unknown> = {}
+  if (existsSync(realConfigPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(realConfigPath, 'utf8'))
+      if (isRecord(parsed)) base = parsed
+    } catch {
+      /* Ignore unreadable user config; build minimal provider config. */
+    }
+  }
+  const existingProvider = isRecord(base.provider) ? { ...base.provider } : {}
+  const nextProvider: Record<string, unknown> = {
+    ...existingProvider,
+    base_url: provider.baseUrl,
+    api_key: '${OUTPOST_PROVIDER_API_KEY}',
+  }
+  if (model) nextProvider.model = model
+  else delete nextProvider.model
+  const content = JSON.stringify({ ...base, provider: nextProvider }, null, 2) + '\n'
+  const hash = createHash('sha256').update(content).digest('hex').slice(0, 16)
+  const overlay = statePath('providers', 'nex', hash)
+  const overlayConfigDir = join(overlay, '.config')
+  const overlayNexDir = join(overlayConfigDir, 'nex')
+  mkdirSync(overlayNexDir, { recursive: true, mode: 0o700 })
+  const overlayConfigPath = join(overlayNexDir, 'config.json')
+  if (!existsSync(overlayConfigPath) || readFileSync(overlayConfigPath, 'utf8') !== content)
+    writeFile(overlayConfigPath, content, 0o600)
+
+  // Keep sessions in the real store so history scanning and openConversation work seamlessly.
+  const realSessions = join(realNexDir, 'sessions')
+  mkdirSync(realSessions, { recursive: true })
+  ensureSymlink(realSessions, join(overlayNexDir, 'sessions'))
+  for (const dir of [
+    [realNexDir, overlayNexDir, 'config.json'],
+    [join(realHome, '.config'), overlayConfigDir, 'nex'],
+    [realHome, overlay, '.config'],
+  ] as const) {
+    const [src, dst, skip] = dir
+    if (!existsSync(src)) continue
+    try {
+      for (const entry of readdirSync(src)) {
+        if (entry === skip) continue
+        ensureSymlink(join(src, entry), join(dst, entry))
+      }
+    } catch {
+      /* Ignore unreadable directories. */
+    }
+  }
+  return overlay
+}
 
 const sessions = (home: string) => join(home, '.config', 'nex', 'sessions')
 const sessionFile = /^([0-9a-f]{8})\.jsonl$/
@@ -177,6 +251,17 @@ export class Nex extends Harness {
   }
   settings() {
     return []
+  }
+
+  override async provider(launch: Launch, provider: Provider): Promise<ProviderLaunch> {
+    const model = launch.session.config.model?.trim() || provider.model?.trim() || null
+    const overlayHome = prepareNexProviderHome(this.storeOf(launch.session), provider, model)
+    return {
+      env: {
+        HOME: overlayHome,
+        OUTPOST_PROVIDER_API_KEY: provider.apiKey,
+      },
+    }
   }
   /** Nex reports its state (OSC 7501) to a terminal that asks for it this way. */
   terminalEnvironment(launch: Launch) {

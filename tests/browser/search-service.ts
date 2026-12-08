@@ -46,6 +46,7 @@ export async function searchService() {
             args: '',
             env: {},
             proxy: null,
+            provider: null,
           },
           conversation,
           conversations: [{ id: conversation, tool: 'claude', startedAt: now, movedTo: null }],

@@ -3,6 +3,7 @@ import { ChevronRight, Plus, Trash2 } from 'lucide-react'
 import { appliesIn, harnessLabel, supportsTerminal, type HarnessId } from '../../shared/harnesses'
 import { envRow, type LaunchDraft } from '../../shared/sessionSettings'
 import type { ErrorField } from '../../shared/errors'
+import { providerApiLabels, type ProviderChoice } from '../../shared/providers'
 import { FieldMessage } from '../ui/FieldMessage'
 
 const where = (drivers: readonly string[]) =>
@@ -20,6 +21,7 @@ export default function LaunchFields({
   value,
   onChange,
   proxies,
+  providers,
   errorFor = () => undefined,
 }: {
   tool: HarnessId | undefined
@@ -27,6 +29,8 @@ export default function LaunchFields({
   onChange: (value: LaunchDraft) => void
   /** The machine's proxies for the Proxy field, or null while they load. */
   proxies?: readonly { id: string; name: string }[] | null
+  /** The machine's 3rd-party providers for the Provider field, or null while they load. */
+  providers?: readonly ProviderChoice[] | null
   /** What an error said about one of these fields, until it is edited. */
   errorFor?: (field: ErrorField) => string | undefined
 }) {
@@ -186,6 +190,33 @@ export default function LaunchFields({
           </button>
         </div>
       </details>
+      <label className="field" data-error-field="provider">
+        <span className="label">Provider</span>
+        <select
+          name="provider"
+          value={value.provider}
+          onChange={event => set({ provider: event.target.value })}
+          aria-invalid={invalid('provider')}
+        >
+          <option value="">Default · {label}’s own provider</option>
+          {(providers ?? []).map(provider => (
+            <option key={provider.id} value={provider.id}>
+              {provider.name} · {providerApiLabels[provider.api]}
+            </option>
+          ))}
+          {value.provider && providers && !providers.some(provider => provider.id === value.provider) && (
+            <option value={value.provider}>A removed provider</option>
+          )}
+        </select>
+        <FieldMessage text={errorFor('provider')} />
+        <small>
+          {providers && providers.length === 0
+            ? 'Add 3rd-party providers under Providers on the machine page.'
+            : value.provider
+              ? `${label} uses this 3rd-party provider for this session.`
+              : `${label} uses its own default provider and credentials.`}
+        </small>
+      </label>
       <label className="field" data-error-field="proxy">
         <span className="label">Proxy</span>
         <select

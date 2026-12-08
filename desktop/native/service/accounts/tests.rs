@@ -1024,7 +1024,7 @@ async fn edit_session_runs_the_form_on_the_server() {
     let session_id = "33333333-4444-4555-8666-777777777777";
     let draft = json!({
         "instructions": "", "model": "opus", "mode": "", "servers": "", "args": "",
-        "env": [{ "name": "MODE", "value": "fast" }], "proxy": "",
+        "env": [{ "name": "MODE", "value": "fast" }], "proxy": "", "provider": "",
     });
     let form = json!({
         "name": "Billing", "tool": "claude", "rootDir": "/work/billing", "conversation": "c2", "delivery": "auto",
@@ -1256,7 +1256,7 @@ async fn creating_reuses_the_request_id_until_confirmed_and_forks_on_the_same_ma
     seed(dir.path(), &[(&origin, &credential, "account")]);
     let mut h = Harness::start(dir.path()).await;
     let draft =
-        json!({ "instructions": "", "model": "", "mode": "", "servers": "", "args": "", "env": [], "proxy": "" });
+        json!({ "instructions": "", "model": "", "mode": "", "servers": "", "args": "", "env": [], "proxy": "", "provider": "" });
     let create = |name: &str, fork: Option<Value>| {
         let mut form =
             json!({ "name": name, "tool": "codex", "rootDir": "~/work", "draft": draft, "createDirectory": false });

@@ -28,6 +28,7 @@ const ERROR_FIELDS: &[&str] = &[
     "args",
     "env",
     "proxy",
+    "provider",
 ];
 
 /// The client every request uses: no redirects, no cookies and no proxy, as the

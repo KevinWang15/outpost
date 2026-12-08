@@ -119,6 +119,9 @@ enum Command {
     SaveProxy(ProxyCommand),
     RemoveProxy(ProxyCommand),
     TestProxy(ProxyCommand),
+    Providers(ProxyCommand),
+    SaveProvider(ProxyCommand),
+    RemoveProvider(ProxyCommand),
 }
 
 /// Open a session the CLI names, on whichever signed-in server has it.
@@ -331,6 +334,21 @@ impl Accounts {
                 let mut event = command.scope();
                 merge(&mut event, json!({ "id": command.id, "message": message }));
                 self.outbox.emit("proxyTested", event);
+            }
+            Command::Providers(command) => self.list_providers(&command).await?,
+            Command::SaveProvider(command) => {
+                let server = self.session_server(&command.origin, &command.account_id)?;
+                let saved = server.save_provider(&command.target, command.form.clone(), command.id.as_deref()).await?;
+                let mut event = command.scope();
+                merge(&mut event, json!({ "id": saved.id, "added": command.id.is_none() }));
+                self.outbox.emit("providerSaved", event);
+                self.list_providers(&command).await?;
+            }
+            Command::RemoveProvider(command) => {
+                let server = self.session_server(&command.origin, &command.account_id)?;
+                let id = command.id.as_deref().ok_or_else(|| ServiceError::new("Choose a provider."))?;
+                server.remove_provider(&command.target, id).await?;
+                self.list_providers(&command).await?;
             }
         }
         Ok(())
@@ -630,6 +648,16 @@ impl Accounts {
         let mut event = command.scope();
         merge(&mut event, json!({ "proxies": proxies, "defaults": defaults }));
         self.outbox.emit("proxies", event);
+        Ok(())
+    }
+
+    /// Send the machine's 3rd-party providers, as Manage providers lists them.
+    async fn list_providers(&self, command: &ProxyCommand) -> Result<()> {
+        let server = self.session_server(&command.origin, &command.account_id)?;
+        let providers = server.providers(&command.target).await?;
+        let mut event = command.scope();
+        merge(&mut event, json!({ "providers": providers }));
+        self.outbox.emit("providers", event);
         Ok(())
     }
 }

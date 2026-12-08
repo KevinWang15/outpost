@@ -28,9 +28,10 @@ pub use ui_tests::exercise_workspace;
 
 use crate::{
     agent_mark::AgentMark,
+    alerts::{AlertManager, AlertPayload, AlertTarget},
     bridge::Bridge,
     layout::{Axis, Id, Layout, Tab, next_id},
-    prefs::Preferences,
+    prefs::{NotificationLevel, Preferences},
     terminal::{ConnectionState, Pane, PaneChanged, SearchOptions},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -558,6 +559,203 @@ impl Workspace {
         cx.notify()
     }
 
+    pub fn has_pane_id(&self, id: Id) -> bool {
+        self.panes.contains_key(&id)
+    }
+
+    pub fn pane_id_for_session_key(&self, key: &str, cx: &App) -> Option<Id> {
+        self.panes
+            .iter()
+            .find(|(_, pane)| pane.read(cx).session_key.as_deref() == Some(key))
+            .map(|(id, _)| *id)
+    }
+
+    pub fn activate_pane_by_id(
+        &mut self,
+        id: Id,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.panes.contains_key(&id) {
+            return false;
+        }
+        self.overlay = None;
+        self.select(id, w, cx);
+        true
+    }
+
+    pub fn open_session_from_alert(
+        &mut self,
+        origin: &str,
+        target_id: &str,
+        session_id: &str,
+        name: &str,
+        _w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.overlay = None;
+        self.show_toast(None, format!("Opening \"{name}\"…"), false, cx);
+        self.call(json!({
+            "op": "openSession",
+            "sessionId": session_id,
+            "name": name,
+            "origin": origin,
+            "targetId": target_id,
+        }));
+        cx.notify();
+    }
+
+    pub(super) fn pane_alert_key(&self, id: Id, cx: &App) -> String {
+        self.panes
+            .get(&id)
+            .and_then(|p| p.read(cx).session_key.clone())
+            .unwrap_or_else(|| format!("local:{id}"))
+    }
+
+    pub(super) fn dismiss_pane_alert(&self, id: Id, cx: &mut App) {
+        let key = self.pane_alert_key(id, cx);
+        AlertManager::clear_key(&key, cx);
+    }
+
+    pub(super) fn sync_pane_alert(
+        &self,
+        id: Id,
+        pane_entity: &Entity<Pane>,
+        w: &Window,
+        cx: &mut App,
+    ) {
+        let (
+            key,
+            viewing,
+            restoring,
+            bell,
+            bell_serial,
+            activity,
+            blocked_kind,
+            detail,
+            completion_id,
+            title,
+            session_key,
+        ) = {
+            let p = pane_entity.read(cx);
+            let is_active_tab_pane = self.page == Page::Terminal
+                && self.tabs.get(self.current).is_some_and(|t| t.active == id);
+            let viewing = p.active || (w.is_window_active() && is_active_tab_pane);
+            let key = p
+                .session_key
+                .clone()
+                .unwrap_or_else(|| format!("local:{id}"));
+            (
+                key,
+                viewing,
+                p.restoring,
+                p.bell,
+                p.bell_serial,
+                p.activity.clone(),
+                p.activity_blocked_kind.clone(),
+                p.activity_detail.clone(),
+                p.activity_completion_id.clone(),
+                p.title.clone(),
+                p.session_key.clone(),
+            )
+        };
+
+        if viewing {
+            AlertManager::clear_key(&key, cx);
+            return;
+        }
+        if restoring {
+            return;
+        }
+        let needs = bell || matches!(activity.as_str(), "waiting" | "finished" | "error");
+        if !needs {
+            AlertManager::clear_key(&key, cx);
+            return;
+        }
+
+        let agent_name = if title.is_empty() {
+            "Agent".to_owned()
+        } else {
+            title
+        };
+        let (alert_title, state, status_copy, sig) = match activity.as_str() {
+            "error" => (
+                format!("{agent_name} hit an error"),
+                ActivityState::Error,
+                "Error",
+                format!("error:{}", detail.as_deref().unwrap_or("")),
+            ),
+            "waiting" => {
+                let kind_label = match blocked_kind.as_deref() {
+                    Some("permission") => "Needs approval",
+                    Some("question") => "Waiting for answer",
+                    Some("auth") => "Needs sign-in",
+                    _ => "Waiting for you",
+                };
+                (
+                    format!("{agent_name} needs you"),
+                    ActivityState::Attention,
+                    kind_label,
+                    format!(
+                        "waiting:{}:{}",
+                        blocked_kind.as_deref().unwrap_or(""),
+                        detail.as_deref().unwrap_or("")
+                    ),
+                )
+            }
+            "finished" => (
+                format!("{agent_name} needs you"),
+                ActivityState::Attention,
+                "Finished turn",
+                format!(
+                    "finished:{}",
+                    completion_id
+                        .as_deref()
+                        .or(detail.as_deref())
+                        .unwrap_or("")
+                ),
+            ),
+            _ => (
+                format!("{agent_name} needs you"),
+                ActivityState::Attention,
+                "Bell rang",
+                format!("bell:{bell_serial}"),
+            ),
+        };
+        let subtitle = match detail.as_deref().filter(|s| !s.is_empty()) {
+            Some(extra) => format!("{status_copy} · {extra}"),
+            None => status_copy.to_owned(),
+        };
+        let target = if let Some(handle) = w.window_handle().downcast::<Workspace>() {
+            AlertTarget::Pane {
+                window: handle,
+                pane_id: id,
+            }
+        } else if let Some(skey) = session_key {
+            AlertTarget::Session {
+                session_key: skey,
+                origin: String::new(),
+                target_id: String::new(),
+                session_id: String::new(),
+                name: agent_name,
+            }
+        } else {
+            return;
+        };
+        AlertManager::notify(
+            AlertPayload {
+                key,
+                title: alert_title,
+                subtitle,
+                state,
+                target,
+                signature: sig,
+            },
+            &self.prefs,
+            cx,
+        );
+    }
+
     fn select(&mut self, id: Id, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(i) = self.tabs.iter().position(|t| t.layout.contains(id)) {
             self.current = i;
@@ -565,6 +763,7 @@ impl Workspace {
             if let Some(pane) = self.panes.get(&id) {
                 pane.update(cx, |p, _| p.touch_used());
             }
+            self.dismiss_pane_alert(id, cx);
             self.strip_scroll_anim = None;
             self.drag.strip.scroll_to_item(i);
             self.show(Page::Terminal, w, cx)
@@ -702,6 +901,7 @@ impl Workspace {
                     s.sync_find(true, cx);
                 }
             }
+            s.sync_pane_alert(id, p, w, cx);
             cx.notify()
         });
         let paste_error = cx.subscribe_in(p, w, move |s, _, e: &crate::terminal::PasteError, w, cx| {
@@ -997,6 +1197,7 @@ impl Workspace {
                 }
                 for id in captured {
                     if s.in_scope(scope, id) {
+                        s.dismiss_pane_alert(id, cx);
                         s.remove_pane(id);
                     }
                 }
@@ -1363,6 +1564,12 @@ impl Workspace {
         let history = self.prefs.history();
         let font_size = self.prefs.font_size;
         let sound = self.prefs.sound;
+        if matches!(
+            self.prefs.notifications,
+            NotificationLevel::Quiet | NotificationLevel::Off
+        ) {
+            AlertManager::dismiss_all(cx);
+        }
         for p in self.panes.values() {
             p.update(cx, |p, cx| {
                 p.set_scrollback(history);

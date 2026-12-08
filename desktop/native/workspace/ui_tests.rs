@@ -1427,6 +1427,163 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         test.run_until_parked();
         assert!(drain_inline().is_empty(), "permanent failure must not spin retries");
     }
+    // Persistent "agent needs you" floating toasts: background alerts stack from
+    // bottom-right, auto-dismiss on pane activation, open unopened sessions on click,
+    // and honor configurable notification levels (defaulting to strongest Persistent).
+    {
+        use crate::alerts::{AlertManager, AlertPayload, AlertTarget};
+        assert_eq!(Preferences::default().notifications, NotificationLevel::Persistent);
+
+        // Ensure pane 2 is active and pane 1 is a connected background pane.
+        let (p1_id, p1_key) = test.update_window(remote_window.into(), |root, w, cx| {
+            let ws = root.downcast::<Workspace>().unwrap();
+            ws.update(cx, |s, cx| {
+                s.prefs.notifications = NotificationLevel::Persistent;
+                s.event(
+                    json!({"event":"connection","pane":1,"state":{"kind":"connected"}}),
+                    w,
+                    cx,
+                );
+                s.event(
+                    json!({"event":"connection","pane":2,"state":{"kind":"connected"}}),
+                    w,
+                    cx,
+                );
+                let p1 = s.remote[&1];
+                let p2 = s.remote[&2];
+                s.select(p2, w, cx);
+                let key = s.pane_alert_key(p1, cx);
+                (p1, key)
+            })
+        })?;
+        test.run_until_parked();
+
+        // Background pane 1 asks for approval -> persistent floating toast opens.
+        test.update_window(remote_window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.event(
+                    json!({
+                        "event":"activity",
+                        "pane":1,
+                        "activity":{"state":"waiting","blockedKind":"permission","detail":"Allow deploy?"}
+                    }),
+                    w,
+                    cx,
+                );
+            });
+        })?;
+        test.run_until_parked();
+        test.update(|cx| {
+            assert_eq!(AlertManager::active_count(cx), 1);
+            assert!(AlertManager::has_key(&p1_key, cx));
+        });
+
+        // Second alert for an unopened remote session stacks above the first.
+        let unopened_key = r#"["https://example.com","first","machine","99999999-9999-4999-8999-999999999999"]"#;
+        let unopened_target = AlertTarget::Session {
+            session_key: unopened_key.into(),
+            origin: "https://example.com".into(),
+            target_id: "machine".into(),
+            session_id: "99999999-9999-4999-8999-999999999999".into(),
+            name: "Unopened agent".into(),
+        };
+        test.update(|cx| {
+            AlertManager::notify(
+                AlertPayload {
+                    key: unopened_key.into(),
+                    title: "Unopened agent needs you".into(),
+                    subtitle: "dev-box · Finished turn".into(),
+                    state: ActivityState::Attention,
+                    target: unopened_target.clone(),
+                    signature: "sse:finished:1".into(),
+                },
+                &Preferences::default(),
+                cx,
+            );
+        });
+        test.run_until_parked();
+        test.update(|cx| {
+            assert_eq!(AlertManager::active_count(cx), 2);
+            assert_eq!(AlertManager::active_toast_ids(cx).len(), 2);
+            assert!(AlertManager::has_key(unopened_key, cx));
+        });
+
+        // Activating pane 1 inside Outpost automatically dismisses pane 1's toast and reflows.
+        test.update_window(remote_window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                assert!(s.activate_pane_by_id(p1_id, w, cx));
+            });
+        })?;
+        test.run_until_parked();
+        test.update(|cx| {
+            assert!(!AlertManager::has_key(&p1_key, cx));
+            assert_eq!(AlertManager::active_count(cx), 1);
+            assert!(AlertManager::has_key(unopened_key, cx));
+        });
+
+        // Clicking an unopened session toast sends `openSession` to open it.
+        let _ = std::iter::from_fn(|| commands.try_recv().ok()).count();
+        test.update(|cx| {
+            AlertManager::clear_key(unopened_key, cx);
+            AlertManager::activate_target_for_test(unopened_target.clone(), cx);
+        });
+        test.run_until_parked();
+        let opened_cmd = std::iter::from_fn(|| commands.try_recv().ok())
+            .find(|c| c["op"] == "openSession")
+            .expect("clicking an unopened session alert must emit openSession");
+        assert_eq!(opened_cmd["sessionId"], "99999999-9999-4999-8999-999999999999");
+        assert_eq!(opened_cmd["origin"], "https://example.com");
+        assert_eq!(opened_cmd["targetId"], "machine");
+
+        // Transient level auto-dismisses after 8 seconds.
+        test.update(|cx| {
+            AlertManager::notify(
+                AlertPayload {
+                    key: "transient-test".into(),
+                    title: "Temp agent needs you".into(),
+                    subtitle: "Waiting for you".into(),
+                    state: ActivityState::Attention,
+                    target: AlertTarget::Preview,
+                    signature: "transient:1".into(),
+                },
+                &Preferences {
+                    notifications: NotificationLevel::Transient,
+                    sound: false,
+                    ..Default::default()
+                },
+                cx,
+            );
+        });
+        test.run_until_parked();
+        test.update(|cx| assert!(AlertManager::has_key("transient-test", cx)));
+        test.advance_clock(std::time::Duration::from_secs(8));
+        test.run_until_parked();
+        test.update(|cx| assert!(!AlertManager::has_key("transient-test", cx)));
+
+        // Switching to Quiet/Off dismisses open toasts and suppresses new floating windows.
+        test.update_window(remote_window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.prefs.notifications = NotificationLevel::Quiet;
+                s.apply_preferences(cx);
+                s.event(
+                    json!({"event":"activity","pane":1,"activity":{"state":"idle"}}),
+                    w,
+                    cx,
+                );
+                s.event(
+                    json!({"event":"connection","pane":1,"state":{"kind":"connecting"}}),
+                    w,
+                    cx,
+                );
+                // Restore pane 2 active and Persistent default for subsequent assertions.
+                let p2 = s.remote[&2];
+                s.select(p2, w, cx);
+                s.prefs.notifications = NotificationLevel::Persistent;
+            });
+        })?;
+        test.run_until_parked();
+        test.update(|cx| assert_eq!(AlertManager::active_count(cx), 0));
+    }
     // A publication on a background tab must refresh that pane while Files is closed.
     test.update_window(remote_window.into(), |root, w, cx| {
         let ws = root.downcast::<Workspace>().unwrap();

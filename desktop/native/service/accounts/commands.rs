@@ -4,7 +4,7 @@ use super::{
     Accounts,
     api,
     auth::{Entry, SessionChoice, parse_entry, random_uuid, saved_session, server_origin, valid_uuid},
-    prefs::{Preferences, scrollback_lines},
+    prefs::{NotificationLevel, Preferences, scrollback_lines},
     sessions::{Change, EditForm, NewForm},
 };
 use crate::service::{
@@ -52,6 +52,8 @@ enum Command {
     Prefs {
         font_size: f64,
         sound: bool,
+        #[serde(default)]
+        notifications: NotificationLevel,
         scrollback_lines: f64,
         unlimited_scrollback: bool,
         local_shell: Option<String>,
@@ -230,10 +232,11 @@ impl Accounts {
             }
             Command::Reopen { session, slot, window } => self.reopen(&session, slot, window).await?,
             Command::OpenSession(request) => self.open_session(request).await?,
-            Command::Prefs { font_size, sound, scrollback_lines: lines, unlimited_scrollback, local_shell } => {
+            Command::Prefs { font_size, sound, notifications, scrollback_lines: lines, unlimited_scrollback, local_shell } => {
                 let scrollback_lines =
                     scrollback_lines(lines).ok_or_else(|| ServiceError::new("Invalid terminal preferences."))?;
-                let prefs = Preferences { font_size, sound, scrollback_lines, unlimited_scrollback, local_shell };
+                let prefs =
+                    Preferences { font_size, sound, notifications, scrollback_lines, unlimited_scrollback, local_shell };
                 self.prefs.set(prefs).await?;
                 self.panes().set_scrollback(self.prefs.scrollback());
                 self.emit_prefs();

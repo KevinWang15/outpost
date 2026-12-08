@@ -1,5 +1,10 @@
-use crate::{bridge::Bridge, prefs::Preferences, workspace::Workspace};
-use gpui::*;
+use crate::{
+    alerts::{AlertManager, AlertPayload, AlertTarget},
+    bridge::Bridge,
+    prefs::Preferences,
+    workspace::Workspace,
+};
+use gpui::{components::ActivityState, *};
 use serde_json::{Value, json};
 
 /// All windows share the same login store, connection registry and link handler.
@@ -79,6 +84,10 @@ impl Hub {
             }
             return;
         }
+        if kind == "sessionActivity" {
+            Self::handle_session_activity(&e, &windows, cx);
+            return;
+        }
         let remote = e["pane"].as_u64();
         let owner = remote.and_then(|n| {
             windows
@@ -99,5 +108,87 @@ impl Hub {
         if let Some(w) = window {
             let _ = w.update(cx, |s, w, cx| s.event(e, w, cx));
         }
+    }
+
+    fn handle_session_activity(e: &Value, windows: &[WindowHandle<Workspace>], cx: &mut App) {
+        let Some(key) = e["key"].as_str().filter(|s| !s.is_empty()) else {
+            return;
+        };
+        let state = e["state"].as_str().unwrap_or("");
+        // If this session is already open in a Desktop pane, let that pane's own live
+        // activity stream own its alert (it has richer blockedKind/completionId and focus state).
+        let is_open = windows.iter().any(|h| {
+            h.read(cx)
+                .is_ok_and(|ws| ws.pane_id_for_session_key(key, cx).is_some())
+        });
+        if is_open {
+            return;
+        }
+        if !matches!(state, "waiting" | "finished" | "error") {
+            AlertManager::clear_key(key, cx);
+            return;
+        }
+        let previous = e["previous"].as_str().unwrap_or("");
+        if previous == state {
+            return;
+        }
+        let prefs = cx
+            .try_global::<Self>()
+            .and_then(|h| h.prefs.clone())
+            .unwrap_or_default();
+        let name = e["sessionName"].as_str().unwrap_or("Agent");
+        let target_name = e["targetName"].as_str().unwrap_or("");
+        let detail = e["detail"].as_str().filter(|s| !s.is_empty());
+        let (title, activity_state, base_sub) = match state {
+            "error" => (
+                format!("{name} hit an error"),
+                ActivityState::Error,
+                "Error",
+            ),
+            "waiting" => (
+                format!("{name} needs you"),
+                ActivityState::Attention,
+                "Waiting for you",
+            ),
+            _ => (
+                format!("{name} needs you"),
+                ActivityState::Attention,
+                "Finished turn",
+            ),
+        };
+        let mut parts: Vec<&str> = Vec::new();
+        if !target_name.is_empty() {
+            parts.push(target_name);
+        }
+        parts.push(base_sub);
+        if let Some(detail) = detail {
+            parts.push(detail);
+        }
+        let subtitle = parts.join(" · ");
+        let signature = format!("sse:{state}:{}", detail.unwrap_or(""));
+        let origin = e["server"].as_str().unwrap_or("").to_owned();
+        let target_id = e["targetId"].as_str().unwrap_or("").to_owned();
+        let session_id = e["sessionId"].as_str().unwrap_or("").to_owned();
+        if origin.is_empty() || target_id.is_empty() || session_id.is_empty() {
+            return;
+        }
+        AlertManager::notify(
+            AlertPayload {
+                key: key.to_owned(),
+                title,
+                subtitle,
+                state: activity_state,
+                target: AlertTarget::Session {
+                    session_key: key.to_owned(),
+                    origin,
+                    target_id,
+                    session_id,
+                    name: name.to_owned(),
+                },
+                signature,
+            },
+            &prefs,
+            cx,
+        );
     }
 }

@@ -41,6 +41,12 @@ pub(super) struct Connection {
     error: Option<String>,
 }
 
+impl Connection {
+    pub(super) fn is_connected(&self, login: &SavedLogin) -> bool {
+        self.status == Status::Connected && self.login.token == login.token
+    }
+}
+
 impl Accounts {
     /// The saved accounts as the home view lists them (`ServerAccountSummary`): no
     /// trust data or credentials.

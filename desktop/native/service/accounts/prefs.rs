@@ -10,11 +10,27 @@ use std::path::PathBuf;
 /// signed 32-bit numbers, less the tallest screen (`validScrollback`).
 const MAX_SCROLLBACK_LINES: u32 = 0x7fff_ffff - 200;
 
+/// How strongly Desktop notifies the user when an agent needs attention.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NotificationLevel {
+    /// Strongest (default): persistent always-on-top floating toasts + sound (if enabled).
+    #[default]
+    Persistent,
+    /// Auto-dismissing floating toasts + sound (if enabled).
+    Transient,
+    /// No floating toasts; sound + tab/taskbar indicators only.
+    Quiet,
+    /// Tab indicators only (no floating toasts, no agent alert sound).
+    Off,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct Preferences {
     pub font_size: f64,
     pub sound: bool,
+    pub notifications: NotificationLevel,
     pub scrollback_lines: u32,
     pub unlimited_scrollback: bool,
     /// The chosen shell profile's id, or null for the first.
@@ -23,7 +39,14 @@ pub struct Preferences {
 
 impl Default for Preferences {
     fn default() -> Self {
-        Self { font_size: 13.5, sound: true, scrollback_lines: 10_000, unlimited_scrollback: false, local_shell: None }
+        Self {
+            font_size: 13.5,
+            sound: true,
+            notifications: NotificationLevel::Persistent,
+            scrollback_lines: 10_000,
+            unlimited_scrollback: false,
+            local_shell: None,
+        }
     }
 }
 
@@ -121,6 +144,7 @@ mod tests {
             Preferences {
                 font_size: 15.,
                 sound: false,
+                notifications: NotificationLevel::Persistent,
                 scrollback_lines: 25000,
                 unlimited_scrollback: true,
                 local_shell: Some("bash".into())

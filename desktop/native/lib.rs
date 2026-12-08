@@ -1,4 +1,5 @@
 mod agent_mark;
+mod alerts;
 mod box_glyphs;
 mod bridge;
 mod service;
@@ -11,6 +12,7 @@ mod layout;
 mod menu;
 mod prefs;
 mod pty;
+mod sound;
 mod ssh_bridge;
 mod terminal;
 mod workspace;
@@ -68,8 +70,13 @@ fn run_desktop(startup_error: Option<String>) {
             });
         }
         cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit()
+            let has_workspace = cx
+                .windows()
+                .into_iter()
+                .any(|h| h.downcast::<Workspace>().is_some());
+            if !has_workspace {
+                alerts::AlertManager::dismiss_all(cx);
+                cx.quit();
             }
         })
         .detach();
@@ -109,6 +116,7 @@ fn open_workspace_at(
 
 fn init(cx: &mut App) {
     init_components(cx);
+    alerts::AlertManager::init(cx);
     let mut theme = Theme::dark();
     theme.background = rgb(0x0c0c0c).into();
     theme.sidebar_bg = rgb(0x111111).into();

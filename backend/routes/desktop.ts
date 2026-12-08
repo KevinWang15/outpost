@@ -115,6 +115,59 @@ export function desktopRoutes(app: FastifyInstance, services: Services, access: 
     },
   )
   app.get('/api/desktop/account', async request => access.describeLogin(access.authorize(request)))
+  app.get('/api/desktop/events', async (request, reply) => {
+    const owner = access.authorize(request)
+    if (!access.active(owner)) throw new AppError('App sign-in expired.', 401)
+    reply.hijack()
+    const raw = reply.raw
+    raw.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    })
+    const write = (chunk: string) => {
+      if (!raw.destroyed && !raw.writableEnded) raw.write(chunk)
+    }
+    write(': connected\n\n')
+    const unsubscribe = services.log.subscribe(owner, event => {
+      if (!access.active(owner)) {
+        cleanup()
+        if (!raw.destroyed && !raw.writableEnded) raw.end()
+        return
+      }
+      if (event.kind !== 'agent' || event.type !== 'status' || !event.machine || !event.session) return
+      const payload = {
+        targetId: event.machine.id,
+        targetName: event.machine.name,
+        sessionId: event.session.id,
+        sessionName: event.session.name,
+        state: typeof event.details.state === 'string' ? event.details.state : '',
+        previous: typeof event.details.previous === 'string' ? event.details.previous : null,
+        detail: typeof event.details.detail === 'string' ? event.details.detail : null,
+        time: event.time,
+      }
+      write(`event: activity\ndata: ${JSON.stringify(payload)}\n\n`)
+    })
+    const heartbeat = setInterval(() => {
+      if (!access.active(owner)) {
+        cleanup()
+        if (!raw.destroyed && !raw.writableEnded) raw.end()
+        return
+      }
+      write(': ping\n\n')
+    }, 25_000)
+    heartbeat.unref()
+    let closed = false
+    const cleanup = () => {
+      if (closed) return
+      closed = true
+      clearInterval(heartbeat)
+      unsubscribe()
+    }
+    request.raw.on('close', cleanup)
+    raw.on('close', cleanup)
+  })
   app.post('/api/desktop/logout', async (request, reply) => {
     access.revoke(access.authorize(request))
     return reply.code(204).send()

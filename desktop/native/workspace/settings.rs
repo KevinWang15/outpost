@@ -94,6 +94,7 @@ impl Workspace {
     pub(super) fn settings_view(&self, cx: &Context<Self>) -> Div {
         let fontsize = self.prefs.font_size;
         let sound = self.prefs.sound;
+        let notifications = self.prefs.notifications;
         let unlimited = self.prefs.unlimited_scrollback;
         let bounded = self.prefs.scrollback_lines;
         let profiles = &self.prefs.profiles;
@@ -306,6 +307,139 @@ impl Workspace {
             )
             .child(card_divider())
             .child(
+                col()
+                    .w_full()
+                    .gap(px(12.))
+                    .p(px(16.))
+                    .child(
+                        row()
+                            .w_full()
+                            .justify_between()
+                            .gap(px(12.))
+                            .child(
+                                row()
+                                    .flex_1()
+                                    .gap(px(12.))
+                                    .child(
+                                        div()
+                                            .size(px(32.))
+                                            .flex_none()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded(px(7.))
+                                            .bg(rgb(0x1b1b1b))
+                                            .border_1()
+                                            .border_color(rgb(0x282828))
+                                            .child(
+                                                activity_badge(ActivityState::Attention)
+                                                    .size(px(15.))
+                                                    .color(rgb(
+                                                        if notifications == NotificationLevel::Off {
+                                                            0x7a7a7a
+                                                        } else {
+                                                            0xfbbf24
+                                                        },
+                                                    )),
+                                            ),
+                                    )
+                                    .child(setting_copy(
+                                        "Agent notifications",
+                                        notifications.description(),
+                                    )),
+                            )
+                            .when(
+                                matches!(
+                                    notifications,
+                                    NotificationLevel::Persistent | NotificationLevel::Transient
+                                ),
+                                |d| {
+                                    d.child(
+                                        div()
+                                            .id("settings-notification-preview")
+                                            .px(px(10.))
+                                            .py(px(5.))
+                                            .rounded(px(6.))
+                                            .bg(rgb(0x1b1b1b))
+                                            .border_1()
+                                            .border_color(rgb(0x2d2d2d))
+                                            .text_size(px(11.5))
+                                            .text_color(rgb(0xd4d4d4))
+                                            .cursor_pointer()
+                                            .hover(|s| {
+                                                s.bg(rgb(0x242424))
+                                                    .border_color(rgb(0x454545))
+                                                    .text_color(rgb(0xffffff))
+                                            })
+                                            .on_click(cx.listener(|s, _, _, cx| {
+                                                AlertManager::notify(
+                                                    AlertPayload {
+                                                        key: "preview".into(),
+                                                        title: "Agent needs you".into(),
+                                                        subtitle: "Needs approval · Click to jump to its pane".into(),
+                                                        state: ActivityState::Attention,
+                                                        target: AlertTarget::Preview,
+                                                        signature: format!(
+                                                            "preview:{}",
+                                                            std::time::SystemTime::now()
+                                                                .duration_since(
+                                                                    std::time::UNIX_EPOCH
+                                                                )
+                                                                .map_or(0, |d| d.as_millis())
+                                                        ),
+                                                    },
+                                                    &s.prefs,
+                                                    cx,
+                                                );
+                                            }))
+                                            .child("Preview"),
+                                    )
+                                },
+                            ),
+                    )
+                    .child(
+                        row().w_full().gap(px(6.)).children(
+                            NotificationLevel::ALL.into_iter().map(|level| {
+                                let selected = notifications == level;
+                                let id = SharedString::from(format!(
+                                    "settings-notification-level-{level:?}"
+                                ));
+                                div()
+                                    .id(id)
+                                    .flex_1()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .px(px(8.))
+                                    .py(px(7.))
+                                    .rounded(px(7.))
+                                    .border_1()
+                                    .border_color(rgb(if selected { 0x525252 } else { 0x242424 }))
+                                    .bg(rgb(if selected { 0x222222 } else { 0x101010 }))
+                                    .text_size(px(11.5))
+                                    .font_weight(if selected {
+                                        FontWeight::MEDIUM
+                                    } else {
+                                        FontWeight::NORMAL
+                                    })
+                                    .text_color(rgb(if selected { 0xf5f5f5 } else { 0x8e8e8e }))
+                                    .cursor_pointer()
+                                    .hover(|s| {
+                                        s.bg(rgb(0x1f1f1f))
+                                            .border_color(rgb(0x3f3f3f))
+                                            .text_color(rgb(0xf0f0f0))
+                                    })
+                                    .on_click(cx.listener(move |s, _, _, cx| {
+                                        s.prefs.notifications = level;
+                                        s.settings(cx);
+                                    }))
+                                    .child(level.label())
+                            }),
+                        ),
+                    ),
+            )
+            .child(card_divider())
+            .child(
                 row()
                     .w_full()
                     .justify_between()
@@ -337,8 +471,8 @@ impl Workspace {
                                     ),
                             )
                             .child(setting_copy(
-                                "Bell sound",
-                                "Play the system alert sound on terminal bell. Tab indicators remain active.",
+                                "Alert sound",
+                                "Play the notification chime when an agent needs you or a terminal bell rings.",
                             )),
                     )
                     .child(

@@ -27,6 +27,7 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
             bridge: None,
             prefs: Some(Preferences {
                 sound: false,
+                notifications: NotificationLevel::Off,
                 profiles: vec![shell_profile],
                 ..Default::default()
             }),

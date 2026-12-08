@@ -42,6 +42,8 @@ function entry(event: LogEvent): StreamEntryInput {
 export class ActivityLog {
   readonly webhooks: Webhooks
   private viewer: LogViewer
+  /** Live in-process subscribers per account (e.g. Desktop SSE notification streams). */
+  private listeners = new Map<string, Set<(event: LogEvent) => void>>()
   /** The viewer's upgrade handler, for WebSocket connections at /log-viewer/ws. */
   private upgrade: ((request: IncomingMessage, socket: Duplex, head: Buffer) => void) | null = null
 
@@ -134,6 +136,20 @@ export class ActivityLog {
     return { path: `${mount}/`, channel }
   }
 
+  /** Subscribe to live activity log events recorded for `owner`. */
+  subscribe(owner: Owner, listener: (event: LogEvent) => void): () => void {
+    let set = this.listeners.get(owner.userId)
+    if (!set) {
+      set = new Set()
+      this.listeners.set(owner.userId, set)
+    }
+    set.add(listener)
+    return () => {
+      set?.delete(listener)
+      if (set && set.size === 0) this.listeners.delete(owner.userId)
+    }
+  }
+
   record(owner: Owner, input: LogInput, exceptWebhook: string | null = null) {
     const event: LogEvent = {
       id: randomUUID(),
@@ -148,6 +164,8 @@ export class ActivityLog {
     }
     this.viewer.streams!.append(this.channel(owner), [entry(event)])
     this.webhooks.publish(owner, event, exceptWebhook)
+    const listeners = this.listeners.get(owner.userId)
+    if (listeners) for (const listener of [...listeners]) listener(event)
     return event
   }
 

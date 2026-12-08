@@ -51,6 +51,7 @@ impl Workspace {
             "paneRemoved" => {
                 if let Some(&id) = self.remote.get(&n) {
                     let selected = self.tabs.get(self.current).is_some_and(|t| t.active == id);
+                    self.dismiss_pane_alert(id, cx);
                     self.remove_pane(id);
                     if selected && self.page != Page::Home {
                         self.show(Page::Terminal, w, cx);
@@ -330,7 +331,9 @@ impl Workspace {
             }
             "barrier" => self.call(json!({"op":"ack","pane":n,"seq":e["seq"]})),
             _ => {
-                if let Some(p) = self.remote.get(&n).and_then(|id| self.panes.get(id)) {
+                if let Some(&pane_id) = self.remote.get(&n)
+                    && let Some(p) = self.panes.get(&pane_id).cloned()
+                {
                     p.update(cx, |p, cx| {
                         match kind {
                             "links" => p.restore_links(items(&e["cells"])),
@@ -397,6 +400,10 @@ impl Workspace {
                                     .as_str()
                                     .filter(|s| !s.is_empty())
                                     .map(str::to_owned);
+                                p.activity_completion_id = e["activity"]["completionId"]
+                                    .as_str()
+                                    .filter(|s| !s.is_empty())
+                                    .map(str::to_owned);
                                 if let Some(seq) = e["seq"].as_u64() {
                                     p.command("ack", json!({"seq":seq}));
                                 }
@@ -405,6 +412,20 @@ impl Workspace {
                         }
                         cx.notify()
                     });
+                    if kind == "activity" {
+                        self.sync_pane_alert(pane_id, &p, w, cx);
+                    } else if kind == "connection"
+                        && p.read(cx).connection == ConnectionState::Connected
+                        && (p.read(cx).active
+                            || (w.is_window_active()
+                                && self.page == Page::Terminal
+                                && self
+                                    .tabs
+                                    .get(self.current)
+                                    .is_some_and(|t| t.active == pane_id)))
+                    {
+                        self.dismiss_pane_alert(pane_id, cx);
+                    }
                     if matches!(
                         kind,
                         "output" | "geometry" | "reset" | "clear" | "cursor" | "links"

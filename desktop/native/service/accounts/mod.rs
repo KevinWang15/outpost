@@ -5,6 +5,7 @@ mod api;
 mod auth;
 mod catalogue;
 mod commands;
+mod events;
 mod json_store;
 mod logins;
 mod prefs;
@@ -125,6 +126,10 @@ struct State {
     creations: HashMap<u64, commands::Creation>,
     /// Machine, option and directory lookups, one of each kind per window.
     lookups: HashMap<(commands::LookupKind, u64), commands::Lookup>,
+    /// Background watchers (catalogue refresh, SSE event streams) started via `begin()`.
+    background: bool,
+    /// Live `/api/desktop/events` SSE streams per connected server origin.
+    event_streams: HashMap<String, (String, CancellationToken)>,
     serial: u64,
 }
 
@@ -186,6 +191,8 @@ impl Accounts {
 
     /// After start: check every saved login with its server in the background.
     pub fn begin(self: Arc<Self>) {
+        self.state().background = true;
+        self.sync_event_streams();
         tokio::spawn(async move { self.refresh().await });
     }
 
@@ -277,6 +284,8 @@ impl Accounts {
                 "sessions": sessions,
             }),
         );
+        drop(state);
+        self.sync_event_streams();
     }
 
     /// The account that owns a session the catalogue or Recent sessions knows by key.

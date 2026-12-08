@@ -1,10 +1,46 @@
 use crate::terminal::{DEFAULT_HISTORY, MAX_HISTORY};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub const DEFAULT_FONT_SIZE: f32 = 13.5;
 pub const MIN_FONT_SIZE: f32 = 10.0;
 pub const MAX_FONT_SIZE: f32 = 28.0;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NotificationLevel {
+    #[default]
+    Persistent,
+    Transient,
+    Quiet,
+    Off,
+}
+
+impl NotificationLevel {
+    pub const ALL: [Self; 4] = [Self::Persistent, Self::Transient, Self::Quiet, Self::Off];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Persistent => "Persistent toast",
+            Self::Transient => "Auto-dismiss",
+            Self::Quiet => "Sound & badge",
+            Self::Off => "Badge only",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Persistent => {
+                "Always-on-top alert stays visible until clicked, dismissed, or its pane is opened."
+            }
+            Self::Transient => {
+                "Always-on-top alert floats above other windows and dismisses after 8 seconds."
+            }
+            Self::Quiet => "No floating alerts; play the alert chime and highlight the tab.",
+            Self::Off => "No floating alerts or alert chime; tab indicators remain active.",
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -19,6 +55,7 @@ pub struct ShellProfile {
 pub struct Preferences {
     pub font_size: f32,
     pub sound: bool,
+    pub notifications: NotificationLevel,
     pub local_shell: Option<String>,
     pub scrollback_lines: usize,
     pub unlimited_scrollback: bool,
@@ -30,6 +67,7 @@ impl Default for Preferences {
         Self {
             font_size: DEFAULT_FONT_SIZE,
             sound: true,
+            notifications: NotificationLevel::Persistent,
             local_shell: None,
             scrollback_lines: DEFAULT_HISTORY,
             unlimited_scrollback: false,
@@ -45,6 +83,8 @@ struct WirePreferences {
     font_size: Option<f32>,
     #[serde(default)]
     sound: Option<bool>,
+    #[serde(default)]
+    notifications: Option<NotificationLevel>,
     #[serde(default)]
     local_shell: Option<String>,
     #[serde(default)]
@@ -66,6 +106,7 @@ impl Preferences {
                 .filter(|v| v.is_finite())
                 .map_or(DEFAULT_FONT_SIZE, |v| v.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE)),
             sound: wire.sound.unwrap_or(true),
+            notifications: wire.notifications.unwrap_or_default(),
             local_shell: wire.local_shell.filter(|s| !s.is_empty()),
             scrollback_lines: wire
                 .scrollback_lines
@@ -80,6 +121,7 @@ impl Preferences {
             "op": "prefs",
             "fontSize": self.font_size,
             "sound": self.sound,
+            "notifications": self.notifications,
             "localShell": self.local_shell,
             "scrollbackLines": self.scrollback_lines,
             "unlimitedScrollback": self.unlimited_scrollback,
@@ -104,6 +146,7 @@ impl Preferences {
             "event": "prefs",
             "fontSize": self.font_size,
             "sound": self.sound,
+            "notifications": self.notifications,
             "localShell": self.local_shell,
             "scrollbackLines": self.scrollback_lines,
             "unlimitedScrollback": self.unlimited_scrollback,
@@ -130,6 +173,7 @@ impl Preferences {
     pub fn is_custom(&self) -> bool {
         (self.font_size - DEFAULT_FONT_SIZE).abs() > 0.01
             || !self.sound
+            || self.notifications != NotificationLevel::Persistent
             || self.unlimited_scrollback
             || self.scrollback_lines != DEFAULT_HISTORY
     }
@@ -137,6 +181,7 @@ impl Preferences {
     pub fn reset_terminal_defaults(&mut self) {
         self.font_size = DEFAULT_FONT_SIZE;
         self.sound = true;
+        self.notifications = NotificationLevel::Persistent;
         self.scrollback_lines = DEFAULT_HISTORY;
         self.unlimited_scrollback = false;
     }

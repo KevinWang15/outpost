@@ -134,11 +134,13 @@ pub struct Pane {
     pub bell: bool,
     bell_background: bool,
     bell_generation: u64,
+    pub bell_serial: u64,
     pub last_used: u64,
     pub activity: String,
     pub activity_blocked_kind: Option<String>,
     pub activity_progress: Option<u8>,
     pub activity_detail: Option<String>,
+    pub activity_completion_id: Option<String>,
     pub waiting: u64,
     pub draft: String,
     pub sending: bool,
@@ -151,7 +153,7 @@ pub struct Pane {
     pub files: serde_json::Value,
     pub file_previews: crate::workspace::files::FilePreviews,
     focus_subs: Vec<Subscription>,
-    active: bool,
+    pub active: bool,
     bounds: Bounds<Pixels>,
     cell: Size<Pixels>,
     desired: Option<(u16, u16)>,
@@ -332,11 +334,13 @@ impl Pane {
             bell: false,
             bell_background: false,
             bell_generation: 0,
+            bell_serial: 0,
             last_used: next_usage_seq(),
             activity: String::new(),
             activity_blocked_kind: None,
             activity_progress: None,
             activity_detail: None,
+            activity_completion_id: None,
             waiting: 0,
             draft: String::new(),
             sending: false,
@@ -678,8 +682,9 @@ impl Pane {
                 AnsiEvent::Bell if !self.restoring => {
                     self.bell = true;
                     self.bell_background = !self.active;
-                    if self.sound {
-                        ring_bell();
+                    self.bell_serial = self.bell_serial.wrapping_add(1);
+                    if self.active && self.sound {
+                        crate::sound::play_system_bell();
                     }
                     if self.active {
                         self.schedule_bell_auto_hide(cx);
@@ -824,6 +829,7 @@ impl Pane {
                 self.schedule_bell_auto_hide(cx);
             }
             self.acknowledge_local_finished(cx);
+            cx.emit(PaneChanged);
         } else if self.bell && !self.bell_background {
             // The bell fired while this pane was already active; leaving it dismisses the flash.
             self.clear_bell(cx);
@@ -1349,24 +1355,6 @@ impl Pane {
 impl Drop for Pane {
     fn drop(&mut self) {
         self.command("close", json!({}))
-    }
-}
-
-fn ring_bell() {
-    #[cfg(target_os = "macos")]
-    unsafe {
-        unsafe extern "C" {
-            fn NSBeep();
-        }
-        NSBeep();
-    }
-    #[cfg(target_os = "windows")]
-    unsafe {
-        #[link(name = "user32")]
-        unsafe extern "system" {
-            fn MessageBeep(kind: u32) -> i32;
-        }
-        MessageBeep(0xffffffff);
     }
 }
 

@@ -689,6 +689,43 @@ async fn cancelled_denied_and_untrusted_sign_ins_save_nothing() {
 }
 
 #[tokio::test]
+async fn replaying_handled_sign_in_callback_is_a_no_op() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = fixture();
+    let (logouts_sent, _logouts) = mpsc::unbounded_channel();
+    let server = sign_in_server(fixture.clone(), logouts_sent).await;
+    let origin = server.origin.clone();
+    let mut h = Harness::start(dir.path()).await;
+
+    // Complete a sign-in via the automatic redirect callback.
+    h.send(json!({ "op": "login", "origin": origin }));
+    let prompt = h.wait(|e| e["event"] == "trust").await;
+    h.send(json!({ "op": "answer", "id": prompt["id"], "answer": true }));
+    h.wait(|e| e["event"] == "browser").await;
+    let state = fixture.lock().unwrap().state.clone();
+    let code = "c".repeat(43);
+    let callback = format!("outpost://login/{state}/{code}");
+    h.send(json!({ "op": "link", "value": callback }));
+    h.wait(|e| e["event"] == "accounts" && count(&e["accounts"]) == 1 && count(&e["signIns"]) == 0).await;
+    h.drain();
+
+    // Clicking "Return to Outpost Desktop" replays the exact callback without error or extra token calls.
+    let token_calls_before = server.seen().iter().filter(|seen| seen.path == "/api/desktop/token").count();
+    h.send(json!({ "op": "link", "value": callback }));
+    h.settle().await;
+    let events = h.drain();
+    assert!(!events.iter().any(|e| e["event"] == "error"), "replaying a completed callback must not error: {events:?}");
+    assert_eq!(server.seen().iter().filter(|seen| seen.path == "/api/desktop/token").count(), token_calls_before);
+
+    // Replaying the same state with a different code is still rejected as stale.
+    let tampered = format!("outpost://login/{state}/{}", "d".repeat(43));
+    h.send(json!({ "op": "link", "value": tampered }));
+    let stale = h.wait(|e| e["event"] == "error").await;
+    assert_eq!(stale["message"], "This app sign-in is no longer pending. Connect the server again.");
+    h.quit().await;
+}
+
+#[tokio::test]
 async fn machine_requests_announce_account_changes_only_when_they_change() {
     let dir = tempfile::tempdir().unwrap();
     let mode = Arc::new(Mutex::new("ok"));

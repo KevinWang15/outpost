@@ -14,7 +14,7 @@ use crate::service::{ServiceError, error::Result, types::SessionRef};
 use futures_util::FutureExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{collections::VecDeque, sync::Arc, time::Instant};
 use tokio::task::AbortHandle;
 use tokio_util::sync::CancellationToken;
 
@@ -68,10 +68,20 @@ impl Attempt {
     }
 }
 
+/// A login callback already received by this app process, remembered briefly so
+/// clicking "Return to Outpost Desktop" after the browser's automatic redirect
+/// focuses the app instead of showing a stale-link error.
+struct HandledCallback {
+    state: String,
+    code: String,
+    recorded_at: Instant,
+}
+
 /// Pending browser sign-ins, at most one per server.
 #[derive(Default)]
 pub(super) struct SignIns {
     attempts: Vec<Attempt>,
+    handled: VecDeque<HandledCallback>,
     /// Quitting: no more start.
     closed: bool,
 }
@@ -89,6 +99,34 @@ impl SignIns {
     /// The attempt, while it is the server's and not cancelled.
     fn current(&mut self, origin: &str, serial: u64) -> Option<&mut Attempt> {
         self.get(origin).filter(|attempt| attempt.serial == serial && !attempt.abort.is_cancelled())
+    }
+
+    fn prune_handled(&mut self) {
+        let now = Instant::now();
+        while self
+            .handled
+            .front()
+            .is_some_and(|entry| now.saturating_duration_since(entry.recorded_at) >= AUTHORIZATION_LIFETIME)
+        {
+            self.handled.pop_front();
+        }
+    }
+
+    fn record_handled(&mut self, state: String, code: String) {
+        self.prune_handled();
+        if self.handled.len() >= LIMIT {
+            self.handled.pop_front();
+        }
+        self.handled.push_back(HandledCallback { state, code, recorded_at: Instant::now() });
+    }
+
+    fn forget_handled(&mut self, state: &str, code: &str) {
+        self.handled.retain(|entry| !(entry.state == state && entry.code == code));
+    }
+
+    fn was_handled(&mut self, state: &str, code: &str) -> bool {
+        self.prune_handled();
+        self.handled.iter().any(|entry| entry.state == state && entry.code == code)
     }
 }
 
@@ -235,18 +273,23 @@ impl Accounts {
         let exchange = {
             let mut state = self.state();
             let Some(attempt) = state.sign_ins.attempts.iter_mut().find(|a| a.state.as_ref() == Some(&proof)) else {
+                if state.sign_ins.was_handled(&proof, &code) {
+                    return Ok(None);
+                }
                 return Err(ServiceError::new("This app sign-in is no longer pending. Connect the server again."));
             };
             if code == "denied" {
                 let origin = attempt.origin.clone();
+                state.sign_ins.record_handled(proof, code);
                 drop(state);
                 self.cancel_sign_in(&origin);
                 return Ok(None);
             }
             attempt.state = None;
             attempt.phase = Phase::Exchanging;
-            let exchange = this.exchange(attempt, code).boxed().shared();
+            let exchange = this.exchange(attempt, proof.clone(), code.clone()).boxed().shared();
             attempt.exchange = Some(exchange.clone());
+            state.sign_ins.record_handled(proof, code);
             exchange
         };
         self.snapshot();
@@ -258,6 +301,7 @@ impl Accounts {
     fn exchange(
         self: Arc<Self>,
         attempt: &Attempt,
+        proof: String,
         code: String,
     ) -> impl Future<Output = Result<Option<Vec<SessionRef>>>> + Send + 'static {
         let (origin, serial, account_id) = (attempt.origin.clone(), attempt.serial, attempt.account_id.clone());
@@ -265,6 +309,7 @@ impl Accounts {
         async move {
             let mut credential: Option<SavedLogin> = None;
             let mut saved = false;
+            let code_for_cleanup = code.clone();
             let result = async {
                 let call = Call::post("/token").json(json!({ "code": code, "verifier": verifier }));
                 let answer = abort
@@ -311,6 +356,9 @@ impl Accounts {
             }
             .await;
             self.finish_sign_in(&origin, serial);
+            if !saved {
+                self.state().sign_ins.forget_handled(&proof, &code_for_cleanup);
+            }
             if let Some(login) = credential.filter(|_| !saved) {
                 api::revoke(&self.client, &login.origin, &login.token);
             }

@@ -484,6 +484,12 @@ impl Workspace {
                 LucideIcon::GitFork,
                 Self::open_fork_session,
             ));
+            entries.push(MenuEntry::Separator);
+            entries.push(MenuEntry::destructive_item(
+                "Stop coding tool",
+                Some(LucideIcon::Square),
+                cx.listener(move |s, _, w, cx| s.stop_session(id, w, cx)),
+            ));
         }
         entries.extend([MenuEntry::destructive_item(
             "Close pane",
@@ -492,6 +498,44 @@ impl Workspace {
         )
         .with_shortcut(if mac { "⌘W" } else { "Ctrl+Shift+W" })]);
         entries
+    }
+
+    /// Ask before terminating a managed session's coding tool (parity with the web's Stop coding tool).
+    pub(super) fn stop_session(&mut self, id: Id, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_managed(id, cx) {
+            return;
+        }
+        let Some(pane) = self.panes.get(&id).cloned() else {
+            return;
+        };
+        let (name, working) = {
+            let p = pane.read(cx);
+            let name = picker::split_session_title(&p.title).0.to_owned();
+            let working = matches!(p.activity.as_str(), "working" | "waiting");
+            (name, working)
+        };
+        let label = if name.is_empty() {
+            "this session".to_owned()
+        } else {
+            name
+        };
+        let detail = if working {
+            "This ends the coding tool and its processes and disconnects any open terminals. It is working now; stopping interrupts the current turn. The conversation is kept, and the session resumes it when it starts again."
+        } else {
+            "This ends the coding tool and its processes and disconnects any open terminals. The conversation is kept, and the session resumes it when it starts again."
+        };
+        confirm(
+            &format!("Stop {label}?"),
+            detail,
+            ["Cancel", "Stop coding tool"],
+            w,
+            cx,
+            move |s, _, cx| {
+                if let Some(p) = s.panes.get(&id) {
+                    p.read(cx).command("stopSession", json!({}));
+                }
+            },
+        );
     }
 
     pub(super) fn open_context_menu(
@@ -770,6 +814,13 @@ impl Workspace {
                     }
                 }))
                 .entry(MenuEntry::Separator)
+                .when(self.is_managed(pane_id, cx), |menu| {
+                    menu.entry(MenuEntry::destructive_item(
+                        "Stop coding tool",
+                        Some(LucideIcon::Square),
+                        cx.listener(move |s, _, w, cx| s.stop_session(pane_id, w, cx)),
+                    ))
+                })
                 .entry(
                     MenuEntry::destructive_item(
                         "Close tab",
@@ -950,6 +1001,12 @@ impl Workspace {
                         "Fork Outpost session…",
                         LucideIcon::GitFork,
                         cx.listener(move |s, _, w, cx| s.open_fork_session(id, w, cx)),
+                    ))
+                    .entry(MenuEntry::Separator)
+                    .entry(MenuEntry::destructive_item(
+                        "Stop coding tool",
+                        Some(LucideIcon::Square),
+                        cx.listener(move |s, _, w, cx| s.stop_session(id, w, cx)),
                     ));
             }
         }

@@ -1253,6 +1253,17 @@ async fn edit_session_runs_the_form_on_the_server() {
     }
     assert_eq!(*h.panes.reconnected.lock().unwrap(), [pane]);
     assert_eq!(forms.lock().unwrap().terminated, 1);
+
+    h.send(json!({ "op": "stopSession", "pane": pane }));
+    for _ in 0..100 {
+        if forms.lock().unwrap().terminated >= 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(forms.lock().unwrap().terminated, 2);
+    assert_eq!(*h.panes.reconnected.lock().unwrap(), [pane], "stopSession must not reconnect");
+
     h.send(json!({ "op": "editSession", "pane": 999 }));
     assert_eq!(h.wait(|e| e["event"] == "error").await["message"], "This pane is no longer open.");
     h.quit().await;

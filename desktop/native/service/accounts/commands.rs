@@ -98,6 +98,9 @@ enum Command {
     RestartSession {
         pane: u64,
     },
+    StopSession {
+        pane: u64,
+    },
     /// Answered as `startCommand` with the same `seq`, so a slower answer never
     /// replaces a newer one.
     StartCommand {
@@ -289,6 +292,12 @@ impl Accounts {
                     .terminate(&session.target_id, &session.session_id)
                     .await?;
                 self.panes().reconnect(pane);
+            }
+            Command::StopSession { pane } => {
+                let session = self.panes().session(pane)?;
+                self.session_server(&session.server, &session.account_id)?
+                    .terminate(&session.target_id, &session.session_id)
+                    .await?;
             }
             Command::StartCommand { pane, seq, tool, conversation, draft } => {
                 if !is_harness_id(&tool) {

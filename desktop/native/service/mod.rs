@@ -86,6 +86,7 @@ fn action_title(op: &str, command: &Value) -> Option<&'static str> {
         "editSession" => "Could not load the session settings",
         "saveSession" => "Could not save the session",
         "restartSession" => "Could not restart the session",
+        "stopSession" => "Could not stop the coding tool",
         "sessionSource" => "Could not show the settings source",
         "readSessionSource" => "Could not read the settings",
         "proxies" => "Could not load the proxies",

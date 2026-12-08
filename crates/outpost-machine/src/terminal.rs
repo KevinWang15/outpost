@@ -8,7 +8,7 @@ use crate::db::{record_event_best_effort, MachineDb, StoredSession, TranscriptMa
 use crate::delivery::{now_ms, Deliveries, TranscriptAnswer};
 use crate::error::{MachineError, MachineResult};
 use crate::files::{list_files, read_file_chunk, remove_file, save_session_image};
-use crate::harnesses::get_harness;
+use crate::harnesses::{get_harness, HistoryMessageKind, HistoryMessageRole};
 use crate::inline_images::{InlineImageRewriter, InlineImageStore, TerminalImages, TerminalUploads};
 use crate::ipc::{FrameCodec, IpcListener, IpcStream};
 use crate::launch::TerminalServeConfig;
@@ -16,6 +16,7 @@ use crate::processes::{end_tree, terminal_runner};
 use crate::proxies::open_session_proxy;
 use crate::sessions::follow_conversation;
 use crate::state::{now_iso, read_stdin_json_bounded, restrict_umask, StateDir};
+use crate::stores::{visit_lines, Scan, ScanCache};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use bytes::Bytes;
@@ -550,7 +551,62 @@ pub async fn serve_terminal_with_config(
                 let len = std::fs::metadata(path).ok()?.len();
                 Some(TranscriptMark { conversation: conv.to_owned(), offset: len })
             },
-            |_mark, _prompt| TranscriptAnswer::default(),
+            |mark, prompt| {
+                let Some(mark) = mark else {
+                    return TranscriptAnswer::default();
+                };
+                let Some(path) = adapter.transcript(&record, &mark.conversation) else {
+                    return TranscriptAnswer::default();
+                };
+                let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                    return TranscriptAnswer::default();
+                };
+                let size = meta.len();
+                let format = adapter
+                    .history_session(
+                        &path,
+                        &adapter.store_of(&record),
+                        &Scan::new(5, 16 * 1024 * 1024),
+                        &ScanCache::default(),
+                    )
+                    .map(|c| c.format)
+                    .unwrap_or_default();
+                let first = prompt
+                    .trim_start()
+                    .split('\n')
+                    .next()
+                    .unwrap_or("")
+                    .trim_end();
+                let start = if mark.offset <= size { mark.offset } else { 0 };
+                let mut prompted = false;
+                let mut ended = false;
+                let mut reply: Option<String> = None;
+                visit_lines(&path, start, |line| {
+                    let Some(rec) = line.record else {
+                        return true;
+                    };
+                    for message in adapter.history_messages(&rec, &format) {
+                        if message.kind != HistoryMessageKind::Message
+                            || message.text.trim().is_empty()
+                        {
+                            continue;
+                        }
+                        if message.role == HistoryMessageRole::User {
+                            if !first.is_empty() && message.text.contains(first) {
+                                prompted = true;
+                            }
+                        } else if prompted && message.role == HistoryMessageRole::Assistant {
+                            reply = Some(message.text.chars().take(16_000).collect());
+                        }
+                    }
+                    if prompted && adapter.ends_turn(&rec, &format) {
+                        ended = true;
+                        return false;
+                    }
+                    true
+                });
+                TranscriptAnswer { ended, reply }
+            },
         );
         if let Some(waiting) = outcome.waiting_changed {
             broadcast_control(&json!({ "type": "deliveries", "waiting": waiting }), conns, viewers);
@@ -1025,8 +1081,13 @@ pub async fn serve_terminal_with_config(
                                     {
                                         let payload = message.get("payload").cloned().unwrap_or(Value::Null);
                                         if let Some(mapped) = adapter.hook_payload(&record, payload)
+                                            && let Some(event) = mapped.get("hook_event_name").and_then(Value::as_str)
+                                            && matches!(event, "SessionStart" | "UserPromptSubmit")
+                                            && mapped.get("agent_id").is_none_or(|v| v.is_null() || v.as_str() == Some("main"))
+                                            && !mapped.get("isSidechain").and_then(Value::as_bool).unwrap_or(false)
                                             && let Some(conv_id) = mapped.get("session_id").and_then(Value::as_str)
                                             && adapter.valid_id(conv_id)
+                                            && conv_id != activity.conversation()
                                         {
                                             let conv_owned = conv_id.to_owned();
                                             activity.set_conversation(conv_owned.clone());

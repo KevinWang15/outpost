@@ -1,8 +1,15 @@
 //! `outpost-terminal` (symlinked as `outpost`): single-binary Outpost machine service.
 
+use outpost_machine::agents::run_agent;
+use outpost_machine::chat::serve_chat;
+use outpost_machine::cli::{
+    run_attach_command, run_install_cli_command, run_list_command, run_new_command,
+};
+use outpost_machine::commands::{run_hook, run_session_command};
 use outpost_machine::db::InstallationMode;
 use outpost_machine::error::{MachineError, MachineResult};
 use outpost_machine::installation::{authorize_node, enroll_ssh, format_status, unenroll};
+use outpost_machine::mcp::serve_mcp;
 use outpost_machine::node::serve_node;
 use outpost_machine::outbound::{enroll_outbound, run_outbound};
 use outpost_machine::ssh_bridge::{run_ssh_shell, run_ssh_wrap};
@@ -146,6 +153,10 @@ async fn dispatch(role: &str, args: &[String], initial_cwd: &std::path::Path) ->
             serve_terminal(state).await?;
             Ok(0)
         }
+        "chat-serve" => {
+            serve_chat(state).await?;
+            Ok(0)
+        }
         "ssh-shell" => run_ssh_shell(&state, initial_cwd),
         "ssh-wrap" => {
             run_ssh_wrap(
@@ -156,12 +167,39 @@ async fn dispatch(role: &str, args: &[String], initial_cwd: &std::path::Path) ->
             )
             .await
         }
-        // Phase 4 commands (`chat-serve`, `mcp`, `hook`, `publish`, `open`, `signal`, `agent`, CLI/TUI).
-        "chat-serve" | "mcp" | "hook" | "publish" | "open" | "signal" | "agent" | "new"
-        | "create" | "ls" | "list" | "attach" | "install-cli" => Err(MachineError::new(
-            501,
-            format!("Command `{role}` is scheduled for Phase 4."),
-        )),
+        "mcp" => {
+            serve_mcp(binding).await?;
+            Ok(0)
+        }
+        "hook" => {
+            if let Some(outpost_machine::state::Binding::Session { ref session_id, .. }) = binding {
+                let _ = run_hook(&state, session_id).await;
+            }
+            Ok(0)
+        }
+        "publish" | "open" | "signal" => {
+            let Some(ref b) = binding else {
+                return Err(MachineError::bad_request(format!(
+                    "`outpost {role}` can only run inside an Outpost session."
+                )));
+            };
+            run_session_command(&state, b, role, args).await?;
+            Ok(0)
+        }
+        "agent" => run_agent(&state, args).await,
+        "new" | "create" => {
+            run_new_command(&state, args, initial_cwd).await?;
+            Ok(0)
+        }
+        "ls" | "list" => {
+            run_list_command(&state, args).await?;
+            Ok(0)
+        }
+        "attach" => run_attach_command(&state, args),
+        "install-cli" => {
+            run_install_cli_command(&state, args, initial_cwd)?;
+            Ok(0)
+        }
         _ => Err(MachineError::bad_request(USAGE)),
     }
 }

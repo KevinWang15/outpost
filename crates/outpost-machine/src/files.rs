@@ -255,6 +255,26 @@ pub fn read_file(state: &StateDir, session_id: &str, file_id: &str) -> MachineRe
     Ok((file, path))
 }
 
+/// Build an ACP `resource_link` JSON block for a stored session file.
+pub fn file_link(
+    state: &StateDir,
+    session_id: &str,
+    file_id: &str,
+) -> MachineResult<serde_json::Value> {
+    let (file, path) = read_file(state, session_id, file_id)?;
+    let uri = url::Url::from_file_path(&path)
+        .map(|u| u.to_string())
+        .unwrap_or_else(|_| format!("file://{}", path.to_string_lossy()));
+    Ok(serde_json::json!({
+        "type": "resource_link",
+        "uri": uri,
+        "name": file.name,
+        "mimeType": file.media_type,
+        "size": file.size,
+        "_meta": { "outpost": { "file": file } },
+    }))
+}
+
 pub fn read_file_chunk(
     state: &StateDir,
     session_id: &str,

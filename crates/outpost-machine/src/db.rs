@@ -220,7 +220,7 @@ pub struct TranscriptMark {
     pub offset: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct StoredDelivery {
     pub key: String,
     pub text: String,

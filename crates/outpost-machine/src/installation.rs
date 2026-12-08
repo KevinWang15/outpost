@@ -193,8 +193,7 @@ pub fn install_staged_executable(state: &StateDir) -> MachineResult<()> {
 
     sync_directory(bin_dir);
     install_helper_scripts(state)?;
-    #[cfg(unix)]
-    install_cli_symlink(state);
+    crate::cli::install_cli_link(state);
     Ok(())
 }
 
@@ -227,34 +226,6 @@ pub fn install_helper_scripts(state: &StateDir) -> MachineResult<()> {
         }
     }
     Ok(())
-}
-
-#[cfg(unix)]
-pub fn install_cli_symlink(state: &StateDir) {
-    let local_bin = crate::state::home_dir().join(".local").join("bin");
-    let link = local_bin.join("outpost");
-    let target = state.executable_path();
-    if std::fs::create_dir_all(&local_bin).is_err() {
-        return;
-    }
-    if let Ok(meta) = std::fs::symlink_metadata(&link) {
-        if meta.file_type().is_symlink() {
-            let _ = std::fs::remove_file(&link);
-        } else {
-            return;
-        }
-    }
-    let _ = std::os::unix::fs::symlink(&target, &link);
-}
-
-#[cfg(unix)]
-pub fn remove_cli_symlink(state: &StateDir) {
-    let link = crate::state::home_dir().join(".local").join("bin").join("outpost");
-    if let Ok(target) = std::fs::read_link(&link)
-        && target == state.executable_path()
-    {
-        let _ = std::fs::remove_file(&link);
-    }
 }
 
 async fn require_unenrolled(state: &StateDir, current: Option<&InstallationRecord>) -> MachineResult<()> {
@@ -451,7 +422,7 @@ pub async fn unenroll(state: &StateDir, remove_executable: bool) -> MachineResul
         #[cfg(unix)]
         {
             let _ = std::fs::remove_file(&exe);
-            remove_cli_symlink(state);
+            crate::cli::remove_cli_links(state);
         }
         #[cfg(windows)]
         {

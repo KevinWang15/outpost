@@ -4,14 +4,23 @@
 //! implements [`Harness`] to own its native conversation IDs, transcript store format, hooks,
 //! MCP server injection, 3rd-party provider wiring, and ACP chat adapter.
 
+pub mod antigravity;
+pub mod claude;
+pub mod codex;
+pub mod deepseek;
+pub mod kimi;
+pub mod nex;
+pub mod pi;
+
 use crate::db::StoredSession;
 use crate::error::MachineResult;
 use crate::state::{ensure_private_dir, home_dir, shell_join, write_if_changed, StateDir};
+use crate::stores::{Scan, ScanCache};
 use futures_util::future::BoxFuture;
 use outpost_protocol::harness::{HarnessDef, HarnessId};
 use outpost_protocol::provider::Provider;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
@@ -212,6 +221,21 @@ pub trait Harness: Send + Sync {
         map
     }
 
+    fn store_of(&self, session: &StoredSession) -> PathBuf {
+        if let Some(dir) = session
+            .storage
+            .get(&self.definition().storage_key)
+            .filter(|s| !s.is_empty())
+        {
+            return PathBuf::from(dir);
+        }
+        let mut env: BTreeMap<String, String> = std::env::vars().collect();
+        for (k, v) in &session.config.launch.env {
+            env.insert(k.clone(), v.clone());
+        }
+        PathBuf::from(self.home(&env, Some(Path::new(&session.root_dir))))
+    }
+
     fn create<'a>(
         &'a self,
         _root: &'a str,
@@ -233,16 +257,28 @@ pub trait Harness: Send + Sync {
         Some(payload)
     }
 
-    fn ends_turn(&self, _record: &Value, _format: &str) -> bool {
-        false
-    }
-
-    fn history_messages(&self, _record: &Value, _format: &str) -> Vec<HistoryMessage> {
+    fn history_paths(&self, _home: &Path) -> Vec<PathBuf> {
         Vec::new()
     }
 
-    fn history_bytes(&self, _path: &Path) -> Option<HistoryBytes> {
-        None
+    fn history_session(
+        &self,
+        _path: &Path,
+        _home: &Path,
+        _scan: &Scan,
+        _cache: &ScanCache,
+    ) -> MachineResult<NativeConversation>;
+
+    fn ends_turn(&self, _record: &Map<String, Value>, _format: &str) -> bool {
+        false
+    }
+
+    fn history_messages(&self, _record: &Map<String, Value>, _format: &str) -> Vec<HistoryMessage> {
+        Vec::new()
+    }
+
+    fn history_bytes(&self, _path: &Path) -> MachineResult<Option<HistoryBytes>> {
+        Ok(None)
     }
 
     fn mcp<'a>(&'a self, _launch: &'a LaunchContext) -> BoxFuture<'a, MachineResult<Vec<String>>> {
@@ -273,14 +309,19 @@ pub trait Harness: Send + Sync {
         Box::pin(async { Ok(ProviderLaunch::default()) })
     }
 
-    fn chat(&self, executable: &Path, _launch: Option<&LaunchContext>) -> ChatLaunch {
+    fn chat(
+        &self,
+        _state: &StateDir,
+        executable: &Path,
+        _launch: Option<&LaunchContext>,
+    ) -> MachineResult<ChatLaunch> {
         let mut command = vec![executable.to_string_lossy().into_owned()];
         if let Some(ref acp) = self.definition().acp_args {
             command.extend(acp.iter().cloned());
         } else {
             command.push("acp".into());
         }
-        ChatLaunch { command, env: BTreeMap::new() }
+        Ok(ChatLaunch { command, env: BTreeMap::new() })
     }
 
     fn chat_resumable(&self, _session: &StoredSession, _conversation: &str) -> bool {
@@ -309,6 +350,7 @@ pub trait Harness: Send + Sync {
 
     fn attach_standalone_mcp<'a>(
         &'a self,
+        _state: &'a StateDir,
         _environment: &'a mut BTreeMap<String, String>,
         _cwd: &'a Path,
         _outpost: &'a StdioLaunchServer,
@@ -319,51 +361,14 @@ pub trait Harness: Send + Sync {
     }
 }
 
-/// Phase 3 baseline adapter providing declarative metadata, native ID validation, storage
-/// resolution, and basic launch defaults until Phase 4 replaces each with its dedicated module.
-struct DefaultHarness(HarnessId);
-
-impl Harness for DefaultHarness {
-    fn id(&self) -> HarnessId {
-        self.0
-    }
-
-    fn create<'a>(
-        &'a self,
-        _root: &'a str,
-        _environment: &'a BTreeMap<String, String>,
-        _executable: &'a Path,
-    ) -> BoxFuture<'a, MachineResult<Option<String>>> {
-        let id = self.0;
-        Box::pin(async move {
-            match id {
-                HarnessId::Claude | HarnessId::Pi => Ok(Some(uuid::Uuid::new_v4().to_string())),
-                _ => Ok(None),
-            }
-        })
-    }
-
-    fn resume(&self, _session: &StoredSession, conversation: &str) -> Vec<String> {
-        match self.0 {
-            HarnessId::Claude | HarnessId::Omp => vec!["--resume".into(), conversation.into()],
-            HarnessId::Codex => vec!["resume".into(), conversation.into()],
-            HarnessId::Kimi => vec!["--session".into(), conversation.into()],
-            HarnessId::Antigravity => vec!["--conversation".into(), conversation.into()],
-            HarnessId::Pi => vec!["--session-id".into(), conversation.into()],
-            HarnessId::Nex => vec!["-r".into(), conversation.into()],
-            HarnessId::Deepseek => Vec::new(),
-        }
-    }
-}
-
-static CLAUDE_ADAPTER: DefaultHarness = DefaultHarness(HarnessId::Claude);
-static CODEX_ADAPTER: DefaultHarness = DefaultHarness(HarnessId::Codex);
-static KIMI_ADAPTER: DefaultHarness = DefaultHarness(HarnessId::Kimi);
-static DEEPSEEK_ADAPTER: DefaultHarness = DefaultHarness(HarnessId::Deepseek);
-static ANTIGRAVITY_ADAPTER: DefaultHarness = DefaultHarness(HarnessId::Antigravity);
-static PI_ADAPTER: DefaultHarness = DefaultHarness(HarnessId::Pi);
-static OMP_ADAPTER: DefaultHarness = DefaultHarness(HarnessId::Omp);
-static NEX_ADAPTER: DefaultHarness = DefaultHarness(HarnessId::Nex);
+static CLAUDE_ADAPTER: claude::ClaudeHarness = claude::ClaudeHarness;
+static CODEX_ADAPTER: codex::CodexHarness = codex::CodexHarness;
+static KIMI_ADAPTER: kimi::KimiHarness = kimi::KimiHarness;
+static DEEPSEEK_ADAPTER: deepseek::DeepSeekHarness = deepseek::DeepSeekHarness;
+static ANTIGRAVITY_ADAPTER: antigravity::AntigravityHarness = antigravity::AntigravityHarness;
+static PI_ADAPTER: pi::PiHarness = pi::PiHarness;
+static OMP_ADAPTER: pi::OmpHarness = pi::OmpHarness;
+static NEX_ADAPTER: nex::NexHarness = nex::NexHarness;
 
 pub fn get_harness(id: HarnessId) -> &'static dyn Harness {
     match id {

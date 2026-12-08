@@ -275,7 +275,7 @@ pub async fn prepare_ssh_wrap_launch(
         };
         let hook = vec![exe, "hook".into()];
         if let Ok(updated) = adapter
-            .attach_standalone_mcp(&mut env, cwd, &outpost_server, &hook, user_args)
+            .attach_standalone_mcp(state, &mut env, cwd, &outpost_server, &hook, user_args)
             .await
         {
             argv = updated;

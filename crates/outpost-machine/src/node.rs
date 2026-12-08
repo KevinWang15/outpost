@@ -10,6 +10,10 @@ use crate::db::MachineDb;
 use crate::drivers::driver_status;
 use crate::error::{MachineError, MachineResult};
 use crate::files::{list_files, read_file, remove_file, StoredFile};
+use crate::history::{
+    catalog_async, read_batch_async, read_message_async, HistoryBatchItemRequest,
+    HistoryReadMessageRequest,
+};
 use crate::installation::{
     authorize_node, read_installation, spawn_installation_watcher, valid_node_socket,
 };
@@ -22,6 +26,7 @@ use crate::sessions::{
     acknowledge_session, create_session, delete_session, get_session, list_sessions,
     new_session_conversation, switch_session, terminate_session, update_session,
 };
+use crate::software::{inspect_software, install_tool};
 use crate::ssh_bridge::install_ssh_helpers;
 use crate::state::{restrict_umask, StateDir};
 use crate::wsl_keepalive::WslKeepalive;
@@ -639,7 +644,11 @@ async fn open_stream(
     }
 }
 
-async fn pipe_ipc_stream(node: Arc<NodeState>, stream_id: u32, ipc_stream: crate::ipc::IpcStream) {
+async fn pipe_ipc_stream(
+    node: Arc<NodeState>,
+    stream_id: u32,
+    ipc_stream: crate::session_view::SessionStream,
+) {
     let (mut rd, mut wr) = tokio::io::split(ipc_stream);
     let pacer = CreditPacer::new(stream_id, node.out_tx.clone());
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<StreamCommand>();
@@ -866,12 +875,43 @@ async fn execute_rpc(state: &StateDir, op: &str, args: Value) -> MachineResult<V
             let db = MachineDb::open(state)?;
             Ok(serde_json::to_value(db.read_events(after, 200)?)?)
         }
-        // Phase 4 implements software inspection/installation & parallel history scanner.
-        "software.inspect" | "software.install" | "history.catalog" | "history.read"
-        | "history.message" => Err(MachineError::new(
-            501,
-            format!("Operation {op} is pending Phase 4 implementation."),
-        )),
+        "history.catalog" => {
+            let sessions = MachineDb::open(state)?.list_sessions()?;
+            let after = args.get("after").and_then(Value::as_str).map(str::to_owned);
+            let limit = args
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(100) as usize;
+            Ok(serde_json::to_value(catalog_async(sessions, after, limit).await?)?)
+        }
+        "history.read" => {
+            let sessions = MachineDb::open(state)?.list_sessions()?;
+            let items: Vec<HistoryBatchItemRequest> = serde_json::from_value(
+                args.get("sources").cloned().unwrap_or_else(|| json!([])),
+            )?;
+            Ok(serde_json::to_value(read_batch_async(sessions, items).await?)?)
+        }
+        "history.message" => {
+            let sessions = MachineDb::open(state)?.list_sessions()?;
+            let req: HistoryReadMessageRequest = serde_json::from_value(args)?;
+            Ok(serde_json::to_value(read_message_async(sessions, req).await?)?)
+        }
+        "software.inspect" => {
+            let ids: Vec<outpost_protocol::target::SoftwareId> = serde_json::from_value(
+                args.get("ids").cloned().unwrap_or_else(|| json!([])),
+            )?;
+            let marker = args
+                .get("marker")
+                .and_then(Value::as_str)
+                .ok_or_else(|| MachineError::bad_request("Missing inspection marker"))?;
+            Ok(serde_json::to_value(inspect_software(state, &ids, marker).await?)?)
+        }
+        "software.install" => {
+            let id: outpost_protocol::target::SoftwareId = serde_json::from_value(
+                args.get("id").cloned().unwrap_or(Value::Null),
+            )?;
+            Ok(serde_json::to_value(install_tool(state, id).await?)?)
+        }
         _ => Err(MachineError::bad_request("Unknown machine operation")),
     }
 }

@@ -572,7 +572,7 @@ pub async fn start_terminal(
 pub async fn start_chat(state: &StateDir, session: &StoredSession) -> MachineResult<()> {
     let PreparedLaunch { adapter, launch, provider_config } =
         prepare(state, session, DriverKind::Chat).await?;
-    let chat = adapter.chat(&launch.executable, Some(&launch));
+    let chat = adapter.chat(state, &launch.executable, Some(&launch))?;
     ensure_private_dir(&state.path("chats"))?;
     let sock_rel = StateDir::chat_socket_rel(&session.id);
     let _ = std::fs::remove_file(state.path(&sock_rel));

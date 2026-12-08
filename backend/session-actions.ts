@@ -1,7 +1,7 @@
 // Session operations and activity logging shared by REST routes, Desktop API, and Chat WS.
 import { createHmac } from 'node:crypto'
 import type { DesktopSession } from '../shared/desktopAuth'
-import { coreSoftware, sessionLastUsedAt, type Session, type SessionInput, type SessionUpdate } from '../shared/model'
+import { sessionLastUsedAt, type Session, type SessionInput, type SessionUpdate } from '../shared/model'
 import type { ChatHub } from './chat/hub'
 import { AppError } from './errors'
 import type { Services } from './services'
@@ -192,7 +192,7 @@ export async function sessionFormOptions(
 export async function inspectTargetSoftware(services: Services, context: TargetContext, signal: AbortSignal) {
   const report = await services.software.inspect(context, signal)
   if (!services.active(context.owner)) throw new AppError('Sign in again to inspect this machine.', 401)
-  if (coreSoftware.every(id => report.software.some(item => item.id === id && item.status === 'installed'))) {
+  if (sessionCreationOptions(report.software).missing.length === 0) {
     await context.workspace.setEnvironment(context.target.id, report.environment)
   }
   return report

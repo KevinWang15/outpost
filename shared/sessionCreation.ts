@@ -17,9 +17,14 @@ export interface SessionFormOptions extends SessionCreationOptions {
 
 /** The web workspace, chat and desktop creator use the same readiness criteria. */
 export function sessionCreationOptions(software: SoftwareStatus[]): SessionCreationOptions {
-  const installed = new Set(software.filter(item => item.status === 'installed').map(item => item.id))
+  const byId = new Map(software.map(item => [item.id, item]))
+  // Windows software reports omit `bash` (Windows sessions run under PowerShell),
+  // so only require core items that apply to the machine; before a report loads,
+  // treat all core requirements as missing so creation stays disabled.
+  const requiredCore =
+    software.length === 0 ? coreSoftware : coreSoftware.filter(id => id === 'outpost-terminal' || byId.has(id))
   return {
-    tools: harnessIds.filter(tool => installed.has(tool)),
-    missing: coreSoftware.filter(id => !installed.has(id)),
+    tools: harnessIds.filter(tool => byId.get(tool)?.status === 'installed'),
+    missing: requiredCore.filter(id => byId.get(id)?.status !== 'installed'),
   }
 }

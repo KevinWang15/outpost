@@ -5,6 +5,7 @@ import type { Scrollback } from '../shared/terminalService'
 import { platformCommand, windowsShell } from './windows'
 import { spawn } from 'node:child_process'
 import { accessSync, constants, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { basename, delimiter, extname, join } from 'node:path'
 import { argsSelectSession } from '../shared/harnesses'
 import type { SessionRecord } from '../shared/model'
@@ -52,7 +53,11 @@ const servers = (session: SessionRecord): McpServer[] =>
 export function which(command: string, path = process.env.PATH ?? '') {
   const extensions = process.platform === 'win32' && !extname(command) ? ['.exe', '.com', '.cmd', '.bat', '.ps1'] : ['']
   const directories = path.split(delimiter)
-  if (process.platform === 'win32' && !directories.includes(statePath('bin'))) directories.push(statePath('bin'))
+  if (process.platform === 'win32') {
+    for (const extra of [statePath('bin'), join(homedir(), '.local', 'bin')]) {
+      if (!directories.includes(extra)) directories.push(extra)
+    }
+  }
   for (const directory of directories) {
     if (!directory) continue
     for (const extension of extensions) {

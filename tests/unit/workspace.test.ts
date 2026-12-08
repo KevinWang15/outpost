@@ -138,6 +138,12 @@ test('sessionCreationOptions auto-detects installed harnesses and separates core
     ]),
     { tools: ['claude'], missing: ['outpost-terminal'] },
   )
+  // Windows reports omit bash; only outpost-terminal is required there.
+  assert.deepEqual(sessionCreationOptions([item('outpost-terminal', 'installed'), item('claude', 'installed')]), {
+    tools: ['claude'],
+    missing: [],
+  })
+  assert.deepEqual(sessionCreationOptions([]), { tools: [], missing: ['bash', 'outpost-terminal'] })
   // Auto-setup requirements include Claude's chat adapter and always ensure core machine software.
   assert.deepEqual(harnessSoftware('claude'), ['claude', 'claude-agent-acp'])
   assert.deepEqual(harnessSoftware('codex'), ['codex'])

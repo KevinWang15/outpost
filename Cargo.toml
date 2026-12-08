@@ -30,7 +30,9 @@ directories = "6"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 getrandom = "0.3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "tiff", "bmp"] }
+jiff = { version = "1", features = ["tzdb-bundle-always"] }
 portable-pty = "0.9"
+regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls-native-roots", "http2"] }
 rusqlite = { version = "0.37", features = ["bundled", "modern_sqlite"] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
@@ -41,6 +43,8 @@ tempfile = "3"
 tokio = { version = "1.48", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "net", "io-util"] }
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
 tokio-util = { version = "0.7", features = ["rt", "codec"] }
+ts-rs = { version = "12", features = ["serde-json-impl", "no-serde-warnings"] }
+unicode-normalization = "0.1"
 url = "2"
 
 [patch.crates-io]

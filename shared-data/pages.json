@@ -1,0 +1,15 @@
+{
+  "workspace": "/",
+  "chat": "/chat",
+  "logs": "/logs",
+  "onboarding": "/onboarding",
+  "guide": "/guide",
+  "terminal": "/terminal",
+  "desktop": "/desktop",
+  "desktopAuthorize": "/desktop/authorize",
+  "login": "/login",
+  "signup": "/signup",
+  "verifyEmail": "/verify-email",
+  "forgotPassword": "/forgot-password",
+  "resetPassword": "/reset-password"
+}

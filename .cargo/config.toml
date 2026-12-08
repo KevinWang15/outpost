@@ -1,3 +1,6 @@
+[env]
+TS_RS_EXPORT_DIR = { value = "frontend/types/generated", relative = true }
+
 # The per-user Windows installer must also start on machines without the Visual C++ Redistributable.
 [target.'cfg(all(windows, target_env = "msvc"))']
 rustflags = ["-C", "target-feature=+crt-static"]

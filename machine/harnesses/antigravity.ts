@@ -6,12 +6,18 @@ import { basename, join, relative, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import type { SessionRecord } from '../../shared/model'
-import { shellJoin } from '../../shared/shell'
 import { terminalService } from '../../shared/terminalService'
 import { withRpc } from '../rpc'
 import { locked, machineExecutable, readJson, statePath, writeFile, writeJson } from '../state'
 import { confined, glob, isRecord, lines, timestamp, type Scan } from '../stores'
-import { Harness, historyMessage, type Launch, type McpStdioServer, type NativeConversation } from './harness'
+import {
+  Harness,
+  historyMessage,
+  hookCommand,
+  type Launch,
+  type McpStdioServer,
+  type NativeConversation,
+} from './harness'
 
 const pluginId = 'outpost'
 const transcriptNames = ['transcript_full.jsonl', 'transcript.jsonl'] as const
@@ -282,7 +288,7 @@ export class Antigravity extends Harness {
   private async installPlugin(home: string, outpost: McpStdioServer, hook: string[]) {
     const root = statePath('integrations', 'antigravity')
     const directory = join(root, pluginId)
-    const command = shellJoin(hook)
+    const command = hookCommand(hook)
     const handler = [{ type: 'command', command, timeout: 2 }]
     const manifest = {
       name: pluginId,

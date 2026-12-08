@@ -3,7 +3,6 @@
 import { createHash } from 'node:crypto'
 import { join, relative, sep } from 'node:path'
 import type { SessionRecord } from '../../shared/model'
-import { shellJoin } from '../../shared/shell'
 import { terminalService } from '../../shared/terminalService'
 import { withRpc } from '../rpc'
 import { locked, machineExecutable, readJson, statePath, writeJson } from '../state'
@@ -12,12 +11,32 @@ import {
   acpServer,
   Harness,
   historyMessage,
+  hookCommand,
   type Launch,
   type McpStdioServer,
   type NativeConversation,
 } from './harness'
 
 const pluginId = 'outpost'
+
+/** Build Kimi Code's plugin manifest. Plugin MCP commands must be bare PATH names,
+ * so POSIX uses `env` and Windows uses `cmd /d /c` to run the exact executable. */
+export function kimiPluginManifest(outpost: McpStdioServer, hook: string[], platform = process.platform) {
+  const command = hookCommand(hook, platform)
+  return {
+    name: pluginId,
+    version: '2.0.0',
+    description: 'Conversation tracking and Outpost tools for Outpost sessions.',
+    interface: { displayName: 'Outpost' },
+    hooks: ['SessionStart', 'UserPromptSubmit'].map(event => ({ event, command, timeout: 2 })),
+    mcpServers: {
+      [outpost.name]:
+        platform === 'win32'
+          ? { command: 'cmd', args: ['/d', '/c', outpost.command, ...outpost.args] }
+          : { command: 'env', args: [outpost.command, ...outpost.args] },
+    },
+  }
+}
 
 export class Kimi extends Harness {
   readonly id = 'kimi' as const
@@ -124,18 +143,7 @@ export class Kimi extends Harness {
    * ordinary Kimi launch, with no binding, sees no Outpost tools. */
   private async installPlugin(home: string, outpost: McpStdioServer, hook: string[]) {
     const root = statePath('integrations', 'kimi')
-    const command = shellJoin(hook)
-    const manifest = {
-      name: pluginId,
-      version: '2.0.0',
-      description: 'Conversation tracking and Outpost tools for Outpost sessions.',
-      interface: { displayName: 'Outpost' },
-      hooks: ['SessionStart', 'UserPromptSubmit'].map(event => ({ event, command, timeout: 2 })),
-      // Plugin commands must be PATH names; env runs the exact executable.
-      mcpServers: {
-        [outpost.name]: { command: 'env', args: [outpost.command, ...outpost.args] },
-      },
-    }
+    const manifest = kimiPluginManifest(outpost, hook)
     const registry = join(home, 'plugins', 'installed.json')
     const key = createHash('sha256').update(home).digest('hex').slice(0, 16)
     await locked(`kimi-plugins-${key}`, () => {

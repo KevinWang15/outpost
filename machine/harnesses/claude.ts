@@ -3,12 +3,12 @@ import { randomUUID } from 'node:crypto'
 import { accessSync, constants, statSync } from 'node:fs'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import type { SessionRecord } from '../../shared/model'
-import { shellJoin } from '../../shared/shell'
 import { statePath } from '../state'
 import { glob, isRecord, lines, newest, strings, timestamp } from '../stores'
 import {
   Harness,
   historyMessage,
+  hookCommand,
   type Launch,
   type McpServer,
   type McpStdioServer,
@@ -167,7 +167,7 @@ export class Claude extends Harness {
   }
 
   async hooks(launch: Launch) {
-    const command = shellJoin(launch.hook)
+    const command = hookCommand(launch.hook)
     const hooks = { SessionStart: [{ hooks: [{ type: 'command', command, timeout: 2 }] }] }
     return ['--settings', JSON.stringify({ hooks })]
   }

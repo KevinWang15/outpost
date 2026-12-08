@@ -4,7 +4,6 @@ import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { SessionRecord } from '../../shared/model'
-import { shellJoin } from '../../shared/shell'
 import { terminalService } from '../../shared/terminalService'
 import { machineExecutable } from '../state'
 import { withRpc } from '../rpc'
@@ -12,6 +11,7 @@ import { glob, isRecord, lines, strings, timestamp } from '../stores'
 import {
   Harness,
   historyMessage,
+  hookCommand,
   type Launch,
   type McpServer,
   type McpStdioServer,
@@ -220,7 +220,7 @@ export class Codex extends Harness {
   /** Hooks from the command line need Codex's trust. Ask Codex for the keys and
    * hashes of exactly these hooks, and trust only them, never user hooks. */
   async hooks(launch: Launch) {
-    const command = shellJoin(launch.hook)
+    const command = hookCommand(launch.hook)
     const options = ['-c', `hooks.SessionStart=${toml([{ hooks: [{ type: 'command', command, timeout: 2 }] }])}`]
     const listed = await withRpc(
       [launch.executable, 'app-server', ...options],

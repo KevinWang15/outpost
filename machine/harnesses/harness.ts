@@ -6,6 +6,7 @@ import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { harnesses, type HarnessId } from '../../shared/harnesses'
 import type { SessionRecord } from '../../shared/model'
+import { shellJoin } from '../../shared/shell'
 import type { Scan } from '../stores'
 
 export interface NativeConversation {
@@ -163,6 +164,12 @@ export const acpServer = (server: McpServer): acp.McpServer =>
   'url' in server
     ? { type: 'http', name: server.name, url: server.url, headers: pairs(server.headers) }
     : { name: server.name, command: server.command, args: server.args, env: pairs(server.env) }
+
+/** Format a hook command line for the target OS shell (POSIX sh vs Windows cmd.exe). */
+export function hookCommand(words: string[], platform = process.platform): string {
+  if (platform !== 'win32') return shellJoin(words)
+  return words.map(word => (/^[A-Za-z0-9._-]+$/.test(word) ? word : `"${word.replaceAll('"', '\\"')}"`)).join(' ')
+}
 
 /** A native record message with its text extracted. */
 export function historyMessage(

@@ -1,6 +1,10 @@
+# Outpost machine service 3.0.16
+
+Version 3.0.16 ships with Outpost 1.0.7. It adds first-class 3rd-party model providers across all 8 coding harnesses (with owner-only API token storage, protocol compatibility validation, and Skip TLS certificate verification via content-hashed peer CA bundles), plugin-local MCP launchers for Kimi Code and omp on POSIX and Windows, native Windows session launches without requiring Bash, and cached/cooperative history catalog scanning to keep terminal I/O responsive.
+
 # Outpost machine service 3.0.15
 
-Version 3.0.15 ships with Outpost 1.0.6. It exposes the `outpost` CLI in user bin directories, holds a windowless Windows-side WSL keepalive when running inside WSL2, reports non-blocking warnings for missing headless Linux clipboard packages, and raises published file and chat attachment limits to 256 MiB. All eight machine binaries and their checksums are attached to the official Outpost release.
+Version 3.0.15 shipped with Outpost 1.0.6. It exposes the `outpost` CLI in user bin directories, holds a windowless Windows-side WSL keepalive when running inside WSL2, reports non-blocking warnings for missing headless Linux clipboard packages, and raises published file and chat attachment limits to 256 MiB. All eight machine binaries and their checksums are attached to the official Outpost release.
 
 # Outpost machine service 3.0.14
 

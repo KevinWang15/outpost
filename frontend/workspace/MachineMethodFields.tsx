@@ -60,7 +60,7 @@ function WslFields({ option, draft }: { option: MethodOption<'wsl'>; draft: Reco
           spellCheck={false}
           autoCapitalize="off"
           maxLength={32}
-          pattern="[A-Za-z_][A-Za-z0-9._-]*"
+          pattern="[A-Za-z_][A-Za-z0-9._\-]*"
           value={user}
           onChange={event => {
             const nextUser = event.target.value

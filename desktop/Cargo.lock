@@ -612,7 +612,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 [[package]]
 name = "bench_metrics"
 version = "0.1.0"
-source = "git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a#eec774ab4bdf77604ed906ac487809b337e4da1a"
+source = "git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd#c249c2b2d9eff4851a2c15aa7ee63d92548a02cd"
 dependencies = [
  "anyhow",
  "criterion",
@@ -1032,9 +1032,9 @@ dependencies = [
 [[package]]
 name = "collections"
 version = "0.1.0"
-source = "git+https://github.com/KevinWang15/gpui?rev=cbe66ce554a5486a5ec712f7ec9379805f104257#cbe66ce554a5486a5ec712f7ec9379805f104257"
+source = "git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd#c249c2b2d9eff4851a2c15aa7ee63d92548a02cd"
 dependencies = [
- "gpui_util 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=cbe66ce554a5486a5ec712f7ec9379805f104257)",
+ "gpui_util 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
  "indexmap",
  "rustc-hash 2.1.3",
 ]
@@ -1042,9 +1042,9 @@ dependencies = [
 [[package]]
 name = "collections"
 version = "0.1.0"
-source = "git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a#eec774ab4bdf77604ed906ac487809b337e4da1a"
+source = "git+https://github.com/KevinWang15/gpui?rev=cbe66ce554a5486a5ec712f7ec9379805f104257#cbe66ce554a5486a5ec712f7ec9379805f104257"
 dependencies = [
- "gpui_util 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
+ "gpui_util 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=cbe66ce554a5486a5ec712f7ec9379805f104257)",
  "indexmap",
  "rustc-hash 2.1.3",
 ]
@@ -1485,7 +1485,7 @@ dependencies = [
 [[package]]
 name = "derive_refineable"
 version = "0.1.0"
-source = "git+https://github.com/KevinWang15/gpui?rev=cbe66ce554a5486a5ec712f7ec9379805f104257#cbe66ce554a5486a5ec712f7ec9379805f104257"
+source = "git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd#c249c2b2d9eff4851a2c15aa7ee63d92548a02cd"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1495,7 +1495,7 @@ dependencies = [
 [[package]]
 name = "derive_refineable"
 version = "0.1.0"
-source = "git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a#eec774ab4bdf77604ed906ac487809b337e4da1a"
+source = "git+https://github.com/KevinWang15/gpui?rev=cbe66ce554a5486a5ec712f7ec9379805f104257#cbe66ce554a5486a5ec712f7ec9379805f104257"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2295,6 +2295,87 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.2.2"
+source = "git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd#c249c2b2d9eff4851a2c15aa7ee63d92548a02cd"
+dependencies = [
+ "accesskit",
+ "anyhow",
+ "async-channel",
+ "async-task",
+ "backtrace",
+ "bench_metrics",
+ "bitflags 2.13.2",
+ "chrono",
+ "collections 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
+ "derive_more",
+ "embed-resource",
+ "etagere",
+ "futures",
+ "futures-concurrency",
+ "getrandom 0.3.4",
+ "gpui_macros 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
+ "gpui_shared_string 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
+ "gpui_util 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
+ "heapless",
+ "http",
+ "http_client 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
+ "icu_segmenter",
+ "image",
+ "inventory",
+ "itertools 0.14.0",
+ "libc",
+ "log",
+ "lyon_path",
+ "num_cpus",
+ "objc2-core-foundation",
+ "objc2-core-video",
+ "parking",
+ "parking_lot",
+ "pin-project",
+ "pollster 0.4.0",
+ "postage",
+ "profiling",
+ "proptest",
+ "pulldown-cmark",
+ "rand 0.9.5",
+ "raw-window-handle",
+ "refineable 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
+ "regex",
+ "resvg",
+ "rig-agent",
+ "rig-core",
+ "rig-reqwest",
+ "rig-rmcp",
+ "rmcp",
+ "scheduler 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
+ "schemars",
+ "seahash",
+ "serde",
+ "serde_json",
+ "slotmap",
+ "smallvec",
+ "spin 0.10.1",
+ "strum",
+ "sum_tree 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
+ "syntect",
+ "taffy",
+ "thiserror 2.0.21",
+ "tiny-skia-path",
+ "tokio",
+ "ttf-parser",
+ "two-face",
+ "unicode-segmentation",
+ "url",
+ "usvg",
+ "uuid",
+ "waker-fn",
+ "web-time",
+ "windows 0.62.2",
+ "zed-scap",
+]
+
+[[package]]
+name = "gpui"
+version = "0.2.2"
 source = "git+https://github.com/KevinWang15/gpui?rev=cbe66ce554a5486a5ec712f7ec9379805f104257#cbe66ce554a5486a5ec712f7ec9379805f104257"
 dependencies = [
  "accesskit",
@@ -2357,84 +2438,42 @@ dependencies = [
 ]
 
 [[package]]
-name = "gpui"
-version = "0.2.2"
-source = "git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a#eec774ab4bdf77604ed906ac487809b337e4da1a"
+name = "gpui_apple"
+version = "0.1.0"
+source = "git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd#c249c2b2d9eff4851a2c15aa7ee63d92548a02cd"
 dependencies = [
- "accesskit",
  "anyhow",
- "async-channel",
  "async-task",
- "backtrace",
- "bench_metrics",
- "bitflags 2.13.2",
- "chrono",
- "collections 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
- "derive_more",
- "embed-resource",
+ "block2 0.6.2",
+ "cbindgen",
+ "collections 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
+ "core-foundation 0.10.1",
+ "core-foundation-sys",
+ "core-graphics",
+ "core-text",
+ "dispatch2",
  "etagere",
  "futures",
- "futures-concurrency",
- "getrandom 0.3.4",
- "gpui_macros 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
- "gpui_shared_string 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
- "gpui_util 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
- "heapless",
- "http",
- "http_client 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
- "icu_segmenter",
+ "gpui 0.2.2 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
+ "gpui_util 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
  "image",
- "inventory",
- "itertools 0.14.0",
  "libc",
  "log",
- "lyon_path",
- "num_cpus",
+ "mach2",
+ "objc2 0.6.5",
  "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-core-text",
  "objc2-core-video",
- "parking",
+ "objc2-foundation 0.3.2",
+ "objc2-metal 0.3.2",
+ "objc2-quartz-core 0.3.2",
+ "objc2-security",
  "parking_lot",
- "pin-project",
- "pollster 0.4.0",
- "postage",
- "profiling",
- "proptest",
- "pulldown-cmark",
- "rand 0.9.5",
- "raw-window-handle",
- "refineable 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
- "regex",
- "resvg",
- "rig-agent",
- "rig-core",
- "rig-reqwest",
- "rig-rmcp",
- "rmcp",
- "scheduler 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
- "schemars",
- "seahash",
- "serde",
- "serde_json",
- "slotmap",
+ "pathfinder_geometry",
  "smallvec",
- "spin 0.10.1",
- "strum",
- "sum_tree 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
- "syntect",
- "taffy",
  "thiserror 2.0.21",
- "tiny-skia-path",
- "tokio",
- "ttf-parser",
- "two-face",
- "unicode-segmentation",
- "url",
- "usvg",
- "uuid",
- "waker-fn",
- "web-time",
- "windows 0.62.2",
- "zed-scap",
+ "zed-font-kit",
 ]
 
 [[package]]
@@ -2477,54 +2516,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "gpui_apple"
-version = "0.1.0"
-source = "git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a#eec774ab4bdf77604ed906ac487809b337e4da1a"
-dependencies = [
- "anyhow",
- "async-task",
- "block2 0.6.2",
- "cbindgen",
- "collections 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
- "core-foundation 0.10.1",
- "core-foundation-sys",
- "core-graphics",
- "core-text",
- "dispatch2",
- "etagere",
- "futures",
- "gpui 0.2.2 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
- "gpui_util 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
- "image",
- "libc",
- "log",
- "mach2",
- "objc2 0.6.5",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "objc2-core-text",
- "objc2-core-video",
- "objc2-foundation 0.3.2",
- "objc2-metal 0.3.2",
- "objc2-quartz-core 0.3.2",
- "objc2-security",
- "parking_lot",
- "pathfinder_geometry",
- "smallvec",
- "thiserror 2.0.21",
- "zed-font-kit",
-]
-
-[[package]]
 name = "gpui_ios"
 version = "0.1.0"
-source = "git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a#eec774ab4bdf77604ed906ac487809b337e4da1a"
+source = "git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd#c249c2b2d9eff4851a2c15aa7ee63d92548a02cd"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
  "futures",
- "gpui 0.2.2 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
- "gpui_apple 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
+ "gpui 0.2.2 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
+ "gpui_apple 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
  "log",
  "objc2 0.6.5",
  "objc2-core-foundation",
@@ -2539,7 +2539,7 @@ dependencies = [
 [[package]]
 name = "gpui_linux"
 version = "0.1.0"
-source = "git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a#eec774ab4bdf77604ed906ac487809b337e4da1a"
+source = "git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd#c249c2b2d9eff4851a2c15aa7ee63d92548a02cd"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -2549,13 +2549,13 @@ dependencies = [
  "bytemuck",
  "calloop",
  "calloop-wayland-source",
- "collections 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
+ "collections 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
  "filedescriptor",
  "futures",
- "gpui 0.2.2 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
- "gpui_util 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
+ "gpui 0.2.2 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
+ "gpui_util 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
  "gpui_wgpu",
- "http_client 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
+ "http_client 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
  "libc",
  "log",
  "notify-rust",
@@ -2583,13 +2583,13 @@ dependencies = [
 [[package]]
 name = "gpui_macos"
 version = "0.1.0"
-source = "git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a#eec774ab4bdf77604ed906ac487809b337e4da1a"
+source = "git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd#c249c2b2d9eff4851a2c15aa7ee63d92548a02cd"
 dependencies = [
  "accesskit",
  "accesskit_macos",
  "anyhow",
  "block2 0.6.2",
- "collections 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
+ "collections 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
  "core-foundation 0.10.1",
  "core-foundation-sys",
  "core-graphics",
@@ -2597,9 +2597,9 @@ dependencies = [
  "dispatch2",
  "foreign-types",
  "futures",
- "gpui 0.2.2 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
- "gpui_apple 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
- "gpui_util 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
+ "gpui 0.2.2 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
+ "gpui_apple 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
+ "gpui_util 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
  "image",
  "itertools 0.14.0",
  "log",
@@ -2613,12 +2613,23 @@ dependencies = [
  "objc2-user-notifications",
  "parking_lot",
  "raw-window-handle",
- "scheduler 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
+ "scheduler 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
  "semver",
  "serde_json",
  "smallvec",
  "strum",
  "uuid",
+]
+
+[[package]]
+name = "gpui_macros"
+version = "0.1.0"
+source = "git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd#c249c2b2d9eff4851a2c15aa7ee63d92548a02cd"
+dependencies = [
+ "heck 0.5.0",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -2633,24 +2644,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "gpui_macros"
-version = "0.1.0"
-source = "git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a#eec774ab4bdf77604ed906ac487809b337e4da1a"
-dependencies = [
- "heck 0.5.0",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "gpui_platform"
 version = "0.1.0"
-source = "git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a#eec774ab4bdf77604ed906ac487809b337e4da1a"
+source = "git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd#c249c2b2d9eff4851a2c15aa7ee63d92548a02cd"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
- "gpui 0.2.2 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
+ "gpui 0.2.2 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
  "gpui_ios",
  "gpui_linux",
  "gpui_macos",
@@ -2662,7 +2662,7 @@ dependencies = [
 [[package]]
 name = "gpui_shared_string"
 version = "0.1.0"
-source = "git+https://github.com/KevinWang15/gpui?rev=cbe66ce554a5486a5ec712f7ec9379805f104257#cbe66ce554a5486a5ec712f7ec9379805f104257"
+source = "git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd#c249c2b2d9eff4851a2c15aa7ee63d92548a02cd"
 dependencies = [
  "schemars",
  "serde",
@@ -2672,11 +2672,21 @@ dependencies = [
 [[package]]
 name = "gpui_shared_string"
 version = "0.1.0"
-source = "git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a#eec774ab4bdf77604ed906ac487809b337e4da1a"
+source = "git+https://github.com/KevinWang15/gpui?rev=cbe66ce554a5486a5ec712f7ec9379805f104257#cbe66ce554a5486a5ec712f7ec9379805f104257"
 dependencies = [
  "schemars",
  "serde",
  "smol_str",
+]
+
+[[package]]
+name = "gpui_util"
+version = "0.1.0"
+source = "git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd#c249c2b2d9eff4851a2c15aa7ee63d92548a02cd"
+dependencies = [
+ "anyhow",
+ "log",
+ "which",
 ]
 
 [[package]]
@@ -2690,32 +2700,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "gpui_util"
-version = "0.1.0"
-source = "git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a#eec774ab4bdf77604ed906ac487809b337e4da1a"
-dependencies = [
- "anyhow",
- "log",
- "which",
-]
-
-[[package]]
 name = "gpui_web"
 version = "0.1.0"
-source = "git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a#eec774ab4bdf77604ed906ac487809b337e4da1a"
+source = "git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd#c249c2b2d9eff4851a2c15aa7ee63d92548a02cd"
 dependencies = [
  "anyhow",
  "async-channel",
  "console_error_panic_hook",
  "futures",
- "gpui 0.2.2 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
+ "gpui 0.2.2 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
  "gpui_wgpu",
- "http_client 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
+ "http_client 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
  "js-sys",
  "log",
  "parking_lot",
  "raw-window-handle",
- "scheduler 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
+ "scheduler 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
  "smallvec",
  "unicode-properties",
  "unicode-script",
@@ -2730,15 +2730,15 @@ dependencies = [
 [[package]]
 name = "gpui_wgpu"
 version = "0.1.0"
-source = "git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a#eec774ab4bdf77604ed906ac487809b337e4da1a"
+source = "git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd#c249c2b2d9eff4851a2c15aa7ee63d92548a02cd"
 dependencies = [
  "anyhow",
  "bytemuck",
- "collections 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
+ "collections 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
  "cosmic-text",
  "etagere",
- "gpui 0.2.2 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
- "gpui_util 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
+ "gpui 0.2.2 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
+ "gpui_util 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
  "image",
  "itertools 0.14.0",
  "js-sys",
@@ -2758,24 +2758,24 @@ dependencies = [
 [[package]]
 name = "gpui_windows"
 version = "0.1.0"
-source = "git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a#eec774ab4bdf77604ed906ac487809b337e4da1a"
+source = "git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd#c249c2b2d9eff4851a2c15aa7ee63d92548a02cd"
 dependencies = [
  "accesskit",
  "accesskit_windows",
  "anyhow",
- "collections 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
+ "collections 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
  "dunce",
  "etagere",
  "futures",
- "gpui 0.2.2 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
- "gpui_util 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
+ "gpui 0.2.2 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
+ "gpui_util 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
  "image",
  "itertools 0.14.0",
  "log",
  "parking_lot",
  "rand 0.9.5",
  "raw-window-handle",
- "scheduler 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
+ "scheduler 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
  "smallvec",
  "uuid",
  "windows 0.62.2",
@@ -2971,13 +2971,14 @@ dependencies = [
 [[package]]
 name = "http_client"
 version = "0.1.0"
-source = "git+https://github.com/KevinWang15/gpui?rev=cbe66ce554a5486a5ec712f7ec9379805f104257#cbe66ce554a5486a5ec712f7ec9379805f104257"
+source = "git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd#c249c2b2d9eff4851a2c15aa7ee63d92548a02cd"
 dependencies = [
  "anyhow",
  "bytes",
  "futures",
  "http",
  "http-body",
+ "log",
  "parking_lot",
  "serde",
  "serde_json",
@@ -2988,14 +2989,13 @@ dependencies = [
 [[package]]
 name = "http_client"
 version = "0.1.0"
-source = "git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a#eec774ab4bdf77604ed906ac487809b337e4da1a"
+source = "git+https://github.com/KevinWang15/gpui?rev=cbe66ce554a5486a5ec712f7ec9379805f104257#cbe66ce554a5486a5ec712f7ec9379805f104257"
 dependencies = [
  "anyhow",
  "bytes",
  "futures",
  "http",
  "http-body",
- "log",
  "parking_lot",
  "serde",
  "serde_json",
@@ -4532,7 +4532,7 @@ dependencies = [
  "embed-resource",
  "futures-util",
  "getrandom 0.3.4",
- "gpui 0.2.2 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
+ "gpui 0.2.2 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
  "gpui_apple 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=cbe66ce554a5486a5ec712f7ec9379805f104257)",
  "gpui_platform",
  "image",
@@ -5470,17 +5470,17 @@ dependencies = [
 [[package]]
 name = "refineable"
 version = "0.1.0"
-source = "git+https://github.com/KevinWang15/gpui?rev=cbe66ce554a5486a5ec712f7ec9379805f104257#cbe66ce554a5486a5ec712f7ec9379805f104257"
+source = "git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd#c249c2b2d9eff4851a2c15aa7ee63d92548a02cd"
 dependencies = [
- "derive_refineable 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=cbe66ce554a5486a5ec712f7ec9379805f104257)",
+ "derive_refineable 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
 ]
 
 [[package]]
 name = "refineable"
 version = "0.1.0"
-source = "git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a#eec774ab4bdf77604ed906ac487809b337e4da1a"
+source = "git+https://github.com/KevinWang15/gpui?rev=cbe66ce554a5486a5ec712f7ec9379805f104257#cbe66ce554a5486a5ec712f7ec9379805f104257"
 dependencies = [
- "derive_refineable 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
+ "derive_refineable 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=cbe66ce554a5486a5ec712f7ec9379805f104257)",
 ]
 
 [[package]]
@@ -6025,7 +6025,7 @@ dependencies = [
 [[package]]
 name = "scheduler"
 version = "0.1.0"
-source = "git+https://github.com/KevinWang15/gpui?rev=cbe66ce554a5486a5ec712f7ec9379805f104257#cbe66ce554a5486a5ec712f7ec9379805f104257"
+source = "git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd#c249c2b2d9eff4851a2c15aa7ee63d92548a02cd"
 dependencies = [
  "async-task",
  "backtrace",
@@ -6040,7 +6040,7 @@ dependencies = [
 [[package]]
 name = "scheduler"
 version = "0.1.0"
-source = "git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a#eec774ab4bdf77604ed906ac487809b337e4da1a"
+source = "git+https://github.com/KevinWang15/gpui?rev=cbe66ce554a5486a5ec712f7ec9379805f104257#cbe66ce554a5486a5ec712f7ec9379805f104257"
 dependencies = [
  "async-task",
  "backtrace",
@@ -6622,23 +6622,23 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 [[package]]
 name = "sum_tree"
 version = "0.1.0"
+source = "git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd#c249c2b2d9eff4851a2c15aa7ee63d92548a02cd"
+dependencies = [
+ "heapless",
+ "rayon",
+ "tracing",
+ "ztracing 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
+]
+
+[[package]]
+name = "sum_tree"
+version = "0.1.0"
 source = "git+https://github.com/KevinWang15/gpui?rev=cbe66ce554a5486a5ec712f7ec9379805f104257#cbe66ce554a5486a5ec712f7ec9379805f104257"
 dependencies = [
  "heapless",
  "rayon",
  "tracing",
  "ztracing 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=cbe66ce554a5486a5ec712f7ec9379805f104257)",
-]
-
-[[package]]
-name = "sum_tree"
-version = "0.1.0"
-source = "git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a#eec774ab4bdf77604ed906ac487809b337e4da1a"
-dependencies = [
- "heapless",
- "rayon",
- "tracing",
- "ztracing 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
 ]
 
 [[package]]
@@ -9097,6 +9097,15 @@ dependencies = [
 [[package]]
 name = "ztracing"
 version = "0.1.0"
+source = "git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd#c249c2b2d9eff4851a2c15aa7ee63d92548a02cd"
+dependencies = [
+ "tracing",
+ "ztracing_macro 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd)",
+]
+
+[[package]]
+name = "ztracing"
+version = "0.1.0"
 source = "git+https://github.com/KevinWang15/gpui?rev=cbe66ce554a5486a5ec712f7ec9379805f104257#cbe66ce554a5486a5ec712f7ec9379805f104257"
 dependencies = [
  "tracing",
@@ -9104,23 +9113,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "ztracing"
+name = "ztracing_macro"
 version = "0.1.0"
-source = "git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a#eec774ab4bdf77604ed906ac487809b337e4da1a"
-dependencies = [
- "tracing",
- "ztracing_macro 0.1.0 (git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a)",
-]
+source = "git+https://github.com/KevinWang15/gpui?rev=c249c2b2d9eff4851a2c15aa7ee63d92548a02cd#c249c2b2d9eff4851a2c15aa7ee63d92548a02cd"
 
 [[package]]
 name = "ztracing_macro"
 version = "0.1.0"
 source = "git+https://github.com/KevinWang15/gpui?rev=cbe66ce554a5486a5ec712f7ec9379805f104257#cbe66ce554a5486a5ec712f7ec9379805f104257"
-
-[[package]]
-name = "ztracing_macro"
-version = "0.1.0"
-source = "git+https://github.com/KevinWang15/gpui?rev=eec774ab4bdf77604ed906ac487809b337e4da1a#eec774ab4bdf77604ed906ac487809b337e4da1a"
 
 [[package]]
 name = "zune-core"

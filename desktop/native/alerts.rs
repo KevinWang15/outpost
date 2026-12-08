@@ -24,7 +24,7 @@ use std::{
 };
 
 const ALERT_WIDTH: f32 = 368.0;
-const ALERT_HEIGHT: f32 = 88.0;
+const ALERT_HEIGHT: f32 = 84.0;
 const TRANSIENT_DURATION: Duration = Duration::from_secs(8);
 const MAX_VISIBLE_ALERTS: usize = 5;
 
@@ -89,7 +89,7 @@ impl AlertManager {
             .max_visible(MAX_VISIBLE_ALERTS)
             .auto_dismiss(None)
             .margin(px(18.))
-            .gap(px(10.));
+            .gap(px(4.));
         manager.on_dismiss(|toast_id, cx| {
             if cx.has_global::<Self>() {
                 let alerts = cx.global_mut::<Self>();
@@ -407,7 +407,9 @@ impl Render for AgentAlertView {
         div()
             .id(("agent-alert-root", toast_id as usize))
             .size_full()
-            .p(px(8.))
+            .px(px(8.))
+            .pt(px(4.))
+            .pb(px(8.))
             .bg(transparent_black())
             .child(
                 div()

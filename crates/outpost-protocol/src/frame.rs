@@ -40,6 +40,33 @@ pub struct Frame {
     pub payload: Bytes,
 }
 
+impl Frame {
+    pub fn input(payload: Bytes) -> Self {
+        Self { kind: FrameKind::Input, payload }
+    }
+
+    pub fn output(payload: Bytes) -> Self {
+        Self { kind: FrameKind::Output, payload }
+    }
+
+    pub fn control(payload: Bytes) -> Self {
+        Self { kind: FrameKind::Control, payload }
+    }
+
+    pub fn data(payload: Bytes) -> Self {
+        Self { kind: FrameKind::Data, payload }
+    }
+
+    /// Encode this frame into its 5-byte header + payload wire representation.
+    pub fn encode(&self) -> Bytes {
+        let mut buf = BytesMut::with_capacity(FRAME_HEADER_LEN + self.payload.len());
+        buf.put_u8(self.kind as u8);
+        buf.put_u32(self.payload.len() as u32);
+        buf.extend_from_slice(&self.payload);
+        buf.freeze()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FrameError {
     InvalidKind(u8),

@@ -10,10 +10,62 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+base64.workspace = true
 bytes.workspace = true
+directories.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
+image.workspace = true
+jiff.workspace = true
 outpost-protocol.workspace = true
 outpost-vt.workspace = true
+portable-pty.workspace = true
+rayon.workspace = true
+regex.workspace = true
+reqwest.workspace = true
 rusqlite.workspace = true
+rustls.workspace = true
+rustls-native-certs.workspace = true
+ruzstd.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["process", "signal"] }
+sha2.workspace = true
+subtle.workspace = true
+tokio = { workspace = true, features = ["io-std", "process", "signal"] }
+tokio-rustls.workspace = true
+tokio-tungstenite.workspace = true
+tokio-util.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13", default-features = false, features = ["xfixes"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSPasteboard", "NSPasteboardItem", "NSBitmapImageRep", "NSImageRep", "NSApplication"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSData", "NSDate", "NSRunLoop", "NSString", "NSObject"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+tempfile.workspace = true

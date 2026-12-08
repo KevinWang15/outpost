@@ -79,6 +79,39 @@ pub fn format_query_reply(bel: bool) -> Vec<u8> {
     out
 }
 
+/// Format an OSC 7501 program-status report sequence (BEL or ST terminated).
+pub fn format_program_status_report(report: &ProgramStatusReport, bel: bool) -> Vec<u8> {
+    let state = match report.state {
+        ProgramStatusState::Idle => "idle",
+        ProgramStatusState::Working => "working",
+        ProgramStatusState::Done => "done",
+        ProgramStatusState::Blocked => "blocked",
+        ProgramStatusState::Error => "error",
+        ProgramStatusState::Clear => "clear",
+    };
+    let mut fields = vec![format!("state={state}")];
+    if let Some(ref id) = report.id {
+        fields.push(format!("id={id}"));
+    }
+    if let Some(ref app) = report.app {
+        fields.push(format!("app={app}"));
+    }
+    if let Some(ref kind) = report.kind {
+        fields.push(format!("kind={kind}"));
+    }
+    if let Some(progress) = report.progress {
+        fields.push(format!("progress={progress}"));
+    }
+    if let Some(ref title) = report.title {
+        fields.push(format!("title={}", STANDARD_NO_PAD.encode(title.as_bytes())));
+    }
+    if let Some(ref msg) = report.msg {
+        fields.push(format!("msg={}", STANDARD_NO_PAD.encode(msg.as_bytes())));
+    }
+    let term = if bel { "\x07" } else { "\x1b\\" };
+    format!("\x1b]7501;{}{term}", fields.join(":")).into_bytes()
+}
+
 fn is_ascii_ws(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
 }

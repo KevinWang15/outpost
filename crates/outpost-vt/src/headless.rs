@@ -29,9 +29,8 @@ use outpost_protocol::osc::{placement_sequence, remove_image_sequence};
 use outpost_protocol::terminal::{
     valid_terminal_size, Checkpoint, Scrollback, DEFAULT_SCROLLBACK, MAX_SCROLLBACK_LINES,
 };
-use std::cell::RefCell;
 use std::collections::HashSet;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 /// Floor scrollback retained by `HeadlessTerm`.
 pub const DEFAULT_HISTORY: usize = DEFAULT_SCROLLBACK as usize;
@@ -66,11 +65,13 @@ impl Dimensions for Size {
 }
 
 #[derive(Clone, Default)]
-struct EventQueue(Rc<RefCell<Vec<AnsiEvent>>>);
+struct EventQueue(Arc<Mutex<Vec<AnsiEvent>>>);
 
 impl EventListener for EventQueue {
     fn send_event(&self, event: AnsiEvent) {
-        self.0.borrow_mut().push(event);
+        if let Ok(mut guard) = self.0.lock() {
+            guard.push(event);
+        }
     }
 }
 
@@ -180,7 +181,9 @@ impl HeadlessTerm {
             line[alacritty_terminal::index::Column(cols - 1)].flags.remove(Flags::WRAPLINE);
         }
         self.parser.advance(&mut self.term, b"\x1b[2J\x1b[3J\x1b[H");
-        self.events.0.borrow_mut().clear();
+        if let Ok(mut guard) = self.events.0.lock() {
+            guard.clear();
+        }
         self.term.grid_mut()[Line(0)] = line;
         self.term.grid_mut().cursor.point.column = saved.point.column;
         self.term.grid_mut().cursor.input_needs_wrap = saved.input_needs_wrap;
@@ -287,7 +290,10 @@ impl HeadlessTerm {
     }
 
     fn drain_events(&mut self, replies: &mut Vec<Vec<u8>>) {
-        let events = std::mem::take(&mut *self.events.0.borrow_mut());
+        let events = match self.events.0.lock() {
+            Ok(mut guard) => std::mem::take(&mut *guard),
+            Err(_) => Vec::new(),
+        };
         for ev in events {
             match ev {
                 AnsiEvent::PtyWrite(text) => replies.push(text.into_bytes()),

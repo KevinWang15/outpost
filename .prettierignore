@@ -12,3 +12,6 @@ machine/vendor
 
 desktop/target
 desktop/tests/fixtures/restore/*.json
+crates/
+target/
+frontend/types/generated/

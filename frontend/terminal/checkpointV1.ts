@@ -38,8 +38,7 @@ export class CheckpointV1Reader {
   async accept(part: Checkpoint): Promise<boolean> {
     if (part.phase === 'begin') {
       if (this.active) throw new Error('Unexpected terminal checkpoint begin')
-      if (part.version !== 1 || !validSize(part.cols, part.rows))
-        throw new Error('Unsupported terminal checkpoint')
+      if (part.version !== 1 || !validSize(part.cols, part.rows)) throw new Error('Unsupported terminal checkpoint')
       this.terminal.reset()
       this.terminal.resize(part.cols, part.rows)
       this.active = true

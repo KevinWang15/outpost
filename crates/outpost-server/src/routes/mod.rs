@@ -2,8 +2,10 @@
 //! middleware, and static SPA fallback.
 
 pub mod auth;
+pub mod chat;
 pub mod desktop;
 pub mod enrollment;
+pub mod logs;
 pub mod sessions;
 pub mod workspace;
 
@@ -18,6 +20,8 @@ pub fn build_router(state: AppState) -> Router {
         .merge(enrollment::router())
         .merge(sessions::router())
         .merge(desktop::router())
+        .merge(chat::router())
+        .merge(logs::router())
         .fallback(serve_frontend_fallback)
         .layer(DefaultBodyLimit::max(128 * 1024))
         .layer(middleware::from_fn_with_state(state.clone(), request_guard))

@@ -7,9 +7,12 @@
 pub mod activity_bus;
 pub mod app;
 pub mod auth;
+pub mod chat;
 pub mod db;
 pub mod error;
+pub mod history;
 pub mod installations;
+pub mod logs;
 pub mod loopback;
 pub mod machine_assets;
 pub mod machines;

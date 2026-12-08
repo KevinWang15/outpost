@@ -1,18 +1,13 @@
 // Account-scoped in-memory stale-while-revalidate cache so switching between
 // Machines, Logs, Chat, and User Guide paints known data immediately while revalidating.
-import type { LogView, Webhook } from '../../shared/logs'
+import type { Webhook } from '../types/generated/Webhook'
 import type { Session, SoftwareReport, Target } from '../../shared/model'
-
-interface LogsCacheEntry {
-  view: LogView
-  webhooks: Webhook[]
-}
 
 interface AccountCache {
   targets: Target[] | null
   sessions: Map<string, Session[]>
   software: Map<string, SoftwareReport>
-  logs: LogsCacheEntry | null
+  webhooks: Webhook[] | null
 }
 
 let activeAccount: string | null = null
@@ -23,7 +18,7 @@ function emptyCache(): AccountCache {
     targets: null,
     sessions: new Map(),
     software: new Map(),
-    logs: null,
+    webhooks: null,
   }
 }
 
@@ -68,10 +63,10 @@ export function setCachedSoftware(accountKey: string, targetId: string, report: 
   cacheFor(accountKey).software.set(targetId, report)
 }
 
-export function getCachedLogs(accountKey: string): LogsCacheEntry | null {
-  return cacheFor(accountKey).logs
+export function getCachedWebhooks(accountKey: string): Webhook[] | null {
+  return cacheFor(accountKey).webhooks
 }
 
-export function setCachedLogs(accountKey: string, entry: LogsCacheEntry) {
-  cacheFor(accountKey).logs = entry
+export function setCachedWebhooks(accountKey: string, webhooks: Webhook[]) {
+  cacheFor(accountKey).webhooks = webhooks
 }

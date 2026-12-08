@@ -1,15 +1,34 @@
 import { useState, type FormEvent } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import { ArrowRight, Check, ChevronDown, Layers3, ListFilter, Search, Signal, X, type LucideIcon } from 'lucide-react'
-import { logKindLabels, logKinds } from '../../shared/logs'
+import type { LogKind } from '../types/generated/LogKind'
+import type { LogLevel } from '../types/generated/LogLevel'
 import FieldFilters from './FieldFilters'
 import { navigateToFilters, type LogFilters } from './filters'
 
-const kinds = logKinds.map(value => ({ value, label: logKindLabels[value] }))
-const levels = ['Trace', 'Debug', 'Info', 'Warning', 'Error', 'Fatal'].map((label, value) => ({ value, label }))
-const warnings = { label: 'Warnings and errors', values: [3, 4, 5] }
+const logKinds: { value: LogKind; label: string }[] = [
+  { value: 'agent', label: 'Agent status' },
+  { value: 'message', label: 'Messages' },
+  { value: 'session', label: 'Sessions' },
+  { value: 'machine', label: 'Machines' },
+  { value: 'channel', label: 'Channels' },
+  { value: 'schedule', label: 'Schedules' },
+  { value: 'terminal', label: 'Terminals' },
+  { value: 'webhook', label: 'Webhooks' },
+]
 
-function Facet<T extends string | number>({
+const levels: { value: LogLevel; label: string }[] = [
+  { value: 'info', label: 'Info' },
+  { value: 'warning', label: 'Warning' },
+  { value: 'error', label: 'Error' },
+]
+
+const warningsPreset: { label: string; values: LogLevel[] } = {
+  label: 'Warnings and errors',
+  values: ['warning', 'error'],
+}
+
+function Facet<T extends string>({
   name,
   all,
   icon: Icon,
@@ -26,7 +45,6 @@ function Facet<T extends string | number>({
   preset?: { label: string; values: T[] }
   onChange: (values: T[] | undefined) => void
 }) {
-  // Keep kinds from a shared link selectable even if a newer server added them.
   const choices = [
     ...options,
     ...selected.filter(value => !options.some(o => o.value === value)).map(value => ({ value, label: String(value) })),
@@ -160,17 +178,17 @@ export default function LogFiltersBar({ filters }: { filters: LogFilters }) {
           name="Activity types"
           all="All activity"
           icon={Layers3}
-          options={kinds}
-          selected={filters.loggers}
-          onChange={loggers => navigateToFilters({ ...filters, loggers })}
+          options={logKinds}
+          selected={filters.kinds}
+          onChange={kinds => navigateToFilters({ ...filters, kinds })}
         />
-        <Facet
+        <Facet<LogLevel>
           name="Severity"
           all="All levels"
           icon={Signal}
           options={levels}
           selected={filters.levels}
-          preset={warnings}
+          preset={warningsPreset}
           onChange={levels => navigateToFilters({ ...filters, levels })}
         />
         <FieldFilters

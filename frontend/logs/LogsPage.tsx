@@ -1,23 +1,21 @@
 import { useEffect, useState } from 'react'
 import { Activity, ChevronRight, LoaderCircle, Plus, Webhook as WebhookIcon } from 'lucide-react'
-import type { LogView, Webhook } from '../../shared/logs'
+import type { Webhook } from '../types/generated/Webhook'
 import { api } from '../api'
 import { useAuth } from '../auth/useAuth'
 import { useLocation } from '../router'
 import { SidebarBody } from '../ui/AppSidebar'
-import { getCachedLogs, setCachedLogs } from '../workspace/cache'
+import { getCachedWebhooks, setCachedWebhooks } from '../workspace/cache'
 import { Link } from '../ui/Link'
 import ActivityLog from './ActivityLog'
 import WebhookDialog from './WebhookDialog'
 import '../styles/logs.scss'
 
-/** The account's activity log, in the log viewer, and its webhooks. */
+/** The account's native SQLite-backed activity log and its webhooks. */
 export default function LogsPage() {
   const { user } = useAuth()
   const accountKey = user?.id ?? 'local'
-  const cached = getCachedLogs(accountKey)
-  const [view, setView] = useState<LogView | null>(cached?.view ?? null)
-  const [webhooks, setWebhooks] = useState<Webhook[] | null>(cached?.webhooks ?? null)
+  const [webhooks, setWebhooks] = useState<Webhook[] | null>(() => getCachedWebhooks(accountKey))
   const [error, setError] = useState('')
   const { search, hash } = useLocation()
   const query = new URLSearchParams(search)
@@ -34,13 +32,9 @@ export default function LogsPage() {
 
   useEffect(() => {
     const controller = new AbortController()
-    Promise.all([
-      api<LogView>('/logs', 'GET', undefined, controller.signal),
-      api<Webhook[]>('/webhooks', 'GET', undefined, controller.signal),
-    ]).then(
-      ([logView, list]) => {
-        setCachedLogs(accountKey, { view: logView, webhooks: list })
-        setView(logView)
+    api<Webhook[]>('/webhooks', 'GET', undefined, controller.signal).then(
+      list => {
+        setCachedWebhooks(accountKey, list)
         setWebhooks(list)
       },
       problem => !controller.signal.aborted && setError((problem as Error).message),
@@ -87,8 +81,8 @@ export default function LogsPage() {
           </p>
         ) : showWebhooks && webhooks ? (
           <WebhookList webhooks={webhooks} onEdit={setEditing} />
-        ) : !showWebhooks && view ? (
-          <ActivityLog key={view.channel} view={view} search={search} />
+        ) : !showWebhooks ? (
+          <ActivityLog key={accountKey} search={search} />
         ) : (
           <div className="empty page-empty">
             <LoaderCircle className="spin" size={20} aria-label="Loading" />
@@ -104,7 +98,7 @@ export default function LogsPage() {
               const rest = (list ?? []).filter(item => item.id !== saved.id)
               const next =
                 editing === 'new' ? [...rest, saved] : (list ?? []).map(item => (item.id === saved.id ? saved : item))
-              if (view) setCachedLogs(accountKey, { view, webhooks: next })
+              setCachedWebhooks(accountKey, next)
               return next
             })
             setEditing(null)
@@ -112,7 +106,7 @@ export default function LogsPage() {
           onDeleted={id => {
             setWebhooks(list => {
               const next = (list ?? []).filter(item => item.id !== id)
-              if (view) setCachedLogs(accountKey, { view, webhooks: next })
+              setCachedWebhooks(accountKey, next)
               return next
             })
             setEditing(null)

@@ -1,0 +1,805 @@
+//! Cross-machine Conversation History Hub (`HistoryHub`):
+//! - Per-account rebuildable `history.sqlite` (Local) / `history/<user_id>.sqlite` (Hosted)
+//!   with pooled concurrent WAL readers + static `sqlite-vec` + FTS5 trigram.
+//! - Priority-preempted batched embeddings (`ort` q8 ONNX / `candle` on Intel macOS).
+//! - Background polling (10s + 100ms backfill continuation, max 3 machines concurrently).
+//! - All 5 history MCP tools: `search_history`, `read_context`, `read_message`, `get_session`, `refresh_index`.
+
+pub mod embeddings;
+pub mod store;
+
+use crate::auth::{Deployment, Owner};
+use crate::error::ServerResult;
+use crate::history::embeddings::{EmbedKind, EmbedPriority, Embedder, PriorityEmbedder, DEFAULT_EMBED_BATCH_SIZE};
+use crate::history::store::{HistoryStore, NativeMessageSource};
+use crate::machines::Machines;
+use crate::sessions::{resolve_target, TargetContext};
+use crate::signed::{now_iso, now_ms};
+use dashmap::DashMap;
+use futures_util::future::BoxFuture;
+use outpost_protocol::history::{
+    HistoryBatch, HistoryBatchFile, HistoryCatalog, HistoryMachine, HistoryMessagePage,
+    HistorySearchInput, HistorySource,
+};
+use outpost_protocol::target::{DeploymentMode, Target};
+use parking_lot::Mutex;
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::Semaphore;
+use tokio_util::sync::CancellationToken;
+
+pub fn is_history_tool(tool: &str) -> bool {
+    matches!(
+        tool,
+        "search_history" | "read_context" | "read_message" | "get_session" | "refresh_index"
+    )
+}
+
+pub trait HistoryReader: Send + Sync {
+    fn catalog(
+        &self,
+        ctx: TargetContext,
+        after: Option<String>,
+    ) -> BoxFuture<'static, ServerResult<HistoryCatalog>>;
+
+    fn read(
+        &self,
+        ctx: TargetContext,
+        sources: Vec<Value>,
+    ) -> BoxFuture<'static, ServerResult<HistoryBatch>>;
+
+    fn message(
+        &self,
+        ctx: TargetContext,
+        source: NativeMessageSource,
+    ) -> BoxFuture<'static, ServerResult<HistoryMessagePage>>;
+}
+
+pub struct MachineHistoryReader;
+
+impl HistoryReader for MachineHistoryReader {
+    fn catalog(
+        &self,
+        ctx: TargetContext,
+        after: Option<String>,
+    ) -> BoxFuture<'static, ServerResult<HistoryCatalog>> {
+        Box::pin(async move {
+            ctx.machine
+                .call(
+                    "history.catalog",
+                    json!({ "after": after }),
+                    Duration::from_secs(20),
+                    None,
+                )
+                .await
+        })
+    }
+
+    fn read(
+        &self,
+        ctx: TargetContext,
+        sources: Vec<Value>,
+    ) -> BoxFuture<'static, ServerResult<HistoryBatch>> {
+        Box::pin(async move {
+            ctx.machine
+                .call(
+                    "history.read",
+                    json!({ "sources": sources }),
+                    Duration::from_secs(20),
+                    None,
+                )
+                .await
+        })
+    }
+
+    fn message(
+        &self,
+        ctx: TargetContext,
+        source: NativeMessageSource,
+    ) -> BoxFuture<'static, ServerResult<HistoryMessagePage>> {
+        Box::pin(async move {
+            ctx.machine
+                .call(
+                    "history.message",
+                    json!({
+                        "source": source.source,
+                        "position": source.position,
+                        "contentHash": source.content_hash,
+                        "offset": source.offset,
+                        "limit": source.limit,
+                    }),
+                    Duration::from_secs(20),
+                    None,
+                )
+                .await
+        })
+    }
+}
+
+#[derive(Default)]
+struct MachineSyncState {
+    after: Option<String>,
+    pending: HashMap<String, HistorySource>,
+    refreshing: bool,
+    checked_at: Option<String>,
+    error: Option<String>,
+    warnings: Vec<String>,
+}
+
+struct AccountHistory {
+    owner: Mutex<Owner>,
+    store: HistoryStore,
+    machines: Mutex<Vec<HistoryMachine>>,
+    states: Mutex<HashMap<String, MachineSyncState>>,
+    syncing: AtomicBool,
+    embedding_running: AtomicBool,
+    continuation_scheduled: AtomicBool,
+    embedding_error: Mutex<Option<String>>,
+    embedding_retry_at_ms: Mutex<i64>,
+    closed: AtomicBool,
+}
+
+pub struct HistoryHubOptions {
+    pub background: bool,
+    pub embedder: Option<Arc<dyn Embedder>>,
+    pub reader: Option<Arc<dyn HistoryReader>>,
+}
+
+impl Default for HistoryHubOptions {
+    fn default() -> Self {
+        Self { background: true, embedder: None, reader: None }
+    }
+}
+
+pub struct HistoryHub {
+    deployment: Arc<Deployment>,
+    machines: Arc<Machines>,
+    multiplex_dir: Option<PathBuf>,
+    reader: Arc<dyn HistoryReader>,
+    embedder: Arc<dyn Embedder>,
+    background: bool,
+    accounts: DashMap<String, Arc<AccountHistory>>,
+    cancel: CancellationToken,
+}
+
+impl HistoryHub {
+    pub fn new(
+        deployment: Arc<Deployment>,
+        machines: Arc<Machines>,
+        multiplex_dir: Option<PathBuf>,
+        options: HistoryHubOptions,
+    ) -> Arc<Self> {
+        let embedder = options.embedder.unwrap_or_else(|| {
+            PriorityEmbedder::new(deployment.directory.clone(), None)
+        });
+        let reader = options
+            .reader
+            .unwrap_or_else(|| Arc::new(MachineHistoryReader));
+        Arc::new(Self {
+            deployment,
+            machines,
+            multiplex_dir,
+            reader,
+            embedder,
+            background: options.background,
+            accounts: DashMap::new(),
+            cancel: CancellationToken::new(),
+        })
+    }
+
+    fn db_path(&self, user_id: &str) -> PathBuf {
+        if self.deployment.mode() == DeploymentMode::Local {
+            self.deployment.directory.join("history.sqlite")
+        } else {
+            self.deployment
+                .directory
+                .join("history")
+                .join(format!("{user_id}.sqlite"))
+        }
+    }
+
+    fn account(&self, owner: &Owner) -> ServerResult<Arc<AccountHistory>> {
+        if let Some(existing) = self.accounts.get(&owner.user_id) {
+            *existing.owner.lock() = owner.clone();
+            return Ok(existing.value().clone());
+        }
+        let path = self.db_path(&owner.user_id);
+        let secret = format!("{}:{}", self.deployment.secret, owner.user_id);
+        let store = HistoryStore::open(&path, &secret)?;
+        let acct = Arc::new(AccountHistory {
+            owner: Mutex::new(owner.clone()),
+            store,
+            machines: Mutex::new(Vec::new()),
+            states: Mutex::new(HashMap::new()),
+            syncing: AtomicBool::new(false),
+            embedding_running: AtomicBool::new(false),
+            continuation_scheduled: AtomicBool::new(false),
+            embedding_error: Mutex::new(None),
+            embedding_retry_at_ms: Mutex::new(0),
+            closed: AtomicBool::new(false),
+        });
+        let entry = self
+            .accounts
+            .entry(owner.user_id.clone())
+            .or_insert_with(|| acct.clone());
+        Ok(entry.value().clone())
+    }
+
+    pub fn start(self: &Arc<Self>) {
+        if !self.background {
+            return;
+        }
+        let this = self.clone();
+        tokio::spawn(async move {
+            // Warm background owners & pre-warm the shared embedding engine without blocking startup.
+            if let Ok(owners) = this.deployment.background_owners().await {
+                for owner in &owners {
+                    this.watch(owner);
+                }
+                let _ = this
+                    .embedder
+                    .embed_batch(EmbedKind::Query, EmbedPriority::Background, vec!["warmup".into()])
+                    .await;
+            }
+
+            let mut interval = tokio::time::interval(Duration::from_secs(10));
+            interval.tick().await;
+            loop {
+                tokio::select! {
+                    _ = this.cancel.cancelled() => return,
+                    _ = interval.tick() => {
+                        if let Ok(owners) = this.deployment.background_owners().await {
+                            for owner in owners {
+                                if !this.accounts.contains_key(&owner.user_id) {
+                                    this.watch(&owner);
+                                }
+                            }
+                        }
+                        let keys: Vec<String> = this.accounts.iter().map(|e| e.key().clone()).collect();
+                        for uid in keys {
+                            let valid = this.deployment.account(&uid).is_some();
+                            if !valid {
+                                if let Some((_, acct)) = this.accounts.remove(&uid) {
+                                    acct.closed.store(true, Ordering::SeqCst);
+                                }
+                            } else if let Some(acct) = this.accounts.get(&uid).map(|e| e.value().clone()) {
+                                this.spawn_sync(acct);
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    pub fn watch(self: &Arc<Self>, owner: &Owner) {
+        if self.cancel.is_cancelled() || !self.background {
+            return;
+        }
+        if let Ok(acct) = self.account(owner) {
+            self.spawn_sync(acct);
+        }
+    }
+
+    pub fn forget_target(&self, owner: &Owner, target_id: &str) {
+        if let Some(acct) = self.accounts.get(&owner.user_id) {
+            acct.states.lock().remove(target_id);
+            acct.machines.lock().retain(|m| m.id != target_id);
+        }
+    }
+
+    pub fn close(&self) {
+        self.cancel.cancel();
+        for entry in self.accounts.iter() {
+            entry.value().closed.store(true, Ordering::SeqCst);
+        }
+        self.accounts.clear();
+        self.embedder.close();
+    }
+
+    async fn load_machines(&self, acct: &Arc<AccountHistory>) -> ServerResult<Vec<HistoryMachine>> {
+        let owner = acct.owner.lock().clone();
+        let targets = self.deployment.db.list_targets(owner.user_id.clone()).await?;
+        let machines: Vec<HistoryMachine> = targets
+            .iter()
+            .map(|t| HistoryMachine {
+                id: t.id().to_owned(),
+                name: t.name().to_owned(),
+                host: target_host_label(t),
+            })
+            .collect();
+        let valid_ids: HashSet<&str> = machines.iter().map(|m| m.id.as_str()).collect();
+        acct.states
+            .lock()
+            .retain(|id, _| valid_ids.contains(id.as_str()));
+        *acct.machines.lock() = machines.clone();
+        Ok(machines)
+    }
+
+    fn spawn_sync(self: &Arc<Self>, acct: Arc<AccountHistory>) {
+        if self.cancel.is_cancelled() || acct.closed.load(Ordering::Relaxed) {
+            return;
+        }
+        if acct
+            .syncing
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return;
+        }
+        let this = self.clone();
+        tokio::spawn(async move {
+            let res = this.run_sync(&acct).await;
+            if let Err(err) = res {
+                *acct.embedding_error.lock() = Some(err.message);
+            }
+            acct.syncing.store(false, Ordering::SeqCst);
+
+            let has_more = {
+                let st = acct.states.lock();
+                st.values()
+                    .any(|s| s.error.is_none() && (s.after.is_some() || !s.pending.is_empty()))
+            };
+            if has_more
+                && !this.cancel.is_cancelled()
+                && !acct.closed.load(Ordering::Relaxed)
+                && acct
+                    .continuation_scheduled
+                    .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_ok()
+            {
+                let this2 = this.clone();
+                let acct2 = acct.clone();
+                tokio::spawn(async move {
+                    tokio::select! {
+                        _ = this2.cancel.cancelled() => {}
+                        _ = tokio::time::sleep(Duration::from_millis(100)) => {
+                            acct2.continuation_scheduled.store(false, Ordering::SeqCst);
+                            this2.spawn_sync(acct2);
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    async fn run_sync(self: &Arc<Self>, acct: &Arc<AccountHistory>) -> ServerResult<()> {
+        let machines = self.load_machines(acct).await?;
+        let sem = Arc::new(Semaphore::new(3));
+        let mut handles = Vec::new();
+        for m in machines.clone() {
+            if self.cancel.is_cancelled() || acct.closed.load(Ordering::Relaxed) {
+                break;
+            }
+            let permit = sem.clone().acquire_owned().await.ok();
+            let this = self.clone();
+            let acct_c = acct.clone();
+            handles.push(tokio::spawn(async move {
+                let _p = permit;
+                this.refresh_machine(&acct_c, &m).await;
+            }));
+        }
+        for h in handles {
+            let _ = h.await;
+        }
+        if !self.cancel.is_cancelled()
+            && !acct.closed.load(Ordering::Relaxed)
+            && !machines.is_empty()
+        {
+            self.pump_embeddings(acct.clone());
+        }
+        Ok(())
+    }
+
+    async fn refresh_machine(&self, acct: &Arc<AccountHistory>, machine: &HistoryMachine) {
+        let after = {
+            let mut states = acct.states.lock();
+            let st = states.entry(machine.id.clone()).or_default();
+            if st.refreshing {
+                return;
+            }
+            st.refreshing = true;
+            st.after.clone()
+        };
+
+        let result: ServerResult<()> = async {
+            let owner = acct.owner.lock().clone();
+            let ctx = resolve_target(
+                &self.deployment,
+                &self.machines,
+                self.multiplex_dir.clone(),
+                &owner,
+                &machine.id,
+            )
+            .await?;
+
+            let catalog = self.reader.catalog(ctx.clone(), after).await?;
+            if self.cancel.is_cancelled() || acct.closed.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+
+            let changed = acct
+                .store
+                .catalog_sources(machine.clone(), catalog.sources)
+                .await?;
+            let batch_pending: Vec<HistorySource> = {
+                let mut states = acct.states.lock();
+                let st = states.entry(machine.id.clone()).or_default();
+                st.after = catalog.next;
+                st.warnings = catalog.warnings;
+                for s in changed {
+                    st.pending.insert(s.id.clone(), s);
+                }
+                let mut list: Vec<HistorySource> = st.pending.values().cloned().collect();
+                list.sort_by(|a, b| {
+                    let am = a.modified.parse::<i128>().unwrap_or(0);
+                    let bm = b.modified.parse::<i128>().unwrap_or(0);
+                    bm.cmp(&am)
+                });
+                list.truncate(100);
+                list
+            };
+
+            if !batch_pending.is_empty() {
+                let sources_with_cp = acct
+                    .store
+                    .checkpoints(machine.id.clone(), batch_pending)
+                    .await?;
+                let batch = self.reader.read(ctx, sources_with_cp).await?;
+                if self.cancel.is_cancelled() || acct.closed.load(Ordering::Relaxed) {
+                    return Ok(());
+                }
+                self.ingest_chunked(acct, machine, &batch).await?;
+                let mut states = acct.states.lock();
+                let st = states.entry(machine.id.clone()).or_default();
+                for f in &batch.files {
+                    if !f.pending {
+                        st.pending.remove(&f.source.id);
+                    }
+                }
+                for w in batch.warnings {
+                    if !st.warnings.contains(&w) && st.warnings.len() < 10 {
+                        st.warnings.push(w);
+                    }
+                }
+            }
+
+            let mut states = acct.states.lock();
+            let st = states.entry(machine.id.clone()).or_default();
+            st.checked_at = Some(now_iso());
+            st.error = None;
+            Ok(())
+        }
+        .await;
+
+        let mut states = acct.states.lock();
+        let st = states.entry(machine.id.clone()).or_default();
+        st.refreshing = false;
+        if let Err(err) = result {
+            st.error = Some(err.message.chars().take(400).collect());
+        }
+    }
+
+    /// Bound each SQLite write transaction (<= 32 messages or 256 KiB) so interactive searches
+    /// never wait long; advance checkpoint only on the final chunk of each file.
+    async fn ingest_chunked(
+        &self,
+        acct: &Arc<AccountHistory>,
+        machine: &HistoryMachine,
+        batch: &HistoryBatch,
+    ) -> ServerResult<()> {
+        for file in &batch.files {
+            if file.messages.is_empty() {
+                acct.store
+                    .ingest_batch(
+                        machine.clone(),
+                        HistoryBatch { files: vec![file.clone()], warnings: Vec::new() },
+                        true,
+                    )
+                    .await?;
+                continue;
+            }
+            let mut start = 0usize;
+            let mut first = true;
+            while start < file.messages.len() {
+                let mut end = start;
+                let mut bytes = 0usize;
+                while end < file.messages.len() && end - start < 32 && bytes < 256 * 1024 {
+                    bytes += file.messages[end].text.len();
+                    end += 1;
+                }
+                let slice = HistoryBatchFile {
+                    source: file.source.clone(),
+                    checkpoint: file.checkpoint.clone(),
+                    reset: first && file.reset,
+                    messages: file.messages[start..end].to_vec(),
+                    pending: file.pending,
+                };
+                let commit_cp = end == file.messages.len();
+                acct.store
+                    .ingest_batch(
+                        machine.clone(),
+                        HistoryBatch { files: vec![slice], warnings: Vec::new() },
+                        commit_cp,
+                    )
+                    .await?;
+                first = false;
+                start = end;
+            }
+        }
+        Ok(())
+    }
+
+    fn pump_embeddings(self: &Arc<Self>, acct: Arc<AccountHistory>) {
+        if self.cancel.is_cancelled() || acct.closed.load(Ordering::Relaxed) {
+            return;
+        }
+        if now_ms() < *acct.embedding_retry_at_ms.lock() {
+            return;
+        }
+        if acct
+            .embedding_running
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return;
+        }
+        let this = self.clone();
+        tokio::spawn(async move {
+            loop {
+                if this.cancel.is_cancelled() || acct.closed.load(Ordering::Relaxed) {
+                    break;
+                }
+                let ids: Vec<String> = acct.machines.lock().iter().map(|m| m.id.clone()).collect();
+                match acct
+                    .store
+                    .embed_pending(&this.embedder, ids, DEFAULT_EMBED_BATCH_SIZE)
+                    .await
+                {
+                    Ok(0) => break,
+                    Ok(_) => {
+                        *acct.embedding_error.lock() = None;
+                        tokio::time::sleep(Duration::from_millis(25)).await;
+                    }
+                    Err(err) => {
+                        *acct.embedding_error.lock() =
+                            Some(err.message.chars().take(300).collect());
+                        *acct.embedding_retry_at_ms.lock() = now_ms() + 60_000;
+                        break;
+                    }
+                }
+            }
+            acct.embedding_running.store(false, Ordering::SeqCst);
+        });
+    }
+
+    fn machine_status(&self, acct: &AccountHistory, machines: &[HistoryMachine]) -> Vec<Value> {
+        let states = acct.states.lock();
+        machines
+            .iter()
+            .map(|m| {
+                let st = states.get(&m.id);
+                let indexing = st.is_none_or(|s| {
+                    s.checked_at.is_none() || s.after.is_some() || !s.pending.is_empty()
+                });
+                json!({
+                    "id": m.id,
+                    "name": m.name,
+                    "host": m.host,
+                    "checkedAt": st.and_then(|s| s.checked_at.clone()),
+                    "error": st.and_then(|s| s.error.clone()),
+                    "warnings": st.map(|s| s.warnings.clone()).unwrap_or_default(),
+                    "indexing": indexing,
+                })
+            })
+            .collect()
+    }
+
+    /// Execute any of the 5 history MCP tools (`search_history`, `read_context`, `read_message`,
+    /// `get_session`, `refresh_index`) on behalf of `owner`.
+    pub async fn call(
+        self: &Arc<Self>,
+        owner: &Owner,
+        tool: &str,
+        args: Value,
+    ) -> Result<Value, String> {
+        if self.cancel.is_cancelled() {
+            return Err("Outpost history is restarting. Retry shortly.".into());
+        }
+        if self.deployment.account(&owner.user_id).is_none() {
+            return Err("This Outpost account is no longer available.".into());
+        }
+        let obj = args.as_object().cloned().unwrap_or_default();
+        let acct = self.account(owner).map_err(|e| e.message)?;
+        let machines = self.load_machines(&acct).await.map_err(|e| e.message)?;
+
+        let selected: Vec<HistoryMachine> = if let Some(wanted) =
+            obj.get("machine").and_then(Value::as_str)
+        {
+            let exact: Vec<_> = machines.iter().filter(|m| m.id == wanted).cloned().collect();
+            let matches = if !exact.is_empty() {
+                exact
+            } else {
+                machines
+                    .iter()
+                    .filter(|m| m.name == wanted)
+                    .cloned()
+                    .collect()
+            };
+            if matches.len() != 1 {
+                return Err(if matches.len() > 1 {
+                    "Several machines have that name. Use a machine ID.".into()
+                } else {
+                    "That machine is not configured for this account.".into()
+                });
+            }
+            matches
+        } else {
+            machines
+        };
+        let ids: Vec<String> = selected.iter().map(|m| m.id.clone()).collect();
+
+        match tool {
+            "refresh_index" => {
+                let sem = Arc::new(Semaphore::new(3));
+                let mut handles = Vec::new();
+                for m in selected.clone() {
+                    let permit = sem.clone().acquire_owned().await.ok();
+                    let this = self.clone();
+                    let acct_c = acct.clone();
+                    handles.push(tokio::spawn(async move {
+                        let _p = permit;
+                        this.refresh_machine(&acct_c, &m).await;
+                    }));
+                }
+                for h in handles {
+                    let _ = h.await;
+                }
+                let embed_limit = obj
+                    .get("embedLimit")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+                    .min(2000) as usize;
+                let embedded = if embed_limit > 0 {
+                    acct.store
+                        .embed_pending(&self.embedder, ids.clone(), embed_limit)
+                        .await
+                        .map_err(|e| e.message)?
+                } else {
+                    0
+                };
+                let coverage = acct.store.coverage(ids).await.map_err(|e| e.message)?;
+                Ok(json!({
+                    "embedded": embedded,
+                    "coverage": coverage,
+                    "machines": self.machine_status(&acct, &selected),
+                    "note": "Native source conversations are read-only. Further refreshes continue catalog pages and pending files.",
+                }))
+            }
+            "search_history" => {
+                self.watch(owner);
+                let mut input: HistorySearchInput = serde_json::from_value(Value::Object(obj))
+                    .map_err(|e| format!("Invalid history tool arguments: {e}"))?;
+                if input.machine.is_some() && !selected.is_empty() {
+                    input.machine = Some(selected[0].id.clone());
+                }
+                let mut res = acct
+                    .store
+                    .search(&self.embedder, input, ids)
+                    .await
+                    .map_err(|e| e.message)?;
+                let status = self.machine_status(&acct, &selected);
+                let sem_status = res["semanticStatus"].as_str().unwrap_or("");
+                let pending_chunks = res["coverage"]["pendingChunks"].as_u64().unwrap_or(0);
+                let partial = status.iter().any(|m| {
+                    m["indexing"] == true
+                        || !m["error"].is_null()
+                        || m["warnings"].as_array().is_some_and(|w| !w.is_empty())
+                }) || (sem_status != "not_requested"
+                    && sem_status != "literal_query"
+                    && pending_chunks > 0);
+                if let Some(map) = res.as_object_mut() {
+                    map.insert("machines".into(), Value::Array(status));
+                    map.insert("partial".into(), Value::Bool(partial));
+                    if let Some(err) = acct.embedding_error.lock().clone() {
+                        map.insert("embeddingError".into(), Value::String(err));
+                    }
+                }
+                Ok(res)
+            }
+            "read_context" => {
+                let cursor = obj.get("cursor").and_then(Value::as_str).map(ToOwned::to_owned);
+                let session_id = obj
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned);
+                if cursor.is_none() && session_id.is_none() {
+                    return Err("Supply a search cursor or sessionId.".into());
+                }
+                let direction = obj
+                    .get("direction")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned);
+                let limit = obj.get("limit").and_then(Value::as_u64).map(|v| v as usize);
+                let max_chars = obj
+                    .get("maxChars")
+                    .and_then(Value::as_u64)
+                    .map(|v| v as usize);
+                acct.store
+                    .read_context(cursor, session_id, direction, limit, max_chars, ids)
+                    .await
+                    .map_err(|e| e.message)
+            }
+            "read_message" => {
+                let cursor = obj
+                    .get("cursor")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "Supply a history cursor.".to_owned())?
+                    .to_owned();
+                let offset = obj.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+                let limit = obj
+                    .get("limit")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(8000)
+                    .clamp(1, 64_000) as usize;
+                let outcome = acct
+                    .store
+                    .read_message(cursor, offset, limit, ids)
+                    .await
+                    .map_err(|e| e.message)?;
+                let Some(native) = outcome.native else {
+                    return Ok(outcome.page);
+                };
+                let ctx = resolve_target(
+                    &self.deployment,
+                    &self.machines,
+                    self.multiplex_dir.clone(),
+                    owner,
+                    &native.machine_id,
+                )
+                .await
+                .map_err(|e| e.message)?;
+                let native_page = self
+                    .reader
+                    .message(ctx, native)
+                    .await
+                    .map_err(|e| e.message)?;
+                let mut merged = outcome.page;
+                if let Some(map) = merged.as_object_mut() {
+                    map.insert("text".into(), Value::String(native_page.text));
+                    map.insert("totalChars".into(), json!(native_page.total_chars));
+                    map.insert("nextOffset".into(), json!(native_page.next_offset));
+                }
+                Ok(merged)
+            }
+            "get_session" => {
+                let session_id = obj
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "Supply a sessionId.".to_owned())?
+                    .to_owned();
+                acct.store
+                    .get_session(session_id, ids)
+                    .await
+                    .map_err(|e| e.message)
+            }
+            _ => Err(format!("Unknown Outpost history tool: {tool}")),
+        }
+    }
+}
+
+fn target_host_label(target: &Target) -> String {
+    match target {
+        Target::Ssh { host, .. } => host.clone(),
+        Target::Local { .. } => "localhost".into(),
+        Target::Wsl { distro, user, .. } => match user.as_deref() {
+            Some(u) if !u.is_empty() => format!("wsl:{u}@{distro}"),
+            _ => format!("wsl:{distro}"),
+        },
+        Target::Outbound { name, .. } => name.clone(),
+    }
+}

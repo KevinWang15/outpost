@@ -105,7 +105,9 @@ CREATE TABLE IF NOT EXISTS channel_messages (
     text TEXT NOT NULL,
     files_json TEXT NOT NULL DEFAULT '[]',
     mentions_json TEXT NOT NULL DEFAULT '[]',
-    reply_to TEXT,
+    root TEXT NOT NULL,
+    hop INTEGER NOT NULL DEFAULT 0,
+    turn_json TEXT,
     draft_key TEXT,
     created_at TEXT NOT NULL
 );
@@ -115,7 +117,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_channel_messages_draft ON channel_messages
 CREATE TABLE IF NOT EXISTS channel_reads (
     user_id TEXT NOT NULL,
     channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
-    last_message_id TEXT NOT NULL,
+    read_at TEXT NOT NULL,
     PRIMARY KEY (user_id, channel_id)
 );
 
@@ -129,13 +131,10 @@ CREATE TABLE IF NOT EXISTS channel_cursors (
 CREATE TABLE IF NOT EXISTS deliveries (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL,
-    source_json TEXT NOT NULL,
     target_id TEXT NOT NULL,
     session_id TEXT NOT NULL,
-    via TEXT NOT NULL,
-    prompt_key TEXT NOT NULL,
     state TEXT NOT NULL,
-    error TEXT,
+    delivery_json TEXT NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -146,10 +145,9 @@ CREATE TABLE IF NOT EXISTS schedules (
     user_id TEXT NOT NULL,
     name TEXT NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 1,
-    when_json TEXT NOT NULL,
-    target_json TEXT NOT NULL,
-    prompt TEXT NOT NULL,
-    created_by_session TEXT,
+    target_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    schedule_json TEXT NOT NULL,
     last_fired_slot TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL

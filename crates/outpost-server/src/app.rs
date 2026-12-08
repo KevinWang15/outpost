@@ -3,8 +3,11 @@
 
 use crate::activity_bus::ActivityBus;
 use crate::auth::{Deployment, DesktopAccess, Owner};
+use crate::chat::{is_chat_agent_tool, ChatHub, ChatServer};
 use crate::error::{ServerError, ServerResult};
+use crate::history::{is_history_tool, HistoryHub, HistoryHubOptions};
 use crate::installations::Installations;
+use crate::logs::{MachineEventLog, Webhooks};
 use crate::loopback::TrustProxy;
 use crate::machine_assets::MachineAssets;
 use crate::machines::{AgentHandler, Machines};
@@ -84,6 +87,91 @@ pub trait ServerHooks: Send + Sync {
 pub struct DefaultServerHooks;
 impl ServerHooks for DefaultServerHooks {}
 
+struct IntegratedHooks {
+    chat: Arc<ChatHub>,
+    history: Arc<HistoryHub>,
+    machine_logs: Arc<MachineEventLog>,
+}
+
+impl ServerHooks for IntegratedHooks {
+    fn on_target_removed(&self, owner: Owner, target_id: String) -> BoxFuture<'static, ()> {
+        let chat = self.chat.clone();
+        let history = self.history.clone();
+        let mlogs = self.machine_logs.clone();
+        Box::pin(async move {
+            chat.target_deleted(&owner, &target_id).await;
+            history.forget_target(&owner, &target_id);
+            mlogs.forget_target(&owner, &target_id).await;
+        })
+    }
+
+    fn on_session_deleted(
+        &self,
+        owner: Owner,
+        target_id: String,
+        session_id: String,
+    ) -> BoxFuture<'static, ()> {
+        let chat = self.chat.clone();
+        Box::pin(async move {
+            chat.session_deleted(
+                &owner,
+                &outpost_protocol::chat::SessionRef { target_id, session_id },
+            )
+            .await;
+        })
+    }
+
+    fn on_owner_active(&self, owner: &Owner) {
+        self.history.watch(owner);
+    }
+
+    fn on_machine_events(&self, owner: Owner, target_id: String) {
+        self.machine_logs.read(owner, target_id);
+    }
+
+    fn on_agent_call(
+        &self,
+        owner: Owner,
+        target_id: String,
+        call: AgentCall,
+    ) -> BoxFuture<'static, Result<Value, String>> {
+        let chat = self.chat.clone();
+        let history = self.history.clone();
+        Box::pin(async move {
+            if call.session.is_none() && !is_standalone_agent_tool(&call.tool) {
+                return Err("This tool requires a managed Outpost session.".into());
+            }
+            if is_history_tool(&call.tool) {
+                return history.call(&owner, &call.tool, call.arguments).await;
+            }
+            if is_chat_agent_tool(&call.tool) {
+                let session_id = call.session.ok_or_else(|| {
+                    "This tool requires a managed Outpost session.".to_owned()
+                })?;
+                let r = outpost_protocol::chat::SessionRef { target_id, session_id };
+                return chat
+                    .call_agent_tool(&owner, &r, &call.tool, call.arguments)
+                    .await;
+            }
+            Err(format!("Unknown Outpost tool: {}", call.tool))
+        })
+    }
+
+    fn read_channel_file(
+        &self,
+        owner: Owner,
+        channel_id: String,
+        file_id: String,
+        limit: u64,
+    ) -> BoxFuture<'static, ServerResult<(SessionFile, Vec<u8>)>> {
+        let chat = self.chat.clone();
+        Box::pin(async move {
+            chat.read_channel_file_bounded(&owner, &channel_id, &file_id, limit)
+                .await
+        })
+    }
+}
+
 pub struct PendingEnrollment {
     pub owner: Owner,
     pub target_id: String,
@@ -104,6 +192,11 @@ pub struct AppState {
     pub file_views: Arc<FileViews>,
     pub broker: Arc<TerminalBroker>,
     pub activity: Arc<ActivityBus>,
+    pub webhooks: Arc<Webhooks>,
+    pub machine_logs: Arc<MachineEventLog>,
+    pub chat: Arc<ChatHub>,
+    pub chat_server: Arc<ChatServer>,
+    pub history: Arc<HistoryHub>,
     pub trust_proxy: Arc<TrustProxy>,
     pub multiplex_dir: Option<PathBuf>,
     pub client_dir: Option<PathBuf>,
@@ -111,6 +204,8 @@ pub struct AppState {
     pub desktop_limits: Arc<RateLimit>,
     pub enroll_limits: Arc<RateLimit>,
     pub preview_limiter: TransferLimiter,
+    pub chat_upload_limiter: TransferLimiter,
+    pub chat_download_limiter: TransferLimiter,
     pub pending_enrollments: Arc<Mutex<HashMap<String, PendingEnrollment>>>,
     pub hooks: Arc<Mutex<Arc<dyn ServerHooks>>>,
     pub shutdown: CancellationToken,
@@ -156,7 +251,36 @@ impl AppState {
             activity.clone(),
             multiplex_dir.clone(),
         );
-        let hooks: Arc<Mutex<Arc<dyn ServerHooks>>> = Arc::new(Mutex::new(Arc::new(DefaultServerHooks)));
+        let webhooks = Webhooks::new(deployment.clone(), activity.clone());
+        let machine_logs = MachineEventLog::new(
+            deployment.clone(),
+            machines.clone(),
+            activity.clone(),
+            multiplex_dir.clone(),
+        );
+        let chat = ChatHub::new(
+            deployment.clone(),
+            machines.clone(),
+            activity.clone(),
+            multiplex_dir.clone(),
+        );
+        let chat_server = ChatServer::new(chat.clone());
+        let history = HistoryHub::new(
+            deployment.clone(),
+            machines.clone(),
+            multiplex_dir.clone(),
+            HistoryHubOptions {
+                background: options.start_initial_local_setup,
+                embedder: None,
+                reader: None,
+            },
+        );
+        let integrated: Arc<dyn ServerHooks> = Arc::new(IntegratedHooks {
+            chat: chat.clone(),
+            history: history.clone(),
+            machine_logs: machine_logs.clone(),
+        });
+        let hooks: Arc<Mutex<Arc<dyn ServerHooks>>> = Arc::new(Mutex::new(integrated));
 
         let hooks_agent = hooks.clone();
         let on_agent: AgentHandler = Arc::new(move |owner, target_id, call| {
@@ -203,6 +327,11 @@ impl AppState {
             file_views,
             broker,
             activity,
+            webhooks,
+            machine_logs,
+            chat,
+            chat_server,
+            history,
             trust_proxy: Arc::new(options.trust_proxy),
             multiplex_dir,
             client_dir: options.client_dir,
@@ -214,10 +343,27 @@ impl AppState {
                 4,
                 "Too many previews at once. Try again shortly.",
             ),
+            chat_upload_limiter: TransferLimiter::new(
+                2,
+                4,
+                "Too many uploads at once. Try again shortly.",
+            ),
+            chat_download_limiter: TransferLimiter::new(
+                2,
+                4,
+                "Too many file transfers. Try again shortly.",
+            ),
             pending_enrollments: Arc::new(Mutex::new(HashMap::new())),
             hooks,
             shutdown,
         };
+
+        state.chat_server.start_liveness_sweep(state.clone());
+        if options.start_initial_local_setup {
+            state.chat.start();
+            state.history.start();
+            state.machine_logs.start();
+        }
 
         // Kick off initial setup for unverified seeded local/WSL targets.
         if options.start_initial_local_setup && state.deployment.mode() == DeploymentMode::Local {
@@ -280,6 +426,11 @@ impl AppState {
 
     pub async fn close(&self) {
         self.shutdown.cancel();
+        self.chat_server.close();
+        self.chat.close();
+        self.history.close();
+        self.machine_logs.close();
+        self.webhooks.close();
         self.machines.close();
         self.broker.close();
         self.installations.close().await;

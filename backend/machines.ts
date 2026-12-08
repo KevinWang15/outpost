@@ -29,6 +29,7 @@ export class MachineError extends AppError {}
 const remote = (error: RemoteError) => new MachineError(error.message, error.status, errorDetails(error))
 
 const sshUnavailable = 'Could not connect to the machine over SSH. Check the address, SSH key and any jump host.'
+const wslUnavailable = 'Could not connect to the WSL distribution. Check that WSL is installed and initialized.'
 const outboundOffline = 'The outbound machine is offline. Check its Outpost service.'
 const noResponse = 'The machine did not answer in time. Check that it is reachable.'
 
@@ -282,7 +283,9 @@ export class MachineConnection {
             return this.lost(missing, 502, missing, true)
           }
           this.lost(
-            this.started ? 'The connection to the machine was lost.' : stderr.split('\n').at(-1) || sshUnavailable,
+            this.started
+              ? 'The connection to the machine was lost.'
+              : stderr.split('\n').at(-1) || (transport.label === 'WSL distribution' ? wslUnavailable : sshUnavailable),
           )
         })
       }

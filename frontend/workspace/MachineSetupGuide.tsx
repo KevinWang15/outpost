@@ -7,18 +7,26 @@ type Kind = Target['kind']
 export default function MachineSetupGuide({
   kind,
   localAvailable,
+  wslAvailable,
   hosted,
   onSelect,
 }: {
   kind: Kind
   localAvailable: boolean
+  wslAvailable?: boolean
   hosted: boolean
   onSelect: (kind: Kind) => void
 }) {
   const id = useId()
-  const options: Kind[] = localAvailable ? ['local', 'ssh', 'outbound'] : ['ssh', 'outbound']
+  const options: Kind[] = [
+    ...(localAvailable ? (['local'] as Kind[]) : []),
+    ...(wslAvailable ? (['wsl'] as Kind[]) : []),
+    'ssh',
+    'outbound',
+  ]
   const tabs = {
     local: { label: 'Add local machine', icon: Monitor },
+    wsl: { label: 'Add WSL distribution', icon: SquareTerminal },
     ssh: { label: machineSetupLabels.ssh, icon: SquareTerminal },
     outbound: { label: machineSetupLabels.outbound, icon: Cable },
   }
@@ -29,6 +37,12 @@ export default function MachineSetupGuide({
       when: 'Use the machine that runs Outpost to work with its projects and coding tools directly.',
       needs: 'Sessions use the same account that runs the local Outpost server.',
       next: 'Outpost installs its machine service automatically and detects your coding tools. You can add more tools from the machine page.',
+    },
+    wsl: {
+      title: 'Run sessions in a local WSL distribution',
+      when: 'Use a Linux distribution installed under Windows Subsystem for Linux without configuring SSH.',
+      needs: 'An initialized WSL distribution on this Windows computer.',
+      next: 'Outpost installs its Linux machine service inside WSL automatically and keeps the distribution alive while connected.',
     },
     ssh: {
       title: 'Outpost can SSH to this machine',
@@ -95,17 +109,17 @@ export default function MachineSetupGuide({
       >
         <h3>{description.title}</h3>
         <p>{description.when}</p>
-        <div className={`machine-path${method === 'local' ? ' machine-path-local' : ''}`}>
+        <div className={`machine-path${method === 'local' || method === 'wsl' ? ' machine-path-local' : ''}`}>
           <div className="machine-route" aria-hidden="true">
             <span>
               <Laptop size={18} />
               Your browser
             </span>
             <ArrowRight size={15} />
-            {method === 'local' ? (
+            {method === 'local' || method === 'wsl' ? (
               <span>
                 <Monitor size={18} />
-                Outpost and sessions on this machine
+                {method === 'wsl' ? 'Local Outpost → WSL distribution' : 'Outpost and sessions on this machine'}
               </span>
             ) : (
               <>

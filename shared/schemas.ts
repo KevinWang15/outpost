@@ -41,6 +41,11 @@ const ssh = {
   ),
 }
 const local = { kind: Type.Literal('local'), name }
+const wsl = {
+  kind: Type.Literal('wsl'),
+  name,
+  distro: Type.String({ minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._ -]+$' }),
+}
 const outbound = { kind: Type.Literal('outbound'), name }
 export const environment = Type.Object(
   {
@@ -56,6 +61,7 @@ const metadata = { id: text(80), createdAt: text(80), environment: Type.Optional
 export const targetInput = Type.Union([
   Type.Object(ssh, strict),
   Type.Object(local, strict),
+  Type.Object(wsl, strict),
   Type.Object(outbound, strict),
 ])
 export const outboundEnrollment = Type.Object(
@@ -69,6 +75,7 @@ export const outboundEnrollment = Type.Object(
 export const targetRecord = Type.Union([
   Type.Object({ ...ssh, ...metadata }, strict),
   Type.Object({ ...local, ...metadata }, strict),
+  Type.Object({ ...wsl, ...metadata }, strict),
   Type.Object({ ...outbound, ...metadata }, strict),
 ])
 export const targetUpdate = Type.Object({ name }, strict)

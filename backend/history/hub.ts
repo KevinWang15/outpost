@@ -134,7 +134,14 @@ export class HistoryHub {
     account.machines = targets.map(target => ({
       id: target.id,
       name: target.name,
-      host: target.kind === 'ssh' ? target.host : target.kind === 'local' ? 'localhost' : target.name,
+      host:
+        target.kind === 'ssh'
+          ? target.host
+          : target.kind === 'local'
+            ? 'localhost'
+            : target.kind === 'wsl'
+              ? `wsl:${target.distro}`
+              : target.name,
     }))
     for (const id of account.states.keys()) if (!targets.some(target => target.id === id)) account.states.delete(id)
     return account.machines

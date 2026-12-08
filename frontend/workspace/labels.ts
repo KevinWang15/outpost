@@ -17,9 +17,13 @@ export const address = (target: Target) =>
     ? 'Outbound connection'
     : target.kind === 'ssh'
       ? `${target.user}@${target.host}${target.port ? `:${target.port}` : ''}`
-      : target.environment?.username
-        ? `${target.environment.username} on the Outpost server`
-        : machineSetupLabels.local
+      : target.kind === 'wsl'
+        ? target.environment?.username
+          ? `${target.environment.username} in WSL (${target.distro})`
+          : `WSL · ${target.distro}`
+        : target.environment?.username
+          ? `${target.environment.username} on the Outpost server`
+          : machineSetupLabels.local
 
 /** Where a session runs now, as shown in Machines and Chat. */
 export function placeLabel(session: Pick<Session, 'driver' | 'status'>) {

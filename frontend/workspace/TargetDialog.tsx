@@ -26,9 +26,11 @@ export default function TargetDialog({
 }) {
   const hosted = useAuth().mode === 'hosted'
   const [localAvailability, setLocalAvailability] = useState<boolean | null>(null)
+  const [wslDistros, setWslDistros] = useState<string[]>([])
   const [selectedKind, setSelectedKind] = useState<Target['kind'] | null>(null)
   const localAvailable = !hosted && localAvailability === true
-  const kind = target?.kind ?? selectedKind ?? (localAvailable ? 'local' : 'ssh')
+  const wslAvailable = !hosted && wslDistros.length > 0
+  const kind = target?.kind ?? selectedKind ?? (localAvailable ? 'local' : wslAvailable ? 'wsl' : 'ssh')
   const checkingDefault = !hosted && localAvailability === null && selectedKind === null
   const [choosing, setChoosing] = useState(!target)
   const [draft, setDraft] = useState<Record<string, string>>({})
@@ -61,9 +63,15 @@ export default function TargetDialog({
     if (target || hosted) return
     const controller = new AbortController()
     api<Environment>('/environment', 'GET', undefined, controller.signal).then(
-      environment => setLocalAvailability(environment.mode === 'local' && environment.localTargets),
+      environment => {
+        setLocalAvailability(environment.mode === 'local' && environment.localTargets)
+        setWslDistros(environment.mode === 'local' ? (environment.wslDistros ?? []) : [])
+      },
       () => {
-        if (!controller.signal.aborted) setLocalAvailability(false)
+        if (!controller.signal.aborted) {
+          setLocalAvailability(false)
+          setWslDistros([])
+        }
       },
     )
     return () => controller.abort()
@@ -86,6 +94,7 @@ export default function TargetDialog({
     const text = (name: string) => String(data.get(name) ?? '').trim()
     if (target) return save({ name: text('name') })
     if (kind === 'outbound') return save({ kind, name: text('name') })
+    if (kind === 'wsl') return save({ kind, name: text('name'), distro: text('distro') })
     return save({
       kind: 'ssh',
       name: text('name'),
@@ -168,7 +177,13 @@ export default function TargetDialog({
     >
       {choosing ? (
         <div ref={guide}>
-          <MachineSetupGuide kind={kind} localAvailable={localAvailable} hosted={hosted} onSelect={setSelectedKind} />
+          <MachineSetupGuide
+            kind={kind}
+            localAvailable={localAvailable}
+            wslAvailable={wslAvailable}
+            hosted={hosted}
+            onSelect={setSelectedKind}
+          />
         </div>
       ) : (
         <form ref={form} id="target-form" className="form" onSubmit={submit}>
@@ -178,10 +193,25 @@ export default function TargetDialog({
               name="name"
               required
               maxLength={80}
-              defaultValue={target?.name ?? draft.name}
-              placeholder="dev-box"
+              defaultValue={
+                target?.name ?? draft.name ?? (kind === 'wsl' && wslDistros[0] ? `${wslDistros[0]} (WSL)` : '')
+              }
+              placeholder={kind === 'wsl' ? 'Ubuntu (WSL)' : 'dev-box'}
             />
           </label>
+          {!target && kind === 'wsl' && (
+            <label className="field">
+              <span className="label">WSL distribution</span>
+              <select name="distro" required defaultValue={draft.distro ?? wslDistros[0] ?? ''}>
+                {wslDistros.map(distro => (
+                  <option key={distro} value={distro}>
+                    {distro}
+                  </option>
+                ))}
+              </select>
+              <small>Outpost connects directly through wsl.exe without requiring SSH.</small>
+            </label>
+          )}
           {!target && kind === 'ssh' && (
             <>
               <div className="form-row">

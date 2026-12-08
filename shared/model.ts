@@ -13,6 +13,7 @@ export type Target = Static<typeof schemas.targetRecord>
 export const machineSetupLabels = {
   ssh: 'Connect over SSH',
   local: 'On the Outpost server',
+  wsl: 'WSL distribution',
   outbound: 'Run setup on the machine',
 } as const satisfies Record<Target['kind'], string>
 
@@ -22,6 +23,7 @@ export type InstallationInput = Static<typeof schemas.installationInput>
 export interface Environment {
   mode: 'local' | 'hosted'
   localTargets: boolean
+  wslDistros?: string[]
 }
 
 export type SessionUpdate = Static<typeof schemas.sessionUpdate>

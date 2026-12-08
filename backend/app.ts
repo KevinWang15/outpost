@@ -143,11 +143,19 @@ export async function createApp(options: AppOptions) {
   await hub.start()
   await history?.start()
   await log.start()
-  // A seeded local target bypasses the add-machine route. An interrupted setup
-  // also leaves the target without a verified execution environment.
+  // Seeded local/WSL targets bypass the add-machine route. An interrupted setup
+  // also leaves a target without a verified execution environment.
   if (deployment instanceof LocalDeployment) {
-    const local = (await deployment.workspace().list()).find(target => target.kind === 'local' && !target.environment)
-    if (local) await services.installations.start(await resolve(deployment.owner(), local.id))
+    const unverified = (await deployment.workspace().list()).filter(
+      target => (target.kind === 'local' || target.kind === 'wsl') && !target.environment,
+    )
+    for (const target of unverified) {
+      void services.installations
+        .start(await resolve(deployment.owner(), target.id))
+        .catch(error =>
+          app.log.warn({ err: error, target: target.id, kind: target.kind }, 'Initial machine setup failed'),
+        )
+    }
   }
   machineEvents.start()
   // The log viewer's live updates share the server with Outpost's own sockets:

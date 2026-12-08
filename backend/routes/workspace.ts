@@ -9,6 +9,7 @@ import type { Services } from '../services'
 import { installationInput, targetInput, targetUpdate } from '../../shared/schemas'
 import { inspectTargetSoftware } from '../session-actions'
 import { compileSchema } from '../validate'
+import { listWslDistros } from '../wsl'
 
 const validInstallationInput = compileSchema(installationInput)
 type Params = { targetId: string }
@@ -22,11 +23,15 @@ export function workspaceRoutes(
   const { deployment, installations, log } = services
   app.get('/api/environment', async request => {
     const owner = deployment.owner(request)
+    const existing = await deployment.workspace(owner).list()
+    const existingWsl = new Set(existing.filter(m => m.kind === 'wsl').map(m => m.distro.toLowerCase()))
+    const wslDistros = deployment.localTargets
+      ? (await listWslDistros()).filter(distro => !existingWsl.has(distro.toLowerCase()))
+      : []
     return {
       mode: deployment.mode,
-      localTargets:
-        deployment.localTargets &&
-        !(await deployment.workspace(owner).list()).some(machine => machine.kind === 'local'),
+      localTargets: deployment.localTargets && !existing.some(machine => machine.kind === 'local'),
+      ...(wslDistros.length ? { wslDistros } : {}),
     } satisfies Environment
   })
   app.get('/api/targets', async request => deployment.workspace(deployment.owner(request)).list())
@@ -45,7 +50,12 @@ export function workspaceRoutes(
       message: `${added.name} was added`,
       machine: { id: added.id, name: added.name },
       details: {
-        address: added.kind === 'ssh' ? `${added.user}@${added.host}` : machineSetupLabels[added.kind],
+        address:
+          added.kind === 'ssh'
+            ? `${added.user}@${added.host}`
+            : added.kind === 'wsl'
+              ? `WSL · ${added.distro}`
+              : machineSetupLabels[added.kind],
       },
     })
     if (added.kind !== 'outbound') await installations.start(await services.resolve(owner, added.id))

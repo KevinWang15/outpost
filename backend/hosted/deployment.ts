@@ -128,7 +128,7 @@ export class HostedDeployment implements Deployment {
     let workspace = this.workspaces.get(owner.userId)
     if (!workspace) {
       workspace = new Workspace(this.keys.userDirectory(owner.userId), target => {
-        if (target.kind === 'local')
+        if (target.kind === 'local' || target.kind === 'wsl')
           throw new AppError('Hosted accounts cannot run sessions on the Outpost server itself.', 400)
         if (target.kind === 'ssh' && target.identityFile)
           throw new AppError('Hosted workspaces use your account SSH key.', 400)

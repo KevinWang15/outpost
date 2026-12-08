@@ -5,6 +5,7 @@ import { machineSetupLabels, type Target } from '../shared/model'
 import type { Command, CommandResult } from '../shared/node/process'
 import { quote, shellJoin } from '../shared/shell'
 import { windowsMachineExecutable } from './windowsLocal'
+import { wslExecutable } from './wsl'
 import { loginShell, type LoginMode } from '../shared/node/loginShell'
 
 /** Hosted accounts connect with their own key and known hosts; local mode uses OpenSSH defaults. */
@@ -184,6 +185,25 @@ class LocalTransport implements Transport {
   }
 }
 
+/** Runs commands inside a local Windows WSL distribution via `wsl.exe` stdio. */
+class WslTransport implements Transport {
+  readonly label = machineSetupLabels.wsl
+  constructor(private target: Extract<Target, { kind: 'wsl' }>) {}
+  shell(script: string): Command {
+    return {
+      executable: wslExecutable(),
+      args: ['-d', this.target.distro, '--exec', 'sh', '-c', script],
+      label: this.label,
+    }
+  }
+  login(mode: LoginMode, command?: string): Command {
+    // The Windows Outpost server's persistent `wsl.exe` child already holds a live
+    // Windows-side WSL handle, so the Linux node does not need a second nested keepalive.
+    const wrapped = command ? `export OUTPOST_WSL_KEEPALIVE=1\n${command}` : command
+    return this.shell(loginShell(mode, wrapped))
+  }
+}
+
 export function machineNodeCommand(transport: Transport, socket: string): Command {
   if (transport instanceof LocalTransport && process.platform === 'win32') {
     return { executable: windowsMachineExecutable(), args: ['node', '--socket', socket], label: transport.label }
@@ -207,6 +227,8 @@ export function transportFor(
       return new SshTransport(target, identity, options)
     case 'local':
       return new LocalTransport()
+    case 'wsl':
+      return new WslTransport(target)
     case 'outbound':
       return null
   }

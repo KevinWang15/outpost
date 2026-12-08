@@ -1,3 +1,248 @@
-fn main() {
-    println!("outpost-server {}", outpost_protocol::WORKSPACE_VERSION);
+//! `outpost-server` binary entrypoint (standard local/hosted server + `--supervise-local`).
+
+use outpost_server::app::{AppOptions, AppState};
+use outpost_server::auth::Deployment;
+use outpost_server::loopback::{loopback_host, TrustProxy};
+use outpost_server::supervisor::{run_supervise_local, SuperviseOptions};
+use outpost_server::transport::{is_wsl, WslKeepalive};
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use tokio::net::TcpListener;
+use tracing_subscriber::EnvFilter;
+
+#[derive(Default)]
+struct CliArgs {
+    supervise_local: bool,
+    client_dir: Option<PathBuf>,
+    machine_assets_dir: Option<PathBuf>,
+    data_dir: Option<PathBuf>,
+    port: Option<u16>,
+    host: Option<String>,
+    mode: Option<String>,
+}
+
+fn parse_args() -> anyhow::Result<CliArgs> {
+    let mut args = std::env::args().skip(1);
+    let mut out = CliArgs::default();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--supervise-local" => out.supervise_local = true,
+            "--client-dir" => {
+                out.client_dir = Some(PathBuf::from(
+                    args.next()
+                        .ok_or_else(|| anyhow::anyhow!("--client-dir requires a path"))?,
+                ));
+            }
+            "--machine-assets-dir" => {
+                out.machine_assets_dir = Some(PathBuf::from(
+                    args.next()
+                        .ok_or_else(|| anyhow::anyhow!("--machine-assets-dir requires a path"))?,
+                ));
+            }
+            "--data-dir" => {
+                out.data_dir = Some(PathBuf::from(
+                    args.next()
+                        .ok_or_else(|| anyhow::anyhow!("--data-dir requires a path"))?,
+                ));
+            }
+            "--port" => {
+                let raw = args
+                    .next()
+                    .ok_or_else(|| anyhow::anyhow!("--port requires an integer"))?;
+                out.port = Some(raw.parse::<u16>()?);
+            }
+            "--host" => {
+                out.host = Some(
+                    args.next()
+                        .ok_or_else(|| anyhow::anyhow!("--host requires an address"))?,
+                );
+            }
+            "--mode" => {
+                out.mode = Some(
+                    args.next()
+                        .ok_or_else(|| anyhow::anyhow!("--mode requires local or hosted"))?,
+                );
+            }
+            "--version" | "-V" => {
+                println!("outpost-server {}", outpost_protocol::WORKSPACE_VERSION);
+                std::process::exit(0);
+            }
+            "--help" | "-h" => {
+                println!(
+                    "Usage: outpost-server [--supervise-local] [--mode local|hosted] [--host ADDR] [--port PORT] [--data-dir PATH] [--client-dir PATH]"
+                );
+                std::process::exit(0);
+            }
+            other => anyhow::bail!("Unknown option: {other}"),
+        }
+    }
+    Ok(out)
+}
+
+fn default_data_dir() -> PathBuf {
+    if let Ok(d) = std::env::var("OUTPOST_DATA_DIR")
+        && !d.trim().is_empty()
+    {
+        return PathBuf::from(d);
+    }
+    directories::BaseDirs::new()
+        .map(|b| b.home_dir().join(".outpost"))
+        .unwrap_or_else(|| PathBuf::from(".outpost"))
+}
+
+fn auto_detect_client_dir() -> Option<PathBuf> {
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        for candidate in [dir.join("client"), dir.join("../client"), dir.join("../dist/client")] {
+            if candidate.join("index.html").is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    let cwd_dist = PathBuf::from("dist/client");
+    if cwd_dist.join("index.html").is_file() {
+        return Some(cwd_dist);
+    }
+    None
+}
+
+fn main() -> anyhow::Result<()> {
+    let _ = dotenvy::dotenv();
+    let mut cli = parse_args()?;
+    let data_dir = cli.data_dir.take().unwrap_or_else(default_data_dir);
+
+    if cli.supervise_local {
+        let port = cli
+            .port
+            .or_else(|| std::env::var("PORT").ok().and_then(|v| v.parse().ok()))
+            .unwrap_or(6620);
+        let code = run_supervise_local(SuperviseOptions {
+            data_dir,
+            port,
+            machine_assets_dir: cli.machine_assets_dir,
+            client_dir: cli.client_dir,
+        })?;
+        std::process::exit(code);
+    }
+
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .init();
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(async_main(cli, data_dir))
+}
+
+async fn async_main(cli: CliArgs, data_dir: PathBuf) -> anyhow::Result<()> {
+    let env: HashMap<String, String> = std::env::vars().collect();
+
+    let port: u16 = match cli.port {
+        Some(p) => p,
+        None => match env.get("PORT") {
+            Some(raw) => raw
+                .parse::<u16>()
+                .map_err(|_| anyhow::anyhow!("PORT must be an integer between 0 and 65535"))?,
+            None => 3000,
+        },
+    };
+
+    let mode = cli
+        .mode
+        .or_else(|| env.get("OUTPOST_MODE").cloned())
+        .unwrap_or_else(|| "local".to_owned());
+    if mode != "local" && mode != "hosted" {
+        anyhow::bail!("OUTPOST_MODE must be local or hosted");
+    }
+
+    let client_dir = cli.client_dir.or_else(auto_detect_client_dir);
+    let built = client_dir.is_some() || cfg!(feature = "embed-client");
+
+    let deployment = if mode == "hosted" {
+        let public_url = env.get("PUBLIC_APP_URL").cloned().unwrap_or_else(|| {
+            if built {
+                format!("http://127.0.0.1:{port}")
+            } else {
+                "http://127.0.0.1:5173".into()
+            }
+        });
+        Arc::new(Deployment::open_hosted(data_dir.clone(), &public_url, None, None, &env).await?)
+    } else {
+        let machine_origin = env.get("OUTPOST_MACHINE_ORIGIN").map(String::as_str);
+        Arc::new(Deployment::open_local(data_dir.clone(), machine_origin, true, None)?)
+    };
+
+    let wsl = is_wsl();
+    let mut wsl_keepalive = if wsl {
+        Some(WslKeepalive::start(&data_dir, "server"))
+    } else {
+        None
+    };
+
+    let trust_proxy = TrustProxy::parse(env.get("OUTPOST_TRUST_PROXY").map(String::as_str))
+        .map_err(|e| anyhow::anyhow!(e))?;
+    let multiplex = env.get("OUTPOST_SSH_MULTIPLEX").map(String::as_str) != Some("0");
+
+    let state = AppState::new(AppOptions {
+        deployment: deployment.clone(),
+        env: env.clone(),
+        trust_proxy,
+        multiplex,
+        client_dir,
+        start_initial_local_setup: true,
+    })
+    .await?;
+
+    let host = if deployment.is_production() {
+        cli.host
+            .or_else(|| env.get("HOST").cloned())
+            .unwrap_or_else(|| "0.0.0.0".into())
+    } else if let Some(h) = cli.host.or_else(|| env.get("HOST").cloned()) {
+        loopback_host(Some(&h), "HOST").map_err(|e| anyhow::anyhow!(e))?
+    } else if wsl {
+        "0.0.0.0".into()
+    } else {
+        "127.0.0.1".into()
+    };
+
+    let addr: SocketAddr = format!("{host}:{port}").parse()?;
+    let listener = TcpListener::bind(addr).await?;
+    let bound = listener.local_addr()?;
+    println!("Outpost {mode} mode listening at http://{bound}");
+
+    let router = outpost_server::build_router(state.clone());
+    let st_close = state.clone();
+    let shutdown = async move {
+        let ctrl_c = tokio::signal::ctrl_c();
+        #[cfg(unix)]
+        let mut sigterm =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
+        tokio::select! {
+            _ = ctrl_c => {}
+            _ = async {
+                #[cfg(unix)]
+                if let Some(ref mut s) = sigterm {
+                    s.recv().await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+                #[cfg(not(unix))]
+                std::future::pending::<()>().await;
+            } => {}
+        }
+        st_close.close().await;
+    };
+
+    let res = outpost_server::serve_with_nodelay(listener, router, shutdown).await;
+    if let Some(ref mut ka) = wsl_keepalive {
+        ka.stop();
+    }
+    res?;
+    Ok(())
 }

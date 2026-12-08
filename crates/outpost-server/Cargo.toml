@@ -8,11 +8,52 @@ license.workspace = true
 name = "outpost-server"
 path = "src/main.rs"
 
+[features]
+default = []
+embed-client = ["dep:rust-embed"]
+
 [dependencies]
 anyhow.workspace = true
+axum.workspace = true
+base64.workspace = true
 bytes.workspace = true
+dashmap.workspace = true
+directories.workspace = true
+dotenvy.workspace = true
+ed25519-dalek.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
+hmac.workspace = true
+ipnet.workspace = true
+jiff.workspace = true
+lettre.workspace = true
+mime_guess.workspace = true
 outpost-protocol.workspace = true
+parking_lot.workspace = true
+rand_core.workspace = true
+regex.workspace = true
+reqwest.workspace = true
 rusqlite.workspace = true
+rust-embed = { workspace = true, optional = true }
+scrypt.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
+ssh-key.workspace = true
+subtle.workspace = true
 tokio = { workspace = true, features = ["process", "signal"] }
+tokio-stream.workspace = true
+tokio-util.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio-tungstenite.workspace = true

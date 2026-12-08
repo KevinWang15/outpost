@@ -76,13 +76,30 @@ impl StateDir {
         self.root.join("machine.sqlite")
     }
 
-    pub fn executable_path(&self) -> PathBuf {
+    /// Canonical installed path (`~/.outpost/bin/outpost-terminal[.exe]`, or `OUTPOST_MACHINE_EXECUTABLE`).
+    pub fn installed_executable_path(&self) -> PathBuf {
         if let Ok(override_exe) = std::env::var("OUTPOST_MACHINE_EXECUTABLE")
             && !override_exe.is_empty()
         {
             return PathBuf::from(override_exe);
         }
         self.root.join("bin").join(machine_executable_filename())
+    }
+
+    /// Executable path used to spawn sibling subcommands (`serve`, `chat-serve`, `mcp`, `hook`, `connect`, `agent`).
+    /// Prefers `OUTPOST_MACHINE_EXECUTABLE` or the installed `~/.outpost/bin/outpost-terminal[.exe]`,
+    /// falling back to the currently running executable when running from a packaged or dev binary.
+    pub fn executable_path(&self) -> PathBuf {
+        let installed = self.installed_executable_path();
+        if installed.is_file() {
+            return installed;
+        }
+        if let Ok(cur) = std::env::current_exe()
+            && cur.is_file()
+        {
+            return cur;
+        }
+        installed
     }
 
     pub fn terminal_socket_rel(session_id: &str) -> String {

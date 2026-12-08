@@ -135,7 +135,7 @@ pub fn write_ownership(
 /// Promote a staged verified executable from `~/.outpost/bin/.setup.<id>/machine[.exe]`
 /// to `~/.outpost/bin/outpost-terminal[.exe]` (using rename-aside on Windows for running upgrades).
 pub fn install_staged_executable(state: &StateDir) -> MachineResult<()> {
-    let dest = state.executable_path();
+    let dest = state.installed_executable_path();
     let bin_dir = dest
         .parent()
         .ok_or_else(|| MachineError::internal("Invalid executable path."))?;
@@ -355,7 +355,7 @@ pub async fn unenroll(state: &StateDir, remove_executable: bool) -> MachineResul
     let previous = read_ownership(state)?;
 
     let removable_exe = if remove_executable {
-        let exe = state.executable_path();
+        let exe = state.installed_executable_path();
         let cur_exe = std::env::current_exe().ok().and_then(|p| std::fs::canonicalize(p).ok());
         let inst_exe = std::fs::canonicalize(&exe).ok();
         if !exe.is_file() || cur_exe != inst_exe {

@@ -9,7 +9,7 @@ import type { Services } from '../services'
 import { installationInput, targetInput, targetUpdate } from '../../shared/schemas'
 import { inspectTargetSoftware } from '../session-actions'
 import { compileSchema } from '../validate'
-import { listWslDistros } from '../wsl'
+import { availableMachineMethods } from '../machineMethods'
 
 const validInstallationInput = compileSchema(installationInput)
 type Params = { targetId: string }
@@ -24,14 +24,9 @@ export function workspaceRoutes(
   app.get('/api/environment', async request => {
     const owner = deployment.owner(request)
     const existing = await deployment.workspace(owner).list()
-    const existingWsl = new Set(existing.filter(m => m.kind === 'wsl').map(m => m.distro.toLowerCase()))
-    const wslDistros = deployment.localTargets
-      ? (await listWslDistros()).filter(distro => !existingWsl.has(distro.toLowerCase()))
-      : []
     return {
       mode: deployment.mode,
-      localTargets: deployment.localTargets && !existing.some(machine => machine.kind === 'local'),
-      ...(wslDistros.length ? { wslDistros } : {}),
+      methods: await availableMachineMethods(deployment, existing),
     } satisfies Environment
   })
   app.get('/api/targets', async request => deployment.workspace(deployment.owner(request)).list())

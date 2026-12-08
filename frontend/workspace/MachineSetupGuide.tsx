@@ -1,101 +1,61 @@
-import { useId, type KeyboardEvent } from 'react'
-import { ArrowLeft, ArrowRight, Cable, HardDrive, Laptop, Monitor, Server, SquareTerminal } from 'lucide-react'
-import { machineSetupLabels, type Target } from '../../shared/model'
-
-type Kind = Target['kind']
+import { Fragment, useId, type KeyboardEvent } from 'react'
+import { ArrowLeft, ArrowRight } from 'lucide-react'
+import type { MachineMethodOption } from '../../shared/model'
+import { machineMethod, methodGuide, type MachineKind } from './machineMethods'
 
 export default function MachineSetupGuide({
-  kind,
-  localAvailable,
-  wslAvailable,
+  methods,
+  selected,
   hosted,
   onSelect,
 }: {
-  kind: Kind
-  localAvailable: boolean
-  wslAvailable?: boolean
+  methods: readonly MachineMethodOption[]
+  selected: MachineKind
   hosted: boolean
-  onSelect: (kind: Kind) => void
+  onSelect: (kind: MachineKind) => void
 }) {
   const id = useId()
-  const options: Kind[] = [
-    ...(localAvailable ? (['local'] as Kind[]) : []),
-    ...(wslAvailable ? (['wsl'] as Kind[]) : []),
-    'ssh',
-    'outbound',
-  ]
-  const tabs = {
-    local: { label: 'Add local machine', icon: Monitor },
-    wsl: { label: 'Add WSL distribution', icon: SquareTerminal },
-    ssh: { label: machineSetupLabels.ssh, icon: SquareTerminal },
-    outbound: { label: machineSetupLabels.outbound, icon: Cable },
-  }
-  const method = options.includes(kind) ? kind : 'ssh'
-  const description = {
-    local: {
-      title: 'Run sessions on this machine',
-      when: 'Use the machine that runs Outpost to work with its projects and coding tools directly.',
-      needs: 'Sessions use the same account that runs the local Outpost server.',
-      next: 'Outpost installs its machine service automatically and detects your coding tools. You can add more tools from the machine page.',
-    },
-    wsl: {
-      title: 'Run sessions in a local WSL distribution',
-      when: 'Use a Linux distribution installed under Windows Subsystem for Linux without configuring SSH.',
-      needs: 'An initialized WSL distribution on this Windows computer.',
-      next: 'Outpost installs its Linux machine service inside WSL automatically and keeps the distribution alive while connected.',
-    },
-    ssh: {
-      title: 'Outpost can SSH to this machine',
-      when: hosted
-        ? 'The hosted server opens SSH with your account key. A bastion must be reachable from that server.'
-        : 'This computer opens SSH with your OpenSSH configuration, keys and jump hosts.',
-      needs: 'The Linux execution account, host and SSH port. This machine never connects back to Outpost.',
-      next: 'Outpost checks installed software and sets up the machine service over SSH. Coding tools already on the machine are detected automatically, and you can set up more from the machine page.',
-    },
-    outbound: {
-      title: 'The machine can reach Outpost',
-      when: 'Choose this when Outpost cannot open SSH to the machine. Running the setup command explicitly allows a persistent outbound connection.',
-      needs: hosted
-        ? 'A Linux shell or Windows PowerShell on the machine and access to this Outpost server.'
-        : 'A Linux shell or Windows PowerShell on the machine and a reachable address for this instance. A remote machine cannot reach the default workstation loopback address.',
-      next: 'Run the one-time command on the machine as the user who will own its sessions. Setup configures reconnection at Linux startup or Windows sign-in.',
-    },
-  }[method]
+  const active = methods.find(option => option.kind === selected) ?? methods[0]
+  const description = methodGuide(active, hosted)
+  const { nodes, local, lastArrow = 'right' } = description.route
 
   function navigate(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const next = {
-      ArrowRight: (index + 1) % options.length,
-      ArrowDown: (index + 1) % options.length,
-      ArrowLeft: (index + options.length - 1) % options.length,
-      ArrowUp: (index + options.length - 1) % options.length,
+      ArrowRight: (index + 1) % methods.length,
+      ArrowDown: (index + 1) % methods.length,
+      ArrowLeft: (index + methods.length - 1) % methods.length,
+      ArrowUp: (index + methods.length - 1) % methods.length,
       Home: 0,
-      End: options.length - 1,
+      End: methods.length - 1,
     }[event.key]
     if (next === undefined) return
     event.preventDefault()
-    onSelect(options[next])
-    document.getElementById(id + options[next])?.focus()
+    const nextKind = methods[next].kind
+    onSelect(nextKind)
+    document.getElementById(id + nextKind)?.focus()
   }
 
   return (
     <div className="machine-guide">
       <div className="machine-methods" role="tablist" aria-label="Connection method">
-        {options.map((option, index) => {
-          const { icon: Icon, label } = tabs[option]
+        {methods.map((option, index) => {
+          const spec = machineMethod(option.kind)
+          const Icon = spec.tabIcon
+          const isSelected = option.kind === active.kind
           return (
             <button
-              key={option}
-              id={id + option}
+              key={option.kind}
+              id={id + option.kind}
               type="button"
               role="tab"
-              aria-selected={option === method}
+              aria-selected={isSelected}
               aria-controls={id + '-panel'}
-              tabIndex={option === method ? 0 : -1}
-              onClick={() => onSelect(option)}
+              tabIndex={isSelected ? 0 : -1}
+              onClick={() => onSelect(option.kind)}
               onKeyDown={event => navigate(event, index)}
             >
               <Icon size={17} aria-hidden="true" />
-              {label}
+              {spec.tabLabel}
             </button>
           )
         })}
@@ -103,37 +63,28 @@ export default function MachineSetupGuide({
       <section
         role="tabpanel"
         id={id + '-panel'}
-        aria-labelledby={id + method}
+        aria-labelledby={id + active.kind}
         tabIndex={0}
         className="machine-guide-panel"
       >
         <h3>{description.title}</h3>
         <p>{description.when}</p>
-        <div className={`machine-path${method === 'local' || method === 'wsl' ? ' machine-path-local' : ''}`}>
-          <div className="machine-route" aria-hidden="true">
-            <span>
-              <Laptop size={18} />
-              Your browser
-            </span>
-            <ArrowRight size={15} />
-            {method === 'local' || method === 'wsl' ? (
-              <span>
-                <Monitor size={18} />
-                {method === 'wsl' ? 'Local Outpost → WSL distribution' : 'Outpost and sessions on this machine'}
-              </span>
-            ) : (
-              <>
-                <span>
-                  <Server size={18} />
-                  {hosted ? 'Hosted Outpost' : 'Local Outpost'}
-                </span>
-                {method === 'outbound' ? <ArrowLeft size={15} /> : <ArrowRight size={15} />}
-                <span>
-                  <HardDrive size={18} />
-                  {method === 'outbound' ? 'Linux or Windows machine' : 'Linux machine'}
-                </span>
-              </>
-            )}
+        <div className={`machine-path${local ? ' machine-path-local' : ''}`}>
+          <div className={`machine-route${nodes.length === 2 ? ' machine-route-direct' : ''}`} aria-hidden="true">
+            {nodes.map((node, index) => {
+              const Icon = node.icon
+              const isLast = index === nodes.length - 1
+              const Arrow = index === nodes.length - 2 && lastArrow === 'left' ? ArrowLeft : ArrowRight
+              return (
+                <Fragment key={node.label}>
+                  <span>
+                    <Icon size={18} />
+                    {node.label}
+                  </span>
+                  {!isLast && <Arrow size={15} />}
+                </Fragment>
+              )
+            })}
           </div>
         </div>
         <dl>

@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useState } from 'react'
-import { LoaderCircle, Monitor, Plus, Server } from 'lucide-react'
+import { LoaderCircle, Plus } from 'lucide-react'
 import type { Target, TargetInput } from '../shared/model'
 import { pagePaths } from '../shared/pages'
 import { api } from './api'
@@ -10,6 +10,7 @@ import { SidebarBody } from './ui/AppSidebar'
 import { Link } from './ui/Link'
 import { getCachedTargets, setCachedTargets } from './workspace/cache'
 import { address } from './workspace/labels'
+import { MachineIcon } from './workspace/MachineMethodFields'
 import TargetDialog from './workspace/TargetDialog'
 import TargetView from './workspace/TargetView'
 
@@ -124,23 +125,20 @@ export default function App() {
           </button>
         </div>
         <nav aria-label="Machines">
-          {targets?.map(item => {
-            const Icon = item.kind === 'local' ? Monitor : Server
-            return (
-              <button
-                key={item.id}
-                className={`nav-item ${item.id === selected ? 'active' : ''}`}
-                aria-current={item.id === selected ? 'page' : undefined}
-                onClick={() => dispatch({ type: 'select', id: item.id })}
-              >
-                <Icon size={16} />
-                <span>
-                  <strong>{item.name}</strong>
-                  <small>{address(item)}</small>
-                </span>
-              </button>
-            )
-          })}
+          {targets?.map(item => (
+            <button
+              key={item.id}
+              className={`nav-item ${item.id === selected ? 'active' : ''}`}
+              aria-current={item.id === selected ? 'page' : undefined}
+              onClick={() => dispatch({ type: 'select', id: item.id })}
+            >
+              <MachineIcon kind={item.kind} size={16} />
+              <span>
+                <strong>{item.name}</strong>
+                <small>{address(item)}</small>
+              </span>
+            </button>
+          ))}
         </nav>
       </SidebarBody>
       <main className="content">

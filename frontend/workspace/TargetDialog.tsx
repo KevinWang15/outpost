@@ -1,18 +1,19 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowLeft, ArrowRight } from 'lucide-react'
-import MachineSetupGuide from './MachineSetupGuide'
-import {
-  machineSetupLabels,
-  type Environment,
-  type Target,
-  type TargetInput,
-  type TargetUpdate,
-} from '../../shared/model'
+import type { Environment, MachineMethodOption, Target, TargetInput, TargetUpdate } from '../../shared/model'
 import { api } from '../api'
 import { useAuth } from '../auth/useAuth'
 import { Dialog } from '../ui/Dialog'
-import AccountKey from '../auth/AccountKey'
 import { useShowError } from '../ui/error-context'
+import MachineSetupGuide from './MachineSetupGuide'
+import { MethodFields } from './MachineMethodFields'
+import {
+  buildMethodInput,
+  machineMethod,
+  methodDirectAdd,
+  remoteMachineMethods,
+  type MachineKind,
+} from './machineMethods'
 
 /** Add a target, or rename an existing one. */
 export default function TargetDialog({
@@ -25,13 +26,14 @@ export default function TargetDialog({
   onClose: () => void
 }) {
   const hosted = useAuth().mode === 'hosted'
-  const [localAvailability, setLocalAvailability] = useState<boolean | null>(null)
-  const [wslDistros, setWslDistros] = useState<string[]>([])
-  const [selectedKind, setSelectedKind] = useState<Target['kind'] | null>(null)
-  const localAvailable = !hosted && localAvailability === true
-  const wslAvailable = !hosted && wslDistros.length > 0
-  const kind = target?.kind ?? selectedKind ?? (localAvailable ? 'local' : wslAvailable ? 'wsl' : 'ssh')
-  const checkingDefault = !hosted && localAvailability === null && selectedKind === null
+  const [discoveredMethods, setDiscoveredMethods] = useState<readonly MachineMethodOption[] | null>(
+    hosted ? remoteMachineMethods : null,
+  )
+  const [selectedKind, setSelectedKind] = useState<MachineKind | null>(null)
+  const methods = discoveredMethods && discoveredMethods.length > 0 ? discoveredMethods : remoteMachineMethods
+  const activeOption = methods.find(option => option.kind === selectedKind) ?? methods[0]
+  const kind = target?.kind ?? activeOption.kind
+  const checkingDefault = !hosted && discoveredMethods === null && selectedKind === null
   const [choosing, setChoosing] = useState(!target)
   const [draft, setDraft] = useState<Record<string, string>>({})
   const form = useRef<HTMLFormElement>(null)
@@ -39,7 +41,7 @@ export default function TargetDialog({
 
   useEffect(() => {
     if (choosing) guide.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus()
-    else form.current?.querySelector<HTMLInputElement>('input[name="name"]')?.focus()
+    else form.current?.querySelector<HTMLElement>('input[name="name"], select[name="distro"]')?.focus()
   }, [choosing])
 
   useEffect(() => {
@@ -63,15 +65,9 @@ export default function TargetDialog({
     if (target || hosted) return
     const controller = new AbortController()
     api<Environment>('/environment', 'GET', undefined, controller.signal).then(
-      environment => {
-        setLocalAvailability(environment.mode === 'local' && environment.localTargets)
-        setWslDistros(environment.mode === 'local' ? (environment.wslDistros ?? []) : [])
-      },
+      environment => setDiscoveredMethods(environment.methods),
       () => {
-        if (!controller.signal.aborted) {
-          setLocalAvailability(false)
-          setWslDistros([])
-        }
+        if (!controller.signal.aborted) setDiscoveredMethods(remoteMachineMethods)
       },
     )
     return () => controller.abort()
@@ -91,26 +87,11 @@ export default function TargetDialog({
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const data = new FormData(event.currentTarget)
-    const text = (name: string) => String(data.get(name) ?? '').trim()
-    if (target) return save({ name: text('name') })
-    if (kind === 'outbound') return save({ kind, name: text('name') })
-    if (kind === 'wsl') return save({ kind, name: text('name'), distro: text('distro') })
-    return save({
-      kind: 'ssh',
-      name: text('name'),
-      host: text('host'),
-      user: text('user'),
-      ...(text('port') && { port: Number(text('port')) }),
-      ...(text('jumpHost') && {
-        jump: {
-          host: text('jumpHost'),
-          user: text('jumpUser') || text('user'),
-          ...(text('jumpPort') && { port: Number(text('jumpPort')) }),
-        },
-      }),
-      ...(text('identityFile') && { identityFile: text('identityFile') }),
-    })
+    if (target) return save({ name: String(data.get('name') ?? '').trim() })
+    return save(buildMethodInput(activeOption.kind, data))
   }
+
+  const directAdd = choosing ? methodDirectAdd(activeOption) : undefined
 
   return (
     <Dialog
@@ -124,7 +105,7 @@ export default function TargetDialog({
           ? undefined
           : choosing
             ? 'Choose a connection method'
-            : `Step 2 of 2 · ${machineSetupLabels[kind]} details`
+            : `Step 2 of 2 · ${machineMethod(kind).stepTitle} details`
       }
       footer={
         <>
@@ -150,16 +131,16 @@ export default function TargetDialog({
               type="button"
               disabled={checkingDefault || busy}
               onClick={() => {
-                if (kind === 'local') return void save({ kind, name: 'This computer' })
-                setSelectedKind(kind)
+                if (directAdd) return void save(directAdd.createInput())
+                setSelectedKind(activeOption.kind)
                 setChoosing(false)
               }}
             >
-              {kind === 'local' ? (
+              {directAdd ? (
                 busy ? (
-                  'Adding…'
+                  directAdd.busyLabel
                 ) : (
-                  'Add local machine'
+                  directAdd.buttonLabel
                 )
               ) : (
                 <>
@@ -178,121 +159,21 @@ export default function TargetDialog({
       {choosing ? (
         <div ref={guide}>
           <MachineSetupGuide
-            kind={kind}
-            localAvailable={localAvailable}
-            wslAvailable={wslAvailable}
+            methods={methods}
+            selected={activeOption.kind}
             hosted={hosted}
             onSelect={setSelectedKind}
           />
         </div>
       ) : (
         <form ref={form} id="target-form" className="form" onSubmit={submit}>
-          <label className="field">
-            <span className="label">Name</span>
-            <input
-              name="name"
-              required
-              maxLength={80}
-              defaultValue={
-                target?.name ?? draft.name ?? (kind === 'wsl' && wslDistros[0] ? `${wslDistros[0]} (WSL)` : '')
-              }
-              placeholder={kind === 'wsl' ? 'Ubuntu (WSL)' : 'dev-box'}
-            />
-          </label>
-          {!target && kind === 'wsl' && (
+          {target ? (
             <label className="field">
-              <span className="label">WSL distribution</span>
-              <select name="distro" required defaultValue={draft.distro ?? wslDistros[0] ?? ''}>
-                {wslDistros.map(distro => (
-                  <option key={distro} value={distro}>
-                    {distro}
-                  </option>
-                ))}
-              </select>
-              <small>Outpost connects directly through wsl.exe without requiring SSH.</small>
+              <span className="label">Name</span>
+              <input name="name" required maxLength={80} defaultValue={target.name} placeholder="dev-box" />
             </label>
-          )}
-          {!target && kind === 'ssh' && (
-            <>
-              <div className="form-row">
-                <label className="field grow">
-                  <span className="label">Host</span>
-                  <input
-                    name="host"
-                    defaultValue={draft.host}
-                    required
-                    spellCheck={false}
-                    autoCapitalize="off"
-                    placeholder={hosted ? 'dev.example.com' : 'dev.example.com or an SSH alias'}
-                  />
-                </label>
-                <label className="field port">
-                  <span className="label">Port</span>
-                  <input name="port" defaultValue={draft.port} type="number" min={1} max={65535} placeholder="22" />
-                </label>
-              </div>
-              <label className="field">
-                <span className="label">User</span>
-                <input
-                  name="user"
-                  defaultValue={draft.user}
-                  required
-                  spellCheck={false}
-                  autoCapitalize="off"
-                  maxLength={32}
-                  placeholder="ubuntu"
-                />
-                <small>
-                  Sessions run as this Linux user. Outpost installs everything in this account and never needs
-                  administrator rights.
-                </small>
-              </label>
-              {!hosted && (
-                <label className="field">
-                  <span className="label">
-                    Identity file <em>optional</em>
-                  </span>
-                  <input
-                    name="identityFile"
-                    defaultValue={draft.identityFile}
-                    spellCheck={false}
-                    placeholder="~/.ssh/id_ed25519"
-                  />
-                  <small>Otherwise Outpost uses your SSH config and agent.</small>
-                </label>
-              )}
-              <details>
-                <summary>Use an SSH bastion</summary>
-                <label className="field">
-                  <span className="label">Bastion host</span>
-                  <input name="jumpHost" defaultValue={draft.jumpHost} autoCapitalize="off" spellCheck={false} />
-                </label>
-                <div className="form-row">
-                  <label className="field grow">
-                    <span className="label">Bastion user</span>
-                    <input name="jumpUser" defaultValue={draft.jumpUser} placeholder="Same as the machine user" />
-                  </label>
-                  <label className="field port">
-                    <span className="label">Bastion port</span>
-                    <input
-                      name="jumpPort"
-                      type="number"
-                      min={1}
-                      max={65535}
-                      defaultValue={draft.jumpPort}
-                      placeholder="22"
-                    />
-                  </label>
-                </div>
-                {hosted && <small>Authorize your account key on both the bastion and the machine.</small>}
-              </details>
-              {hosted && <AccountKey />}
-            </>
-          )}
-          {!target && kind === 'outbound' && (
-            <p className="hint">
-              After adding the machine, copy the install command from its machine page and run it on the machine.
-            </p>
+          ) : (
+            <MethodFields option={activeOption} draft={draft} hosted={hosted} />
           )}
         </form>
       )}

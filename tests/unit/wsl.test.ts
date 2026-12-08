@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { isInternalWslDistro, parseWslListOutput } from '../../backend/wsl'
+import { availableMachineMethods } from '../../backend/machineMethods'
 import { Workspace } from '../../backend/workspace'
 import { machineNodeCommand, transportFor } from '../../backend/transport'
 
@@ -90,4 +91,53 @@ test('WslTransport launches commands via wsl.exe -d <distro> and sets OUTPOST_WS
   assert.match(cmd.args[5], /OUTPOST_WSL_KEEPALIVE=1/)
   assert.match(cmd.args[5], /outpost-terminal/)
   assert.match(cmd.args[5], /run\/node-wsl\.sock/)
+})
+
+test('availableMachineMethods orders local, WSL, SSH, and outbound methods and filters added machines', async () => {
+  const now = new Date().toISOString()
+
+  // Hosted mode never exposes local or WSL methods.
+  assert.deepEqual(
+    await availableMachineMethods({ localTargets: false }, [], { listWslDistros: async () => ['Ubuntu'] }),
+    [{ kind: 'ssh' }, { kind: 'outbound' }],
+  )
+
+  // Local mode without WSL distros (e.g. Linux/macOS or Windows without WSL).
+  assert.deepEqual(await availableMachineMethods({ localTargets: true }, [], { listWslDistros: async () => [] }), [
+    { kind: 'local' },
+    { kind: 'ssh' },
+    { kind: 'outbound' },
+  ])
+
+  // Local mode on Windows with two unadded WSL distros.
+  assert.deepEqual(
+    await availableMachineMethods({ localTargets: true }, [], { listWslDistros: async () => ['Ubuntu', 'Debian'] }),
+    [{ kind: 'local' }, { kind: 'wsl', distros: ['Ubuntu', 'Debian'] }, { kind: 'ssh' }, { kind: 'outbound' }],
+  )
+
+  // Once local and one WSL distro are added, only remaining WSL distros are offered (case-insensitive).
+  assert.deepEqual(
+    await availableMachineMethods(
+      { localTargets: true },
+      [
+        { kind: 'local', id: 'local-1', name: 'MY-PC', createdAt: now },
+        { kind: 'wsl', id: 'wsl-1', name: 'Ubuntu (WSL)', distro: 'ubuntu', createdAt: now },
+      ],
+      { listWslDistros: async () => ['Ubuntu', 'Debian'] },
+    ),
+    [{ kind: 'wsl', distros: ['Debian'] }, { kind: 'ssh' }, { kind: 'outbound' }],
+  )
+
+  // Once every WSL distro is added, Local WSL hides just like Local machine.
+  assert.deepEqual(
+    await availableMachineMethods(
+      { localTargets: true },
+      [
+        { kind: 'local', id: 'local-1', name: 'MY-PC', createdAt: now },
+        { kind: 'wsl', id: 'wsl-1', name: 'Ubuntu (WSL)', distro: 'Ubuntu', createdAt: now },
+      ],
+      { listWslDistros: async () => ['Ubuntu'] },
+    ),
+    [{ kind: 'ssh' }, { kind: 'outbound' }],
+  )
 })

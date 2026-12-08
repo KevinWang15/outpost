@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { Monitor, Pencil, Plus, Server, Trash2 } from 'lucide-react'
+import { Pencil, Plus, Trash2 } from 'lucide-react'
 import {
   compareSessionsByRecency,
   harnessSoftware,
@@ -33,6 +33,7 @@ import TargetDialog from './TargetDialog'
 import { useSessions } from './useSessions'
 import { useSoftware } from './useSoftware'
 import { address, chatHref } from './labels'
+import { MachineIcon } from './MachineMethodFields'
 import { sessionCreationOptions } from '../../shared/sessionCreation'
 
 type Panel =
@@ -118,14 +119,12 @@ export default function TargetView({
       setChecking(current => current.filter(id => id !== session.id))
     }
   }
-  const TargetIcon = target.kind === 'local' ? Monitor : Server
-
   return (
     <div className="target-view">
       <header className="page-header">
         <div className="page-title">
           <span className="page-icon">
-            <TargetIcon size={20} />
+            <MachineIcon kind={target.kind} size={20} />
           </span>
           <div>
             <h1>{target.name}</h1>

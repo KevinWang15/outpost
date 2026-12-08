@@ -67,6 +67,53 @@ test('a late local availability check preserves a chosen connection method', asy
   await expect(dialog.getByText('Step 2 of 2 · Run setup on the machine details')).toBeVisible()
 })
 
+test('the wizard offers Local WSL with distro selection and synced default name when WSL distros are available', async ({
+  page,
+}) => {
+  await page.route('**/api/environment', route =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        mode: 'local',
+        methods: [
+          { kind: 'local' },
+          { kind: 'wsl', distros: ['Ubuntu', 'Debian'] },
+          { kind: 'ssh' },
+          { kind: 'outbound' },
+        ],
+      }),
+    }),
+  )
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Add a machine' }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'Add a machine' })
+  await expect(dialog.getByRole('tab')).toHaveText([
+    'Add local machine',
+    'Local WSL',
+    'Connect over SSH',
+    'Run setup on the machine',
+  ])
+  await dialog.getByRole('tab', { name: 'Local WSL' }).click()
+  await expect(dialog.getByText('Available: Ubuntu, Debian.')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Continue' }).click()
+  await expect(dialog.getByText('Step 2 of 2 · Local WSL details')).toBeVisible()
+  const distro = dialog.getByLabel('WSL distribution')
+  const name = dialog.getByLabel('Name')
+  await expect(distro).toHaveValue('Ubuntu')
+  await expect(name).toHaveValue('Ubuntu (WSL)')
+  await distro.selectOption('Debian')
+  await expect(name).toHaveValue('Debian (WSL)')
+  await name.fill('Custom Debian')
+  await distro.selectOption('Ubuntu')
+  await expect(name).toHaveValue('Custom Debian')
+  await dialog.getByRole('button', { name: 'Back' }).click()
+  await expect(dialog.getByRole('tab', { name: 'Local WSL' })).toHaveAttribute('aria-selected', 'true')
+  await dialog.getByRole('button', { name: 'Continue' }).click()
+  await expect(distro).toHaveValue('Ubuntu')
+  await expect(name).toHaveValue('Custom Debian')
+})
+
 /** A new directory is created after its confirmation; an existing one needs none. */
 async function createSession(page: Page, name: string, directory: string, existing = false) {
   await page.getByRole('button', { name: 'New session' }).first().click()

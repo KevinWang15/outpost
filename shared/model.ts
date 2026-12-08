@@ -13,17 +13,21 @@ export type Target = Static<typeof schemas.targetRecord>
 export const machineSetupLabels = {
   ssh: 'Connect over SSH',
   local: 'On the Outpost server',
-  wsl: 'WSL distribution',
+  wsl: 'Local WSL',
   outbound: 'Run setup on the machine',
 } as const satisfies Record<Target['kind'], string>
 
 export type SessionInput = Static<typeof schemas.sessionInput>
 export type SoftwareId = (typeof softwareIds)[number]
 export type InstallationInput = Static<typeof schemas.installationInput>
+
+/** A connection method currently available in "Add a machine", in wizard display order. */
+export type MachineMethodOption =
+  { kind: 'local' } | { kind: 'wsl'; distros: string[] } | { kind: 'ssh' } | { kind: 'outbound' }
+
 export interface Environment {
   mode: 'local' | 'hosted'
-  localTargets: boolean
-  wslDistros?: string[]
+  methods: MachineMethodOption[]
 }
 
 export type SessionUpdate = Static<typeof schemas.sessionUpdate>

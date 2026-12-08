@@ -496,14 +496,14 @@ kbd {
 .machine-path-local {
   border-color: var(--accent-border);
   background: var(--accent-soft);
-  .machine-route {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.4fr);
-    gap: 8px;
-    > svg {
-      color: var(--accent);
-    }
+  .machine-route > svg {
+    color: var(--accent);
   }
+}
+.machine-route-direct {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.4fr);
+  gap: 8px;
 }
 .machine-route {
   display: flex;

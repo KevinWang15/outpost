@@ -153,7 +153,7 @@ test(
     assert.equal((await call('GET', `/targets/${target.id}/sessions`, undefined, bob)).status, 404)
     assert.deepEqual((await call('GET', '/environment', undefined, alice)).body, {
       mode: 'hosted',
-      localTargets: false,
+      methods: [{ kind: 'ssh' }, { kind: 'outbound' }],
     })
 
     const session = (

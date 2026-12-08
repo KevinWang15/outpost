@@ -1,6 +1,10 @@
+# Outpost machine service 3.0.15
+
+Version 3.0.15 ships with Outpost 1.0.6. It exposes the `outpost` CLI in user bin directories, holds a windowless Windows-side WSL keepalive when running inside WSL2, reports non-blocking warnings for missing headless Linux clipboard packages, and raises published file and chat attachment limits to 256 MiB. All eight machine binaries and their checksums are attached to the official Outpost release.
+
 # Outpost machine service 3.0.14
 
-Version 3.0.14 ships with Outpost 1.0.5. Image paste into Antigravity CLI and Nex terminals saves the image on the machine and pastes its path, and clipboard paste in other coding tools falls back to the same when the machine can't offer the image. All eight machine binaries and their checksums are attached to the official Outpost release.
+Version 3.0.14 shipped with Outpost 1.0.5. Image paste into Antigravity CLI and Nex terminals saves the image on the machine and pastes its path, and clipboard paste in other coding tools falls back to the same when the machine can't offer the image.
 
 # Outpost machine service 3.0.13
 

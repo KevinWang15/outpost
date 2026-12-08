@@ -90,11 +90,11 @@ test('the wizard offers Local WSL with distro selection and synced default name 
   const dialog = page.getByRole('dialog', { name: 'Add a machine' })
   await expect(dialog.getByRole('tab')).toHaveText([
     'Add local machine',
-    'Local WSL',
+    'Add local WSL',
     'Connect over SSH',
     'Run setup on the machine',
   ])
-  await dialog.getByRole('tab', { name: 'Local WSL' }).click()
+  await dialog.getByRole('tab', { name: 'Add local WSL' }).click()
   await expect(dialog.getByText('Available: Ubuntu, Debian.')).toBeVisible()
   await dialog.getByRole('button', { name: 'Continue' }).click()
   await expect(dialog.getByText('Step 2 of 2 · Local WSL details')).toBeVisible()
@@ -108,7 +108,7 @@ test('the wizard offers Local WSL with distro selection and synced default name 
   await distro.selectOption('Ubuntu')
   await expect(name).toHaveValue('Custom Debian')
   await dialog.getByRole('button', { name: 'Back' }).click()
-  await expect(dialog.getByRole('tab', { name: 'Local WSL' })).toHaveAttribute('aria-selected', 'true')
+  await expect(dialog.getByRole('tab', { name: 'Add local WSL' })).toHaveAttribute('aria-selected', 'true')
   await dialog.getByRole('button', { name: 'Continue' }).click()
   await expect(distro).toHaveValue('Ubuntu')
   await expect(name).toHaveValue('Custom Debian')

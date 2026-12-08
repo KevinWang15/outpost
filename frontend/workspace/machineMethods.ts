@@ -71,7 +71,7 @@ const registry: { [K in MachineKind]: MachineMethodSpec<K> } = {
   },
   wsl: {
     kind: 'wsl',
-    tabLabel: 'Local WSL',
+    tabLabel: 'Add local WSL',
     stepTitle: machineSetupLabels.wsl,
     tabIcon: Terminal,
     sidebarIcon: Terminal,

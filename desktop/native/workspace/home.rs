@@ -498,16 +498,36 @@ impl Workspace {
         }
         if self.can_add_local_server() {
             view = view.child(self.local_server_view(cx));
+        } else if self.is_starting_local_server() && !self.has_local_server_entry() {
+            view = view.child(self.local_server_starting_view());
         }
         view.child(self.connect_view(signed_in, cx))
     }
 
+    fn has_local_server_entry(&self) -> bool {
+        items(&self.accounts["accounts"])
+            .iter()
+            .chain(items(&self.accounts["signIns"]))
+            .any(|entry| matches!(entry["origin"].as_str(), Some(LOCAL_SERVER_ORIGIN | "http://localhost:6620")))
+    }
+
     pub(super) fn can_add_local_server(&self) -> bool {
-        self.accounts["localServerRunning"] == true
-            && !items(&self.accounts["accounts"])
-                .iter()
-                .chain(items(&self.accounts["signIns"]))
-                .any(|entry| matches!(entry["origin"].as_str(), Some(LOCAL_SERVER_ORIGIN | "http://localhost:6620")))
+        self.accounts["localServerRunning"] == true && !self.has_local_server_entry()
+    }
+
+    pub(super) fn is_starting_local_server(&self) -> bool {
+        self.accounts["localServerStarting"] == true && self.accounts["localServerRunning"] != true
+    }
+
+    fn local_server_starting_view(&self) -> Div {
+        col().gap(px(10.)).child(heading("Add local server")).child(
+            list_card().p(px(16.)).child(
+                row()
+                    .gap(px(10.))
+                    .child(lucide_icon(LucideIcon::LoaderCircle).size(px(14.)).text_color(rgb(MUTED)).spin())
+                    .child(text("Starting local Outpost server at 127.0.0.1:6620…", 12.5, MUTED)),
+            ),
+        )
     }
 
     fn local_server_view(&self, cx: &Context<Self>) -> Div {
@@ -679,24 +699,31 @@ impl Workspace {
                 (true, _) => "Signed in".into(),
             };
             let status = strval(acc, "status");
-            let (dot, detail, detail_color) = match status.as_str() {
-                "connected" => (0x3fb950, signed_in, MUTED),
-                "checking" => (0xd29922, "Checking the connection…".into(), MUTED),
-                "expired" => (
-                    0xf85149,
-                    "Sign-in expired. Sign in again to use this server.".into(),
-                    0xf0a0a0,
-                ),
-                "signing-out" => (FAINT, "Signing out…".into(), MUTED),
-                _ => (
-                    0x6e6e6e,
-                    if error.is_empty() {
-                        "Can't reach this server right now.".into()
-                    } else {
-                        error
-                    },
-                    MUTED,
-                ),
+            let local_starting = self.is_starting_local_server()
+                && matches!(origin.as_str(), LOCAL_SERVER_ORIGIN | "http://localhost:6620")
+                && !matches!(status.as_str(), "connected" | "expired" | "signing-out");
+            let (dot, detail, detail_color) = if local_starting {
+                (0xd29922, "Starting local Outpost server…".into(), MUTED)
+            } else {
+                match status.as_str() {
+                    "connected" => (0x3fb950, signed_in, MUTED),
+                    "checking" => (0xd29922, "Checking the connection…".into(), MUTED),
+                    "expired" => (
+                        0xf85149,
+                        "Sign-in expired. Sign in again to use this server.".into(),
+                        0xf0a0a0,
+                    ),
+                    "signing-out" => (FAINT, "Signing out…".into(), MUTED),
+                    _ => (
+                        0x6e6e6e,
+                        if error.is_empty() {
+                            "Can't reach this server right now.".into()
+                        } else {
+                            error
+                        },
+                        MUTED,
+                    ),
+                }
             };
             if index > 0 {
                 list = list.child(card_divider());
@@ -745,6 +772,15 @@ impl Workspace {
                 .border_color(rgba(0x00000000))
                 .text_color(rgb(MUTED)),
             );
+            let status_indicator: AnyElement = if local_starting {
+                lucide_icon(LucideIcon::LoaderCircle)
+                    .size(px(13.))
+                    .text_color(rgb(MUTED))
+                    .spin()
+                    .into_any_element()
+            } else {
+                status_dot(dot).into_any_element()
+            };
             list = list.child(
                 row()
                     .flex_wrap()
@@ -756,7 +792,7 @@ impl Workspace {
                             .flex_1()
                             .min_w(px(220.))
                             .gap(px(10.))
-                            .child(status_dot(dot))
+                            .child(status_indicator)
                             .child(
                                 col()
                                     .min_w_0()

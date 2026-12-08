@@ -498,6 +498,20 @@ async fn local_discovery_announces_outpost_only_while_it_is_running() {
 }
 
 #[tokio::test]
+async fn local_server_state_command_toggles_starting_flag() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = Harness::start(dir.path()).await;
+    h.wait(|e| e["event"] == "accounts" && e["localServerStarting"] == false).await;
+
+    h.send(json!({ "op": "localServerState", "starting": true }));
+    h.wait(|e| e["event"] == "accounts" && e["localServerStarting"] == true).await;
+
+    h.send(json!({ "op": "localServerState", "starting": false }));
+    h.wait(|e| e["event"] == "accounts" && e["localServerStarting"] == false).await;
+    h.quit().await;
+}
+
+#[tokio::test]
 async fn a_bare_loopback_address_signs_in_over_http_when_https_is_unavailable() {
     let dir = tempfile::tempdir().unwrap();
     let fixture = fixture();

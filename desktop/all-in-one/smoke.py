@@ -93,7 +93,7 @@ def mac(binary, standalone, env):
     probe_existing(binary, env)
     app = desktop(binary, env)
     try:
-        assert healthy()
+        wait_for(healthy)
         assert b'<html' in get('/').lower()
 
         def listener():

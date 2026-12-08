@@ -653,8 +653,13 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             assert!(s.address.read(cx).value().is_empty());
 
             assert!(!s.can_add_local_server());
+            assert!(!s.is_starting_local_server());
             let local = crate::service::accounts::LOCAL_SERVER_ORIGIN;
-            s.accounts = json!({"localServerRunning":true,"accounts":[{"origin":"https://example.com"}]});
+            s.accounts = json!({"localServerStarting":true,"localServerRunning":false,"accounts":[]});
+            assert!(s.is_starting_local_server());
+            assert!(!s.can_add_local_server());
+            s.accounts = json!({"localServerStarting":true,"localServerRunning":true,"accounts":[{"origin":"https://example.com"}]});
+            assert!(!s.is_starting_local_server());
             assert!(s.can_add_local_server());
             s.accounts["signIns"] = json!([{"origin":local}]);
             assert!(!s.can_add_local_server());

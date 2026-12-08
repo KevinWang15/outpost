@@ -4,14 +4,14 @@ use anyhow::{Context, Result, bail};
 use std::os::windows::process::CommandExt;
 use std::{
     fs::{self, File},
-    io::Read,
+    io::{Read, Write},
     net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
 
-const ORIGIN: &str = "http://127.0.0.1:6620";
+const PORT: u16 = 6620;
 
 fn directory() -> Result<PathBuf> {
     let base = directories::BaseDirs::new().context("Find the user's application data")?;
@@ -20,61 +20,61 @@ fn directory() -> Result<PathBuf> {
     Ok(dir)
 }
 
-struct Probe(reqwest::blocking::Client);
-
-impl Probe {
-    fn new() -> Result<Self> {
-        Ok(Self(
-            reqwest::blocking::Client::builder()
-                .no_proxy()
-                .redirect(reqwest::redirect::Policy::none())
-                .timeout(Duration::from_secs(2))
-                .build()?,
-        ))
+fn parse_http_json(raw: &[u8]) -> Option<serde_json::Value> {
+    let split = raw.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let header = std::str::from_utf8(&raw[..split]).ok()?;
+    let status = header.lines().next()?.split_whitespace().nth(1)?;
+    if status != "200" {
+        return None;
     }
+    serde_json::from_slice(&raw[split + 4..]).ok()
+}
 
-    fn running(&self) -> Result<bool> {
-        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 6620));
-        match TcpStream::connect_timeout(&addr, Duration::from_millis(500)) {
-            Err(err) if err.kind() == std::io::ErrorKind::ConnectionRefused => return Ok(false),
-            // Windows can time out before delivering WSAECONNREFUSED on loopback.
-            // Ask the OS whether the address is available before launching anything.
-            Err(err)
-                if matches!(
-                    err.kind(),
-                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
-                ) =>
-            {
-                if TcpListener::bind(addr).is_ok() {
-                    return Ok(false);
-                }
-                // A recently closed connection can also prevent an immediate bind.
-                match TcpStream::connect_timeout(&addr, Duration::from_secs(5)) {
-                    Ok(_) => {}
-                    Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
-                        return Ok(false);
-                    }
-                    Err(e) => return Err(e).context("Port 6620 is unavailable"),
-                }
-            }
-            Err(err) => return Err(err.into()),
-            Ok(_) => {}
+/// Fast loopback probe using plain HTTP/1.0 over TCP (no TLS/root-cert init).
+fn probe_running() -> Result<bool> {
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, PORT));
+    #[cfg(windows)]
+    {
+        // On Windows, TcpStream::connect_timeout stalls ~500-1000ms on a closed loopback port
+        // while TcpListener::bind (without SO_REUSEADDR) returns immediately if free.
+        if let Ok(listener) = TcpListener::bind(addr) {
+            drop(listener);
+            return Ok(false);
         }
-        let session = self
-            .0
-            .get(format!("{ORIGIN}/api/auth/session"))
-            .send()
-            .and_then(|response| response.error_for_status())
-            .ok()
-            .and_then(|response| {
-                serde_json::from_reader::<_, serde_json::Value>(response.take(4096)).ok()
-            });
-        if matches!(session, Some(s) if s["mode"] == "local" && s.get("user").is_some_and(|v| v.is_null()))
+    }
+    let mut stream = match TcpStream::connect_timeout(&addr, Duration::from_millis(500)) {
+        Ok(stream) => stream,
+        Err(err) if err.kind() == std::io::ErrorKind::ConnectionRefused => return Ok(false),
+        Err(err)
+            if matches!(
+                err.kind(),
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+            ) =>
         {
-            Ok(true)
-        } else {
-            bail!("Port 6620 is occupied. Outpost could not confirm a local-mode server there.")
+            if TcpListener::bind(addr).is_ok() {
+                return Ok(false);
+            }
+            match TcpStream::connect_timeout(&addr, Duration::from_secs(5)) {
+                Ok(stream) => stream,
+                Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => return Ok(false),
+                Err(e) => return Err(e).context("Port 6620 is unavailable"),
+            }
         }
+        Err(err) => return Err(err.into()),
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+    let _ = stream.write_all(
+        b"GET /api/auth/session HTTP/1.0\r\nHost: 127.0.0.1:6620\r\nConnection: close\r\n\r\n",
+    );
+    let mut raw = Vec::new();
+    let _ = stream.take(8192).read_to_end(&mut raw);
+    let session = parse_http_json(&raw);
+    if matches!(session, Some(s) if s["mode"] == "local" && s.get("user").is_some_and(|v| v.is_null()))
+    {
+        Ok(true)
+    } else {
+        bail!("Port 6620 is occupied. Outpost could not confirm a local-mode server there.")
     }
 }
 
@@ -133,11 +133,11 @@ fn detach_standard_handles() -> Result<()> {
     Ok(())
 }
 
-fn ensure() -> Result<()> {
-    let probe = Probe::new()?;
-    if probe.running()? {
+fn ensure(on_starting: impl Fn()) -> Result<()> {
+    if probe_running()? {
         return Ok(());
     }
+    on_starting();
     let dir = directory()?;
     let log = dir.join("server-startup.log");
     let mut cmd = server_command(&std::env::current_exe()?)?;
@@ -163,7 +163,7 @@ fn ensure() -> Result<()> {
         .spawn()?;
     let deadline = Instant::now() + Duration::from_secs(180);
     loop {
-        if probe.running()? {
+        if probe_running()? {
             return Ok(());
         }
         if let Some(status) = child.try_wait()?
@@ -174,18 +174,35 @@ fn ensure() -> Result<()> {
         if Instant::now() >= deadline {
             bail!("Local server startup timed out. See {}", log.display());
         }
-        std::thread::sleep(Duration::from_millis(250));
+        std::thread::sleep(Duration::from_millis(200));
     }
 }
 
 fn main() -> Result<()> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
     match std::env::args().nth(1).as_deref() {
-        Some("--ensure-server") => ensure(),
+        Some("--ensure-server") => ensure(|| {}),
         _ => {
-            let error = ensure().err().map(|e| format!("{e:#}"));
-            outpost_desktop::run_all_in_one(error);
+            outpost_desktop::run_all_in_one(Box::new(|on_starting| {
+                ensure(move || on_starting()).map_err(|e| format!("{e:#}"))
+            }));
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_http_json;
+
+    #[test]
+    fn parse_http_json_checks_status_and_parses_local_session() {
+        let ok = b"HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{\"mode\":\"local\",\"user\":null}";
+        assert_eq!(parse_http_json(ok).unwrap()["mode"], "local");
+
+        let not_ok = b"HTTP/1.1 503 Service Unavailable\r\n\r\n{\"mode\":\"local\",\"user\":null}";
+        assert!(parse_http_json(not_ok).is_none());
+
+        let invalid = b"HTTP/1.1 200 OK\r\n\r\nnot-json";
+        assert!(parse_http_json(invalid).is_none());
     }
 }

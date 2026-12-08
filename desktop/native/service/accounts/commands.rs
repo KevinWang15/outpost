@@ -37,6 +37,9 @@ enum Command {
         origin: String,
     },
     Refresh,
+    LocalServerState {
+        starting: bool,
+    },
     Forget,
     Choose {
         value: String,
@@ -221,6 +224,24 @@ impl Accounts {
                 self.refresh().await;
             }
             Command::Refresh => self.refresh().await,
+            Command::LocalServerState { starting } => {
+                {
+                    let mut state = self.state();
+                    state.local_server_starting = starting;
+                }
+                self.snapshot();
+                if !starting {
+                    let detected = api::local_server_running(&self.client, super::LOCAL_SERVER_ORIGIN).await;
+                    {
+                        let mut state = self.state();
+                        state.local_server_running = detected;
+                    }
+                    self.snapshot();
+                    if detected {
+                        self.refresh().await;
+                    }
+                }
+            }
             Command::Forget => {
                 self.recent.clear().await?;
                 self.snapshot();

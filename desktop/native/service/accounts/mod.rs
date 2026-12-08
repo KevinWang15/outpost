@@ -115,6 +115,7 @@ struct State {
     checking: Option<Shared<BoxFuture<()>>>,
     sign_ins: sign_in::SignIns,
     local_server_running: bool,
+    local_server_starting: bool,
     /// The sessions of every signed-in account, as servers last listed them.
     catalogue: Vec<SessionChoice>,
     /// The catalogue load under way; a new refresh cancels it.
@@ -280,6 +281,7 @@ impl Accounts {
                 "accounts": accounts,
                 "signIns": state.sign_ins.summary(),
                 "localServerRunning": state.local_server_running,
+                "localServerStarting": state.local_server_starting,
                 "recent": recent,
                 "sessions": sessions,
             }),

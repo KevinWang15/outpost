@@ -25,16 +25,19 @@ use gpui::{
 };
 use workspace::Workspace;
 
+pub type LocalServerLauncher =
+    Box<dyn FnOnce(Box<dyn Fn() + Send>) -> Result<(), String> + Send>;
+
 pub fn run() {
     run_desktop(None);
 }
 
 #[cfg(feature = "all-in-one")]
-pub fn run_all_in_one(startup_error: Option<String>) {
-    run_desktop(startup_error);
+pub fn run_all_in_one(launch_local_server: LocalServerLauncher) {
+    run_desktop(Some(launch_local_server));
 }
 
-fn run_desktop(startup_error: Option<String>) {
+fn run_desktop(launch_local_server: Option<LocalServerLauncher>) {
     let app = gpui_platform::application().with_assets(LucideAssetSource::new());
     let (links, queue) = async_channel::unbounded();
     let urls = std::env::args()
@@ -58,16 +61,61 @@ fn run_desktop(startup_error: Option<String>) {
         let local = queue.is_empty();
         hub::Hub::start(queue, cx);
         let window = open_workspace(local, cx).expect("Open Outpost window");
-        if let Some(message) = startup_error {
-            let _ = window.update(cx, |_, w, cx| {
-                w.prompt(
-                    PromptLevel::Critical,
-                    "Could not start the local server",
-                    Some(&message),
-                    &["OK"],
-                    cx,
-                )
-            });
+        if let Some(launch) = launch_local_server {
+            let bridge = cx.global::<hub::Hub>().bridge.clone();
+            let (done_tx, done_rx) = async_channel::bounded::<Result<(), String>>(1);
+            let worker_tx = done_tx.clone();
+            let spawn_result = std::thread::Builder::new()
+                .name("outpost-local-server".into())
+                .spawn(move || {
+                    let starting_bridge = bridge.clone();
+                    let on_starting: Box<dyn Fn() + Send> = Box::new(move || {
+                        if let Some(b) = &starting_bridge {
+                            b.call(serde_json::json!({
+                                "op": "localServerState",
+                                "starting": true,
+                            }));
+                        }
+                    });
+                    let result = launch(on_starting);
+                    if let Some(b) = &bridge {
+                        b.call(serde_json::json!({
+                            "op": "localServerState",
+                            "starting": false,
+                        }));
+                    }
+                    let _ = worker_tx.send_blocking(result);
+                });
+            if let Err(err) = spawn_result {
+                let _ = done_tx.send_blocking(Err(format!("Could not start local server thread: {err}")));
+            }
+            cx.spawn(async move |cx| {
+                if let Ok(Err(message)) = done_rx.recv().await {
+                    let _ = cx.update(|cx| {
+                        let target = cx
+                            .active_window()
+                            .and_then(|h| h.downcast::<Workspace>())
+                            .or_else(|| {
+                                cx.windows()
+                                    .into_iter()
+                                    .find_map(|h| h.downcast::<Workspace>())
+                            })
+                            .or(Some(window));
+                        if let Some(w) = target {
+                            let _ = w.update(cx, |_, w, cx| {
+                                w.prompt(
+                                    PromptLevel::Critical,
+                                    "Could not start the local server",
+                                    Some(&message),
+                                    &["OK"],
+                                    cx,
+                                )
+                            });
+                        }
+                    });
+                }
+            })
+            .detach();
         }
         cx.on_window_closed(|cx, _| {
             let has_workspace = cx

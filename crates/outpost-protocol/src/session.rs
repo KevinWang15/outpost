@@ -355,6 +355,92 @@ pub struct SessionSettings {
     pub launch: LaunchSettings,
 }
 
+impl SessionSettings {
+    pub fn from_session(session: &Session) -> Self {
+        Self {
+            name: session.name.clone(),
+            tool: session.tool,
+            root_dir: session.root_dir.clone(),
+            conversation: session.conversation.clone(),
+            delivery: session.delivery,
+            launch: session.config.launch.clone(),
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        if !is_valid_name(&self.name) {
+            return Err(ValidationError::field(
+                ErrorField::Name,
+                "Enter a session name of up to 80 characters.",
+            ));
+        }
+        if !is_valid_root_dir(&self.root_dir) {
+            return Err(ValidationError::field(
+                ErrorField::RootDir,
+                "Enter an absolute path or a path starting with ~/.",
+            ));
+        }
+        if let Some(ref conv) = self.conversation
+            && !self.tool.valid_native_id(conv)
+        {
+            return Err(ValidationError::field(
+                ErrorField::Conversation,
+                format!(
+                    "Invalid conversation ID for {}: expected {}.",
+                    self.tool.label(),
+                    self.tool.native_id_hint()
+                ),
+            ));
+        }
+        self.launch.validate()
+    }
+
+    /// Compute the minimal `SessionUpdate` transforming `self` into `next`, or `None` if identical.
+    pub fn diff(&self, next: &Self, revision: u64) -> Option<SessionUpdate> {
+        let mut update = SessionUpdate { revision, ..Default::default() };
+        if self.name != next.name {
+            update.name = Patch::Set(next.name.clone());
+        }
+        if self.tool != next.tool {
+            update.tool = Patch::Set(next.tool);
+        }
+        if self.root_dir != next.root_dir {
+            update.root_dir = Patch::Set(next.root_dir.clone());
+        }
+        if self.conversation != next.conversation {
+            update.conversation = Patch::Set(next.conversation.clone());
+        }
+        if self.delivery != next.delivery {
+            update.delivery = Patch::Set(next.delivery);
+        }
+        if self.launch.instructions != next.launch.instructions {
+            update.instructions = Patch::Set(next.launch.instructions.clone());
+        }
+        if self.launch.model != next.launch.model {
+            update.model = Patch::Set(next.launch.model.clone());
+        }
+        if self.launch.mode != next.launch.mode {
+            update.mode = Patch::Set(next.launch.mode.clone());
+        }
+        if self.launch.mcp_servers != next.launch.mcp_servers {
+            update.mcp_servers = Patch::Set(next.launch.mcp_servers.clone());
+        }
+        if self.launch.args != next.launch.args {
+            update.args = Patch::Set(next.launch.args.clone());
+        }
+        if self.launch.env != next.launch.env {
+            update.env = Patch::Set(next.launch.env.clone());
+        }
+        if self.launch.proxy != next.launch.proxy {
+            update.proxy = Patch::Set(next.launch.proxy.clone());
+        }
+        if self.launch.provider != next.launch.provider {
+            update.provider = Patch::Set(next.launch.provider.clone());
+        }
+        update.has_changes().then_some(update)
+    }
+}
+
 /// Optimistic-concurrency session patch (`Patch<T>` distinguishes omitted vs explicit `null`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]

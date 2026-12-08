@@ -4,7 +4,7 @@ mod box_glyphs;
 mod bridge;
 mod service;
 mod clipboard_image;
-mod colors;
+pub(crate) use outpost_vt::colors;
 mod hub;
 mod instance;
 mod keys;
@@ -98,7 +98,7 @@ fn run_desktop(launch_local_server: Option<LocalServerLauncher>) {
             }
             cx.spawn(async move |cx| {
                 if let Ok(Err(message)) = done_rx.recv().await {
-                    let _ = cx.update(|cx| {
+                    cx.update(|cx| {
                         let target = cx
                             .active_window()
                             .and_then(|h| h.downcast::<Workspace>())

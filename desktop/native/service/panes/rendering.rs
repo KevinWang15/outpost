@@ -1,15 +1,13 @@
-//! A pane's screen updates as ordered events for its native terminal: live output,
-//! size changes and clears, and the restore of a machine's checkpoint, each
-//! followed by a barrier the pane acknowledges once it has applied them.
-use super::{
-    Events,
-    checkpoint::{Buffer, Checkpoint, buffer_controls, modes, terminal_controls, truthy},
-    protocol::{SessionActivity, scrollback_lines, terminal_size, utf16_len},
-    serialize::{Cell, Row},
+//! A pane's screen updates as ordered typed events for its native terminal:
+//! zero-copy `Bytes` live output, Checkpoint v1 restore chunks, geometry changes,
+//! and clears, each followed by a barrier the pane acknowledges once applied.
+use super::{Events, protocol::SessionActivity};
+use crate::service::ServiceEvent;
+use bytes::Bytes;
+use outpost_protocol::terminal::{
+    CHECKPOINT_VERSION, Checkpoint, MAX_CHECKPOINT_CHUNK_BYTES, valid_terminal_size,
 };
-use crate::service::types::Scrollback;
-use base64::{Engine, engine::general_purpose::STANDARD};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 /// What to do once the pane has applied everything before a barrier.
@@ -23,15 +21,12 @@ pub enum Done {
     Activity(SessionActivity),
 }
 
-/// Links longer than this stay out of the native terminal.
-const MAX_LINK: usize = 8192;
-/// Output events carry at most this many bytes.
+/// Output events carry at most this many bytes per slice (zero-copy `Bytes::slice`).
 const OUTPUT_CHUNK: usize = 65536;
 
 pub struct Rendering {
     events: Events,
-    history: u64,
-    checkpoint: Option<Box<Checkpoint>>,
+    in_checkpoint: bool,
     live: bool,
     callbacks: HashMap<u64, Done>,
 }
@@ -40,163 +35,144 @@ impl Rendering {
     pub fn new(events: Events) -> Self {
         Self {
             events,
-            history: scrollback_lines(None),
-            checkpoint: None,
+            in_checkpoint: false,
             live: false,
             callbacks: HashMap::new(),
         }
     }
 
-    fn emit(&self, event: &str, payload: Value) {
-        self.events.emit(event, payload);
-    }
-
-    /// A new connection attempt that keeps `scrollback` lines.
-    pub fn begin(&mut self, scrollback: Option<Scrollback>) {
+    /// Start a new connection attempt.
+    pub fn begin(&mut self) {
         self.dispose();
-        self.history = scrollback_lines(scrollback);
     }
 
-    /// Forget the checkpoint and the barriers of the previous attempt.
+    /// Forget the checkpoint and barriers of the previous attempt.
     pub fn dispose(&mut self) {
-        self.checkpoint = None;
+        self.in_checkpoint = false;
         self.callbacks.clear();
         self.live = false;
     }
 
-    /// Send `event` with a new sequence number; `done` runs when the pane acknowledges it.
-    pub fn barrier(&mut self, done: Done, event: &str, payload: Value) {
+    /// Emit a typed `ServiceEvent::Barrier` whose callback runs on `ServiceCommand::Ack`.
+    pub fn barrier(&mut self, done: Done) {
+        let seq = self.events.outbox.next_id();
+        self.callbacks.insert(seq, done);
+        self.events.send(ServiceEvent::Barrier {
+            pane: self.events.pane,
+            seq,
+        });
+    }
+
+    /// Emit a JSON control event carrying `seq`; `done` runs when acknowledged.
+    pub fn barrier_event(&mut self, done: Done, event: &str, payload: Value) {
         let seq = self.events.outbox.next_id();
         self.callbacks.insert(seq, done);
         let mut message = json!({ "seq": seq });
         if let (Some(message), Value::Object(fields)) = (message.as_object_mut(), payload) {
             message.extend(fields);
         }
-        self.emit(event, message);
+        self.events.emit(event, message);
     }
 
     pub fn ack(&mut self, seq: u64) -> Option<Done> {
         self.callbacks.remove(&seq)
     }
 
-    fn bytes(&self, bytes: &[u8]) {
-        for chunk in bytes.chunks(OUTPUT_CHUNK) {
-            self.emit("output", json!({ "data": STANDARD.encode(chunk) }));
-        }
-    }
-
-    /// Live output from the session.
-    pub fn output(&mut self, bytes: &[u8], done: Done) -> Result<(), String> {
+    /// Live binary PTY output from the session (zero-copy `Bytes` slices).
+    pub fn output(&mut self, bytes: Bytes, done: Done) -> Result<(), String> {
         if !self.live {
             return Err("Live output arrived before the checkpoint.".into());
         }
-        self.bytes(bytes);
-        self.barrier(done, "barrier", json!({}));
+        let mut offset = 0;
+        while offset < bytes.len() {
+            let end = (offset + OUTPUT_CHUNK).min(bytes.len());
+            self.events.send(ServiceEvent::Output {
+                pane: self.events.pane,
+                data: bytes.slice(offset..end),
+            });
+            offset = end;
+        }
+        self.barrier(done);
         Ok(())
     }
 
-    /// A `restore`, `geometry` or `clear` message. A checkpoint part before its end
-    /// needs no barrier: its `done` comes back to run at once.
-    pub fn restore(&mut self, message: &Map<String, Value>, done: Done) -> Result<Option<Done>, String> {
-        let field = |name: &str| message.get(name).unwrap_or(&Value::Null);
-        match field("type").as_str() {
-            Some("geometry") => {
-                let size = terminal_size(field("cols"), field("rows")).filter(|_| self.live);
-                let (cols, rows) = size.ok_or("Invalid terminal geometry")?;
-                self.emit("geometry", json!({ "cols": cols, "rows": rows }));
+    /// Apply one Checkpoint v1 part (`Begin`, `Data`, `End`).
+    /// Parts before `End` stream straight to the pane and return `Ok(Some(done))` so byte acks
+    /// keep flowing smoothly during large restores; `End` places a rendering barrier.
+    pub fn restore_checkpoint(&mut self, part: Checkpoint, done: Done) -> Result<Option<Done>, String> {
+        match &part {
+            Checkpoint::Begin { version, cols, rows, .. } => {
+                if self.live || self.in_checkpoint {
+                    return Err("Invalid checkpoint header".into());
+                }
+                if *version != CHECKPOINT_VERSION {
+                    return Err(format!("Unsupported checkpoint version {version}"));
+                }
+                if !valid_terminal_size(*cols, *rows) {
+                    return Err("Invalid checkpoint header".into());
+                }
+                self.in_checkpoint = true;
+                self.events.send(ServiceEvent::Checkpoint {
+                    pane: self.events.pane,
+                    part,
+                });
+                Ok(Some(done))
             }
-            Some("clear") => {
-                if !self.live {
-                    return Err("Unexpected clear".into());
+            Checkpoint::Data { data, .. } => {
+                if !self.in_checkpoint {
+                    return Err("Missing checkpoint header".into());
                 }
-                self.emit("clear", json!({}));
+                if data.len() > MAX_CHECKPOINT_CHUNK_BYTES {
+                    return Err("Checkpoint chunk too large".into());
+                }
+                self.events.send(ServiceEvent::Checkpoint {
+                    pane: self.events.pane,
+                    part,
+                });
+                Ok(Some(done))
             }
-            _ => {
-                let part = field("checkpoint").as_object().ok_or("Invalid checkpoint part")?;
-                let name = part.get("part").and_then(Value::as_str);
-                if name == Some("begin") {
-                    let header = terminal_size(&part["cols"], &part["rows"]);
-                    if self.live || self.checkpoint.is_some() || header.is_none() {
-                        return Err("Invalid checkpoint header".into());
-                    }
-                    self.checkpoint = Some(Box::new(Checkpoint::begin(part, self.history)?));
-                    return Ok(Some(done));
+            Checkpoint::End { footer } => {
+                if !self.in_checkpoint {
+                    return Err("Missing checkpoint header".into());
                 }
-                let checkpoint = self.checkpoint.as_mut().ok_or("Missing checkpoint header")?;
-                match name {
-                    Some("links") => checkpoint.links(part)?,
-                    Some("lines") => checkpoint.lines(part)?,
-                    Some("end") => self.end()?,
-                    _ => return Err("Invalid checkpoint part".into()),
+                if footer.len() > MAX_CHECKPOINT_CHUNK_BYTES {
+                    return Err("Checkpoint footer too large".into());
                 }
-                if name != Some("end") {
-                    return Ok(Some(done));
-                }
+                self.in_checkpoint = false;
+                self.live = true;
+                self.events.send(ServiceEvent::Checkpoint {
+                    pane: self.events.pane,
+                    part,
+                });
+                self.barrier(done);
+                Ok(None)
             }
         }
-        self.barrier(done, "barrier", json!({}));
-        Ok(None)
     }
 
-    /// The whole checkpoint has arrived: rebuild the pane's screen from it. Text and
-    /// renditions go out as output, links and the exact cursor as their own events.
-    fn end(&mut self) -> Result<(), &'static str> {
-        let checkpoint = *self.checkpoint.take().expect("a checkpoint");
-        let Checkpoint { cols, rows, state, serializers: [normal, alt], links, uris, .. } = checkpoint;
-        let attributes = state.attributes.style();
-        let cursor = |buffer: Buffer| {
-            let b = state.buffer(buffer);
-            (b.ybase + b.y, b.x)
-        };
-        let normal = normal.expect("the normal buffer is written");
-        let normal = normal.finish(cursor(Buffer::Normal), attributes).ok_or("Invalid checkpoint length")?;
-        let alt = match alt {
-            Some(mut alt) => {
-                // xterm fills an alternate buffer that has no rows when it switches to it.
-                if alt.is_empty() {
-                    for _ in 0..rows {
-                        alt.push(Row { cells: vec![Cell::blank(); cols], wrapped: false });
-                    }
-                }
-                Some(alt.finish(cursor(Buffer::Alt), attributes).ok_or("Invalid checkpoint length")?)
-            }
-            None => None,
-        };
-        self.emit("reset", json!({ "cols": cols, "rows": rows }));
-        let metadata = |buffer: Buffer| {
-            let b = state.buffer(buffer);
-            self.bytes(buffer_controls(&state, b, cols, rows).as_bytes());
-            // Link URIs are metadata, never terminal escapes.
-            for chunk in links[buffer as usize].chunks(256) {
-                let cells: Vec<Value> = chunk
-                    .iter()
-                    .filter_map(|&(line, col, id)| {
-                        let uri =
-                            uris.get(&u64::from(id)).filter(|u| !u.is_empty() && utf16_len(u) <= MAX_LINK)?;
-                        Some(json!([line - b.ybase, col, id.to_string(), uri]))
-                    })
-                    .collect();
-                self.emit("links", json!({ "cells": cells }));
-            }
-            self.emit("cursor", json!({ "x": b.x, "y": b.y }));
-        };
-        let modes = modes(&state);
-        match alt {
-            Some(alt) => {
-                self.bytes(normal.as_bytes());
-                metadata(Buffer::Normal);
-                self.bytes(format!("\x1b[?1049h\x1b[H{alt}{modes}").as_bytes());
-            }
-            None => self.bytes((normal + &modes).as_bytes()),
+    /// Geometry change after restore.
+    pub fn geometry(&mut self, cols: u16, rows: u16, done: Done) -> Result<(), String> {
+        if !self.live || !valid_terminal_size(cols, rows) {
+            return Err("Invalid terminal geometry".into());
         }
-        metadata(state.active);
-        self.bytes(terminal_controls(&state).as_bytes());
-        if truthy(state.dec.get("origin")) {
-            self.bytes(b"\x1b[?6h");
-            let active = state.buffer(state.active);
-            self.emit("cursor", json!({ "x": active.x, "y": active.y }));
+        self.events.send(ServiceEvent::Geometry {
+            pane: self.events.pane,
+            cols,
+            rows,
+        });
+        self.barrier(done);
+        Ok(())
+    }
+
+    /// Clear screen request after restore.
+    pub fn clear(&mut self, done: Done) -> Result<(), String> {
+        if !self.live {
+            return Err("Unexpected clear".into());
         }
-        self.live = true;
+        self.events.send(ServiceEvent::Clear {
+            pane: self.events.pane,
+        });
+        self.barrier(done);
         Ok(())
     }
 
@@ -205,7 +181,7 @@ impl Rendering {
         if !self.live {
             return Err("Incomplete terminal checkpoint".into());
         }
-        self.barrier(done, "barrier", json!({}));
+        self.barrier(done);
         Ok(())
     }
 }

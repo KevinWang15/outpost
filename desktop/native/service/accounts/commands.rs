@@ -5,12 +5,15 @@ use super::{
     api,
     auth::{Entry, SessionChoice, parse_entry, random_uuid, saved_session, server_origin, valid_uuid},
     prefs::{NotificationLevel, Preferences, scrollback_lines},
-    sessions::{Change, EditForm, NewForm},
+    sessions::{
+        Change, EditForm, EditingSession, NewForm, local_read_source, local_session_source,
+        local_start_command,
+    },
 };
 use crate::service::{
     ServiceError,
     error::Result,
-    types::{SessionRef, is_harness_id},
+    types::{HarnessId, SessionRef},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -103,7 +106,8 @@ enum Command {
     },
     /// Answered as `startCommand` with the same `seq`, so a slower answer never
     /// replaces a newer one.
-    StartCommand {
+    #[serde(rename = "startCommand")]
+    PreviewStart {
         pane: u64,
         seq: u64,
         tool: String,
@@ -282,7 +286,7 @@ impl Accounts {
             Command::SaveSession { pane, form, source } => {
                 let change = match source {
                     Some(source) => Change::Source(source),
-                    None => Change::Form(form),
+                    None => Change::Form(Box::new(form)),
                 };
                 self.save_session(pane, change).await?
             }
@@ -299,26 +303,29 @@ impl Accounts {
                     .terminate(&session.target_id, &session.session_id)
                     .await?;
             }
-            Command::StartCommand { pane, seq, tool, conversation, draft } => {
-                if !is_harness_id(&tool) {
+            Command::PreviewStart { pane, seq, tool, conversation, draft } => {
+                let Some(harness) = HarnessId::from_str_id(&tool) else {
                     return Ok(());
-                }
-                let session = self.panes().session(pane)?;
-                let start = self
-                    .session_server(&session.server, &session.account_id)?
-                    .start_command(&tool, &conversation, serde_json::to_value(draft)?)
-                    .await?;
+                };
+                let _ = self.panes().session(pane)?;
+                let start = local_start_command(
+                    harness,
+                    &conversation,
+                    &draft.instructions,
+                    &draft.model,
+                    &draft.args,
+                );
                 let event = json!({ "pane": pane, "seq": seq, "command": start.command, "note": start.note });
                 self.outbox.emit("startCommand", event);
             }
             Command::SessionSource { pane, form } => {
-                let session = self.panes().session(pane)?;
-                let source = self.session_server(&session.server, &session.account_id)?.source(&form).await?;
+                let _ = self.panes().session(pane)?;
+                let source = local_session_source(&form)?;
                 self.outbox.emit("sessionSource", json!({ "pane": pane, "source": source }));
             }
             Command::ReadSessionSource { pane, source } => {
-                let session = self.panes().session(pane)?;
-                let form = self.session_server(&session.server, &session.account_id)?.read_source(&source).await?;
+                let _ = self.panes().session(pane)?;
+                let form = local_read_source(&source)?;
                 let mut event = serde_json::to_value(form)?;
                 event["pane"] = json!(pane);
                 self.outbox.emit("sessionSourceRead", event);
@@ -432,12 +439,12 @@ impl Accounts {
     /// Save Edit session against the revision it loaded, and ask a running session
     /// whether to restart now, showing what the restart runs.
     async fn save_session(&self, pane: u64, change: Change) -> Result<()> {
-        let revision = self.state().editing.get(&pane).copied();
-        let revision = revision.ok_or_else(|| ServiceError::new("Open Edit session again to save it."))?;
+        let editing = self.state().editing.get(&pane).cloned();
+        let editing = editing.ok_or_else(|| ServiceError::new("Open Edit session again to save it."))?;
         let session = self.panes().session(pane)?;
         let saved = self
             .session_server(&session.server, &session.account_id)?
-            .save(&session.target_id, &session.session_id, revision, change)
+            .save(&session.target_id, &session.session_id, &editing, change)
             .await?;
         self.state().editing.remove(&pane);
         self.outbox.emit("session", json!({ "pane": pane, "title": saved.name, "tool": saved.tool }));
@@ -583,8 +590,8 @@ impl Accounts {
             }
             None => None,
         };
-        let request = form.request(fork);
-        let key = serde_json::to_string(&json!([origin, account_id, target, request]))?;
+        let input = form.to_input(fork)?;
+        let key = serde_json::to_string(&json!([origin, account_id, target, input]))?;
         let request_id = {
             let mut state = self.state();
             let fresh = || Creation {
@@ -599,7 +606,7 @@ impl Accounts {
             }
             creation.id.clone()
         };
-        let created = server.create(&target, request, &request_id).await?;
+        let created = server.create(&target, &input, &request_id).await?;
         self.open(&created.session, Some(window), None).await?;
         self.state().creations.remove(&window);
         Ok(())
@@ -615,7 +622,13 @@ impl Accounts {
             .await?;
         let (taken, machine) = {
             let mut state = self.state();
-            state.editing.insert(pane, loaded.revision);
+            state.editing.insert(
+                pane,
+                EditingSession {
+                    revision: loaded.revision,
+                    baseline: loaded.baseline,
+                },
+            );
             let here: Vec<&SessionChoice> = state
                 .catalogue
                 .iter()

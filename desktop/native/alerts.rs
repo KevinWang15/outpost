@@ -93,14 +93,13 @@ impl AlertManager {
         manager.on_dismiss(|toast_id, cx| {
             if cx.has_global::<Self>() {
                 let alerts = cx.global_mut::<Self>();
-                if let Some(key) = alerts.by_id.remove(&toast_id) {
-                    if alerts
+                if let Some(key) = alerts.by_id.remove(&toast_id)
+                    && alerts
                         .by_key
                         .get(&key)
                         .is_some_and(|entry| entry.toast_id == toast_id)
-                    {
-                        alerts.by_key.remove(&key);
-                    }
+                {
+                    alerts.by_key.remove(&key);
                 }
             }
         });

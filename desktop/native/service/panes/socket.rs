@@ -13,6 +13,7 @@ use crate::service::{
     ServiceError,
     types::{DesktopLaunch, Scrollback},
 };
+use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{
@@ -55,7 +56,7 @@ const NOT_CONNECTED: &str = "The terminal is not connected. Your draft is kept."
 pub enum WireEvent {
     Opened,
     Text(String),
-    Binary(Vec<u8>),
+    Binary(Bytes),
     /// The close code (1006 when the connection failed) and reason.
     Closed(u16, String),
 }
@@ -94,7 +95,6 @@ pub struct Socket {
     started: bool,
     allow_start: bool,
     ready: bool,
-    pub(super) strict_image_paste: bool,
     ready_at: Option<Instant>,
     received_at: Instant,
     requested_size: Option<(u16, u16)>,
@@ -146,7 +146,6 @@ impl Socket {
             started: false,
             allow_start: true,
             ready: false,
-            strict_image_paste: false,
             ready_at: None,
             received_at: Instant::now(),
             requested_size: None,
@@ -248,7 +247,7 @@ impl Pane {
         self.socket.ready = false;
         self.socket.requested_size = None;
         let requested = self.socket.scrollback;
-        self.rendering.begin(requested);
+        self.rendering.begin();
         self.socket.wire = Some(Wire {
             id,
             frames,
@@ -685,7 +684,7 @@ impl Pane {
             WireEvent::Binary(bytes) => {
                 self.socket.received_at = Instant::now();
                 let done = Done::Rendered { attempt, length: bytes.len() };
-                if let Err(reason) = self.rendering.output(&bytes, done) {
+                if let Err(reason) = self.rendering.output(bytes, done) {
                     self.fail(reason);
                 }
             }
@@ -717,20 +716,36 @@ impl Pane {
                 self.socket.token = hello.resume.clone();
                 self.on_hello(hello);
             }
-            Server::Screen(message) => {
-                if message["type"] == "restore"
-                    && let Some(wire) = self.socket.wire.as_mut()
-                {
+            Server::Restore(part) => {
+                if let Some(wire) = self.socket.wire.as_mut() {
                     wire.last_restore_at = self.socket.received_at;
                 }
-                match self.rendering.restore(&message, Done::Rendered { attempt, length: text.len() }) {
+                match self
+                    .rendering
+                    .restore_checkpoint(part, Done::Rendered { attempt, length: text.len() })
+                {
                     Ok(Some(done)) => self.done(done),
                     Ok(None) => {}
                     Err(reason) => self.fail(reason),
                 }
             }
-            Server::Ready { strict_image_paste } => {
-                self.socket.strict_image_paste = strict_image_paste;
+            Server::Geometry { cols, rows } => {
+                if let Err(reason) =
+                    self.rendering
+                        .geometry(cols, rows, Done::Rendered { attempt, length: text.len() })
+                {
+                    self.fail(reason);
+                }
+            }
+            Server::Clear => {
+                if let Err(reason) =
+                    self.rendering
+                        .clear(Done::Rendered { attempt, length: text.len() })
+                {
+                    self.fail(reason);
+                }
+            }
+            Server::Ready => {
                 if let Err(reason) = self.rendering.flush(Done::Ready { attempt }) {
                     self.fail(reason);
                 }
@@ -804,7 +819,7 @@ async fn run_wire(
         while let Some(Ok(message)) = stream.next().await {
             match message {
                 Message::Text(text) => report(WireEvent::Text(text.as_str().to_owned())),
-                Message::Binary(bytes) => report(WireEvent::Binary(bytes.into())),
+                Message::Binary(bytes) => report(WireEvent::Binary(bytes)),
                 Message::Close(Some(frame)) => closed = (frame.code.into(), frame.reason.as_str().to_owned()),
                 Message::Close(None) => closed = (1005, String::new()),
                 Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}

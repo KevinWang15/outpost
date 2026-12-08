@@ -1,15 +1,19 @@
 //! Per-pane SSH bridge session + flow-controlled image paste state machine.
 
-use super::protocol::{
-    DEFAULT_IMAGE_CHUNK_BYTES, IMAGE_WINDOW_CHUNKS, SshDesktopMessage, SshRemoteMessage,
-    encode_ssh_bridge_input,
-};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use outpost_protocol::{
+    files::ImageMediaType,
+    osc::{
+        SSH_IMAGE_CHUNK_BYTES, SshDesktopMessage, SshRemoteMessage, encode_ssh_bridge_input,
+    },
+    terminal::{ImagePasteDelivery, ImagePasteMode},
+};
+
+const IMAGE_WINDOW_CHUNKS: usize = 4;
 
 struct ActiveTransfer {
     id: String,
     bytes: Vec<u8>,
-    as_path: bool,
     chunk_size: usize,
     acked: usize,
     sent: usize,
@@ -29,7 +33,6 @@ pub struct SshBridgeActions {
 #[derive(Default)]
 pub struct SshBridgePane {
     session_nonce: Option<String>,
-    strict_image_paste: bool,
     transfer: Option<ActiveTransfer>,
     serial: u64,
     timeout_serial: u64,
@@ -63,9 +66,9 @@ impl SshBridgePane {
         let Some(nonce) = &self.session_nonce else {
             return Err("No SSH coding session is active in this terminal.".into());
         };
-        if !as_path && !self.strict_image_paste {
-            return Err("Update the SSH machine service and reopen this coding session to paste images.".into());
-        }
+        let Some(mime) = ImageMediaType::from_mime(mime) else {
+            return Err("That is not a PNG, JPEG, GIF, or WebP image.".into());
+        };
         if self.transfer.is_some() {
             return Err("Wait for the previous image to finish.".into());
         }
@@ -74,18 +77,22 @@ impl SshBridgePane {
         let size = bytes.len();
         let frame = encode_ssh_bridge_input(&SshDesktopMessage::ImgBegin {
             v: 1,
-            session: nonce,
-            id: &id,
+            session: nonce.clone(),
+            id: id.clone(),
             mime,
             size,
-            mode: if as_path { "path" } else { "attachment" },
-        });
+            mode: if as_path {
+                ImagePasteMode::Path
+            } else {
+                ImagePasteMode::Attachment
+            },
+        })
+        .into_bytes();
         let timeout_token = self.next_timeout_token();
         self.transfer = Some(ActiveTransfer {
             id,
             bytes,
-            as_path,
-            chunk_size: DEFAULT_IMAGE_CHUNK_BYTES,
+            chunk_size: SSH_IMAGE_CHUNK_BYTES,
             acked: 0,
             sent: 0,
             timeout_token,
@@ -111,8 +118,9 @@ impl SshBridgePane {
         }
         let cancel = encode_ssh_bridge_input(&SshDesktopMessage::ImgCancel {
             v: 1,
-            id: &transfer.id,
-        });
+            id: transfer.id,
+        })
+        .into_bytes();
         Some((
             Some(cancel),
             "Image upload timed out. Try pasting again.".into(),
@@ -122,12 +130,11 @@ impl SshBridgePane {
     pub fn handle_remote(&mut self, msg: SshRemoteMessage) -> SshBridgeActions {
         let mut actions = SshBridgeActions::default();
         match msg {
-            SshRemoteMessage::Ready { session, strict_image_paste, .. } => {
-                self.strict_image_paste = strict_image_paste;
+            SshRemoteMessage::Ready { session, .. } => {
                 self.transfer = None;
                 self.session_nonce = Some(session);
             }
-            SshRemoteMessage::Bye { session } => {
+            SshRemoteMessage::Bye { session, .. } => {
                 if self.session_nonce.as_deref() == Some(session.as_str()) {
                     self.session_nonce = None;
                     if self.transfer.take().is_some() {
@@ -137,7 +144,7 @@ impl SshBridgePane {
                     actions.clear_activity = true;
                 }
             }
-            SshRemoteMessage::Shell => {
+            SshRemoteMessage::Shell { .. } => {
                 // The remote shell prompt regained control (e.g. after SIGKILL on the wrapper).
                 if self.session_nonce.take().is_some() {
                     if self.transfer.take().is_some() {
@@ -151,6 +158,7 @@ impl SshBridgePane {
                 id,
                 next,
                 chunk_size,
+                ..
             } => {
                 let Some(transfer) = self.transfer.as_mut() else {
                     return actions;
@@ -159,7 +167,7 @@ impl SshBridgePane {
                     return actions;
                 }
                 if let Some(sz) = chunk_size {
-                    transfer.chunk_size = sz.clamp(512, DEFAULT_IMAGE_CHUNK_BYTES);
+                    transfer.chunk_size = sz.clamp(512, SSH_IMAGE_CHUNK_BYTES);
                 }
                 transfer.acked = transfer.acked.max(next.min(transfer.bytes.len()));
                 let window = transfer.chunk_size * IMAGE_WINDOW_CHUNKS;
@@ -168,17 +176,17 @@ impl SshBridgePane {
                 {
                     let end = (transfer.sent + transfer.chunk_size).min(transfer.bytes.len());
                     let data = STANDARD.encode(&transfer.bytes[transfer.sent..end]);
-                    actions.send_frames.push(encode_ssh_bridge_input(
-                        &SshDesktopMessage::ImgData {
+                    actions.send_frames.push(
+                        encode_ssh_bridge_input(&SshDesktopMessage::ImgData {
                             v: 1,
-                            id: &transfer.id,
+                            id: transfer.id.clone(),
                             offset: transfer.sent,
-                            data: &data,
-                        },
-                    ));
+                            data,
+                        })
+                        .into_bytes(),
+                    );
                     transfer.sent = end;
                 }
-                // Advance the timeout token so any earlier handshake or chunk timer is invalidated.
                 let timeout = if transfer.sent >= transfer.bytes.len() {
                     std::time::Duration::from_secs(15)
                 } else {
@@ -193,9 +201,9 @@ impl SshBridgePane {
             SshRemoteMessage::ImgDone {
                 id,
                 ok,
-                mode,
                 delivery,
                 message,
+                ..
             } => {
                 let matches = self.transfer.as_ref().is_some_and(|t| t.id == id);
                 if !matches {
@@ -203,7 +211,7 @@ impl SshBridgePane {
                 }
                 self.transfer.take();
                 if ok {
-                    let pasted_path = delivery.as_deref() == Some("path") || mode.as_deref() == Some("path");
+                    let pasted_path = delivery == Some(ImagePasteDelivery::Path);
                     actions.notice = Some(if pasted_path {
                         "Image path pasted".into()
                     } else {
@@ -221,6 +229,7 @@ impl SshBridgePane {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use outpost_protocol::harness::HarnessId;
 
     #[test]
     fn chunked_sliding_window_paste_succeeds_and_shell_clears_session() {
@@ -228,10 +237,10 @@ mod tests {
         assert!(!pane.is_active());
 
         pane.handle_remote(SshRemoteMessage::Ready {
+            v: 1,
             session: "nonce1".into(),
-            tool: "claude".into(),
+            tool: HarnessId::Claude,
             clipboard: true,
-            strict_image_paste: true,
         });
         assert!(pane.is_active());
 
@@ -243,6 +252,7 @@ mod tests {
 
         // Initial ack with 16 KiB chunks fills a 4-chunk window (all 4 chunks for 50 KiB).
         let actions = pane.handle_remote(SshRemoteMessage::ImgAck {
+            v: 1,
             id: "img-1".into(),
             next: 0,
             chunk_size: Some(16_384),
@@ -257,10 +267,10 @@ mod tests {
         assert!(pane.has_transfer());
 
         let done = pane.handle_remote(SshRemoteMessage::ImgDone {
+            v: 1,
             id: "img-1".into(),
             ok: true,
-            mode: Some("attachment".into()),
-            delivery: Some("clipboard".into()),
+            delivery: Some(ImagePasteDelivery::Clipboard),
             message: None,
         });
         assert_eq!(done.notice.as_deref(), Some("Image attached"));
@@ -269,10 +279,10 @@ mod tests {
         // Path delivery for a normal attachment paste reports Image path pasted without error.
         let (_hs_path, _) = pane.begin_paste("image/png", vec![2; 1024], false).unwrap();
         let done_path = pane.handle_remote(SshRemoteMessage::ImgDone {
+            v: 1,
             id: "img-2".into(),
             ok: true,
-            mode: Some("attachment".into()),
-            delivery: Some("path".into()),
+            delivery: Some(ImagePasteDelivery::Path),
             message: None,
         });
         assert_eq!(done_path.notice.as_deref(), Some("Image path pasted"));
@@ -281,6 +291,7 @@ mod tests {
         // If ImgDone never arrives, only the latest timeout token cancels the transfer.
         let (hs2, _) = pane.begin_paste("image/png", vec![1; 1024], false).unwrap();
         let ack2 = pane.handle_remote(SshRemoteMessage::ImgAck {
+            v: 1,
             id: "img-3".into(),
             next: 0,
             chunk_size: Some(16_384),
@@ -292,7 +303,7 @@ mod tests {
         assert!(err.contains("timed out"));
 
         // Shell prompt clears active wrapper state (SIGKILL recovery).
-        let shell = pane.handle_remote(SshRemoteMessage::Shell);
+        let shell = pane.handle_remote(SshRemoteMessage::Shell { v: 1 });
         assert!(shell.clear_activity);
         assert!(!pane.is_active());
     }

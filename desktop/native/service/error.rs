@@ -55,4 +55,17 @@ impl From<anyhow::Error> for ServiceError {
     }
 }
 
+impl From<outpost_protocol::error::ValidationError> for ServiceError {
+    fn from(error: outpost_protocol::error::ValidationError) -> Self {
+        let mut out = Self::new(error.message).with_status(400);
+        if let Some(field) = error.details.field {
+            out = out.with_field(field.as_str());
+        }
+        if let Some(code) = error.details.code {
+            out = out.with_code(code.as_str());
+        }
+        out
+    }
+}
+
 pub type Result<T> = std::result::Result<T, ServiceError>;

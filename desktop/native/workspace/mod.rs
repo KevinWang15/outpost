@@ -35,6 +35,7 @@ use crate::{
     prefs::{NotificationLevel, Preferences},
     terminal::{ConnectionState, Pane, PaneChanged, SearchOptions},
 };
+#[cfg(feature = "ui-tests")]
 use base64::{Engine, engine::general_purpose::STANDARD};
 use drag::{DragLabel, DragState};
 use gpui::components::InputEvent;

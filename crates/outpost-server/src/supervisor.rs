@@ -7,7 +7,7 @@
 use crate::db::ensure_private_dir;
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 pub const LOCK_HELD_EXIT_CODE: i32 = 75;
@@ -20,7 +20,8 @@ pub struct SuperviseOptions {
 }
 
 /// Run the local server supervision loop (blocking). Never returns `Ok(0)` unless the child
-/// server exited cleanly with code 0. Returns `Ok(75)` if another supervisor holds the lock.
+/// server exited cleanly with code 0 or a termination signal was received. Returns `Ok(75)` if
+/// another supervisor holds the lock.
 pub fn run_supervise_local(opts: SuperviseOptions) -> anyhow::Result<i32> {
     ensure_private_dir(&opts.data_dir)?;
     let aio_dir = opts.data_dir.join("all-in-one");
@@ -48,21 +49,42 @@ pub fn run_supervise_local(opts: SuperviseOptions) -> anyhow::Result<i32> {
     let exe_dir = exe.parent().map(Path::to_path_buf);
 
     let asset_dir = opts.machine_assets_dir.or_else(|| {
-        exe_dir
-            .as_ref()
-            .map(|d| d.join("machine"))
-            .filter(|p| p.is_dir())
+        exe_dir.as_ref().and_then(|d| {
+            [d.join("machine-assets"), d.join("machine")]
+                .into_iter()
+                .find(|p| p.is_dir())
+        })
     });
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let code = rt.block_on(supervise_loop(exe, opts.data_dir, opts.port, asset_dir, opts.client_dir))?;
+    // Keep lock_file open until after the child server has exited.
+    drop(lock_file);
+    Ok(code)
+}
+
+async fn supervise_loop(
+    exe: PathBuf,
+    data_dir: PathBuf,
+    port: u16,
+    asset_dir: Option<PathBuf>,
+    client_dir: Option<PathBuf>,
+) -> anyhow::Result<i32> {
+    #[cfg(unix)]
+    let mut sigterm =
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
 
     loop {
         let started = Instant::now();
-        let mut cmd = Command::new(&exe);
-        if let Some(ref cdir) = opts.client_dir {
+        let mut cmd = tokio::process::Command::new(&exe);
+        if let Some(ref cdir) = client_dir {
             cmd.arg("--client-dir").arg(cdir);
         }
         cmd.env("OUTPOST_MODE", "local")
-            .env("PORT", opts.port.to_string())
-            .env("OUTPOST_DATA_DIR", &opts.data_dir)
+            .env("PORT", port.to_string())
+            .env("OUTPOST_DATA_DIR", &data_dir)
             .env_remove("OUTPOST_MACHINE_ORIGIN")
             .env_remove("OUTPOST_TRUST_PROXY")
             .env_remove("HOST")
@@ -74,19 +96,85 @@ pub fn run_supervise_local(opts: SuperviseOptions) -> anyhow::Result<i32> {
         }
         #[cfg(windows)]
         {
-            use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
 
-        let status = cmd.status()?;
-        if status.success() {
-            return Ok(0);
+        let mut child = cmd.spawn()?;
+        let stop = async {
+            let ctrl_c = tokio::signal::ctrl_c();
+            tokio::select! {
+                _ = ctrl_c => {}
+                _ = async {
+                    #[cfg(unix)]
+                    if let Some(ref mut s) = sigterm {
+                        s.recv().await;
+                    } else {
+                        std::future::pending::<()>().await;
+                    }
+                    #[cfg(not(unix))]
+                    std::future::pending::<()>().await;
+                } => {}
+            }
+        };
+
+        tokio::select! {
+            res = child.wait() => {
+                let status = res?;
+                if status.success() {
+                    return Ok(0);
+                }
+                // Surface startup/configuration errors immediately; only restart after stable runtime.
+                if started.elapsed() < Duration::from_secs(10) {
+                    return Ok(status.code().unwrap_or(1));
+                }
+            }
+            _ = stop => {
+                terminate_child(&mut child).await;
+                return Ok(0);
+            }
         }
-        // Surface startup/configuration errors immediately; only restart after stable runtime.
-        if started.elapsed() < Duration::from_secs(10) {
-            return Ok(status.code().unwrap_or(1));
+
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(3)) => {}
+            _ = async {
+                let ctrl_c = tokio::signal::ctrl_c();
+                tokio::select! {
+                    _ = ctrl_c => {}
+                    _ = async {
+                        #[cfg(unix)]
+                        if let Some(ref mut s) = sigterm {
+                            s.recv().await;
+                        } else {
+                            std::future::pending::<()>().await;
+                        }
+                        #[cfg(not(unix))]
+                        std::future::pending::<()>().await;
+                    } => {}
+                }
+            } => return Ok(0),
         }
-        std::thread::sleep(Duration::from_secs(3));
+    }
+}
+
+async fn terminate_child(child: &mut tokio::process::Child) {
+    #[cfg(unix)]
+    if let Some(pid) = child.id() {
+        // SAFETY: sending SIGTERM to our direct child PID.
+        unsafe {
+            libc::kill(pid as libc::pid_t, libc::SIGTERM);
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = child.start_kill();
+    }
+
+    if tokio::time::timeout(Duration::from_secs(10), child.wait())
+        .await
+        .is_err()
+    {
+        let _ = child.kill().await;
+        let _ = child.wait().await;
     }
 }

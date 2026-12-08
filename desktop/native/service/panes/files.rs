@@ -5,13 +5,14 @@
 use super::{
     Answer, Guard, Link, Work,
     protocol::{
-        FILE_CHUNK, IMAGE_MEDIA_TYPES, MAX_IMAGE_BYTES, MAX_SESSION_FILES, MAX_UPLOAD_BYTES, PreviewKind, REQUEST_TIMEOUT,
-        SessionFile, image_problem, inline_image_id, integer, parse_session_file, shell_word, upload_problem,
-        uuid,
+        FILE_CHUNK, IMAGE_MEDIA_TYPES, MAX_IMAGE_BYTES, MAX_SESSION_FILES, MAX_UPLOAD_BYTES,
+        REQUEST_TIMEOUT, SessionFile, image_problem, inline_image_id, integer, parse_session_file,
+        preview_kind_of, preview_limit_of, shell_word, upload_problem, uuid,
     },
 };
-use crate::service::ServiceError;
+use crate::service::{ServiceError, ServiceEvent};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use bytes::Bytes;
 use futures_util::{
     FutureExt,
     future::{Shared, join_all},
@@ -270,23 +271,26 @@ pub fn preview(link: Link, cache: &Arc<FileCache>, file: Value) -> Work {
         Ok(file) => file,
         Err(error) => return Box::pin(std::future::ready(Err(error))),
     };
-    let kind = PreviewKind::of(&file.name, &file.media_type);
+    let kind = preview_kind_of(&file.name, &file.media_type);
     let read = match kind {
-        Some(kind) if file.size <= kind.limit() => Ok(cache.read(file.clone())),
+        Some(kind) if file.size <= preview_limit_of(kind) => Ok((kind, cache.read(file.clone()))),
         Some(_) => Err(ServiceError::new("This file is too large to preview.")),
         None => Err(ServiceError::new("Preview not supported.")),
     };
     Box::pin(async move {
-        let bytes = match read {
-            Ok(read) => read.await,
+        let loaded = match read {
+            Ok((kind, read)) => read.await.map(|bytes| (kind, bytes)),
             Err(error) => Err(error),
         };
         if link.current() {
-            match bytes {
-                Ok(bytes) => link.emit(
-                    "preview",
-                    json!({ "id": file.id, "kind": kind, "mime": file.media_type, "data": STANDARD.encode(&*bytes) }),
-                ),
+            match loaded {
+                Ok((kind, bytes)) => link.send(ServiceEvent::Preview {
+                    pane: link.events.pane,
+                    id: file.id,
+                    kind,
+                    mime: file.media_type,
+                    data: Bytes::copy_from_slice(&bytes),
+                }),
                 Err(error) => link.emit("previewFailed", json!({ "id": file.id, "message": error.message })),
             }
         }
@@ -367,10 +371,12 @@ pub fn inline_image(link: Link, attempt: Option<u64>, id: Value) -> Work {
     };
     Box::pin(async move {
         match read_inline_image(&link, attempt, &id).await {
-            Ok((mime, bytes)) => link.emit_if_current(
-                "inlineImage",
-                json!({ "id": id, "mime": mime, "data": STANDARD.encode(bytes) }),
-            ),
+            Ok((mime, bytes)) => link.send_if_current(ServiceEvent::InlineImage {
+                pane: link.events.pane,
+                id,
+                mime,
+                data: Bytes::from(bytes),
+            }),
             Err(error) => link.emit_if_current(
                 "inlineImageFailed",
                 json!({ "id": id, "retryable": matches!(error, InlineImageError::Transient) }),
@@ -453,7 +459,7 @@ pub async fn paste_image(
         Some(Guard { attempt, error: "The terminal changed before the image was pasted. Attach it again." });
     let message = json!({ "type": "image-paste", "transfer": transfer, "mode": mode });
     let reply = link.request(message, guard, REQUEST_TIMEOUT).await?.check("")?;
-    if reply.delivery.as_deref() == Some("path") || reply.mode.as_deref() == Some("path") {
+    if reply.delivery.as_deref() == Some("path") {
         return Ok("path".into());
     }
     Ok("attachment".into())

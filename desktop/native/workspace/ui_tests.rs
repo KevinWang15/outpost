@@ -1097,9 +1097,13 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
     test.update_window(remote_window.into(), |root, w, cx| {
         root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
             let pane = requested["pane"].as_u64().unwrap();
-            s.event(
-                json!({"event":"inlineImage","pane":pane,"id":IMAGE,"mime":"image/png",
-                       "data":base64::engine::general_purpose::STANDARD.encode(png.get_ref())}),
+            s.service_event(
+                crate::service::ServiceEvent::InlineImage {
+                    pane,
+                    id: IMAGE.into(),
+                    mime: "image/png".into(),
+                    data: bytes::Bytes::copy_from_slice(png.get_ref()),
+                },
                 w,
                 cx,
             );
@@ -1161,8 +1165,9 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         assert_eq!(s.files.view.map(|v| v.natural), Some(size(8., 6.)));
         w.draw(cx).clear(cx);
     })?;
+    type Point2 = (f32, f32);
     // Where the 8 x 6 image is drawn, and the stage's center, in device pixels.
-    let placed = |test: &mut HeadlessAppContext| -> anyhow::Result<(Option<(f32, f32)>, (f32, f32))> {
+    let placed = |test: &mut HeadlessAppContext| -> anyhow::Result<(Option<Point2>, Point2)> {
         let (bounds, scale) = test.update_window(remote_window.into(), |root, w, cx| {
             let stage = root.downcast::<Workspace>().unwrap().read(cx).files.stage;
             (stage.expect("the viewer measured its stage"), w.scale_factor())
@@ -1250,8 +1255,16 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         .expect("painting a managed Kitty preview must ask the session for its bytes");
     test.update_window(remote_window.into(), |root, w, cx| {
         root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
-            s.event(json!({"event":"inlineImage","pane":requested["pane"],"id":PREVIEW,
-                           "mime":"image/png","data":encoded}), w, cx);
+            s.service_event(
+                crate::service::ServiceEvent::InlineImage {
+                    pane: requested["pane"].as_u64().unwrap(),
+                    id: PREVIEW.into(),
+                    mime: "image/png".into(),
+                    data: bytes::Bytes::copy_from_slice(preview.get_ref()),
+                },
+                w,
+                cx,
+            );
         });
     })?;
     assert!(preview_visible(&mut test)?);
@@ -1375,13 +1388,23 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         // Completing one fetch unlocks the 3rd queued image on the next draw.
         test.update_window(remote_window.into(), |root, w, cx| {
             root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
-                s.event(
-                    json!({"event":"inlineImage","pane":2,"id":RETRY_A,"mime":"image/png","data":encoded}),
+                s.service_event(
+                    crate::service::ServiceEvent::InlineImage {
+                        pane: 2,
+                        id: RETRY_A.into(),
+                        mime: "image/png".into(),
+                        data: bytes::Bytes::copy_from_slice(preview.get_ref()),
+                    },
                     w,
                     cx,
                 );
-                s.event(
-                    json!({"event":"inlineImage","pane":2,"id":RETRY_B,"mime":"image/png","data":encoded}),
+                s.service_event(
+                    crate::service::ServiceEvent::InlineImage {
+                        pane: 2,
+                        id: RETRY_B.into(),
+                        mime: "image/png".into(),
+                        data: bytes::Bytes::copy_from_slice(preview.get_ref()),
+                    },
                     w,
                     cx,
                 );
@@ -1393,8 +1416,13 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         assert_eq!(drain_inline(), vec![RETRY_C]);
         test.update_window(remote_window.into(), |root, w, cx| {
             root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
-                s.event(
-                    json!({"event":"inlineImage","pane":2,"id":RETRY_C,"mime":"image/png","data":encoded}),
+                s.service_event(
+                    crate::service::ServiceEvent::InlineImage {
+                        pane: 2,
+                        id: RETRY_C.into(),
+                        mime: "image/png".into(),
+                        data: bytes::Bytes::copy_from_slice(preview.get_ref()),
+                    },
                     w,
                     cx,
                 );
@@ -3744,7 +3772,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             s.form.set_directory_silent("~/dev/new-project", cx);
             s.form.cancel_directory_lookups(false, cx);
         });
-        let created = |commands: &async_channel::Receiver<Value>| {
+        let created = |commands: &crate::bridge::RecordedCommands| {
             std::iter::from_fn(|| commands.try_recv().ok()).find(|c| c["op"] == "create")
         };
         let missing = json!({"event":"error","window":1,"code":"directory-missing","message":"The directory does not exist on this machine."});
@@ -4352,7 +4380,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         drop_files(&mut window, vec![dir.clone()]);
         window.read(|s, _| assert_eq!(s.dropped, vec![dir.clone()]));
         assert_eq!(
-            super::uploads::upload_size(&[dir.clone()]),
+            super::uploads::upload_size(std::slice::from_ref(&dir)),
             Err("Folders cannot be uploaded, only files.".into())
         );
         assert_eq!(super::uploads::upload_size(&[notes.clone(), report.clone()]), Ok(3005));

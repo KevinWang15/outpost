@@ -1162,7 +1162,7 @@ impl Workspace {
             return None;
         }
         let api_id = items(&self.form.options["providers"])
-            .into_iter()
+            .iter()
             .find(|p| strval(p, "id") == self.form.provider)
             .map(|p| strval(p, "api"))?;
         let tool_name = harness_label(&self.form.tool);
@@ -1952,7 +1952,7 @@ impl Workspace {
         let provider_problem = self.form.field_problem("provider", cx);
         let provider_warning = self.incompatible_provider_warning();
         let tool_protocol_hint = (!self.form.tool.is_empty())
-            .then(|| super::providers::tool_provider_hint(&self.form.tool, &tool_name));
+            .then(|| super::providers::tool_provider_hint(&self.form.tool, tool_name));
         let (provider_hint, provider_hint_color) = if let Some(warning) = provider_warning {
             (warning, 0xe3b341)
         } else if items(&self.form.options["providers"]).is_empty() && !self.form.options.is_null() {

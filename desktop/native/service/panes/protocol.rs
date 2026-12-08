@@ -1,61 +1,55 @@
-//! The terminal protocol between a pane and its server's terminal WebSocket
-//! (shared/protocol.ts), its limits, and the checks on what a server or machine
-//! sends: session activity, session files, signals, images and upload names.
-use crate::service::{ServiceError, types::Scrollback};
+//! The Terminal WebSocket v1 protocol between a pane and its server, backed by `outpost-protocol`.
+use crate::service::ServiceError;
+pub use outpost_protocol::{
+    files::{
+        MAX_IMAGE_BYTES, MAX_SESSION_FILES, MAX_UPLOAD_BYTES, PreviewKind,
+        TERMINAL_FILE_CHUNK as FILE_CHUNK, image_problem, is_session_file_id as inline_image_id,
+        is_valid_session_file_name as session_file_name,
+    },
+    terminal::{
+        Checkpoint, CloseReason, MAX_INPUT_MESSAGE_BYTES as MAX_INPUT_MESSAGE,
+        MAX_INPUT_QUEUE_BYTES as MAX_INPUT_QUEUE, TERMINAL_PROTOCOL_VERSION as PROTOCOL_VERSION,
+        valid_terminal_size,
+    },
+};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
-use std::{collections::HashMap, sync::LazyLock, time::Duration};
+use serde_json::Value;
+use std::time::Duration;
 
-/// Clients send `?protocol=`; a server closes any other version as `outdated`.
-pub const PROTOCOL_VERSION: u32 = 21;
-/// The largest binary input frame.
-pub const MAX_INPUT_MESSAGE: usize = 64 * 1024;
-/// How much a connection may have queued for the server before input is refused.
-pub const MAX_INPUT_QUEUE: usize = 2 * 1024 * 1024;
-/// File and image transfers move in chunks of this many bytes.
-pub const FILE_CHUNK: usize = 64 * 1024;
-/// A file uploaded from a terminal may be this large.
-pub const MAX_UPLOAD_BYTES: u64 = 512 * 1024 * 1024;
-pub const MAX_SESSION_FILES: usize = 100;
-pub const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 /// The largest message a server may send.
 pub const MAX_MESSAGE: usize = 8 * 1024 * 1024;
 pub const IMAGE_MEDIA_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
-/// How long a connection waits at each step (`terminalConnectionPolicy`).
+/// How long a connection waits at each step.
 pub mod policy {
+    use outpost_protocol::terminal::*;
     use std::time::Duration;
-    pub const CLIENT_ATTACH: Duration = Duration::from_secs(75);
-    pub const HEARTBEAT: Duration = Duration::from_secs(15);
-    pub const PROBE: Duration = Duration::from_secs(30);
-    pub const WAKE_PROBE: Duration = Duration::from_secs(5);
-    pub const RETRY_MAX: Duration = Duration::from_secs(30);
-    pub const STABLE: Duration = Duration::from_secs(30);
+    pub const CLIENT_ATTACH: Duration = Duration::from_millis(CLIENT_ATTACH_TIMEOUT_MS);
+    pub const HEARTBEAT: Duration = Duration::from_millis(HEARTBEAT_MS);
+    pub const PROBE: Duration = Duration::from_millis(PROBE_TIMEOUT_MS);
+    pub const WAKE_PROBE: Duration = Duration::from_millis(WAKE_PROBE_MS);
+    pub const RETRY_MAX: Duration = Duration::from_millis(RETRY_MAX_MS);
+    pub const STABLE: Duration = Duration::from_millis(STABLE_MS);
 }
 
 /// A request waits this long for its result, unless it says otherwise.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// The history lines a checkpoint may carry for a scrollback setting (`scrollbackLines`).
-pub fn scrollback_lines(scrollback: Option<Scrollback>) -> u64 {
-    match scrollback {
-        None => 10_000,
-        Some(Scrollback::Lines(lines)) => lines.into(),
-        Some(Scrollback::Unlimited) => 0x7fff_ffff - 200,
-    }
-}
-
 /// A JSON number that is an integer, as `Number.isInteger` sees it.
 pub fn integer(value: &Value) -> Option<i64> {
     value.as_i64().or_else(|| {
-        value.as_f64().filter(|f| f.fract() == 0.0 && f.abs() <= 9_007_199_254_740_991.0).map(|f| f as i64)
+        value
+            .as_f64()
+            .filter(|f| f.fract() == 0.0 && f.abs() <= 9_007_199_254_740_991.0)
+            .map(|f| f as i64)
     })
 }
 
-/// A terminal size the server accepts (`terminalSize`).
+/// A terminal size the server accepts.
 pub fn terminal_size(cols: &Value, rows: &Value) -> Option<(u16, u16)> {
     let (cols, rows) = (integer(cols)?, integer(rows)?);
-    ((2..=400).contains(&cols) && (2..=200).contains(&rows)).then_some((cols as u16, rows as u16))
+    let (c, r) = (u16::try_from(cols).ok()?, u16::try_from(rows).ok()?);
+    valid_terminal_size(c, r).then_some((c, r))
 }
 
 /// The length of a string as JavaScript counts it, in UTF-16 code units.
@@ -63,8 +57,7 @@ pub fn utf16_len(text: &str) -> usize {
     text.chars().map(char::len_utf16).sum()
 }
 
-/// A terminal launch or resume token: two base64url parts joined by a dot, at most 8 KiB
-/// (`validTerminalToken`).
+/// A terminal launch or resume token: two base64url parts joined by a dot, at most 8 KiB.
 pub fn valid_terminal_token(token: &str) -> bool {
     let word = |part: &str| {
         !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
@@ -72,7 +65,7 @@ pub fn valid_terminal_token(token: &str) -> bool {
     token.len() <= 8192 && token.split_once('.').is_some_and(|(a, b)| word(a) && word(b))
 }
 
-/// A fresh request or transfer ID, as `crypto.randomUUID()` makes them.
+/// A fresh request or transfer ID (UUID v4).
 pub fn uuid() -> String {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).expect("the system has randomness");
@@ -89,18 +82,7 @@ pub fn random() -> f64 {
     (u64::from_le_bytes(bytes) >> 11) as f64 / (1u64 << 53) as f64
 }
 
-/// Why a connection closed. Only `error` is transient.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum CloseReason {
-    Ended,
-    Expired,
-    Outdated,
-    Unavailable,
-    Error,
-}
-
-/// A pane's connection, as its `connection` events say (`TerminalState`).
+/// A pane's connection state, as its `connection` events report.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum ConnectionState {
@@ -110,7 +92,7 @@ pub enum ConnectionState {
     Closed { reason: CloseReason, message: String },
 }
 
-/// What a session's turn is doing (`SessionActivity` in shared/activity.ts).
+/// What a session's turn is doing.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionActivity {
@@ -124,7 +106,7 @@ pub struct SessionActivity {
     pub observed_at: Option<String>,
 }
 
-/// An activity report, bounded and copied (`parseSessionActivity`); None when invalid.
+/// An activity report, bounded and validated; None when invalid.
 pub fn parse_activity(value: &Value) -> Option<SessionActivity> {
     let item = value.as_object()?;
     let field = |name: &str| item.get(name);
@@ -161,7 +143,9 @@ pub fn parse_activity(value: &Value) -> Option<SessionActivity> {
     let updated_at = nullable_text("updatedAt", 64)?;
     let completion_id = match field("completionId")? {
         Value::Null => None,
-        Value::String(id) if id.len() == 64 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) => {
+        Value::String(id)
+            if id.len() == 64 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) =>
+        {
             Some(id.clone())
         }
         _ => return None,
@@ -211,59 +195,33 @@ pub struct SessionFile {
 }
 
 impl SessionFile {
-    /// Whether it is a raster image, which the files panel shows a thumbnail of.
     pub fn previewable(&self) -> bool {
         IMAGE_MEDIA_TYPES.contains(&self.media_type.as_str())
     }
 }
 
-/// How the file viewer shows a file (`previewKind` in shared/sessionFiles.ts): an
-/// image by its stored type, a document by its name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum PreviewKind {
-    Image,
-    Markdown,
-    Text,
-    Pdf,
-    Html,
+/// How the file viewer previews a file (`outpost_protocol::files::preview_kind`).
+pub fn preview_kind_of(name: &str, media_type: &str) -> Option<PreviewKind> {
+    use outpost_protocol::files::StoredMediaType;
+    let stored = match media_type {
+        "image/png" => StoredMediaType::Png,
+        "image/jpeg" => StoredMediaType::Jpeg,
+        "image/gif" => StoredMediaType::Gif,
+        "image/webp" => StoredMediaType::Webp,
+        _ => StoredMediaType::OctetStream,
+    };
+    outpost_protocol::files::preview_kind(name, stored)
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Previews {
-    extensions: HashMap<String, PreviewKind>,
-    max_text_bytes: u64,
-    max_page_bytes: u64,
-}
-static PREVIEWS: LazyLock<Previews> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../../../shared/filePreviews.json")).expect("shared/filePreviews.json")
-});
-
-impl PreviewKind {
-    pub fn of(name: &str, media_type: &str) -> Option<Self> {
-        if IMAGE_MEDIA_TYPES.contains(&media_type) {
-            return Some(Self::Image);
-        }
-        let (_, extension) = name.rsplit_once('.')?;
-        PREVIEWS.extensions.get(&extension.to_ascii_lowercase()).copied()
-    }
-    /// The largest file of this kind the viewer reads. Images are limited by their pixels.
-    pub fn limit(self) -> u64 {
-        match self {
-            Self::Image => MAX_UPLOAD_BYTES,
-            Self::Markdown | Self::Text => PREVIEWS.max_text_bytes,
-            Self::Pdf | Self::Html => PREVIEWS.max_page_bytes,
-        }
-    }
+pub fn preview_limit_of(kind: PreviewKind) -> u64 {
+    outpost_protocol::files::preview_limit(kind)
 }
 
-/// Session file metadata, checked as the server's schema does (`parseSessionFile`).
+/// Session file metadata validation.
 pub fn parse_session_file(value: &Value) -> Result<SessionFile, ServiceError> {
     let invalid = || ServiceError::new("Invalid session file metadata.");
     let file: SessionFile = serde_json::from_value(value.clone()).map_err(|_| invalid())?;
-    let valid = file.id.len() == 32
-        && file.id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    let valid = inline_image_id(&file.id)
         && session_file_name(&file.name)
         && chrono::DateTime::parse_from_rfc3339(&file.created_at).is_ok()
         && file.size <= MAX_UPLOAD_BYTES
@@ -272,16 +230,7 @@ pub fn parse_session_file(value: &Value) -> Result<SessionFile, ServiceError> {
     if valid { Ok(file) } else { Err(invalid()) }
 }
 
-/// A file name the machine's store accepts: no directories or control characters.
-pub fn session_file_name(name: &str) -> bool {
-    !name.is_empty()
-        && name != "."
-        && name != ".."
-        && name.len() <= 240
-        && !name.chars().any(|c| (c as u32) < 32 || c == '\u{7f}' || c == '/' || c == '\\')
-}
-
-/// Why a file cannot be uploaded (`uploadProblem`).
+/// Why a file cannot be uploaded.
 pub fn upload_problem(name: &str, size: u64) -> Option<String> {
     if size > MAX_UPLOAD_BYTES {
         return Some(format!("{name} is larger than 512 MiB."));
@@ -290,40 +239,34 @@ pub fn upload_problem(name: &str, size: u64) -> Option<String> {
         .then(|| format!("Outpost cannot store a file named {name}. Rename it and try again."))
 }
 
-/// Why an image cannot be pasted (`imageProblem`).
-pub fn image_problem(mime: &str, size: usize) -> Option<&'static str> {
-    if !IMAGE_MEDIA_TYPES.contains(&mime) {
-        return Some("That is not a PNG, JPEG, GIF, or WebP image.");
-    }
-    (size == 0 || size > MAX_IMAGE_BYTES).then_some("Images must be between 1 byte and 16 MB.")
-}
-
-/// The ID of an image a terminal shows inline (`inlineImageId`).
-pub fn inline_image_id(id: &str) -> bool {
-    id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-/// One POSIX shell word, unquoted when a shell would read it unchanged (`shellWord`).
+/// One shell word, unquoted when a shell would read it unchanged.
 pub fn shell_word(value: &str) -> String {
     if matches!(value.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic()) {
         return format!("'{}'", value.replace('\'', "''"));
     }
-    let plain =
-        !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"_./~:@%+=,-".contains(&b));
+    let plain = !value.is_empty()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_./~:@%+=,-".contains(&b));
     if plain { value.into() } else { format!("'{}'", value.replace('\'', "'\\''")) }
 }
 
-/// The URL a session's `browser.open` signal asks to open (`browserUrl`).
+/// The URL a session's `browser.open` signal asks to open.
 pub fn browser_url(payload: &Value) -> Result<String, ServiceError> {
     let url = payload
         .as_object()
         .filter(|object| object.len() == 1)
         .and_then(|object| object.get("url"))
         .and_then(Value::as_str)
-        .filter(|url| utf16_len(url) <= 8192 && !url.chars().any(|c| (c as u32) <= 32 || c == '\u{7f}'))
+        .filter(|url| {
+            utf16_len(url) <= 8192 && !url.chars().any(|c| (c as u32) <= 32 || c == '\u{7f}')
+        })
         .ok_or_else(|| ServiceError::new("Expected a browser URL."))?;
     let url = url::Url::parse(url).map_err(|_| ServiceError::new("Invalid URL"))?;
-    if !["https", "http"].contains(&url.scheme()) || !url.username().is_empty() || url.password().is_some() {
+    if !["https", "http"].contains(&url.scheme())
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
         return Err(ServiceError::new("Browser links must use HTTP or HTTPS without credentials."));
     }
     Ok(url.into())
@@ -348,19 +291,21 @@ pub struct Reply {
     pub size: Option<Value>,
     pub mime: Option<String>,
     pub files: Option<Value>,
-    pub mode: Option<String>,
     pub delivery: Option<String>,
     pub file: Option<Value>,
     pub path: Option<String>,
 }
 
 impl Reply {
-    /// Its failure as an error: the server's words, or `fallback` when it gave none.
     pub fn check(self, fallback: &str) -> Result<Self, ServiceError> {
         if self.ok {
             return Ok(self);
         }
-        Err(ServiceError::new(self.message.filter(|m| !m.is_empty()).unwrap_or_else(|| fallback.into())))
+        Err(ServiceError::new(
+            self.message
+                .filter(|m| !m.is_empty())
+                .unwrap_or_else(|| fallback.into()),
+        ))
     }
 }
 
@@ -368,9 +313,10 @@ impl Reply {
 #[derive(Debug)]
 pub enum Server {
     Hello(Hello),
-    Ready { strict_image_paste: bool },
-    /// A screen update: a checkpoint part, a size change or a clear, with its raw value.
-    Screen(Map<String, Value>),
+    Ready,
+    Restore(Checkpoint),
+    Geometry { cols: u16, rows: u16 },
+    Clear,
     Activity(SessionActivity),
     Deliveries(u64),
     Result(String, Reply),
@@ -379,17 +325,25 @@ pub enum Server {
     Other,
 }
 
-/// A text frame from the server, or None when it is not a valid message.
+/// Parse a server WebSocket JSON text frame, or None when invalid.
 pub fn parse_server(text: &str) -> Option<Server> {
     let Value::Object(message) = serde_json::from_str(text).ok()? else {
         return None;
     };
     let kind = message.get("type")?.as_str()?;
-    let text_of =
-        |value: &Value, limit: usize| value.as_str().filter(|t| utf16_len(t) <= limit).map(str::to_owned);
+    let text_of = |value: &Value, limit: usize| {
+        value
+            .as_str()
+            .filter(|t| utf16_len(t) <= limit)
+            .map(str::to_owned)
+    };
     Some(match kind {
         "hello" => {
-            let resume = message.get("resume")?.as_str().filter(|t| valid_terminal_token(t))?.to_owned();
+            let resume = message
+                .get("resume")?
+                .as_str()
+                .filter(|t| valid_terminal_token(t))?
+                .to_owned();
             let session = message.get("session")?;
             let target = message.get("target")?;
             session.get("id")?.as_str()?;
@@ -402,8 +356,17 @@ pub fn parse_server(text: &str) -> Option<Server> {
                 machine: text_of(target.get("name")?, 256)?,
             })
         }
-        "ready" => Server::Ready { strict_image_paste: message.get("strictImagePaste").and_then(Value::as_bool).unwrap_or(false) },
-        "restore" | "geometry" | "clear" => Server::Screen(message),
+        "ready" => Server::Ready,
+        "restore" => {
+            let checkpoint: Checkpoint =
+                serde_json::from_value(message.get("checkpoint")?.clone()).ok()?;
+            Server::Restore(checkpoint)
+        }
+        "geometry" => {
+            let (cols, rows) = terminal_size(message.get("cols")?, message.get("rows")?)?;
+            Server::Geometry { cols, rows }
+        }
+        "clear" => Server::Clear,
         "activity" => Server::Activity(parse_activity(message.get("activity")?)?),
         "deliveries" => Server::Deliveries(message.get("waiting")?.as_u64()?),
         "result" => {
@@ -440,13 +403,14 @@ mod tests {
         assert_eq!(shell_word(""), "''");
         assert!(valid_terminal_token("fixture.resume"));
         assert!(
-            !valid_terminal_token("no-dot") && !valid_terminal_token("a.b.c") && !valid_terminal_token(".b")
+            !valid_terminal_token("no-dot")
+                && !valid_terminal_token("a.b.c")
+                && !valid_terminal_token(".b")
         );
         assert_eq!(terminal_size(&json!(80), &json!(24)), Some((80, 24)));
         assert_eq!(terminal_size(&json!(80.0), &json!(24)), Some((80, 24)));
         assert_eq!(terminal_size(&json!(1), &json!(24)), None);
         assert_eq!(terminal_size(&json!(80.5), &json!(24)), None);
-        assert_eq!(scrollback_lines(Some(Scrollback::Unlimited)), 2_147_483_447);
     }
 
     #[test]
@@ -471,17 +435,28 @@ mod tests {
 
     #[test]
     fn a_preview_kind_comes_from_the_image_type_or_the_document_name() {
-        let kind = PreviewKind::of;
-        assert_eq!(kind("chart.bin", "image/webp"), Some(PreviewKind::Image));
-        assert_eq!(kind("notes.MD", "application/octet-stream"), Some(PreviewKind::Markdown));
-        assert_eq!(kind("log.txt", "application/octet-stream"), Some(PreviewKind::Text));
-        assert_eq!(kind("report.pdf", "application/octet-stream"), Some(PreviewKind::Pdf));
-        assert_eq!(kind("page.htm", "application/octet-stream"), Some(PreviewKind::Html));
+        assert_eq!(preview_kind_of("chart.bin", "image/webp"), Some(PreviewKind::Image));
+        assert_eq!(
+            preview_kind_of("notes.MD", "application/octet-stream"),
+            Some(PreviewKind::Markdown)
+        );
+        assert_eq!(
+            preview_kind_of("log.txt", "application/octet-stream"),
+            Some(PreviewKind::Text)
+        );
+        assert_eq!(
+            preview_kind_of("report.pdf", "application/octet-stream"),
+            Some(PreviewKind::Pdf)
+        );
+        assert_eq!(
+            preview_kind_of("page.htm", "application/octet-stream"),
+            Some(PreviewKind::Html)
+        );
         for name in ["archive.zip", "README", "trailing.", "constructor"] {
-            assert_eq!(kind(name, "application/octet-stream"), None, "{name}");
+            assert_eq!(preview_kind_of(name, "application/octet-stream"), None, "{name}");
         }
-        assert_eq!(PreviewKind::Text.limit(), 2 * 1024 * 1024);
-        assert_eq!(PreviewKind::Html.limit(), 32 * 1024 * 1024);
+        assert_eq!(preview_limit_of(PreviewKind::Text), 2 * 1024 * 1024);
+        assert_eq!(preview_limit_of(PreviewKind::Html), 32 * 1024 * 1024);
     }
 
     #[test]
@@ -499,7 +474,10 @@ mod tests {
         ] {
             let mut bad = file.clone();
             bad[key] = value;
-            assert_eq!(parse_session_file(&bad).unwrap_err().message, "Invalid session file metadata.");
+            assert_eq!(
+                parse_session_file(&bad).unwrap_err().message,
+                "Invalid session file metadata."
+            );
         }
         assert_eq!(
             browser_url(&json!({"url":"https://example.com/a b"})).unwrap_err().message,
@@ -513,15 +491,19 @@ mod tests {
             upload_problem("a\nb", 1).unwrap(),
             "Outpost cannot store a file named a\nb. Rename it and try again."
         );
-        assert_eq!(image_problem("image/svg+xml", 3), Some("That is not a PNG, JPEG, GIF, or WebP image."));
+        assert_eq!(
+            image_problem("image/svg+xml", 3),
+            Some("Only PNG, JPEG, GIF, and WebP images can be pasted.")
+        );
     }
 
     #[test]
     fn server_messages_are_validated() {
         let hello = r#"{"type":"hello","resume":"a.b","session":{"id":"s","name":"Fixture","tool":"codex"},"target":{"id":"m","name":"Main"}}"#;
-        assert!(
-            matches!(parse_server(hello), Some(Server::Hello(h)) if h.title == "Fixture" && h.machine == "Main")
-        );
+        assert!(matches!(
+            parse_server(hello),
+            Some(Server::Hello(h)) if h.title == "Fixture" && h.machine == "Main"
+        ));
         assert!(parse_server(&hello.replace("\"codex\"", "7")).is_none());
         assert!(parse_server(r#"{"type":"closed","reason":"later","message":""}"#).is_none());
         assert!(matches!(parse_server(r#"{"type":"future"}"#), Some(Server::Other)));

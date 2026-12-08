@@ -113,12 +113,11 @@ impl Accounts {
             if !self.is_current(&state, login) {
                 return;
             }
-            if let Some(previous) = state.connections.get(&login.origin).filter(|previous| previous.login == *login) {
-                if previous.status == Status::Expired && status != Status::Expired
-                    || previous.status == status && previous.error == error
-                {
-                    return;
-                }
+            if let Some(previous) = state.connections.get(&login.origin).filter(|previous| previous.login == *login)
+                && (previous.status == Status::Expired && status != Status::Expired
+                    || previous.status == status && previous.error == error)
+            {
+                return;
             }
             state.connections.insert(login.origin.clone(), Connection { login: login.clone(), status, error });
         }

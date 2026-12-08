@@ -1,5 +1,6 @@
 use super::*;
-use crate::service::panes::PreviewKind;
+use crate::service::panes::{PreviewKind, preview_kind_of, preview_limit_of};
+use bytes::Bytes;
 use gpui::components::{Button, SelectableTextState, markdown, selectable_text};
 use std::io::Cursor;
 
@@ -54,7 +55,7 @@ impl FilePreviews {
 }
 /// How the viewer shows a file (`previewKind`), or None when it has no preview.
 fn kind(file: &Value) -> Option<PreviewKind> {
-    PreviewKind::of(
+    preview_kind_of(
         file["name"].as_str().unwrap_or(""),
         file["mediaType"].as_str().unwrap_or(""),
     )
@@ -64,7 +65,9 @@ fn is_image(file: &Value) -> bool {
 }
 /// Whether the viewer reads the file: it has a preview, and is small enough for it.
 fn readable(file: &Value) -> bool {
-    kind(file).is_some_and(|kind| file["size"].as_u64().unwrap_or(u64::MAX) <= kind.limit())
+    kind(file).is_some_and(|kind| {
+        file["size"].as_u64().unwrap_or(u64::MAX) <= preview_limit_of(kind)
+    })
 }
 pub(super) fn size_label(bytes: u64) -> String {
     if bytes < 1024 {
@@ -181,6 +184,117 @@ impl Workspace {
             p.command("preview", json!({"file":file}));
         });
     }
+    pub(super) fn preview_bytes_event(
+        &mut self,
+        remote: u64,
+        file: String,
+        kind: PreviewKind,
+        mime: String,
+        data: Bytes,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = self
+            .remote
+            .get(&remote)
+            .and_then(|id| self.panes.get(id))
+            .cloned()
+        else {
+            return;
+        };
+        if !items(&pane.read(cx).files).iter().any(|f| f["id"] == file) {
+            return;
+        }
+        if kind != PreviewKind::Image {
+            let work = cx.background_spawn(async move {
+                let bytes = data.to_vec();
+                let text = || SharedString::from(String::from_utf8_lossy(&bytes).into_owned());
+                Ok::<_, anyhow::Error>(match kind {
+                    PreviewKind::Markdown => DocumentContent::Markdown(text()),
+                    PreviewKind::Text => DocumentContent::Text(text()),
+                    PreviewKind::Pdf => DocumentContent::Page(page_view::PageKind::Pdf, Arc::new(bytes)),
+                    PreviewKind::Html => DocumentContent::Page(page_view::PageKind::Html, Arc::new(bytes)),
+                    PreviewKind::Image => unreachable!(),
+                })
+            });
+            let pane = pane.downgrade();
+            cx.spawn(async move |_, cx| {
+                let result = work.await;
+                let _ = pane.update(cx, |p, cx| {
+                    if !p.file_previews.entries.contains_key(&file) {
+                        return;
+                    }
+                    match result {
+                        Ok(content) => {
+                            p.file_previews.entries.remove(&file);
+                            p.file_previews.most_recent_document =
+                                Some((file.clone(), content.clone()));
+                            cx.emit(DocumentReady { file, content });
+                        }
+                        Err(error) => {
+                            p.file_previews
+                                .entries
+                                .insert(file, PreviewState::Failed(error.to_string()));
+                        }
+                    }
+                    cx.emit(PaneChanged);
+                });
+            })
+            .detach();
+            return;
+        }
+        // Decode off the UI thread. Only a small thumbnail is retained for
+        // each file row; the window holds the full image while viewing it.
+        let work = cx.background_spawn(async move {
+            let bytes = data.to_vec();
+            let format = ImageFormat::from_mime_type(&mime)
+                .ok_or_else(|| anyhow::anyhow!("Unsupported image type."))?;
+            let reader = || image::ImageReader::new(Cursor::new(&bytes)).with_guessed_format();
+            let (w, h) = reader()?.into_dimensions()?;
+            anyhow::ensure!(
+                u64::from(w) * u64::from(h) <= 64 * 1024 * 1024,
+                "Image is too large to preview."
+            );
+            let thumbnail = reader()?.decode()?.thumbnail(88, 88);
+            let mut png = Cursor::new(Vec::new());
+            thumbnail.write_to(&mut png, image::ImageFormat::Png)?;
+            Ok::<_, anyhow::Error>((
+                Arc::new(Image::from_bytes(format, bytes)),
+                Arc::new(Image::from_bytes(ImageFormat::Png, png.into_inner())),
+                (w, h),
+            ))
+        });
+        let pane = pane.downgrade();
+        cx.spawn(async move |_, cx| {
+            let result = work.await;
+            let _ = pane.update(cx, |p, cx| {
+                if !p.file_previews.entries.contains_key(&file) {
+                    return;
+                }
+                match result {
+                    Ok((original, thumb, size)) => {
+                        p.file_previews
+                            .entries
+                            .insert(file.clone(), PreviewState::Ready(thumb));
+                        p.file_previews.most_recent =
+                            Some((file.clone(), original.clone(), size));
+                        cx.emit(PreviewReady {
+                            file,
+                            image: original,
+                            size,
+                        });
+                    }
+                    Err(error) => {
+                        p.file_previews
+                            .entries
+                            .insert(file, PreviewState::Failed(error.to_string()));
+                    }
+                }
+                cx.emit(PaneChanged);
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn file_event(&mut self, remote: u64, e: Value, cx: &mut Context<Self>) {
         let Some(pane) = self
             .remote
@@ -208,96 +322,6 @@ impl Workspace {
                         .entries
                         .insert(file, PreviewState::Failed(strval(&e, "message")));
                 });
-            }
-            Some("preview") if e["kind"] != "image" => {
-                let work = cx.background_spawn(async move {
-                    let bytes = STANDARD.decode(e["data"].as_str().unwrap_or(""))?;
-                    let text = || SharedString::from(String::from_utf8_lossy(&bytes).into_owned());
-                    Ok::<_, anyhow::Error>(match e["kind"].as_str() {
-                        Some("markdown") => DocumentContent::Markdown(text()),
-                        Some("text") => DocumentContent::Text(text()),
-                        Some("pdf") => DocumentContent::Page(page_view::PageKind::Pdf, Arc::new(bytes)),
-                        Some("html") => DocumentContent::Page(page_view::PageKind::Html, Arc::new(bytes)),
-                        _ => anyhow::bail!("Preview not supported."),
-                    })
-                });
-                let pane = pane.downgrade();
-                cx.spawn(async move |_, cx| {
-                    let result = work.await;
-                    let _ = pane.update(cx, |p, cx| {
-                        if !p.file_previews.entries.contains_key(&file) {
-                            return;
-                        }
-                        match result {
-                            Ok(content) => {
-                                p.file_previews.entries.remove(&file);
-                                p.file_previews.most_recent_document = Some((file.clone(), content.clone()));
-                                cx.emit(DocumentReady { file, content });
-                            }
-                            Err(error) => {
-                                p.file_previews
-                                    .entries
-                                    .insert(file, PreviewState::Failed(error.to_string()));
-                            }
-                        }
-                        cx.emit(PaneChanged);
-                    });
-                })
-                .detach();
-            }
-            Some("preview") => {
-                // Decode off the UI thread. Only a small thumbnail is retained for
-                // each file row; the window holds the full image while viewing it.
-                let work = cx.background_spawn(async move {
-                    let bytes = STANDARD.decode(e["data"].as_str().unwrap_or(""))?;
-                    let format = ImageFormat::from_mime_type(e["mime"].as_str().unwrap_or(""))
-                        .ok_or_else(|| anyhow::anyhow!("Unsupported image type."))?;
-                    let reader =
-                        || image::ImageReader::new(Cursor::new(&bytes)).with_guessed_format();
-                    let (w, h) = reader()?.into_dimensions()?;
-                    anyhow::ensure!(
-                        u64::from(w) * u64::from(h) <= 64 * 1024 * 1024,
-                        "Image is too large to preview."
-                    );
-                    let thumbnail = reader()?.decode()?.thumbnail(88, 88);
-                    let mut png = Cursor::new(Vec::new());
-                    thumbnail.write_to(&mut png, image::ImageFormat::Png)?;
-                    Ok::<_, anyhow::Error>((
-                        Arc::new(Image::from_bytes(format, bytes)),
-                        Arc::new(Image::from_bytes(ImageFormat::Png, png.into_inner())),
-                        (w, h),
-                    ))
-                });
-                let pane = pane.downgrade();
-                cx.spawn(async move |_, cx| {
-                    let result = work.await;
-                    let _ = pane.update(cx, |p, cx| {
-                        if !p.file_previews.entries.contains_key(&file) {
-                            return;
-                        }
-                        match result {
-                            Ok((original, thumb, size)) => {
-                                p.file_previews
-                                    .entries
-                                    .insert(file.clone(), PreviewState::Ready(thumb));
-                                p.file_previews.most_recent =
-                                    Some((file.clone(), original.clone(), size));
-                                cx.emit(PreviewReady {
-                                    file,
-                                    image: original,
-                                    size,
-                                });
-                            }
-                            Err(error) => {
-                                p.file_previews
-                                    .entries
-                                    .insert(file, PreviewState::Failed(error.to_string()));
-                            }
-                        }
-                        cx.emit(PaneChanged);
-                    });
-                })
-                .detach();
             }
             _ => {}
         }

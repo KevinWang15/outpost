@@ -78,33 +78,57 @@ fn probe_running() -> Result<bool> {
     }
 }
 
+fn find_server_binary(exe: &Path) -> Result<PathBuf> {
+    if let Some(override_bin) = std::env::var_os("OUTPOST_SERVER_BIN") {
+        let path = PathBuf::from(override_bin);
+        if path.is_file() {
+            return Ok(path);
+        }
+        bail!("Configured OUTPOST_SERVER_BIN not found: {}", path.display());
+    }
+    let bin = exe.parent().context("Find application directory")?;
+    let name = if cfg!(windows) { "outpost-server.exe" } else { "outpost-server" };
+    let candidates = [
+        bin.join(name),
+        bin.join("../Resources").join(name),
+        bin.join("resources").join(name),
+    ];
+    for candidate in &candidates {
+        if candidate.is_file() {
+            return Ok(candidate.clone());
+        }
+    }
+    bail!(
+        "Bundled Outpost server binary not found beside {}",
+        exe.display()
+    )
+}
+
+fn find_machine_assets_dir(exe: &Path) -> Option<PathBuf> {
+    if std::env::var_os("OUTPOST_TERMINAL_ASSET_DIR").is_some() {
+        return None;
+    }
+    let bin = exe.parent()?;
+    [
+        bin.join("machine-assets"),
+        bin.join("machine"),
+        bin.join("../Resources/machine-assets"),
+        bin.join("../Resources/machine"),
+        bin.join("resources/machine-assets"),
+        bin.join("resources/machine"),
+    ]
+    .into_iter()
+    .find(|dir| dir.is_dir())
+}
+
 fn server_command(exe: &Path) -> Result<Command> {
-    let bin = exe.parent().context("Find application resources")?;
-    #[cfg(not(windows))]
-    {
-        let resources = bin.join("../Resources/local-server");
-        let mut cmd = Command::new("/bin/sh");
-        cmd.arg(resources.join("start-server.sh")).arg(resources);
-        Ok(cmd)
+    let server = find_server_binary(exe)?;
+    let mut cmd = Command::new(server);
+    cmd.arg("--supervise-local");
+    if let Some(assets) = find_machine_assets_dir(exe) {
+        cmd.env("OUTPOST_TERMINAL_ASSET_DIR", assets);
     }
-    #[cfg(windows)]
-    {
-        let powershell = PathBuf::from(std::env::var_os("SystemRoot").context("Find Windows")?)
-            .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-        let mut cmd = Command::new(powershell);
-        // Windows PowerShell 5.1 must discover its own modules even when launched from PowerShell 7.
-        cmd.env_remove("PSModulePath");
-        cmd.args([
-            "-NoLogo",
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-        ])
-        .arg(bin.join("resources/windows-server/start-server.ps1"));
-        Ok(cmd)
-    }
+    Ok(cmd)
 }
 
 #[cfg(windows)]
@@ -144,13 +168,22 @@ fn ensure(on_starting: impl Fn()) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
+        // Detach completely into a new session + process group (no controlling TTY),
+        // preventing SIGTTIN/SIGTTOU/SIGHUP when the detached server outlives the launcher
+        // or spawns login shells for local machine setup.
+        // SAFETY: `setsid()` is async-signal-safe and called in the forked child before exec.
+        unsafe {
+            cmd.pre_exec(|| {
+                if libc::setsid() == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
     }
     #[cfg(windows)]
     {
         detach_standard_handles()?;
-        // Windows PowerShell exits without executing the script under DETACHED_PROCESS.
-        // Give it a hidden console and its own group so it outlives the terminal.
         const CREATE_NO_WINDOW: u32 = 0x08000000;
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
         cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
@@ -161,7 +194,7 @@ fn ensure(on_starting: impl Fn()) -> Result<()> {
         .stdout(File::options().create(true).append(true).open(&log)?)
         .stderr(File::options().create(true).append(true).open(&log)?)
         .spawn()?;
-    let deadline = Instant::now() + Duration::from_secs(180);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         if probe_running()? {
             return Ok(());
@@ -169,12 +202,12 @@ fn ensure(on_starting: impl Fn()) -> Result<()> {
         if let Some(status) = child.try_wait()?
             && status.code() != Some(75)
         {
-            bail!("Local server setup failed. See {}", log.display());
+            bail!("Local server startup failed. See {}", log.display());
         }
         if Instant::now() >= deadline {
             bail!("Local server startup timed out. See {}", log.display());
         }
-        std::thread::sleep(Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -183,7 +216,7 @@ fn main() -> Result<()> {
         Some("--ensure-server") => ensure(|| {}),
         _ => {
             outpost_desktop::run_all_in_one(Box::new(|on_starting| {
-                ensure(move || on_starting()).map_err(|e| format!("{e:#}"))
+                ensure(on_starting).map_err(|e| format!("{e:#}"))
             }));
             Ok(())
         }
@@ -192,7 +225,7 @@ fn main() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_http_json;
+    use super::{find_server_binary, parse_http_json};
 
     #[test]
     fn parse_http_json_checks_status_and_parses_local_session() {
@@ -204,5 +237,15 @@ mod tests {
 
         let invalid = b"HTTP/1.1 200 OK\r\n\r\nnot-json";
         assert!(parse_http_json(invalid).is_none());
+    }
+
+    #[test]
+    fn find_server_binary_locates_sibling_outpost_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = if cfg!(windows) { "outpost-server.exe" } else { "outpost-server" };
+        let server = dir.path().join(name);
+        std::fs::write(&server, b"stub").unwrap();
+        let exe = dir.path().join("outpost-all-in-one");
+        assert_eq!(find_server_binary(&exe).unwrap(), server);
     }
 }

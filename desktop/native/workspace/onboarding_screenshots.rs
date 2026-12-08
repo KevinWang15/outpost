@@ -586,9 +586,13 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
         draw(&mut test)?;
         test.update_window(window.into(), |root, w, cx| {
             root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
-                s.event(
-                    json!({"event":"inlineImage","pane":13,"id":IMAGE,"mime":"image/png",
-                    "data":STANDARD.encode(&screenshot)}),
+                s.service_event(
+                    crate::service::ServiceEvent::InlineImage {
+                        pane: 13,
+                        id: IMAGE.into(),
+                        mime: "image/png".into(),
+                        data: bytes::Bytes::copy_from_slice(&screenshot),
+                    },
                     w,
                     cx,
                 );
@@ -977,9 +981,14 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
             draw(test)?;
             test.update_window(window.into(), |root, w, cx| {
                 root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
-                    s.event(
-                        json!({"event": "preview", "pane": 32, "id": id, "kind": "image", "mime": "image/png",
-                            "data": STANDARD.encode(bytes)}),
+                    s.service_event(
+                        crate::service::ServiceEvent::Preview {
+                            pane: 32,
+                            id: id.into(),
+                            kind: crate::service::panes::PreviewKind::Image,
+                            mime: "image/png".into(),
+                            data: bytes::Bytes::copy_from_slice(bytes),
+                        },
                         w,
                         cx,
                     );
@@ -1014,9 +1023,14 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
         draw(&mut test)?;
         test.update_window(window.into(), |root, w, cx| {
             root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
-                s.event(
-                    json!({"event": "preview", "pane": 32, "id": PROPOSAL_ID, "kind": "markdown",
-                        "data": STANDARD.encode(PROPOSAL)}),
+                s.service_event(
+                    crate::service::ServiceEvent::Preview {
+                        pane: 32,
+                        id: PROPOSAL_ID.into(),
+                        kind: crate::service::panes::PreviewKind::Markdown,
+                        mime: "application/octet-stream".into(),
+                        data: bytes::Bytes::from_static(PROPOSAL.as_bytes()),
+                    },
                     w,
                     cx,
                 );

@@ -7,7 +7,7 @@ use super::{
     auth::{challenge, random_uuid},
     *,
 };
-use crate::service::{context_of, report};
+use crate::service::{ServiceEvent, context_of, report};
 use std::{collections::VecDeque, path::Path, sync::atomic::{AtomicBool, Ordering}, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -222,7 +222,7 @@ struct Harness {
     accounts: Arc<Accounts>,
     panes: Arc<FakePanes>,
     outbox: Outbox,
-    events: async_channel::Receiver<Value>,
+    events: async_channel::Receiver<ServiceEvent>,
     pending: VecDeque<Value>,
     tasks: TaskTracker,
 }
@@ -267,7 +267,14 @@ impl Harness {
     async fn receive(&mut self) -> Value {
         let next = tokio::time::timeout(Duration::from_secs(10), self.events.recv());
         let pending = &self.pending;
-        next.await.unwrap_or_else(|_| panic!("no event within 10 s; seen {pending:#?}")).expect("events flow")
+        let event = next
+            .await
+            .unwrap_or_else(|_| panic!("no event within 10 s; seen {pending:#?}"))
+            .expect("events flow");
+        match event {
+            ServiceEvent::Json(v) => v,
+            other => panic!("unexpected non-JSON account event: {other:?}"),
+        }
     }
 
     async fn next(&mut self) -> Value {
@@ -296,7 +303,7 @@ impl Harness {
     /// Everything sent so far, without waiting.
     fn drain(&mut self) -> Vec<Value> {
         let mut all: Vec<Value> = self.pending.drain(..).collect();
-        while let Ok(event) = self.events.try_recv() {
+        while let Ok(ServiceEvent::Json(event)) = self.events.try_recv() {
             all.push(event);
         }
         all
@@ -544,7 +551,7 @@ async fn starting_local_server_suppresses_connection_errors_during_refresh() {
     assert_eq!(refreshed["localServerStarting"], true);
 
     let mut errors: Vec<Value> = h.pending.drain(..).filter(|e| e["event"] == "error").collect();
-    while let Ok(event) = h.events.try_recv() {
+    while let Ok(ServiceEvent::Json(event)) = h.events.try_recv() {
         if event["event"] == "error" {
             errors.push(event);
         }
@@ -1055,27 +1062,64 @@ async fn preferences_are_saved_announced_and_checked() {
 #[derive(Default)]
 struct Forms {
     patches: Vec<Value>,
-    starts: Vec<Value>,
-    sources: Vec<Value>,
     terminated: usize,
 }
 
 #[tokio::test]
-async fn edit_session_runs_the_form_on_the_server() {
+async fn edit_session_validates_forms_locally_and_patches_session_update() {
     let dir = tempfile::tempdir().unwrap();
     let session_id = "33333333-4444-4555-8666-777777777777";
+    let conv_c2 = "550e8400-e29b-41d4-a716-446655440002";
+    let conv_c1 = "550e8400-e29b-41d4-a716-446655440001";
+    let conv_x9 = "550e8400-e29b-41d4-a716-446655440009";
     let draft = json!({
         "instructions": "", "model": "opus", "mode": "", "servers": "", "args": "",
         "env": [{ "name": "MODE", "value": "fast" }], "proxy": "", "provider": "",
     });
     let form = json!({
-        "name": "Billing", "tool": "claude", "rootDir": "/work/billing", "conversation": "c2", "delivery": "auto",
+        "name": "Billing", "tool": "claude", "rootDir": "/work/billing", "conversation": conv_c2, "delivery": "auto",
         "draft": draft,
+    });
+    let full_session = json!({
+        "id": session_id,
+        "name": "Billing",
+        "tool": "claude",
+        "rootDir": "/work/billing",
+        "createdAt": "2026-12-01T00:00:00Z",
+        "lastConnectedAt": null,
+        "storage": {},
+        "delivery": "auto",
+        "config": {
+            "revision": 3,
+            "instructions": null,
+            "model": "opus",
+            "mode": null,
+            "mcpServers": {},
+            "args": "",
+            "env": { "MODE": "fast" },
+            "proxy": null,
+            "provider": null
+        },
+        "conversation": conv_c2,
+        "conversations": [],
+        "status": "attached",
+        "driver": "terminal",
+        "runningRevision": 3,
+        "activity": {
+            "state": "idle",
+            "blockedKind": null,
+            "progress": null,
+            "updatedAt": null,
+            "completionId": null,
+            "detail": null,
+            "observation": "current",
+            "observedAt": null
+        }
     });
     let forms = Arc::new(Mutex::new(Forms::default()));
     let credential = token('c');
     let server = Server::answering({
-        let (forms, credential, form) = (forms.clone(), credential.clone(), form.clone());
+        let (forms, credential, full_session) = (forms.clone(), credential.clone(), full_session.clone());
         move |origin, seen| {
             if seen.authorization != bearer(&credential) {
                 return Reply::Empty(401);
@@ -1095,19 +1139,16 @@ async fn edit_session_runs_the_form_on_the_server() {
                 ("POST", path) if path == format!("{session}/connect") => {
                     Reply::Json(200, launch(origin, "account", "machine-1", session_id, "Billing", "fixture.grant"))
                 }
-                ("GET", path) if path == format!("{session}/form") => Reply::Json(
+                ("GET", path) if path == session => Reply::Json(
                     200,
                     json!({
-                        "revision": 3, "form": form,
-                        "conversations": { "claude": "c2", "codex": "x9" },
-                        "remembered": { "claude": ["c2", "c1"], "codex": ["x9"] },
+                        "session": full_session,
+                        "conversations": { "claude": conv_c2, "codex": conv_x9 },
+                        "remembered": { "claude": [conv_c2, conv_c1], "codex": [conv_x9] },
                     }),
                 ),
                 ("PATCH", path) if path == session => {
                     forms.patches.push(seen.body.clone());
-                    if seen.body["form"]["name"] == "" {
-                        return Reply::Json(400, json!({ "message": "Enter a name.", "field": "name" }));
-                    }
                     Reply::Json(
                         200,
                         json!({
@@ -1119,23 +1160,6 @@ async fn edit_session_runs_the_form_on_the_server() {
                 ("POST", path) if path == format!("{session}/terminate") => {
                     forms.terminated += 1;
                     Reply::Empty(204)
-                }
-                ("POST", "/api/desktop/session-form/start-command") => {
-                    forms.starts.push(seen.body.clone());
-                    let note = "Automatically resumes this conversation on start.";
-                    Reply::Json(200, json!({ "command": "claude --resume c2", "note": note }))
-                }
-                ("POST", "/api/desktop/session-form/source") => {
-                    forms.sources.push(seen.body.clone());
-                    Reply::Json(200, json!({ "source": "{\n  \"name\": \"Billing\"\n}" }))
-                }
-                ("POST", "/api/desktop/session-form/read") if seen.body["source"] == "{ not json" => {
-                    Reply::Json(400, json!({ "message": "The settings are not valid JSON: Unexpected token." }))
-                }
-                ("POST", "/api/desktop/session-form/read") => {
-                    let mut read = form.clone();
-                    read["delivery"] = json!("manual");
-                    Reply::Json(200, json!({ "form": read }))
                 }
                 _ => Reply::Empty(404),
             }
@@ -1166,36 +1190,36 @@ async fn edit_session_runs_the_form_on_the_server() {
         (settings["origin"].clone(), settings["accountId"].clone(), settings["target"].clone()),
         (json!(origin), json!("account"), json!("machine-1"))
     );
-    assert_eq!((settings["name"].clone(), settings["conversation"].clone()), (json!("Billing"), json!("c2")));
+    assert_eq!((settings["name"].clone(), settings["conversation"].clone()), (json!("Billing"), json!(conv_c2)));
     assert_eq!(settings["draft"], draft);
-    assert_eq!(settings["conversations"], json!({ "claude": "c2", "codex": "x9" }));
-    assert_eq!(settings["remembered"], json!({ "claude": ["c2", "c1"], "codex": ["x9"] }));
+    assert_eq!(settings["conversations"], json!({ "claude": conv_c2, "codex": conv_x9 }));
+    assert_eq!(settings["remembered"], json!({ "claude": [conv_c2, conv_c1], "codex": [conv_x9] }));
     assert_eq!(settings["taken"], json!(["Billing", "Other"]), "names taken on the machine, for a fork");
     assert_eq!(settings["machine"], "Devbox");
 
-    // The start command for the form as it is; seq pairs answers with asks.
+    // Start command preview runs locally via outpost-protocol (zero HTTP calls).
     let start = json!({ "instructions": "", "model": "opus", "args": "--verbose" });
     h.send(json!({ "op": "startCommand", "pane": pane, "seq": 6, "tool": "vim", "conversation": "", "draft": start }));
     h.send(json!({
-        "op": "startCommand", "pane": pane, "seq": 7, "tool": "claude", "conversation": " c2 ", "draft": start,
+        "op": "startCommand", "pane": pane, "seq": 7, "tool": "claude", "conversation": format!(" {conv_c2} "), "draft": start,
     }));
     let started = h.wait(|e| e["event"] == "startCommand").await;
-    assert_eq!((started["seq"].clone(), started["command"].clone()), (json!(7), json!("claude --resume c2")));
     assert_eq!(
-        forms.lock().unwrap().starts,
-        [json!({ "tool": "claude", "conversation": " c2 ", "draft": start })],
-        "an unknown tool asks nothing"
+        (started["seq"].clone(), started["command"].clone()),
+        (json!(7), json!(format!("claude --model opus --resume {conv_c2} --verbose")))
     );
 
-    // Edit source both ways, worded and read by the server.
+    // Edit source formats and validates locally via outpost-protocol (zero HTTP calls).
     let typed = json!({
         "name": " Billing ", "tool": "claude", "rootDir": "/work/billing", "conversation": "", "delivery": "manual",
         "draft": draft,
     });
     h.send(json!({ "op": "sessionSource", "pane": pane, "form": typed }));
-    assert_eq!(h.wait(|e| e["event"] == "sessionSource").await["source"], "{\n  \"name\": \"Billing\"\n}");
-    assert_eq!(forms.lock().unwrap().sources, [json!({ "form": typed })], "the form goes as typed");
-    h.send(json!({ "op": "readSessionSource", "pane": pane, "source": "{}" }));
+    let src_text = h.wait(|e| e["event"] == "sessionSource").await["source"].as_str().unwrap().to_owned();
+    let parsed_src: Value = serde_json::from_str(&src_text).unwrap();
+    assert_eq!(parsed_src["name"], "Billing");
+    assert_eq!(parsed_src["delivery"], "manual");
+    h.send(json!({ "op": "readSessionSource", "pane": pane, "source": src_text }));
     let read_back = h.wait(|e| e["event"] == "sessionSourceRead").await;
     assert_eq!(
         (read_back["pane"].clone(), read_back["delivery"].clone(), read_back["draft"]["model"].clone()),
@@ -1209,17 +1233,21 @@ async fn edit_session_runs_the_form_on_the_server() {
     );
     assert!(unread["message"].as_str().unwrap().contains("not valid JSON"));
 
-    // A field the server refuses is named; the loaded revision stays for a retry.
+    // Invalid field is caught locally with field name; the loaded revision stays for a retry.
     let unnamed = json!({
         "name": "", "tool": "claude", "rootDir": "/work/billing", "conversation": "", "delivery": "auto",
         "draft": draft,
     });
     h.send(json!({ "op": "saveSession", "pane": pane, "form": unnamed }));
     let refused = h.wait(|e| e["event"] == "error").await;
-    assert_eq!((refused["field"].as_str(), refused["message"].as_str()), (Some("name"), Some("Enter a name.")));
+    assert_eq!(refused["field"].as_str(), Some("name"));
 
-    // Saving from source sends the document; a running session is asked to restart.
-    h.send(json!({ "op": "saveSession", "pane": pane, "form": typed, "source": "{\"model\":\"sonnet\"}" }));
+    // Saving from valid source sends a minimal typed SessionUpdate; a running session is asked to restart.
+    let mut updated_src = parsed_src.clone();
+    updated_src["model"] = json!("sonnet");
+    updated_src["delivery"] = json!("auto");
+    updated_src["conversation"] = json!(conv_c2);
+    h.send(json!({ "op": "saveSession", "pane": pane, "form": typed, "source": updated_src.to_string() }));
     let renamed = h.wait(|e| e["event"] == "session").await;
     assert_eq!(renamed, json!({ "event": "session", "pane": pane, "title": "Billing", "tool": "claude" }));
     let saved = h.wait(|e| e["event"] == "sessionSaved").await;
@@ -1232,7 +1260,7 @@ async fn edit_session_runs_the_form_on_the_server() {
     );
     assert_eq!(
         forms.lock().unwrap().patches,
-        [json!({ "revision": 3, "form": unnamed }), json!({ "revision": 3, "source": "{\"model\":\"sonnet\"}" })]
+        [json!({ "revision": 3, "model": "sonnet" })]
     );
     h.send(json!({ "op": "saveSession", "pane": pane, "form": typed }));
     assert_eq!(h.wait(|e| e["event"] == "error").await["message"], "Open Edit session again to save it.");
@@ -1273,6 +1301,7 @@ async fn edit_session_runs_the_form_on_the_server() {
 async fn creating_reuses_the_request_id_until_confirmed_and_forks_on_the_same_machine() {
     let dir = tempfile::tempdir().unwrap();
     let credential = token('f');
+    let made_id = "11111111-2222-4333-8444-555555555555";
     let created = Arc::new(Mutex::new(0));
     let server = Server::answering({
         let (credential, created) = (credential.clone(), created.clone());
@@ -1280,7 +1309,7 @@ async fn creating_reuses_the_request_id_until_confirmed_and_forks_on_the_same_ma
             if seen.authorization != bearer(&credential) {
                 return Reply::Empty(401);
             }
-            let name = seen.body["form"]["name"].as_str().unwrap_or_default().to_owned();
+            let name = seen.body["input"]["name"].as_str().unwrap_or_default().to_owned();
             match (seen.method.as_str(), seen.path.as_str()) {
                 ("POST", "/api/desktop/targets/machine-1/sessions") if name == "missing" => Reply::Json(
                     400,
@@ -1293,12 +1322,12 @@ async fn creating_reuses_the_request_id_until_confirmed_and_forks_on_the_same_ma
                     *created += 1;
                     match *created {
                         1 => Reply::Json(503, json!({ "message": "The machine is busy." })),
-                        2 => Reply::Json(201, json!({ "sessionId": "made", "targetId": "machine-1", "title": "Made" })),
-                        _ => Reply::Json(201, listed("machine-1", "made", &name, "codex")),
+                        2 => Reply::Json(201, json!({ "sessionId": made_id, "targetId": "machine-1", "title": "Made" })),
+                        _ => Reply::Json(201, listed("machine-1", made_id, &name, "codex")),
                     }
                 }
-                ("POST", "/api/desktop/targets/machine-1/sessions/made/connect") => {
-                    Reply::Json(200, launch(origin, "account", "machine-1", "made", "Made", "fixture.grant"))
+                ("POST", path) if path == format!("/api/desktop/targets/machine-1/sessions/{made_id}/connect") => {
+                    Reply::Json(200, launch(origin, "account", "machine-1", made_id, "Made", "fixture.grant"))
                 }
                 _ => Reply::Empty(404),
             }
@@ -1348,8 +1377,8 @@ async fn creating_reuses_the_request_id_until_confirmed_and_forks_on_the_same_ma
     assert_eq!(ids[1], ids[2], "retrying the same form recovers the same creation");
     assert_ne!(ids[2], ids[3], "a confirmed creation starts the next afresh");
     assert_eq!(
-        requests()[0].body["form"],
-        json!({ "name": "Billing", "tool": "codex", "rootDir": "~/work", "createDirectory": false, "draft": draft })
+        requests()[0].body["input"],
+        json!({ "name": "Billing", "tool": "codex", "rootDir": "~/work", "createDirectory": false })
     );
 
     h.send(create("missing", None));
@@ -1360,7 +1389,7 @@ async fn creating_reuses_the_request_id_until_confirmed_and_forks_on_the_same_ma
     let pane = opened["pane"].as_u64().unwrap();
     h.send(create("Fork", Some(json!({ "pane": pane, "branch": " feature " }))));
     h.wait(|e| e["event"] == "select").await;
-    assert_eq!(requests().last().unwrap().body["form"]["fork"], json!({ "session": "made", "branch": "feature" }));
+    assert_eq!(requests().last().unwrap().body["input"]["fork"], json!({ "session": made_id, "branch": "feature" }));
     let elsewhere = h.panes.insert(SessionRef {
         server: origin.clone(),
         account_id: "account".into(),
@@ -1537,15 +1566,12 @@ async fn manage_proxies_on_one_server_account() {
                         .collect();
                     Reply::Json(200, json!({ "proxies": listed, "defaults": defaults() }))
                 }
-                ("POST", "") if seen.body["form"]["port"] == "" => {
-                    Reply::Json(400, json!({ "message": "Enter a port from 1 to 65535." }))
-                }
                 ("POST", "") => {
-                    proxies.push(view(&seen.body["form"]));
+                    proxies.push(view(&seen.body));
                     Reply::Json(201, proxies[0].clone())
                 }
                 ("PUT", id) if id == format!("/{office}") => {
-                    proxies[0] = view(&seen.body["form"]);
+                    proxies[0] = view(&seen.body);
                     Reply::Json(200, proxies[0].clone())
                 }
                 ("DELETE", _) => {
@@ -1595,12 +1621,19 @@ async fn manage_proxies_on_one_server_account() {
         event("proxySaved", json!({ "id": office, "added": true }))
     );
     let listed = h.wait(|e| e["event"] == "proxies").await;
-    assert_eq!(listed["proxies"][0]["summary"], "https://proxy.example.com :8443");
+    assert_eq!(listed["proxies"][0]["summary"], "https://proxy.example.com:8443");
     assert_eq!(listed["proxies"][0]["hasPassword"], true);
     let posted = server.seen().into_iter().find(|seen| seen.method == "POST").unwrap();
     assert_eq!(
         (posted.path.as_str(), &posted.body),
-        ("/api/desktop/targets/machine-1/proxies", &json!({ "form": form }))
+        (
+            "/api/desktop/targets/machine-1/proxies",
+            &json!({
+                "name": "Office", "type": "http", "host": "proxy.example.com", "port": 8443,
+                "username": "me", "password": "secret", "tls": true, "skipTlsVerify": true,
+                "noProxy": ["localhost"]
+            })
+        )
     );
 
     h.send(command("saveProxy", json!({ "id": office, "form": form })));

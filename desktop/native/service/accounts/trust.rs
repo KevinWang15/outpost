@@ -146,7 +146,7 @@ mod tests {
             let trust = trust.clone();
             async move { trust.ensure("https://outpost.example.com/").await }
         });
-        let prompt = received.recv().await.unwrap();
+        let prompt = received.recv().await.unwrap().as_json().unwrap().clone();
         assert_eq!(prompt["event"], "trust");
         assert_eq!(prompt["origin"], origin);
         trust.answer(prompt["id"].as_u64().unwrap(), true);

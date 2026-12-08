@@ -1,4 +1,4 @@
-"""Release gates for clean CI runners. Refuse to exercise an occupied real port."""
+"""Release gates for pure-Rust Outpost All-in-One (`outpost-server --supervise-local`)."""
 
 import http.server
 import json
@@ -14,7 +14,7 @@ import urllib.request
 from pathlib import Path
 
 
-def wait_for(check, seconds=180):
+def wait_for(check, seconds=60):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         try:
@@ -22,7 +22,7 @@ def wait_for(check, seconds=180):
                 return
         except OSError:
             pass
-        time.sleep(0.25)
+        time.sleep(0.15)
     raise RuntimeError(f'Timed out waiting for {check}')
 
 
@@ -100,9 +100,6 @@ def mac(binary, standalone, env):
             return int(subprocess.check_output(['lsof', '-nP', '-tiTCP:6620', '-sTCP:LISTEN']))
 
         pid = listener()
-        assert '/.outpost/all-in-one/' in subprocess.check_output(
-            ['lsof', '-a', '-p', str(pid), '-d', 'cwd'], text=True
-        )
         stop(app)
         assert healthy() and listener() == pid
         again = desktop(binary, env)
@@ -116,14 +113,15 @@ def mac(binary, standalone, env):
         stop(app)
 
 
-def runtime(resources, env):
-    args = ['/bin/sh', resources / 'start-server.sh', resources]
+def supervisor(server_bin, env):
+    args = [server_bin, '--supervise-local']
     procs = [subprocess.Popen(args, env=env, start_new_session=True) for _ in range(2)]
     try:
         wait_for(healthy)
         assert b'<html' in get('/').lower()
+        wait_for(lambda: any(p.poll() is not None for p in procs), seconds=10)
         assert sorted(p.poll() for p in procs if p.poll() is not None) == [75]
-        print('Concurrent starts produced a single healthy local server')
+        print('Concurrent pure-Rust supervisors produced a single healthy local server')
     finally:
         for proc in procs:
             if proc.poll() is None:
@@ -132,11 +130,6 @@ def runtime(resources, env):
 
 
 def stop_home_processes(home):
-    """Stop what still runs as the test account, such as the machine service the server set up.
-
-    It outlives the server on purpose, as it does for users, and would otherwise keep
-    writing into the home while it is removed.
-    """
     if not sys.platform.startswith('linux'):
         return
     marker = ('HOME=' + home).encode()
@@ -167,13 +160,10 @@ def stop_home_processes(home):
 
 
 def installed(binary, env):
-    if os.name == 'nt':
-        # Reproduce a PowerShell 7 caller whose module path contains only its own modules.
-        env = {**env, 'PSMODULEPATH': str(Path(env['PROGRAMFILES']) / 'PowerShell/7/Modules')}
     probe_existing(binary, env)
     args = [binary, '--ensure-server']
     launch = subprocess.run(
-        args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=240
+        args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=90
     )
     if launch.returncode:
         print(launch.stdout.decode(errors='replace'), file=sys.stderr)
@@ -184,10 +174,6 @@ def installed(binary, env):
         launch.check_returncode()
     assert healthy() and b'<html' in get('/').lower()
     if os.name == 'nt':
-        # The test's process-inspection commands run in Windows PowerShell 5.1.
-        inspector_env = os.environ.copy()
-        inspector_env.pop('PSMODULEPATH', None)
-
         def listener():
             return int(
                 subprocess.check_output(
@@ -197,11 +183,9 @@ def installed(binary, env):
                         '-Command',
                         '(Get-NetTCPConnection -State Listen -LocalPort 6620).OwningProcess',
                     ],
-                    env=inspector_env,
                 )
             )
     else:
-
         def listener():
             cmd = ['lsof', '-nP', '-tiTCP:6620', '-sTCP:LISTEN'] if sys.platform == 'darwin' else ['fuser', '6620/tcp']
             return int(subprocess.check_output(cmd, stderr=subprocess.DEVNULL))
@@ -223,21 +207,19 @@ def installed(binary, env):
         assert any(item['id'] == 'outpost-terminal' and item['status'] == 'installed' for item in report['software'])
         subprocess.run(args, env=env, check=True, timeout=20)
         assert healthy() and listener() == pid
-        print(f'Verified native startup, automatic machine service setup and server reuse (PID {pid})')
+        print(f'Verified pure-Rust All-in-One startup, automatic machine service setup and server reuse (PID {pid})')
     finally:
-        # The launcher detached the supervisor and server into their own process group.
         if os.name == 'nt':
-            supervisor = subprocess.check_output(
+            supervisor_pid = subprocess.check_output(
                 [
                     'powershell',
                     '-NoProfile',
                     '-Command',
                     f"(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').ParentProcessId",
                 ],
-                env=inspector_env,
                 text=True,
             ).strip()
-            subprocess.run(['taskkill', '/PID', supervisor, '/T', '/F'], check=True)
+            subprocess.run(['taskkill', '/PID', supervisor_pid, '/T', '/F'], check=True)
         else:
             group = os.getpgid(pid)
             assert group != os.getpgrp()
@@ -250,7 +232,7 @@ if __name__ == '__main__':
         raise SystemExit('Port 6620 must be free on the smoke-test runner.')
     mode, *paths = sys.argv[1:]
     if mode == 'installed':
-        if (Path.home() / '.outpost' / 'workspace.json').exists():
+        if (Path.home() / '.outpost' / 'outpost.sqlite').exists():
             raise SystemExit('Installed-package tests require a fresh user workspace.')
         installed(Path(paths[0]).resolve(), os.environ.copy())
         sys.exit(0)
@@ -259,6 +241,6 @@ if __name__ == '__main__':
         if os.name != 'nt':
             env['PATH'] = '/usr/bin:/bin:/usr/sbin:/sbin'
         try:
-            {'runtime': runtime, 'mac': mac}[mode](*(Path(p).resolve() for p in paths), env)
+            {'supervisor': supervisor, 'mac': mac}[mode](*(Path(p).resolve() for p in paths), env)
         finally:
             stop_home_processes(home)

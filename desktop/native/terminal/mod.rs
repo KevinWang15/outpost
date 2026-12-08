@@ -1,15 +1,18 @@
-mod dropped_paths;
 mod inline_image;
 pub use inline_image::OpenInlineImage;
 mod input;
 mod kitty_image;
-mod osc7501;
-mod osc7770;
 mod render;
 mod scrollbar;
 mod search;
 
-pub use osc7770::PaneOpenSession;
+pub use outpost_protocol::osc::OpenSessionRequest as PaneOpenSession;
+use outpost_protocol::terminal::Checkpoint;
+use outpost_vt::{
+    CheckpointApplier, dropped_paths,
+    osc7501::{self, Osc7501Event, Osc7501Scanner, ProgramStatusReport, ProgramStatusState},
+    osc7770::{Osc7770Event, Osc7770Scanner},
+};
 pub use search::{SearchOptions, SearchStatus};
 
 use crate::{
@@ -27,10 +30,8 @@ use alacritty_terminal::{
     vte::ansi::{Processor, Rgb},
 };
 use anyhow::Result;
-use base64::{Engine, engine::general_purpose::STANDARD};
+use bytes::Bytes;
 use gpui::*;
-use osc7501::{Osc7501Event, Osc7501Scanner, ProgramStatusReport, ProgramStatusState};
-use osc7770::{Osc7770Event, Osc7770Scanner};
 use render::terminal_font;
 use scrollbar::ScrollbarState;
 use search::SearchState;
@@ -169,6 +170,7 @@ pub struct Pane {
     scrollbar: ScrollbarState,
     osc_scanner: Osc7770Scanner,
     osc7501_scanner: Osc7501Scanner,
+    checkpoint: CheckpointApplier,
     inline_images: inline_image::InlineImages,
     kitty_images: kitty_image::Images,
     /// A plain press on an inline image: releasing it there opens the viewer.
@@ -366,8 +368,9 @@ impl Pane {
             marked: String::new(),
             search: SearchState::default(),
             scrollbar: ScrollbarState::default(),
-            osc_scanner: Osc7770Scanner::default(),
+            osc_scanner: Osc7770Scanner::new(crate::ssh_bridge::is_enabled()),
             osc7501_scanner: Osc7501Scanner::default(),
+            checkpoint: CheckpointApplier::default(),
             inline_images: Default::default(),
             kitty_images: Default::default(),
             image_press: None,
@@ -398,6 +401,29 @@ impl Pane {
         }
     }
 
+    pub fn ack(&self, seq: u64) {
+        if let Transport::Remote(b, id) = &self.transport {
+            b.ack(*id, seq);
+        }
+    }
+
+    pub fn send_resize(&self, cols: u16, rows: u16) {
+        if let Transport::Remote(b, id) = &self.transport {
+            b.resize(*id, cols, rows);
+        }
+    }
+
+    pub fn send_image(&self, data: Vec<u8>, mime: String, as_path: bool) {
+        if let Transport::Remote(b, id) = &self.transport {
+            b.image(
+                *id,
+                data,
+                mime,
+                Some(if as_path { "path".into() } else { "attachment".into() }),
+            );
+        }
+    }
+
     pub fn reconnect(&mut self, cx: &mut Context<Self>) {
         if !matches!(self.transport, Transport::Remote(..)) {
             return;
@@ -425,7 +451,7 @@ impl Pane {
         self.events.0.borrow_mut().clear();
         self.osc_scanner.reset();
         if let Some((cols, rows)) = self.desired {
-            self.command("resize", json!({"cols": cols, "rows": rows}));
+            self.send_resize(cols, rows);
         }
         self.command("focus", json!({"active": self.active}));
         self.command("reconnect", json!({}));
@@ -724,6 +750,32 @@ impl Pane {
         }
     }
 
+    pub fn apply_checkpoint(&mut self, part: &Checkpoint, cx: &mut Context<Self>) {
+        if let Checkpoint::Begin { cols, rows, .. } = part {
+            self.reset(*cols, *rows);
+        }
+        let config = Config {
+            scrolling_history: self.scrollback,
+            ..Default::default()
+        };
+        let events = self.events.clone();
+        if self
+            .checkpoint
+            .apply(part, &mut self.term, &mut self.parser, config, || events)
+            .is_ok()
+        {
+            if self.checkpoint.seen_inline_images() {
+                self.inline_images.seen = true;
+            }
+            // Discard VT query/title/bell side effects synthesized during historical restore.
+            self.events.0.borrow_mut().clear();
+            if self.search.active {
+                self.search.dirty = true;
+            }
+            cx.notify();
+        }
+    }
+
     pub fn reset(&mut self, cols: u16, rows: u16) {
         self.grid_visible = false;
         self.pending_copy = None;
@@ -737,6 +789,7 @@ impl Pane {
         self.scrollbar = ScrollbarState::default();
         self.osc_scanner.reset();
         self.osc7501_scanner.reset();
+        self.checkpoint.reset();
         self.inline_images.scanner.reset();
         self.inline_images.seen = false;
         self.inline_images.generation = self.inline_images.generation.wrapping_add(1);
@@ -877,7 +930,7 @@ impl Pane {
                     cx.emit(PaneChanged)
                 }
             }
-            Transport::Remote(..) => self.command("input", json!({"data":STANDARD.encode(bytes)})),
+            Transport::Remote(b, id) => b.input(*id, bytes),
         }
     }
 
@@ -1063,7 +1116,7 @@ impl Pane {
             self.geometry(dims.0, dims.1);
             self.grid_visible = true;
         } else {
-            self.command("resize", json!({"cols":dims.0,"rows":dims.1}));
+            self.send_resize(dims.0, dims.1);
         }
     }
 
@@ -1094,38 +1147,7 @@ impl Pane {
     /// Apply a placement as the machine did. iTerm2 images advance the cursor;
     /// Kitty previews preserve it.
     fn place_image(&mut self, placement: &inline_image::Placement) {
-        use alacritty_terminal::{term::cell::Hyperlink, vte::ansi::Handler};
-        let columns = self.term.columns();
-        let left = self.term.grid().cursor.point.column.0.min(columns - 1);
-        let width = placement.cols.min(columns - left);
-        let top = self.term.grid().cursor.point.line;
-        let rows = if placement.fixed {
-            placement.rows.min(self.term.screen_lines() - top.0 as usize)
-        } else {
-            placement.rows
-        };
-        for row in 0..rows {
-            let line = if placement.fixed {
-                top + row as i32
-            } else {
-                self.term.grid().cursor.point.line
-            };
-            let uri = inline_image::tile_uri(
-                &placement.id, row, left, placement.cols, placement.rows, placement.fixed,
-            );
-            let link = Hyperlink::new(Some(uri.clone()), uri);
-            for x in left..left + width {
-                self.term.grid_mut()[line][Column(x)].set_hyperlink(Some(link.clone()));
-            }
-            if !placement.fixed && row + 1 < rows {
-                self.term.linefeed();
-            }
-        }
-        if !placement.fixed {
-            let cursor = &mut self.term.grid_mut().cursor;
-            cursor.point.column = Column(left);
-            cursor.input_needs_wrap = false;
-        }
+        inline_image::place_image_on_term(&mut self.term, placement);
         self.inline_images.seen = true;
     }
 
@@ -1133,16 +1155,7 @@ impl Pane {
         if !self.inline_images.seen {
             return;
         }
-        let columns = self.term.columns();
-        for row in 0..self.term.screen_lines() {
-            let line = &mut self.term.grid_mut()[alacritty_terminal::index::Line(row as i32)];
-            for col in 0..columns {
-                let cell = &mut line[Column(col)];
-                if cell.hyperlink().is_some_and(|link| inline_image::is_preview(link.uri(), id)) {
-                    cell.set_hyperlink(None);
-                }
-            }
-        }
+        inline_image::remove_images_from_term(&mut self.term, id);
     }
 
     fn kitty_image(&mut self, frame: &[u8], cx: &mut Context<Self>) {
@@ -1187,75 +1200,23 @@ impl Pane {
         }
     }
 
-    /// A session's image arrived, or could not be read.
-    pub fn inline_image_event(&mut self, event: &serde_json::Value, cx: &mut Context<Self>) {
-        let Some(id) = event["id"].as_str().map(str::to_owned) else {
-            return;
-        };
-        let Some(&inline_image::Loaded::Loading {
-            generation,
-            attempts,
-        }) = self.inline_images.images.get(&id)
+    /// A session's inline image bytes arrived (zero base64).
+    pub fn inline_image_loaded(
+        &mut self,
+        id: String,
+        mime: String,
+        data: Bytes,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(&inline_image::Loaded::Loading { generation, .. }) =
+            self.inline_images.images.get(&id)
         else {
             return;
         };
         if generation != self.inline_images.generation {
             return;
         }
-        if event["event"] != "inlineImage" {
-            let retryable = event["retryable"].as_bool().unwrap_or(true);
-            if retryable && attempts < inline_image::MAX_AUTO_RETRIES {
-                let next = attempts + 1;
-                self.inline_images.images.insert(
-                    id.clone(),
-                    inline_image::Loaded::Retry {
-                        attempts: next,
-                        waiting: true,
-                    },
-                );
-                let delay = inline_image::retry_delay(next);
-                cx.spawn(async move |pane, cx| {
-                    cx.background_executor().timer(delay).await;
-                    let _ = pane.update(cx, |p, cx| {
-                        if p.inline_images.generation != generation {
-                            return;
-                        }
-                        if matches!(
-                            p.inline_images.images.get(&id),
-                            Some(inline_image::Loaded::Retry {
-                                attempts,
-                                waiting: true
-                            }) if *attempts == next
-                        ) {
-                            p.inline_images.images.insert(
-                                id,
-                                inline_image::Loaded::Retry {
-                                    attempts: next,
-                                    waiting: false,
-                                },
-                            );
-                            cx.notify();
-                        }
-                    });
-                })
-                .detach();
-            } else {
-                self.inline_images.images.insert(
-                    id,
-                    inline_image::Loaded::Failed {
-                        permanent: !retryable,
-                    },
-                );
-            }
-            cx.notify();
-            return;
-        }
-        let mime = event["mime"].as_str().unwrap_or_default().to_owned();
-        let data = event["data"].as_str().unwrap_or_default().to_owned();
-        let work = cx.background_spawn(async move {
-            let bytes = STANDARD.decode(data)?;
-            inline_image::load(&mime, bytes)
-        });
+        let work = cx.background_spawn(async move { inline_image::load(&mime, data.to_vec()) });
         cx.spawn(async move |pane, cx| {
             let result = work.await;
             let _ = pane.update(cx, |p, cx| {
@@ -1274,6 +1235,64 @@ impl Pane {
             });
         })
         .detach();
+    }
+
+    /// A session's inline image could not be read.
+    pub fn inline_image_failed(&mut self, id: String, retryable: bool, cx: &mut Context<Self>) {
+        let Some(&inline_image::Loaded::Loading {
+            generation,
+            attempts,
+        }) = self.inline_images.images.get(&id)
+        else {
+            return;
+        };
+        if generation != self.inline_images.generation {
+            return;
+        }
+        if retryable && attempts < inline_image::MAX_AUTO_RETRIES {
+            let next = attempts + 1;
+            self.inline_images.images.insert(
+                id.clone(),
+                inline_image::Loaded::Retry {
+                    attempts: next,
+                    waiting: true,
+                },
+            );
+            let delay = inline_image::retry_delay(next);
+            cx.spawn(async move |pane, cx| {
+                cx.background_executor().timer(delay).await;
+                let _ = pane.update(cx, |p, cx| {
+                    if p.inline_images.generation != generation {
+                        return;
+                    }
+                    if matches!(
+                        p.inline_images.images.get(&id),
+                        Some(inline_image::Loaded::Retry {
+                            attempts,
+                            waiting: true
+                        }) if *attempts == next
+                    ) {
+                        p.inline_images.images.insert(
+                            id,
+                            inline_image::Loaded::Retry {
+                                attempts: next,
+                                waiting: false,
+                            },
+                        );
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        } else {
+            self.inline_images.images.insert(
+                id,
+                inline_image::Loaded::Failed {
+                    permanent: !retryable,
+                },
+            );
+        }
+        cx.notify();
     }
 
     /// The link on a screen cell, and the cursor, for tests of image placement.
@@ -1316,39 +1335,6 @@ impl Pane {
             }),
             _ => None,
         }
-    }
-
-    pub fn restore_links(&mut self, cells: &[serde_json::Value]) {
-        use alacritty_terminal::term::cell::Hyperlink;
-        for tuple in cells {
-            let (Some(line), Some(col), Some(id), Some(uri)) = (
-                tuple[0].as_i64(),
-                tuple[1].as_u64(),
-                tuple[2].as_str(),
-                tuple[3].as_str(),
-            ) else {
-                continue;
-            };
-            if line >= -(self.term.history_size() as i64)
-                && line < self.term.screen_lines() as i64
-                && col < self.term.columns() as u64
-            {
-                self.inline_images.seen |= uri.starts_with(inline_image::TILE_SCHEME);
-                self.term.grid_mut()[Line(line as i32)][Column(col as usize)]
-                    .set_hyperlink(Some(Hyperlink::new(Some(id), uri.into())));
-            }
-        }
-    }
-
-    pub fn restore_cursor(&mut self, x: u64, y: u64) {
-        let cols = self.term.columns();
-        let rows = self.term.screen_lines();
-        let c = &mut self.term.grid_mut().cursor;
-        c.point = CellPoint::new(
-            Line(y.min(rows as u64 - 1) as i32),
-            Column(x.min(cols as u64 - 1) as usize),
-        );
-        c.input_needs_wrap = x >= cols as u64;
     }
 }
 

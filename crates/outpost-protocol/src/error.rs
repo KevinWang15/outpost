@@ -14,6 +14,15 @@ pub enum ErrorCode {
     EmailNotVerified,
 }
 
+impl ErrorCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::DirectoryMissing => "directory-missing",
+            Self::EmailNotVerified => "email-not-verified",
+        }
+    }
+}
+
 /// Form fields an error can target so clients highlight the exact field to fix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -33,6 +42,26 @@ pub enum ErrorField {
     Env,
     Proxy,
     Provider,
+}
+
+impl ErrorField {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::Tool => "tool",
+            Self::RootDir => "rootDir",
+            Self::Conversation => "conversation",
+            Self::Branch => "branch",
+            Self::Instructions => "instructions",
+            Self::Model => "model",
+            Self::Mode => "mode",
+            Self::McpServers => "mcpServers",
+            Self::Args => "args",
+            Self::Env => "env",
+            Self::Proxy => "proxy",
+            Self::Provider => "provider",
+        }
+    }
 }
 
 /// Extra structured details carried across every HTTP / WS / machine hop alongside `message`.

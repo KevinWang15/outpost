@@ -5,10 +5,8 @@
 //! the Outpost machine service installed, and fall back to `$SHELL -l` on all other hosts.
 
 mod paste;
-mod protocol;
 
 pub use paste::{SshBridgeActions, SshBridgePane};
-pub use protocol::{MAX_SSH_BRIDGE_PAYLOAD_BYTES, SshRemoteMessage, parse_ssh_bridge_payload};
 
 use portable_pty::CommandBuilder;
 use std::{fs, path::Path};

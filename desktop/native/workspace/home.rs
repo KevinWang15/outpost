@@ -237,7 +237,7 @@ impl Workspace {
     #[cfg(feature = "ui-tests")]
     pub(super) fn recent_rows_for_test(&self) -> Vec<String> {
         let all = items(&self.accounts["recent"]);
-        self.visible_recent(&all)
+        self.visible_recent(all)
             .0
             .into_iter()
             .map(|item| {
@@ -549,13 +549,13 @@ impl Workspace {
 
     fn recent_view(&self, cx: &mut Context<Self>) -> Div {
         let all = items(&self.accounts["recent"]);
-        let (recent, filter) = self.visible_recent(&all);
+        let (recent, filter) = self.visible_recent(all);
         let mut header = row().justify_between().child(heading("Recent sessions"));
         if !all.is_empty() {
             header = header.child(
                 row()
                     .gap(px(4.))
-                    .child(self.recent_filter_menu(&all, filter.as_ref(), cx))
+                    .child(self.recent_filter_menu(all, filter.as_ref(), cx))
                     .child(header_link(
                         "home-clear-recent",
                         "Clear",

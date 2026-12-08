@@ -665,6 +665,7 @@ fn paint_arc(
 
 /// Paints a supported Block Element or Box Drawing character geometrically inside `cell`.
 /// Returns `true` if painted, or `false` if the caller should fall back to font shaping.
+#[allow(clippy::too_many_arguments)]
 pub fn paint(
     ch: char,
     grid_origin: Point<Pixels>,

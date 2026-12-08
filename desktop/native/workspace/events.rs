@@ -1,11 +1,60 @@
 use super::*;
+use crate::service::ServiceEvent;
 
 impl Workspace {
+    pub(crate) fn service_event(
+        &mut self,
+        event: ServiceEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ServiceEvent::Output { pane, data } => {
+                if let Some(p) = self.remote.get(&pane).and_then(|id| self.panes.get(id)).cloned() {
+                    p.update(cx, |p, cx| p.feed(&data, cx));
+                }
+            }
+            ServiceEvent::Checkpoint { pane, part } => {
+                if let Some(p) = self.remote.get(&pane).and_then(|id| self.panes.get(id)).cloned() {
+                    p.update(cx, |p, cx| p.apply_checkpoint(&part, cx));
+                }
+            }
+            ServiceEvent::Geometry { pane, cols, rows } => {
+                if let Some(p) = self.remote.get(&pane).and_then(|id| self.panes.get(id)).cloned() {
+                    p.update(cx, |p, cx| {
+                        p.geometry(cols, rows);
+                        cx.notify();
+                    });
+                }
+            }
+            ServiceEvent::Clear { pane } => {
+                if let Some(p) = self.remote.get(&pane).and_then(|id| self.panes.get(id)).cloned() {
+                    p.update(cx, |p, cx| {
+                        p.clear_screen(false, cx);
+                        cx.notify();
+                    });
+                }
+            }
+            ServiceEvent::Barrier { pane, seq } => {
+                if let Some(b) = &self.bridge {
+                    b.ack(pane, seq);
+                }
+            }
+            ServiceEvent::InlineImage { pane, id, mime, data } => {
+                if let Some(p) = self.remote.get(&pane).and_then(|id| self.panes.get(id)).cloned() {
+                    p.update(cx, |p, cx| p.inline_image_loaded(id, mime, data, cx));
+                }
+            }
+            ServiceEvent::Preview { pane, id, kind, mime, data } => {
+                self.preview_bytes_event(pane, id, kind, mime, data, cx);
+            }
+            ServiceEvent::Json(e) => self.event(e, w, cx),
+        }
+    }
+
     pub(crate) fn event(&mut self, e: Value, w: &mut Window, cx: &mut Context<Self>) {
         let kind = e["event"].as_str().unwrap_or("");
         let n = e["pane"].as_u64().unwrap_or(0);
-        let cols = e["cols"].as_u64().unwrap_or(80).clamp(2, 400) as u16;
-        let rows = e["rows"].as_u64().unwrap_or(24).clamp(2, 200) as u16;
         match kind {
             "prefs" => {
                 let previous_lines = self.prefs.scrollback_lines;
@@ -302,10 +351,12 @@ impl Workspace {
                     }
                 }
             }
-            "preview" | "fileProgress" | "previewFailed" => self.file_event(n, e, cx),
-            "inlineImage" | "inlineImageFailed" => {
+            "fileProgress" | "previewFailed" => self.file_event(n, e, cx),
+            "inlineImageFailed" => {
                 if let Some(pane) = self.remote.get(&n).and_then(|id| self.panes.get(id)) {
-                    pane.update(cx, |p, cx| p.inline_image_event(&e, cx));
+                    let id = strval(&e, "id");
+                    let retryable = e["retryable"].as_bool().unwrap_or(true);
+                    pane.update(cx, |p, cx| p.inline_image_failed(id, retryable, cx));
                 }
             }
             "filesChanged" => {
@@ -334,26 +385,12 @@ impl Workspace {
                     }
                 }
             }
-            "barrier" => self.call(json!({"op":"ack","pane":n,"seq":e["seq"]})),
             _ => {
                 if let Some(&pane_id) = self.remote.get(&n)
                     && let Some(p) = self.panes.get(&pane_id).cloned()
                 {
                     p.update(cx, |p, cx| {
                         match kind {
-                            "links" => p.restore_links(items(&e["cells"])),
-                            "cursor" => p.restore_cursor(
-                                e["x"].as_u64().unwrap_or(0),
-                                e["y"].as_u64().unwrap_or(0),
-                            ),
-                            "reset" => p.reset(cols, rows),
-                            "geometry" => p.geometry(cols, rows),
-                            "clear" => p.clear_screen(false, cx),
-                            "output" => {
-                                if let Ok(bytes) = STANDARD.decode(strval(&e, "data")) {
-                                    p.feed(&bytes, cx)
-                                }
-                            }
                             "connection" => {
                                 let state = &e["state"];
                                 let conn_kind = state["kind"].as_str().unwrap_or("");
@@ -410,7 +447,7 @@ impl Workspace {
                                     .filter(|s| !s.is_empty())
                                     .map(str::to_owned);
                                 if let Some(seq) = e["seq"].as_u64() {
-                                    p.command("ack", json!({"seq":seq}));
+                                    p.ack(seq);
                                 }
                             }
                             _ => return,
@@ -430,12 +467,6 @@ impl Workspace {
                                     .is_some_and(|t| t.active == pane_id)))
                     {
                         self.dismiss_pane_alert(pane_id, cx);
-                    }
-                    if matches!(
-                        kind,
-                        "output" | "geometry" | "reset" | "clear" | "cursor" | "links"
-                    ) {
-                        return;
                     }
                 }
             }

@@ -1,16 +1,17 @@
 //! What the service's parts hand each other: which session a pane shows, the
 //! launch a server grants for it, and what panes need from the server accounts.
 use super::ServiceError;
+pub use outpost_protocol::harness::HarnessId;
+pub use outpost_protocol::terminal::Scrollback;
 use serde::{Deserialize, Serialize};
 use std::{future::Future, pin::Pin};
 
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
 
-/// The coding tools a session can run (`harnessIds` in shared/harnesses.ts).
-pub const HARNESS_IDS: &[&str] = &["claude", "codex", "kimi", "deepseek", "antigravity", "pi", "omp", "nex"];
+pub const HARNESS_COUNT: usize = HarnessId::ALL.len();
 
 pub fn is_harness_id(value: &str) -> bool {
-    HARNESS_IDS.contains(&value)
+    HarnessId::from_str_id(value).is_some()
 }
 
 /// An Outpost session on a server account (`DesktopSessionReference`).
@@ -41,28 +42,6 @@ pub struct DesktopLaunch {
     pub login_id: String,
     pub token: String,
     pub title: String,
-}
-
-/// How many lines of history a terminal keeps (`Scrollback`): a number or "unlimited".
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum Scrollback {
-    Lines(u32),
-    #[serde(with = "unlimited")]
-    Unlimited,
-}
-
-mod unlimited {
-    use serde::{Deserialize, Deserializer, Serializer, de::Error};
-    pub fn serialize<S: Serializer>(s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str("unlimited")
-    }
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<(), D::Error> {
-        match String::deserialize(d)?.as_str() {
-            "unlimited" => Ok(()),
-            other => Err(D::Error::custom(format!("not a scrollback: {other}"))),
-        }
-    }
 }
 
 /// A session a pane connected to, for Recent sessions.

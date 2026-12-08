@@ -6,7 +6,6 @@ use alacritty_terminal::{
     selection::{Selection, SelectionType},
     term::TermMode,
 };
-use base64::{Engine, engine::general_purpose::STANDARD};
 use gpui::{prelude::*, *};
 use serde_json::json;
 use std::ops::Range;
@@ -117,14 +116,7 @@ impl Pane {
                 }
                 if self.server.is_some() {
                     cx.emit(PaneNotice::sticky("Uploading image…"));
-                    self.command(
-                        "image",
-                        json!({
-                            "mime": mime,
-                            "data": STANDARD.encode(bytes),
-                            "mode": if as_path { "path" } else { "attachment" },
-                        }),
-                    );
+                    self.send_image(bytes.into_owned(), mime.to_owned(), as_path);
                 } else {
                     self.start_ssh_image_paste(mime, bytes.into_owned(), as_path, cx);
                 }

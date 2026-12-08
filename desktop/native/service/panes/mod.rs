@@ -8,27 +8,28 @@
 //! that waits on the server (a message, a file, an upload) runs outside the task
 //! and reaches the connection through a [`Link`].
 mod activity;
-mod checkpoint;
 #[cfg(test)]
 mod conformance;
 mod files;
 mod protocol;
 mod rendering;
-mod serialize;
 mod socket;
 #[cfg(test)]
 mod tests;
 
-pub use protocol::{PreviewKind, valid_terminal_token};
+pub use protocol::{PreviewKind, preview_kind_of, preview_limit_of, valid_terminal_token};
 
 use super::{
-    Outbox, ServiceError,
+    Outbox, ServiceError, ServiceEvent,
     types::{BoxFuture, DesktopLaunch, PaneHost, RecentEntry, Scrollback, SessionRef},
 };
 use activity::{Acknowledge, Activity};
-use base64::{Engine, engine::general_purpose::STANDARD};
+use bytes::Bytes;
 use files::{Abort, FileCache};
-use protocol::{CloseReason, ConnectionState, Hello, Reply, SessionActivity, browser_url, terminal_size};
+use protocol::{
+    CloseReason, ConnectionState, Hello, Reply, SessionActivity, browser_url, terminal_size,
+    valid_terminal_size,
+};
 use rendering::{Done, Rendering};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -84,6 +85,11 @@ struct Events {
 }
 
 impl Events {
+    fn send(&self, event: ServiceEvent) {
+        if self.shared.open() {
+            self.outbox.send(event);
+        }
+    }
     fn emit(&self, event: &str, payload: Value) {
         if self.shared.open() {
             self.emit_always(event, payload);
@@ -115,6 +121,15 @@ struct Request {
 /// What a pane's task takes, in order.
 enum Input {
     Command(Command, oneshot::Sender<Work>),
+    PtyBytes(Bytes),
+    Ack(u64),
+    Resize(u16, u16),
+    PasteImage {
+        data: Bytes,
+        mime: String,
+        mode: Option<String>,
+        reply: oneshot::Sender<Work>,
+    },
     /// Open its session again with a fresh launch from the same or a renewed login.
     Attach(DesktopLaunch, oneshot::Sender<Work>),
     Scrollback(Scrollback),
@@ -144,6 +159,14 @@ impl Link {
     /// Whether the pane is open with this connection.
     fn current(&self) -> bool {
         self.events.shared.current(self.connection)
+    }
+    fn send(&self, event: ServiceEvent) {
+        self.events.send(event);
+    }
+    fn send_if_current(&self, event: ServiceEvent) {
+        if self.current() {
+            self.events.send(event);
+        }
     }
     fn emit(&self, event: &str, payload: Value) {
         self.events.emit(event, payload);
@@ -175,7 +198,6 @@ impl Link {
 #[serde(tag = "op", rename_all = "camelCase")]
 enum Command {
     Ack { seq: u64 },
-    Input { data: String },
     Resize { cols: Value, rows: Value },
     Focus { active: bool },
     Observe {},
@@ -185,7 +207,6 @@ enum Command {
     Submit { text: String },
     Clear {},
     Deliver {},
-    Image { data: String, mime: String, mode: Option<String> },
     Files {},
     Preview { file: Value },
     InlineImage { id: Value },
@@ -345,7 +366,52 @@ impl Panes {
         Ok(())
     }
 
-    /// A pane command (`PaneCommand`), applied in the order commands arrive. The
+    /// Fast typed binary terminal input (zero JSON/base64).
+    pub fn handle_input(&self, pane: u64, data: Bytes) -> BoxFuture<Result<(), ServiceError>> {
+        if let Some(inbox) = self.registry().get(&pane).map(|entry| entry.inbox.clone()) {
+            let _ = inbox.send(Input::PtyBytes(data));
+        }
+        done()
+    }
+
+    /// Fast typed barrier acknowledgement (zero JSON).
+    pub fn handle_ack(&self, pane: u64, seq: u64) -> BoxFuture<Result<(), ServiceError>> {
+        if let Some(inbox) = self.registry().get(&pane).map(|entry| entry.inbox.clone()) {
+            let _ = inbox.send(Input::Ack(seq));
+        }
+        done()
+    }
+
+    /// Fast typed pane resize (zero JSON).
+    pub fn handle_resize(&self, pane: u64, cols: u16, rows: u16) -> BoxFuture<Result<(), ServiceError>> {
+        if let Some(inbox) = self.registry().get(&pane).map(|entry| entry.inbox.clone()) {
+            let _ = inbox.send(Input::Resize(cols, rows));
+        }
+        done()
+    }
+
+    /// Fast typed image paste carrying raw bytes (zero base64).
+    pub fn handle_image(
+        &self,
+        pane: u64,
+        data: Bytes,
+        mime: String,
+        mode: Option<String>,
+    ) -> BoxFuture<Result<(), ServiceError>> {
+        let Some(inbox) = self.registry().get(&pane).map(|entry| entry.inbox.clone()) else {
+            return done();
+        };
+        let (reply, work) = oneshot::channel();
+        let _ = inbox.send(Input::PasteImage { data, mime, mode, reply });
+        Box::pin(async move {
+            match work.await {
+                Ok(work) => work.await,
+                Err(_) => Ok(()),
+            }
+        })
+    }
+
+    /// A JSON pane command, applied in the order commands arrive. The
     /// future ends when it is done, with its failure, for the error window.
     pub fn handle(&self, command: Value) -> BoxFuture<Result<(), ServiceError>> {
         let Some(pane) = command["pane"].as_u64() else {
@@ -464,6 +530,22 @@ impl Pane {
                 let work = self.command(command);
                 let _ = reply.send(work);
             }
+            Input::PtyBytes(bytes) => self.send_input(&bytes),
+            Input::Ack(seq) => {
+                if let Some(done) = self.rendering.ack(seq) {
+                    self.done(done);
+                }
+            }
+            Input::Resize(cols, rows) => {
+                if valid_terminal_size(cols, rows) {
+                    self.size = Some((cols, rows));
+                    self.resize((cols, rows));
+                }
+            }
+            Input::PasteImage { data, mime, mode, reply } => {
+                let work = self.paste_image(data, mime, mode);
+                let _ = reply.send(work);
+            }
             Input::Attach(launch, reply) => {
                 let work = self.attach(launch);
                 let _ = reply.send(work);
@@ -506,10 +588,6 @@ impl Pane {
                     self.done(done);
                 }
             }
-            Command::Input { data } => match STANDARD.decode(data) {
-                Ok(bytes) => self.send_input(&bytes),
-                Err(_) => return failed("Outpost Desktop sent invalid terminal input."),
-            },
             Command::Resize { cols, rows } => {
                 if let Some(size) = terminal_size(&cols, &rows) {
                     self.size = Some(size);
@@ -546,7 +624,6 @@ impl Pane {
                 return Box::pin(async move { answer.await?.check("").map(drop) });
             }
             Command::Deliver {} => self.deliver_now(),
-            Command::Image { data, mime, mode } => return self.paste_image(data, mime, mode),
             Command::Upload { files } => return self.upload(files),
             Command::CancelUpload {} => {
                 if let Some((_, abort)) = &self.upload {
@@ -585,16 +662,12 @@ impl Pane {
 
     /// Paste an image from the clipboard: upload it apart from typed input, then
     /// paste it into this attachment only.
-    fn paste_image(&mut self, data: String, mime: String, mode: Option<String>) -> Work {
+    fn paste_image(&mut self, bytes: Bytes, mime: String, mode: Option<String>) -> Work {
         let mode = match mode.as_deref() {
             None | Some("attachment") => "attachment",
             Some("path") => "path",
             Some(_) => return failed("Outpost Desktop sent an invalid image paste."),
         };
-        let Ok(bytes) = STANDARD.decode(data) else {
-            return failed("Outpost Desktop sent an invalid image paste.");
-        };
-        // The type a pasted image carries.
         let mime = if mime.chars().all(|c| (' '..='~').contains(&c)) {
             mime.to_ascii_lowercase()
         } else {
@@ -603,9 +676,6 @@ impl Pane {
         let Some(attempt) = self.socket.connected_attempt() else {
             return failed("Connect the terminal before attaching an image.");
         };
-        if mode == "attachment" && !self.socket.strict_image_paste {
-            return failed("Update the Outpost server and machine service, then restart this session to paste clipboard images.");
-        }
         if self.socket.image.is_some() {
             return failed("Wait for the previous image to finish.");
         }
@@ -715,7 +785,7 @@ impl Pane {
             // Apply the observation only once the native pane shows this exact activity.
             Some(activity) => {
                 let payload = json!({ "activity": activity });
-                self.rendering.barrier(Done::Activity(activity), "activity", payload);
+                self.rendering.barrier_event(Done::Activity(activity), "activity", payload);
             }
         }
     }

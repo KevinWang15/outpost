@@ -124,8 +124,8 @@ struct State {
     catalogue: Vec<SessionChoice>,
     /// The catalogue load under way; a new refresh cancels it.
     listing: Option<CancellationToken>,
-    /// The revision of each pane's session as Edit session loaded it, for saving.
-    editing: HashMap<u64, u64>,
+    /// The revision and baseline settings of each pane's session as Edit session loaded it.
+    editing: HashMap<u64, sessions::EditingSession>,
     /// Each window's session creation, reusing its request id while the form is
     /// unchanged so a retry recovers a creation the server could not confirm.
     creations: HashMap<u64, commands::Creation>,

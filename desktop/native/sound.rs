@@ -27,6 +27,7 @@ pub fn play_attention_bell() {
 
 /// Play the platform's standard short terminal bell (used by raw BEL `\x07` fallback).
 pub fn play_system_bell() {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     if cfg!(test) || cfg!(feature = "ui-tests") {
         return;
     }

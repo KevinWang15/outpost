@@ -162,7 +162,7 @@ impl Workspace {
     pub(super) fn close_providers(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(added) = self.providers.added.take()
             && let Some(entry) = items(&self.form.options["providers"])
-                .into_iter()
+                .iter()
                 .find(|p| p["id"] == added.as_str())
             && (self.form.tool.is_empty()
                 || provider_supports_tool(&strval(entry, "api"), &self.form.tool))

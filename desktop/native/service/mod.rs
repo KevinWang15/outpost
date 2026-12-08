@@ -1,17 +1,21 @@
 //! Outpost Desktop's session service, in the app's own process. It signs in to
 //! Outpost servers, keeps their trust, logins, recent sessions and preferences,
-//! runs the session forms, and connects Outpost session panes to their terminals.
+//! validates session/proxy/provider forms locally via `outpost-protocol`, and
+//! connects Outpost session panes to their terminals.
 //!
-//! The workspace sends it commands and receives events as JSON values (`{op, ...}`
-//! and `{event, ...}`); `accounts` and `panes` document the ones they handle.
-//! It runs on its own Tokio runtime thread.
+//! Hot-path and binary traffic (terminal input/output, checkpoints, barriers,
+//! resizes, pasted images, inline images, and file previews) flows over typed
+//! Rust [`ServiceCommand`] / [`ServiceEvent`] enums carrying zero-copy
+//! [`bytes::Bytes`] — zero JSON or base64 overhead on the internal bridge.
 pub mod accounts;
 pub mod error;
 pub mod panes;
 pub mod store;
 pub mod types;
 
+use bytes::Bytes;
 pub use error::ServiceError;
+use outpost_protocol::{files::PreviewKind, terminal::Checkpoint};
 use serde_json::{Value, json};
 use std::{
     path::PathBuf,
@@ -24,22 +28,116 @@ use std::{
 };
 use tokio_util::task::TaskTracker;
 
+/// Typed commands from the GPUI Workspace to the background session service.
+#[derive(Clone, Debug)]
+pub enum ServiceCommand {
+    /// Raw terminal input bytes (typed keys or pasted text) — zero JSON/base64.
+    Input { pane: u64, data: Bytes },
+    /// Acknowledge a rendering barrier sequence number.
+    Ack { pane: u64, seq: u64 },
+    /// Resize a remote terminal pane.
+    Resize { pane: u64, cols: u16, rows: u16 },
+    /// Paste a clipboard image (raw image bytes) — zero JSON/base64.
+    Image {
+        pane: u64,
+        data: Bytes,
+        mime: String,
+        mode: Option<String>,
+    },
+    /// Low-frequency control/account/form commands (`{op, ...}`).
+    Json(Value),
+}
+
+impl From<Value> for ServiceCommand {
+    fn from(value: Value) -> Self {
+        Self::Json(value)
+    }
+}
+
+/// Typed events from the background session service to the GPUI Workspace.
+#[derive(Clone, Debug)]
+pub enum ServiceEvent {
+    /// Live PTY output bytes — zero JSON/base64.
+    Output { pane: u64, data: Bytes },
+    /// Checkpoint v1 restore part applied natively via `outpost-vt`.
+    Checkpoint { pane: u64, part: Checkpoint },
+    /// Terminal geometry update.
+    Geometry { pane: u64, cols: u16, rows: u16 },
+    /// Clear screen request from server.
+    Clear { pane: u64 },
+    /// Rendering barrier awaiting `ServiceCommand::Ack`.
+    Barrier { pane: u64, seq: u64 },
+    /// Inline terminal image payload — zero base64.
+    InlineImage {
+        pane: u64,
+        id: String,
+        mime: String,
+        data: Bytes,
+    },
+    /// Session file preview payload — zero base64.
+    Preview {
+        pane: u64,
+        id: String,
+        kind: PreviewKind,
+        mime: String,
+        data: Bytes,
+    },
+    /// Low-frequency control/account/form/status events (`{event, ...}`).
+    Json(Value),
+}
+
+impl ServiceEvent {
+    /// The remote pane ID this event belongs to, if any.
+    pub fn pane_id(&self) -> Option<u64> {
+        match self {
+            Self::Output { pane, .. }
+            | Self::Checkpoint { pane, .. }
+            | Self::Geometry { pane, .. }
+            | Self::Clear { pane }
+            | Self::Barrier { pane, .. }
+            | Self::InlineImage { pane, .. }
+            | Self::Preview { pane, .. } => Some(*pane),
+            Self::Json(v) => v["pane"].as_u64(),
+        }
+    }
+
+    pub fn as_json(&self) -> Option<&Value> {
+        match self {
+            Self::Json(v) => Some(v),
+            _ => None,
+        }
+    }
+}
+
+impl From<Value> for ServiceEvent {
+    fn from(value: Value) -> Self {
+        Self::Json(value)
+    }
+}
+
 /// Where the service's events go, and what every part of it shares: unique ids
 /// for panes and prompts, and whether the app is quitting.
 #[derive(Clone)]
 pub struct Outbox {
-    events: async_channel::Sender<Value>,
+    events: async_channel::Sender<ServiceEvent>,
     closing: Arc<AtomicBool>,
     ids: Arc<AtomicU64>,
 }
 
 impl Outbox {
-    pub fn new(events: async_channel::Sender<Value>) -> Self {
+    pub fn new(events: async_channel::Sender<ServiceEvent>) -> Self {
         Self {
             events,
             closing: Arc::new(AtomicBool::new(false)),
             ids: Arc::new(AtomicU64::new(0)),
         }
+    }
+    /// Send a typed [`ServiceEvent`] to the app. Nothing is sent once it is quitting.
+    pub fn send(&self, event: ServiceEvent) {
+        if self.closing() {
+            return;
+        }
+        let _ = self.events.try_send(event);
     }
     /// Send `{event, ...payload}` to the app. Nothing is sent once it is quitting.
     pub fn emit(&self, event: &str, payload: Value) {
@@ -51,7 +149,7 @@ impl Outbox {
             _ => json!({}),
         };
         message["event"] = json!(event);
-        let _ = self.events.try_send(message);
+        let _ = self.events.try_send(ServiceEvent::Json(message));
     }
     pub fn closing(&self) -> bool {
         self.closing.load(Ordering::SeqCst)
@@ -62,7 +160,7 @@ impl Outbox {
     }
 }
 
-/// Commands a pane handles itself, in the order they arrive.
+/// JSON commands a pane handles itself, in the order they arrive.
 const PANE_OPS: &[&str] = &[
     "ack", "input", "resize", "focus", "observe", "resume", "reconnect", "close", "draft", "submit",
     "clear", "deliver", "image", "files", "preview", "inlineImage", "saveFile", "deleteFile",
@@ -137,21 +235,40 @@ struct Service {
 }
 
 impl Service {
-    fn dispatch(&self, command: Value) {
-        let Some(op) = command["op"].as_str().map(str::to_owned) else {
-            self.outbox.emit("error", json!({ "message": "Unknown command." }));
-            return;
-        };
-        let context = context_of(&command, &op);
-        let work = if PANE_OPS.contains(&op.as_str()) {
-            if op == "close"
-                && let Some(pane) = command["pane"].as_u64()
-            {
-                self.accounts.forget_pane(pane);
+    fn dispatch(&self, command: ServiceCommand) {
+        let (context, work) = match command {
+            ServiceCommand::Input { pane, data } => {
+                (json!({ "op": "input", "pane": pane }), self.panes.handle_input(pane, data))
             }
-            self.panes.handle(command)
-        } else {
-            Box::pin(self.accounts.clone().handle(command))
+            ServiceCommand::Ack { pane, seq } => {
+                (json!({ "op": "ack", "pane": pane }), self.panes.handle_ack(pane, seq))
+            }
+            ServiceCommand::Resize { pane, cols, rows } => (
+                json!({ "op": "resize", "pane": pane }),
+                self.panes.handle_resize(pane, cols, rows),
+            ),
+            ServiceCommand::Image { pane, data, mime, mode } => (
+                json!({ "op": "image", "pane": pane, "title": "Could not paste the image" }),
+                self.panes.handle_image(pane, data, mime, mode),
+            ),
+            ServiceCommand::Json(command) => {
+                let Some(op) = command["op"].as_str().map(str::to_owned) else {
+                    self.outbox.emit("error", json!({ "message": "Unknown command." }));
+                    return;
+                };
+                let context = context_of(&command, &op);
+                let work = if PANE_OPS.contains(&op.as_str()) {
+                    if op == "close"
+                        && let Some(pane) = command["pane"].as_u64()
+                    {
+                        self.accounts.forget_pane(pane);
+                    }
+                    self.panes.handle(command)
+                } else {
+                    Box::pin(self.accounts.clone().handle(command))
+                };
+                (context, work)
+            }
         };
         let outbox = self.outbox.clone();
         self.tasks.spawn(async move {
@@ -179,7 +296,7 @@ fn report(outbox: &Outbox, mut context: Value, error: ServiceError) {
 
 /// The running service: dropping its commands ends it, after its disk writes.
 pub struct ServiceHandle {
-    commands: async_channel::Sender<Value>,
+    commands: async_channel::Sender<ServiceCommand>,
     thread: Option<thread::JoinHandle<()>>,
 }
 
@@ -201,11 +318,16 @@ impl ServiceHandle {
 pub fn start_with_local_server(
     dir: PathBuf,
     local_server_starting: bool,
-) -> anyhow::Result<(async_channel::Sender<Value>, async_channel::Receiver<Value>, ServiceHandle)> {
+) -> anyhow::Result<(
+    async_channel::Sender<ServiceCommand>,
+    async_channel::Receiver<ServiceEvent>,
+    ServiceHandle,
+)> {
     // HTTPS and WSS share one crypto provider; the dependencies enable more than one.
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let (commands, requests) = async_channel::unbounded::<Value>();
-    let (events, received) = async_channel::unbounded::<Value>();
+    let (commands, requests) = async_channel::unbounded::<ServiceCommand>();
+    let (events, received) = async_channel::unbounded::<ServiceEvent>();
     let outbox = Outbox::new(events);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -226,7 +348,7 @@ pub fn start_with_local_server(
 async fn run(
     dir: PathBuf,
     outbox: Outbox,
-    requests: async_channel::Receiver<Value>,
+    requests: async_channel::Receiver<ServiceCommand>,
     local_server_starting: bool,
 ) {
     let accounts = match accounts::Accounts::start_with_local_server(

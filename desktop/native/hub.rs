@@ -2,6 +2,7 @@ use crate::{
     alerts::{AlertManager, AlertPayload, AlertTarget},
     bridge::Bridge,
     prefs::Preferences,
+    service::ServiceEvent,
     workspace::Workspace,
 };
 use gpui::{components::ActivityState, *};
@@ -65,48 +66,52 @@ impl Hub {
             error,
         });
     }
-    fn dispatch(e: Value, cx: &mut App) {
-        let kind = e["event"].as_str().unwrap_or("");
+    fn dispatch(event: ServiceEvent, cx: &mut App) {
         let windows: Vec<_> = cx
             .windows()
             .into_iter()
             .filter_map(|h| h.downcast::<Workspace>())
             .collect();
-        if kind == "prefs" || kind == "accounts" {
-            let hub = cx.global_mut::<Self>();
-            if kind == "prefs" {
-                hub.prefs = Some(Preferences::from_event(&e));
-            } else {
-                hub.accounts = e.clone()
+        if let ServiceEvent::Json(ref e) = event {
+            let kind = e["event"].as_str().unwrap_or("");
+            if kind == "prefs" || kind == "accounts" {
+                let hub = cx.global_mut::<Self>();
+                if kind == "prefs" {
+                    hub.prefs = Some(Preferences::from_event(e));
+                } else {
+                    hub.accounts = e.clone();
+                }
+                for w in windows {
+                    let _ = w.update(cx, |s, w, cx| s.service_event(event.clone(), w, cx));
+                }
+                return;
             }
-            for w in windows {
-                let _ = w.update(cx, |s, w, cx| s.event(e.clone(), w, cx));
+            if kind == "sessionActivity" {
+                Self::handle_session_activity(e, &windows, cx);
+                return;
             }
-            return;
         }
-        if kind == "sessionActivity" {
-            Self::handle_session_activity(&e, &windows, cx);
-            return;
-        }
-        let remote = e["pane"].as_u64();
-        let owner = remote.and_then(|n| {
+        let owner = event.pane_id().and_then(|n| {
             windows
                 .iter()
                 .find(|h| h.read(cx).is_ok_and(|s| s.remote.contains_key(&n)))
                 .copied()
         });
-        let request = e["window"].as_u64().and_then(|id| {
-            windows
-                .iter()
-                .find(|h| h.read(cx).is_ok_and(|s| s.id == id))
-                .copied()
-        });
+        let request = event
+            .as_json()
+            .and_then(|e| e["window"].as_u64())
+            .and_then(|id| {
+                windows
+                    .iter()
+                    .find(|h| h.read(cx).is_ok_and(|s| s.id == id))
+                    .copied()
+            });
         let window = owner
             .or(request)
             .or_else(|| cx.active_window()?.downcast::<Workspace>())
             .or_else(|| windows.first().copied());
         if let Some(w) = window {
-            let _ = w.update(cx, |s, w, cx| s.event(e, w, cx));
+            let _ = w.update(cx, |s, w, cx| s.service_event(event, w, cx));
         }
     }
 

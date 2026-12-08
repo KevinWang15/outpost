@@ -9,6 +9,11 @@ export interface IndexRequest {
   args: unknown[]
   reply: MessagePort
 }
+export interface EmbedRequest {
+  text: string
+  kind: 'query' | 'passage'
+  reply: MessagePort
+}
 
 // A dedicated reply port also closes if the worker exits during a request.
 export function request<T>(
@@ -76,5 +81,37 @@ export class HistoryIndexClient {
       ? request<void>(worker, { method: 'close', args: [] }).finally(() => worker.terminate())
       : Promise.resolve()
     return this.closing
+  }
+}
+
+/** Runs local ONNX embeddings on a dedicated worker thread so tokenization and
+ * CPU inference never stall the server's HTTP/WebSocket event loop. */
+export class EmbedWorkerClient {
+  private worker?: Worker
+  private closed = false
+  constructor(private directory: string) {}
+
+  embed: Embed = (text, kind) => {
+    if (this.closed) return Promise.reject(new Error('Embedding worker is closed.'))
+    if (!this.worker) {
+      const source = import.meta.url.endsWith('.ts')
+      const worker = new Worker(new URL(source ? './embed-worker.ts' : './embed-worker.js', import.meta.url), {
+        execArgv: source ? ['--import', 'tsx'] : [],
+        workerData: { directory: this.directory },
+      })
+      worker.on('error', error => console.error('Embedding worker failed', error))
+      worker.on('exit', () => {
+        if (this.worker === worker) this.worker = undefined
+      })
+      this.worker = worker
+    }
+    return request<Float32Array>(this.worker, { text, kind })
+  }
+
+  async close() {
+    this.closed = true
+    const worker = this.worker
+    this.worker = undefined
+    if (worker) await worker.terminate()
   }
 }

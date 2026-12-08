@@ -5,9 +5,9 @@ import type { Deployment, Owner } from '../deployment'
 import type { TargetContext } from '../sessions'
 import { compileJsonSchema, schemaErrorsText } from '../validate'
 import { machineHistory, type HistoryReader } from './client'
-import { localEmbeddings, type Embed } from './embeddings'
+import type { Embed } from './embeddings'
 import type { HistoryIndex } from './index'
-import { HistoryIndexClient } from './index-client'
+import { EmbedWorkerClient, HistoryIndexClient } from './index-client'
 
 interface MachineState {
   after: string | null
@@ -49,9 +49,15 @@ export class HistoryHub {
   private stopped = false
   private reader: HistoryReader
   private embed: Embed
+  private embedWorker: EmbedWorkerClient | null = null
   constructor(private dependencies: Dependencies) {
     this.reader = dependencies.reader ?? machineHistory
-    this.embed = dependencies.embed ?? localEmbeddings(dependencies.deployment.directory)
+    if (dependencies.embed) {
+      this.embed = dependencies.embed
+    } else {
+      this.embedWorker = new EmbedWorkerClient(dependencies.deployment.directory)
+      this.embed = this.embedWorker.embed
+    }
   }
   private account(owner: Owner) {
     let account = this.accounts.get(owner.userId)
@@ -382,5 +388,6 @@ export class HistoryHub {
     )
     await Promise.all([...this.accounts.values()].map(account => account.index.close()))
     this.accounts.clear()
+    await this.embedWorker?.close()
   }
 }

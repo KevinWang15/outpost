@@ -1,0 +1,47 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/outpost-protocol",
+    "crates/outpost-vt",
+    "crates/outpost-machine",
+    "crates/outpost-server",
+    "desktop",
+]
+exclude = ["crates/alacritty_terminal"]
+
+[workspace.package]
+version = "2.0.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+outpost-protocol = { path = "crates/outpost-protocol" }
+outpost-vt = { path = "crates/outpost-vt" }
+outpost-machine = { path = "crates/outpost-machine" }
+outpost-server = { path = "crates/outpost-server" }
+
+alacritty_terminal = { version = "0.26", default-features = false }
+anyhow = "1"
+async-channel = "2"
+base64 = "0.22"
+bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+directories = "6"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+getrandom = "0.3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "tiff", "bmp"] }
+portable-pty = "0.9"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls-native-roots", "http2"] }
+rusqlite = { version = "0.37", features = ["bundled", "modern_sqlite"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+tokio = { version = "1.48", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "net", "io-util"] }
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
+tokio-util = { version = "0.7", features = ["rt", "codec"] }
+url = "2"
+
+[patch.crates-io]
+alacritty_terminal = { path = "crates/alacritty_terminal" }

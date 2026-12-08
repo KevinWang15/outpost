@@ -1,0 +1,12 @@
+{
+  "extensions": {
+    "md": "markdown",
+    "markdown": "markdown",
+    "txt": "text",
+    "pdf": "pdf",
+    "html": "html",
+    "htm": "html"
+  },
+  "maxTextBytes": 2097152,
+  "maxPageBytes": 33554432
+}

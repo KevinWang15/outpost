@@ -717,18 +717,56 @@ async fn chat_ws_sqlite_channels_streaming_attachments_schedules_and_agent_tools
     assert_eq!(hist["data"]["messages"].as_array().unwrap().len(), 1);
 
     // Exercise MCP Agent Tools (`list_machines`, `list_sessions`, `post_to_channel`, `schedule_task`,
-    // `list_schedules`, `cancel_schedule`)!
+    // `list_schedules`, `cancel_schedule`) — both managed and standalone (`caller = None`)!
+    let lm_standalone = state
+        .chat
+        .call_agent_tool(&owner, None, "list_machines", json!({}))
+        .await
+        .unwrap();
+    assert!(
+        lm_standalone["machines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["machine"] == "Chat Machine")
+    );
+    let ls_standalone = state
+        .chat
+        .call_agent_tool(&owner, None, "list_sessions", json!({}))
+        .await
+        .unwrap();
+    assert!(
+        ls_standalone["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["id"] == session_id)
+    );
+    assert!(ls_standalone["channels"].as_array().unwrap().is_empty());
+    assert!(
+        state
+            .chat
+            .call_agent_tool(
+                &owner,
+                None,
+                "post_to_channel",
+                json!({ "channel": "engineering", "message": "nope" }),
+            )
+            .await
+            .is_err()
+    );
+
     let caller_ref = SessionRef { target_id: target_id.clone(), session_id: session_id.clone() };
     let lm = state
         .chat
-        .call_agent_tool(&owner, &caller_ref, "list_machines", json!({}))
+        .call_agent_tool(&owner, Some(&caller_ref), "list_machines", json!({}))
         .await
         .unwrap();
     assert!(lm["machines"].as_array().unwrap().iter().any(|m| m["machine"] == "Chat Machine"));
 
     let ls = state
         .chat
-        .call_agent_tool(&owner, &caller_ref, "list_sessions", json!({}))
+        .call_agent_tool(&owner, Some(&caller_ref), "list_sessions", json!({}))
         .await
         .unwrap();
     assert!(ls["channels"].as_array().unwrap().iter().any(|c| c == "#engineering"));
@@ -737,7 +775,7 @@ async fn chat_ws_sqlite_channels_streaming_attachments_schedules_and_agent_tools
         .chat
         .call_agent_tool(
             &owner,
-            &caller_ref,
+            Some(&caller_ref),
             "post_to_channel",
             json!({ "channel": "engineering", "message": "Status update from agent" }),
         )
@@ -750,7 +788,7 @@ async fn chat_ws_sqlite_channels_streaming_attachments_schedules_and_agent_tools
         .chat
         .call_agent_tool(
             &owner,
-            &caller_ref,
+            Some(&caller_ref),
             "schedule_task",
             json!({ "name": "Too fast", "message": "ping", "cron": "* * * * *", "time_zone": "UTC" }),
         )
@@ -762,7 +800,7 @@ async fn chat_ws_sqlite_channels_streaming_attachments_schedules_and_agent_tools
         .chat
         .call_agent_tool(
             &owner,
-            &caller_ref,
+            Some(&caller_ref),
             "schedule_task",
             json!({ "name": "Check CI", "message": "Inspect build status", "cron": "*/15 * * * *", "time_zone": "America/New_York" }),
         )
@@ -773,7 +811,7 @@ async fn chat_ws_sqlite_channels_streaming_attachments_schedules_and_agent_tools
 
     let scheds = state
         .chat
-        .call_agent_tool(&owner, &caller_ref, "list_schedules", json!({}))
+        .call_agent_tool(&owner, Some(&caller_ref), "list_schedules", json!({}))
         .await
         .unwrap();
     assert_eq!(scheds["schedules"].as_array().unwrap().len(), 1);
@@ -782,7 +820,7 @@ async fn chat_ws_sqlite_channels_streaming_attachments_schedules_and_agent_tools
         .chat
         .call_agent_tool(
             &owner,
-            &caller_ref,
+            Some(&caller_ref),
             "cancel_schedule",
             json!({ "schedule": sched_id }),
         )

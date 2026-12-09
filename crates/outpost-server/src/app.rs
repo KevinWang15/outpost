@@ -146,12 +146,11 @@ impl ServerHooks for IntegratedHooks {
                 return history.call(&owner, &call.tool, call.arguments).await;
             }
             if is_chat_agent_tool(&call.tool) {
-                let session_id = call.session.ok_or_else(|| {
-                    "This tool requires a managed Outpost session.".to_owned()
-                })?;
-                let r = outpost_protocol::chat::SessionRef { target_id, session_id };
+                let caller = call
+                    .session
+                    .map(|session_id| outpost_protocol::chat::SessionRef { target_id, session_id });
                 return chat
-                    .call_agent_tool(&owner, &r, &call.tool, call.arguments)
+                    .call_agent_tool(&owner, caller.as_ref(), &call.tool, call.arguments)
                     .await;
             }
             Err(format!("Unknown Outpost tool: {}", call.tool))

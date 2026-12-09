@@ -3062,13 +3062,12 @@ impl ChatHub {
     pub async fn call_agent_tool(
         self: &Arc<Self>,
         owner: &Owner,
-        caller_ref: &SessionRef,
+        caller_ref: Option<&SessionRef>,
         tool: &str,
         args: Value,
     ) -> Result<Value, String> {
         let acct = self.account(owner);
         self.fresh(&acct).await.map_err(|e| e.message)?;
-        let sender = acct.find_session(caller_ref);
         let obj = args.as_object().cloned().unwrap_or_default();
 
         match tool {
@@ -3089,16 +3088,16 @@ impl ChatHub {
                         Value::Object(m)
                     })
                     .collect();
-                Ok(json!({ "machines": machines }))
+                return Ok(json!({ "machines": machines }));
             }
             "list_sessions" => {
                 let sessions_out: Vec<Value> = {
                     let g = acct.inner.lock();
                     g.view
                         .iter()
-                        .filter(|s| {
-                            s.target_id != caller_ref.target_id
-                                || s.session.id != caller_ref.session_id
+                        .filter(|s| match caller_ref {
+                            Some(c) => s.target_id != c.target_id || s.session.id != c.session_id,
+                            None => true,
                         })
                         .map(|s| {
                             json!({
@@ -3114,22 +3113,33 @@ impl ChatHub {
                         })
                         .collect()
                 };
-                let channels: Vec<String> = self
-                    .store
-                    .list_channels(&acct.user_id)
-                    .await
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter(|ch| {
-                        ch.members.iter().any(|m| {
-                            m.target_id == caller_ref.target_id
-                                && m.session_id == caller_ref.session_id
+                let channels: Vec<String> = if let Some(c) = caller_ref {
+                    self.store
+                        .list_channels(&acct.user_id)
+                        .await
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|ch| {
+                            ch.members.iter().any(|m| {
+                                m.target_id == c.target_id && m.session_id == c.session_id
+                            })
                         })
-                    })
-                    .map(|ch| format!("#{}", ch.name))
-                    .collect();
-                Ok(json!({ "sessions": sessions_out, "channels": channels }))
+                        .map(|ch| format!("#{}", ch.name))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                return Ok(json!({ "sessions": sessions_out, "channels": channels }));
             }
+            _ => {}
+        }
+
+        let Some(caller_ref) = caller_ref else {
+            return Err("This tool requires a managed Outpost session.".into());
+        };
+        let sender = acct.find_session(caller_ref);
+
+        match tool {
             "message_session" => {
                 let message = obj
                     .get("message")

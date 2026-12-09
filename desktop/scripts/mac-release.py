@@ -3,20 +3,14 @@
 import hashlib
 import json
 import os
-import plistlib
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
-import zipfile
 from pathlib import Path
 
 scripts = Path(__file__).resolve().parent
-mach_magic = {
-    bytes.fromhex(s)
-    for s in ('feedface', 'feedfacf', 'cefaedfe', 'cffaedfe', 'cafebabe', 'cafebabf', 'bebafeca', 'bfbafeca')
-}
 
 
 def run(*args):
@@ -62,85 +56,62 @@ def signature_hashes(path, executable=None):
     return hashes
 
 
-def sign(path, entitlements=None, disk_image=False):
+def sign(path, disk_image=False):
+    # Pure Rust binaries require Hardened Runtime only — zero JIT entitlements needed.
     options = [] if disk_image else ['--options', 'runtime']
-    if entitlements:
-        options += ['--entitlements', entitlements]
     run('codesign', '--force', '--timestamp', '--sign', os.environ['MAC_SIGN_IDENTITY'], *options, path)
     run('codesign', '--verify', '--strict', path)
 
 
-def sign_runtime(resources, work):
-    archive = resources / 'runtime.tar.gz'
-    checksum = resources / 'runtime.sha256'
-    if sha256(archive) != checksum.read_text().strip():
-        raise ValueError('Bundled runtime failed its integrity check')
-    runtime = work / 'runtime'
-    runtime.mkdir()
-    run('tar', '-xzf', archive, '-C', runtime)
-    machine = runtime / 'machine'
+def sign_all_in_one_resources(resources):
+    server = resources / 'outpost-server'
+    machine = resources / 'machine-assets'
+    if not server.is_file() or not machine.is_dir():
+        raise ValueError('All-in-One bundle is missing outpost-server or machine-assets')
     subprocess.run(['shasum', '-a', '256', '-c', 'SHA256SUMS'], cwd=machine, check=True)
-    jit = work / 'jit.plist'
-    jit.write_bytes(plistlib.dumps({'com.apple.security.cs.allow-jit': True}))
-    signed = {}
-    for path in sorted(runtime.rglob('*')):
-        if path.is_symlink() or not path.is_file():
-            continue
-        with path.open('rb') as f:
-            if f.read(4) not in mach_magic:
-                continue
-        if 'Mach-O' not in output('file', '-b', path):
-            continue
-        host = path == runtime / 'node' or (path.parent == machine and path.name.startswith('outpost-terminal-darwin-'))
-        sign(path, jit if host else None)
-        signed[path] = signature_hashes(path)
-    for name in ('node', 'machine/outpost-terminal-darwin-arm64', 'machine/outpost-terminal-darwin-x64'):
-        if runtime / name not in signed:
-            raise ValueError(f'Missing signed runtime executable: {name}')
+    hashes = set()
+    sign(server)
+    hashes.update(signature_hashes(server))
+    signed_machine = set()
+    for name in ('outpost-terminal-darwin-arm64', 'outpost-terminal-darwin-x64'):
+        binary = machine / name
+        if not binary.is_file():
+            raise ValueError(f'Missing macOS machine binary: {name}')
+        sign(binary)
+        hashes.update(signature_hashes(binary))
+        signed_machine.add(name)
     manifest = machine / 'SHA256SUMS'
     rows = []
     for line in manifest.read_text().splitlines():
         digest, name = line.split('  ')
-        rows.append(f'{sha256(machine / name) if machine / name in signed else digest}  {name}\n')
+        rows.append(f'{sha256(machine / name) if name in signed_machine else digest}  {name}\n')
     manifest.write_text(''.join(rows))
-    subprocess.run(
-        ['tar', '-czf', archive, '-C', runtime, '.'], env={**os.environ, 'COPYFILE_DISABLE': '1'}, check=True
-    )
-    checksum.write_text(sha256(archive) + '\n')
-    return signed
+    return hashes
 
 
 def prepare(source, dest, product, work):
     app_dir = work / 'application'
     run('ditto', '-x', '-k', source, app_dir)
     app = app_dir / 'Outpost.app'
-    runtime = app / 'Contents/Resources/local-server'
-    if runtime.is_dir() != (product == 'all-in-one'):
+    resources = app / 'Contents/Resources'
+    is_all_in_one = (resources / 'outpost-server').is_file()
+    if is_all_in_one != (product == 'all-in-one'):
         raise ValueError('The artifact does not match the requested Outpost edition')
-    native = sign_runtime(runtime, work) if runtime.is_dir() else {}
+    hashes = sign_all_in_one_resources(resources) if is_all_in_one else set()
     sign(app)
-    hashes = signature_hashes(app, app / 'Contents/MacOS/Outpost')
+    hashes.update(signature_hashes(app, app / 'Contents/MacOS/Outpost'))
     dmg = dest / source.with_suffix('.dmg').name
-    run('node', scripts / 'mac-disk-image.mjs', app, dmg, 'bundle' if native else 'desktop')
+    run('node', scripts / 'mac-disk-image.mjs', app, dmg, 'bundle' if is_all_in_one else 'desktop')
     sign(dmg, disk_image=True)
     info = subprocess.check_output(['codesign', '-dvvv', dmg], stderr=subprocess.STDOUT, text=True)
     hashes.add(re.search(r'^CDHash=([a-f0-9]+)$', info, re.M)[1])
-    submission = dmg
-    if native:
-        # Apple's scanner need not unpack the runtime tarball. Expose those same signed bytes in the submission.
-        submission = work / 'Notarize.zip'
-        with zipfile.ZipFile(submission, 'w', allowZip64=True) as payload:
-            payload.write(dmg, dmg.name)
-            for path, values in native.items():
-                payload.write(path, path.relative_to(work), compress_type=zipfile.ZIP_DEFLATED, compresslevel=1)
-                hashes.update(values)
     receipt = {
         'image': dmg.name,
         'image_sha256': sha256(dmg),
-        'submission_sha256': sha256(submission),
+        'submission_sha256': sha256(dmg),
         'cdhashes': sorted(hashes),
     }
-    receipt['id'] = notary('submit', submission, '--no-wait')['id']
+    receipt['id'] = notary('submit', dmg, '--no-wait')['id']
     (dest / 'submission.json').write_text(json.dumps(receipt, indent=2) + '\n')
     print('Submitted to Apple:', receipt['id'], flush=True)
 
@@ -196,7 +167,7 @@ def finish(source, dest, work):
     run('codesign', '--verify', '--strict', '--deep', app)
     run('spctl', '--assess', '--type', 'execute', app)
     run('ditto', '-c', '-k', '--keepParent', app, dmg.with_suffix('.zip'))
-    if (app / 'Contents/Resources/local-server').is_dir():
+    if (app / 'Contents/Resources/outpost-server').is_file():
         run('python3', scripts.parent / 'all-in-one/smoke.py', 'installed', app / 'Contents/MacOS/Outpost')
 
 

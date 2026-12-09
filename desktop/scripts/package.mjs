@@ -2,6 +2,7 @@
 import { outpostVersion } from '../../shared/outpostRelease.ts'
 import { rustNotices } from './rust-notices.mjs'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -18,7 +19,8 @@ const cargo = JSON.parse(
   execFileSync('cargo', ['metadata', '--no-deps', '--format-version', '1'], { cwd: desktop, encoding: 'utf8' }),
 )
 const version = allInOne ? outpostVersion : cargo.packages.find(pkg => pkg.name === 'outpost-desktop').version
-const bin = join(cargo.target_directory, profile, executable + (process.platform === 'win32' ? '.exe' : ''))
+const exeSuffix = process.platform === 'win32' ? '.exe' : ''
+const bin = join(cargo.target_directory, profile, executable + exeSuffix)
 const output = join(desktop, 'release', ...(allInOne ? ['all-in-one'] : []))
 const staging = await mkdtemp(join(tmpdir(), 'outpost-package-'))
 await mkdir(output, { recursive: true })
@@ -27,24 +29,58 @@ const copy = async (src, dest) => {
   await mkdir(dirname(dest), { recursive: true })
   await copyFile(src, dest)
 }
+
+const machineAssetNames = [
+  'outpost-terminal-linux-x64',
+  'outpost-terminal-linux-arm64',
+  'outpost-terminal-darwin-x64',
+  'outpost-terminal-darwin-arm64',
+  'outpost-terminal-windows-x64.exe',
+  'outpost-terminal-windows-arm64.exe',
+]
+
+async function sha256File(path) {
+  return createHash('sha256')
+    .update(await readFile(path))
+    .digest('hex')
+}
+
 async function resources(dir) {
   if (allInOne) {
-    const runtime = process.env.OUTPOST_BUNDLE_RUNTIME
-    if (!runtime) throw Error('Set OUTPOST_BUNDLE_RUNTIME to the packaged server runtime directory.')
-    const windows = process.platform === 'win32'
-    for (const name of [
-      windows ? 'runtime.zip' : 'runtime.tar.gz',
-      'runtime.sha256',
-      windows ? 'start-server.ps1' : 'start-server.sh',
-    ])
-      await copy(join(runtime, name), join(dir, windows ? 'windows-server' : 'local-server', name))
+    const serverName = 'outpost-server' + exeSuffix
+    const serverSrc = process.env.OUTPOST_BUNDLE_SERVER || join(cargo.target_directory, profile, serverName)
+    await copy(serverSrc, join(dir, serverName))
+    if (process.platform !== 'win32') await chmod(join(dir, serverName), 0o755)
+
+    const assetsDir = process.env.OUTPOST_TERMINAL_ASSET_DIR
+    if (!assetsDir) throw Error('Set OUTPOST_TERMINAL_ASSET_DIR to the 6-target machine binaries directory.')
+    const manifestPath = join(assetsDir, 'SHA256SUMS')
+    const manifest = await readFile(manifestPath, 'utf8')
+    const expected = new Map()
+    for (const line of manifest.split(/\r?\n/)) {
+      const trimmed = line.trim()
+      if (!trimmed) continue
+      const match = /^([a-f0-9]{64})\s{2}(.+)$/.exec(trimmed)
+      if (!match) throw Error(`Invalid SHA256SUMS entry: ${line}`)
+      expected.set(match[2], match[1])
+    }
+    for (const name of machineAssetNames) {
+      const want = expected.get(name)
+      if (!want) throw Error(`Missing ${name} in ${manifestPath}`)
+      const src = join(assetsDir, name)
+      const actual = await sha256File(src)
+      if (actual !== want) throw Error(`Checksum mismatch for ${name}: expected ${want}, got ${actual}`)
+      const dest = join(dir, 'machine-assets', name)
+      await copy(src, dest)
+      if (process.platform !== 'win32' && !name.endsWith('.exe')) await chmod(dest, 0o755)
+    }
+    await copy(manifestPath, join(dir, 'machine-assets', 'SHA256SUMS'))
   }
   await copy(join(root, 'THIRD_PARTY_NOTICES.md'), join(dir, 'licenses', 'Outpost notices.md'))
   await copy(join(root, 'LICENSE'), join(dir, 'licenses', 'Outpost.txt'))
-  // Desktop's checkpoint serializer is ported from @xterm/addon-serialize.
-  await copy(join(desktop, 'packaging', 'licenses', 'xterm.txt'), join(dir, 'licenses', 'xterm.txt'))
-  await rustNotices(desktop, join(dir, 'licenses', 'rust'))
+  await rustNotices(allInOne ? root : desktop, join(dir, 'licenses', 'rust'))
 }
+
 try {
   if (process.platform === 'darwin') {
     const app = join(staging, product + '.app'),
@@ -113,7 +149,7 @@ try {
         'Section: devel',
         'Priority: optional',
         'Maintainer: Outpost contributors <KevinWang15@users.noreply.github.com>',
-        'Depends: libc6, libgcc-s1, libfontconfig1, libxcb1, libxkbcommon-x11-0, libwayland-client0, libvulkan1, xvfb, xauth, python3-gi, gir1.2-gtk-3.0, bash, util-linux, tar, ca-certificates, curl',
+        'Depends: libc6, libgcc-s1, libstdc++6, libfontconfig1, libxcb1, libxkbcommon-x11-0, libwayland-client0, libvulkan1, xvfb, bash, util-linux, ca-certificates, curl',
         'Description: Outpost terminal and local coding-session server',
         '',
       ].join('\n'),

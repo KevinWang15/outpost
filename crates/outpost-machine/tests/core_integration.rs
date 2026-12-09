@@ -698,3 +698,164 @@ async fn linux_native_x11rb_xvfb_clipboard_image_and_osc52_round_trip() {
 
     cb.close();
 }
+
+#[cfg(windows)]
+#[tokio::test]
+async fn windows_native_win32_clipboard_image_round_trip() {
+    use outpost_machine::clipboard::TerminalClipboard;
+    use outpost_machine::inline_images::TerminalImage;
+    use outpost_protocol::files::ImageMediaType;
+    use std::sync::{Arc, Mutex};
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW,
+    };
+    use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+
+    if std::env::var("OUTPOST_TEST_SYSTEM_CLIPBOARD").ok().as_deref() != Some("1") {
+        eprintln!("skipping Windows system clipboard test (set OUTPOST_TEST_SYSTEM_CLIPBOARD=1)");
+        return;
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let state = StateDir::from_path(tmp.path().join(".outpost"));
+    state.ensure_private().unwrap();
+
+    let cb = TerminalClipboard::open(&state, None, None)
+        .await
+        .expect("native Windows clipboard should open");
+
+    let img_buf = image::RgbaImage::from_pixel(3, 3, image::Rgba([0, 128, 255, 255]));
+    let mut png_bytes = Vec::new();
+    img_buf
+        .write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageFormat::Png)
+        .unwrap();
+    let expected_png = png_bytes.clone();
+
+    let read_png: Arc<Mutex<Option<Vec<u8>>>> = Arc::new(Mutex::new(None));
+    let read_png_c = read_png.clone();
+    let reader_handle: Arc<Mutex<Option<std::thread::JoinHandle<()>>>> = Arc::new(Mutex::new(None));
+    let reader_handle_c = reader_handle.clone();
+
+    let delivered = cb
+        .paste(
+            &TerminalImage {
+                bytes: png_bytes,
+                media_type: ImageMediaType::ImagePng,
+            },
+            Box::new(move || {
+                // Spawn a separate thread to open the clipboard and request registered "PNG",
+                // triggering WM_RENDERFORMAT on the clipboard owner's message pump.
+                let jh = std::thread::spawn(move || {
+                    let png_name: Vec<u16> = "PNG\0".encode_utf16().collect();
+                    let fmt = unsafe { RegisterClipboardFormatW(png_name.as_ptr()) };
+                    assert_ne!(fmt, 0);
+                    for _ in 0..100 {
+                        if unsafe { OpenClipboard(std::ptr::null_mut()) } != 0 {
+                            let hmem = unsafe { GetClipboardData(fmt) };
+                            if !hmem.is_null() {
+                                let size = unsafe { GlobalSize(hmem) };
+                                let ptr = unsafe { GlobalLock(hmem) };
+                                if !ptr.is_null() && size > 0 {
+                                    let slice = unsafe {
+                                        std::slice::from_raw_parts(ptr.cast::<u8>(), size)
+                                    };
+                                    *read_png_c.lock().unwrap() = Some(slice.to_vec());
+                                    unsafe { GlobalUnlock(hmem) };
+                                }
+                            }
+                            unsafe { CloseClipboard() };
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                });
+                *reader_handle_c.lock().unwrap() = Some(jh);
+                Ok(())
+            }),
+        )
+        .await
+        .unwrap();
+
+    assert!(delivered, "Windows clipboard must confirm delivery on WM_RENDERFORMAT");
+    if let Some(jh) = reader_handle.lock().unwrap().take() {
+        tokio::task::spawn_blocking(move || jh.join().unwrap())
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        read_png.lock().unwrap().as_deref(),
+        Some(expected_png.as_slice()),
+        "PNG bytes read from Win32 clipboard must match byte-for-byte"
+    );
+    cb.close();
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn macos_native_appkit_clipboard_image_round_trip() {
+    use objc2_app_kit::NSPasteboard;
+    use objc2_foundation::NSString;
+    use outpost_machine::clipboard::TerminalClipboard;
+    use outpost_machine::inline_images::TerminalImage;
+    use outpost_protocol::files::ImageMediaType;
+    use std::sync::{Arc, Mutex};
+
+    if std::env::var("OUTPOST_TEST_SYSTEM_CLIPBOARD").ok().as_deref() != Some("1") {
+        eprintln!("skipping macOS system clipboard test (set OUTPOST_TEST_SYSTEM_CLIPBOARD=1)");
+        return;
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let state = StateDir::from_path(tmp.path().join(".outpost"));
+    state.ensure_private().unwrap();
+
+    let cb = TerminalClipboard::open(&state, None, None)
+        .await
+        .expect("native macOS clipboard should open");
+
+    let img_buf = image::RgbaImage::from_pixel(3, 3, image::Rgba([32, 200, 96, 255]));
+    let mut png_bytes = Vec::new();
+    img_buf
+        .write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageFormat::Png)
+        .unwrap();
+    let expected_png = png_bytes.clone();
+
+    let read_png: Arc<Mutex<Option<Vec<u8>>>> = Arc::new(Mutex::new(None));
+    let read_png_c = read_png.clone();
+    let reader_handle: Arc<Mutex<Option<std::thread::JoinHandle<()>>>> = Arc::new(Mutex::new(None));
+    let reader_handle_c = reader_handle.clone();
+
+    let delivered = cb
+        .paste(
+            &TerminalImage {
+                bytes: png_bytes,
+                media_type: ImageMediaType::ImagePng,
+            },
+            Box::new(move || {
+                let jh = std::thread::spawn(move || {
+                    let board = NSPasteboard::generalPasteboard();
+                    let png_type = NSString::from_str("public.png");
+                    if let Some(data) = board.dataForType(&png_type) {
+                        *read_png_c.lock().unwrap() = Some(data.to_vec());
+                    }
+                });
+                *reader_handle_c.lock().unwrap() = Some(jh);
+                Ok(())
+            }),
+        )
+        .await
+        .unwrap();
+
+    assert!(delivered, "macOS clipboard must confirm delivery via NSPasteboardItemDataProvider");
+    if let Some(jh) = reader_handle.lock().unwrap().take() {
+        tokio::task::spawn_blocking(move || jh.join().unwrap())
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        read_png.lock().unwrap().as_deref(),
+        Some(expected_png.as_slice()),
+        "PNG bytes read from macOS pasteboard must match byte-for-byte"
+    );
+    cb.close();
+}

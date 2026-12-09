@@ -18,39 +18,95 @@ concurrency:
 jobs:
   machine:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            rust_target: x86_64-unknown-linux-musl
+            asset: outpost-terminal-linux-x64
+            musl: true
+          - os: ubuntu-24.04-arm
+            rust_target: aarch64-unknown-linux-musl
+            asset: outpost-terminal-linux-arm64
+            musl: true
+          - os: macos-latest
+            rust_target: aarch64-apple-darwin
+            asset: outpost-terminal-darwin-arm64
+          - os: macos-15-intel
+            rust_target: x86_64-apple-darwin
+            asset: outpost-terminal-darwin-x64
+          - os: windows-latest
+            rust_target: x86_64-pc-windows-msvc
+            asset: outpost-terminal-windows-x64.exe
+          - os: windows-11-arm
+            rust_target: aarch64-pc-windows-msvc
+            asset: outpost-terminal-windows-arm64.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci
+          targets: ${{ matrix.rust_target }}
+      - if: matrix.musl
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Build ${{ matrix.asset }}
+        shell: bash
         env:
-          ONNXRUNTIME_NODE_INSTALL: skip
-      - run: npx tsc --noEmit -p machine/tsconfig.json
-      - run: npm run build:terminal -- x64-glibc
-      - run: npm test
-      - run: npm run build:terminal -- arm64-glibc
-      - run: npm run build:terminal -- x64-musl
-      - run: npm run build:terminal -- arm64-musl
-      - run: npm run build:terminal -- darwin-x64
-      - run: npm run build:terminal -- darwin-arm64
-      - run: npm run build:terminal -- windows-x64
-      - run: npm run build:terminal -- windows-arm64
-      - name: Record checksums
-        working-directory: machine/dist
-        run: sha256sum outpost-terminal-* > SHA256SUMS
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CC_aarch64_unknown_linux_musl: musl-gcc
+        run: |
+          set -euo pipefail
+          cargo build --release --locked -p outpost-machine --target "${{ matrix.rust_target }}"
+          mkdir -p machine-dist
+          ext=""
+          if [[ "${{ matrix.asset }}" == *.exe ]]; then ext=".exe"; fi
+          src="target/${{ matrix.rust_target }}/release/outpost-terminal${ext}"
+          cp "$src" "machine-dist/${{ matrix.asset }}"
+          if [[ "${{ matrix.musl }}" == "true" ]]; then
+            file "machine-dist/${{ matrix.asset }}" | grep -i static
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: machine-bin-${{ matrix.asset }}
+          path: machine-dist/${{ matrix.asset }}
+          retention-days: 2
+          if-no-files-found: error
+
+  machine-manifest:
+    needs: machine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: machine-bin-*
+          path: machine-dist
+          merge-multiple: true
+      - name: Record 6-target checksums
+        working-directory: machine-dist
+        run: |
+          set -euo pipefail
+          files=(
+            outpost-terminal-darwin-arm64
+            outpost-terminal-darwin-x64
+            outpost-terminal-linux-arm64
+            outpost-terminal-linux-x64
+            outpost-terminal-windows-arm64.exe
+            outpost-terminal-windows-x64.exe
+          )
+          sha256sum "${files[@]}" > SHA256SUMS
+          cat SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: machine-service
-          path: machine/dist/*
+          path: machine-dist/*
           retention-days: 2
           if-no-files-found: error
 
   package:
-    needs: machine
+    needs: machine-manifest
     strategy:
       fail-fast: false
       matrix:
@@ -67,8 +123,6 @@ jobs:
             target: mac-x64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
-    env:
-      ONNXRUNTIME_NODE_INSTALL: skip
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -76,21 +130,20 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - run: npm run build:client && npm run build:server
+      - run: npm run typecheck && npm run build:client
       - uses: actions/download-artifact@v4
         with:
           name: machine-service
           path: ${{ runner.temp }}/machine
-      - shell: bash
-        env:
-          OUTPOST_TERMINAL_ASSET_DIR: ${{ runner.temp }}/machine
-        run: node desktop/all-in-one/build-runtime.mjs "${{ runner.temp }}/runtime"
-      - if: runner.os == 'Linux'
-        run: python3 desktop/all-in-one/smoke.py runtime "$RUNNER_TEMP/runtime"
       - uses: dtolnay/rust-toolchain@stable
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libfontconfig-dev libxkbcommon-x11-dev libwayland-dev patchelf xvfb xauth python3-gi gir1.2-gtk-3.0
-      - run: cargo build --manifest-path desktop/Cargo.toml --locked --release --features all-in-one --bins
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig-dev libxkbcommon-x11-dev libwayland-dev patchelf xvfb
+      - name: Build Rust server (embedded SPA) and Desktop / All-in-One binaries
+        run: |
+          cargo build --locked --release -p outpost-server --features embed-client
+          cargo build --locked --release -p outpost-desktop --features all-in-one --bins
+      - if: runner.os == 'Linux'
+        run: python3 desktop/all-in-one/smoke.py supervisor target/release/outpost-server
       - if: runner.os == 'macOS'
         run: pipx install dmgbuild==1.6.7
       - if: runner.os == 'Windows'
@@ -102,15 +155,13 @@ jobs:
         run: node desktop/scripts/package.mjs
       - run: node desktop/scripts/package.mjs --all-in-one
         env:
-          OUTPOST_BUNDLE_RUNTIME: ${{ runner.temp }}/runtime
+          OUTPOST_TERMINAL_ASSET_DIR: ${{ runner.temp }}/machine
       - if: runner.os == 'Linux'
         run: |
           test "$(id -u)" != 0
           export XDG_DATA_HOME="$RUNNER_TEMP/Outpost user data % test"
           sh desktop/release/all-in-one/*.run
           app="$XDG_DATA_HOME/outpost-app/current"
-          # GLib must resolve the desktop entry even when the install path contains field-code characters.
-          /usr/bin/python3 -c "from gi.repository import Gio; assert Gio.DesktopAppInfo.new('outpost.desktop')"
           python3 desktop/all-in-one/smoke.py installed "$app/bin/Outpost"
           sh desktop/release/all-in-one/*.run --uninstall
           test ! -e "$app" && test ! -e "$XDG_DATA_HOME/applications/outpost.desktop"
@@ -123,13 +174,10 @@ jobs:
           test -s "$mount/.DS_Store" && test -s "$mount/.background.tiff"
           test "$(plutil -extract CFBundleDisplayName raw "$mount/Outpost.app/Contents/Info.plist")" = Outpost
           codesign --verify --deep --strict "$mount/Outpost.app"
-          python3 desktop/all-in-one/smoke.py mac "$mount/Outpost.app/Contents/MacOS/Outpost" desktop/target/release/outpost
+          python3 desktop/all-in-one/smoke.py mac "$mount/Outpost.app/Contents/MacOS/Outpost" target/release/outpost
       - if: runner.os == 'Windows'
         shell: pwsh
-        run: |
-          node --test tests/unit/windows-command.test.ts
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./desktop/all-in-one/test-windows.ps1 -Installer (Get-ChildItem desktop/release/all-in-one/*.exe).FullName
+        run: ./desktop/all-in-one/test-windows.ps1 -Installer (Get-ChildItem desktop/release/all-in-one/*.exe).FullName
       - if: runner.os == 'macOS'
         uses: actions/upload-artifact@v4
         with:
@@ -183,7 +231,7 @@ jobs:
   publish:
     if: inputs.publish
     needs: notarize
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     env:
@@ -210,7 +258,6 @@ jobs:
         run: |
           set -euo pipefail
           version=$(node --input-type=module -e "import { outpostVersion } from './shared/outpostRelease.ts'; console.log(outpostVersion)")
-          desktop=$(sed -n 's/^version = "\(.*\)"$/\1/p' desktop/Cargo.toml | head -1)
           tag="outpost-v$version"
           mkdir release
           find downloads -type f -exec mv -t release -- {} +
@@ -218,10 +265,10 @@ jobs:
           cp machine/outpost-terminal-* release/
           cd release
           bundled="Outpost-$version"
-          standalone="Outpost-Desktop-$desktop"
+          standalone="Outpost-Desktop-$version"
           files=("$bundled"-mac-{arm64,x64}.{dmg,zip} "$bundled-windows-x64.exe" "$bundled"-linux-{amd64,arm64}.{run,deb}
                  "$standalone"-mac-{arm64,x64}.{dmg,zip} "$standalone-windows-x64.exe"
-                 outpost-terminal-{darwin-{arm64,x64},linux-{arm64,x64}-{glibc,musl},windows-{arm64,x64}.exe})
+                 outpost-terminal-{darwin-{arm64,x64},linux-{arm64,x64},windows-{arm64,x64}.exe})
           sha256sum "${files[@]}" > SHA256SUMS
           test "$(find . -type f | wc -l)" -eq "$((${#files[@]} + 1))"
           if git ls-remote --exit-code --tags origin "refs/tags/$tag"; then
@@ -235,7 +282,7 @@ jobs:
 
   discard-staging:
     needs: publish
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       actions: write
     steps:

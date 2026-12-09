@@ -48,12 +48,14 @@ with tempfile.TemporaryDirectory() as temporary:
     machine, triplet = {'amd64': ('x86_64', 'x86_64-linux-gnu'), 'arm64': ('aarch64', 'aarch64-linux-gnu')}[arch]
     owners = set()
     executables = [app / 'bin/Outpost']
-    for name in ('Xvfb', 'xauth', 'xvfb-run'):
-        source = Path('/usr/bin') / name
-        shutil.copy2(source, helpers / name)
-        owners.add(package_name(source))
-        if name != 'xvfb-run':
-            executables.append(helpers / name)
+    server_bin = app / 'Resources/outpost-server'
+    if server_bin.is_file():
+        executables.append(server_bin)
+    # Native Rust x11rb clipboard spawns Xvfb directly and writes .Xauthority itself — only Xvfb is needed.
+    xvfb = Path('/usr/bin/Xvfb')
+    shutil.copy2(xvfb, helpers / 'Xvfb')
+    owners.add(package_name(xvfb))
+    executables.append(helpers / 'Xvfb')
     # Prefer the host's desktop stack. Ship the missing libraries privately and leave libc to Ubuntu.
     sources = {}
     for exe in executables:
@@ -70,7 +72,12 @@ with tempfile.TemporaryDirectory() as temporary:
         shutil.copy2(source, libraries / soname)
         owners.add(owner)
     for exe in executables:
-        sibling = '../lib' if exe.parent == helpers else '../Resources/linux-desktop/lib'
+        if exe.parent == helpers:
+            sibling = '../lib'
+        elif exe.parent == app / 'Resources':
+            sibling = 'linux-desktop/lib'
+        else:
+            sibling = '../Resources/linux-desktop/lib'
         command('patchelf', '--force-rpath', '--set-rpath', f'/lib/{triplet}:/usr/lib/{triplet}:$ORIGIN/{sibling}', exe)
     notices = app / 'Resources/licenses/ubuntu'
     notices.mkdir()

@@ -1,28 +1,47 @@
-FROM node:24-bookworm-slim@sha256:0e0ff40c39bc087845bfb27465a0df4ea419520094bc35842ff83dd8cbe6f9b6 AS build
-ENV ONNXRUNTIME_NODE_INSTALL=skip
+# Stage 1: Build the React 19 + Vite browser SPA (Node.js is used strictly at build time).
+FROM node:24-bookworm-slim AS frontend-build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
-COPY . .
+COPY tsconfig.json vite.config.ts index.html ./
+COPY shared-data ./shared-data
+COPY shared ./shared
+COPY frontend ./frontend
+COPY public ./public
+COPY docs/guide ./docs/guide
+COPY docs/images ./docs/images
+COPY docs/onboarding ./docs/onboarding
 ARG VITE_OUTPOST_MAC_ARM64_INSTALLER
-# Application checks run here; desktop/browser test dependencies stay in CI.
-RUN npx tsc --noEmit && npx tsc --noEmit -p tsconfig.node.json \
-    && npm run build:client && npm run build:server \
-    && npm prune --omit=dev --offline --no-audit --no-fund
+RUN npx tsc --noEmit && npm run build:client
 
-FROM node:24-bookworm-slim@sha256:0e0ff40c39bc087845bfb27465a0df4ea419520094bc35842ff83dd8cbe6f9b6 AS runtime
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl openssh-client \
-    && rm -rf /var/lib/apt/lists/* \
-    && mkdir /state && chown node:node /state
+# Stage 2: Compile the single-binary Rust server with the Vite SPA embedded via rust-embed.
+FROM rust:1-bookworm AS server-build
 WORKDIR /app
-COPY --from=build /app/package.json ./
-COPY --from=build /app/node_modules ./node_modules
-COPY --from=build /app/dist ./dist
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+COPY shared-data ./shared-data
+COPY desktop/Cargo.toml desktop/build.rs ./desktop/
+COPY desktop/native ./desktop/native
+COPY desktop/all-in-one ./desktop/all-in-one
+COPY desktop/tests ./desktop/tests
+COPY --from=frontend-build /app/dist/client ./dist/client
+RUN cargo build --release --locked -p outpost-server --features embed-client \
+    && strip target/release/outpost-server
+
+# Stage 3: Minimal single-binary runtime image (zero Node.js, zero Bun, zero node_modules).
+FROM debian:bookworm-slim AS runtime
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl libstdc++6 openssh-client \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 1000 outpost \
+    && useradd --uid 1000 --gid 1000 --create-home --shell /bin/sh outpost \
+    && mkdir -p /state/outpost && chown -R outpost:outpost /state
+COPY --from=server-build /app/target/release/outpost-server /usr/local/bin/outpost-server
 LABEL org.opencontainers.image.source="https://github.com/KevinWang15/outpost" \
       org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.description="Outpost: persistent AI coding sessions with web and desktop terminals"
-ENV NODE_ENV=production OUTPOST_MODE=hosted HOST=0.0.0.0 PORT=3000 OUTPOST_DATA_DIR=/state/outpost
-USER node
+ENV OUTPOST_MODE=hosted HOST=0.0.0.0 PORT=3000 OUTPOST_DATA_DIR=/state/outpost
+USER outpost
+WORKDIR /state
 EXPOSE 3000
-CMD ["node", "--enable-source-maps", "dist/server/server.js"]
+CMD ["/usr/local/bin/outpost-server"]

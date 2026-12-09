@@ -14,29 +14,46 @@ permissions:
 jobs:
   linux:
     if: inputs.suite == 'full'
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: x86_64-unknown-linux-musl
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: npm
-      - run: sudo apt-get update && sudo apt-get install -y xvfb xauth xclip python3-gi gir1.2-gtk-3.0
+      - run: sudo apt-get update && sudo apt-get install -y libfontconfig-dev libxkbcommon-x11-dev libwayland-dev mesa-vulkan-drivers musl-tools xvfb xclip
       - run: pipx install ruff
       - run: npm ci
-        env:
-          ONNXRUNTIME_NODE_INSTALL: skip
-      - run: npm run build:terminal
       - run: npm audit --audit-level=high
-      - run: npm run check
-      - run: npm run build:terminal -- x64-musl
-      - run: docker build -t outpost-openrc-test -f tests/fixtures/OpenRC.Dockerfile tests/fixtures
-      - run: docker build -t outpost-systemd-test -f tests/fixtures/Systemd.Dockerfile tests/fixtures
-      - run: npm run test:integration
+      - name: Rust clippy & ts-rs binding drift check
+        run: |
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo clippy -p outpost-desktop --all-targets --features all-in-one,ui-tests --locked -- -D warnings
+          cargo test -p outpost-protocol --features ts-export --locked export_bindings
+          git diff --exit-code frontend/types/generated
+      - name: Rust workspace & headless GPUI desktop tests
+        run: |
+          cargo test --workspace --locked
+          xvfb-run -a cargo test -p outpost-desktop --locked --features ui-tests --test workspace
+      - name: Frontend lint, Python lint, typecheck, unit tests & client build
+        run: npm run lint && npm run lint:python && npm run typecheck && npm test && npm run build:client
+      - name: Static Linux musl machine binary + pure Alpine OpenRC smoke check
         env:
-          OUTPOST_OPENRC_TEST_IMAGE: outpost-openrc-test
-          OUTPOST_SYSTEMD_TEST_IMAGE: outpost-systemd-test
+          CC_x86_64_unknown_linux_musl: musl-gcc
+        run: |
+          cargo build --release --locked -p outpost-machine --target x86_64-unknown-linux-musl
+          file target/x86_64-unknown-linux-musl/release/outpost-terminal | grep -i static
+          docker build -t outpost-openrc-test -f tests/fixtures/OpenRC.Dockerfile tests/fixtures
+          docker run --rm -v "$PWD/target/x86_64-unknown-linux-musl/release/outpost-terminal:/tmp/outpost-terminal:ro" \
+            outpost-openrc-test /tmp/outpost-terminal --version
+          docker build -t outpost-systemd-test -f tests/fixtures/Systemd.Dockerfile tests/fixtures
+      - name: Build debug Rust server & machine for Playwright E2E
+        run: cargo build --locked -p outpost-server -p outpost-machine
       - run: npx playwright install --with-deps chromium webkit
       - run: npm run test:ui
       - run: npm run test:mobile
@@ -46,26 +63,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-24.04, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci
-        env:
-          ONNXRUNTIME_NODE_INSTALL: skip
+      - uses: dtolnay/rust-toolchain@stable
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y xvfb xauth xclip python3-gi gir1.2-gtk-3.0
-      - name: Build and run the clipboard round-trip test
-        shell: bash
+        run: sudo apt-get update && sudo apt-get install -y xvfb xclip
+      - name: Run native Rust clipboard round-trip test
         env:
           OUTPOST_TEST_SYSTEM_CLIPBOARD: '1'
-        run: |
-          binary=./clipboard-qa
-          if [[ "$RUNNER_OS" == Windows ]]; then binary+=.exe; fi
-          npm exec --yes --package=bun@1.4.3 -- bun build --compile --outfile "$binary" tests/fixtures/clipboard-roundtrip.mjs
-          "$binary"
+        run: cargo test -p outpost-machine --locked --test core_integration clipboard -- --nocapture

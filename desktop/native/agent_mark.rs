@@ -16,7 +16,7 @@ impl AgentMark {
                 paths: Vec<String>,
             }
             let marks: HashMap<String, Mark> =
-                serde_json::from_str(include_str!("../../shared/harnessMarks.json"))
+                serde_json::from_str(include_str!("../../shared-data/harnessMarks.json"))
                     .expect("valid bundled agent marks");
             marks.into_iter().map(|(id, mark)| {
                 let paths: String = mark.paths.iter().map(|d| format!(r#"<path d="{d}"/>"#)).collect();

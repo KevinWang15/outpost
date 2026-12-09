@@ -10,7 +10,7 @@ export function restoreEmptyTerminal(socket: WebSocketRoute) {
   const cols = Number(params.get('cols')) || 80
   const rows = Number(params.get('rows')) || 24
   const parts: Checkpoint[] = [
-    { phase: 'begin', version: 1, cols, rows },
+    { phase: 'begin', version: 1, cols, rows, altScreen: false },
     { phase: 'end', footer: '' },
   ]
   for (const checkpoint of parts) socket.send(JSON.stringify({ type: 'restore', checkpoint }))

@@ -31,7 +31,7 @@ class FakeSocket {
   }
   ready() {
     this.readyState = FakeSocket.OPEN
-    this.message({ type: 'ready', strictImagePaste: true })
+    this.message({ type: 'ready' })
   }
   requests() {
     return this.sent.filter((data): data is string => typeof data === 'string').map(data => JSON.parse(data))
@@ -113,7 +113,7 @@ test('closing an unmeasured pane prevents a late measurement from starting a ses
 test('large restoration batches acknowledgements and preserves their exact byte count', t => {
   const { socket } = setup(t)
   socket.ready()
-  const message: ServerMessage = { type: 'restore', checkpoint: { part: 'end' } }
+  const message: ServerMessage = { type: 'restore', checkpoint: { phase: 'end', footer: '' } }
   for (let index = 0; index < 2000; index++) socket.message(message)
   t.mock.timers.tick(20)
   const acks = socket.requests().filter(message => message.type === 'ack')
@@ -393,14 +393,6 @@ test('image bytes, their acknowledgement and a single paste use the same termina
   assert.equal(await pasted, 'attachment')
 })
 
-test('an older worker refuses attachment paste before any upload', async t => {
-  const { client, socket } = setup(t)
-  socket.readyState = FakeSocket.OPEN
-  socket.message({ type: 'ready' })
-  await assert.rejects(client.pasteImage(screenshot()), /Update the Outpost server and machine service/)
-  assert.ok(!socket.requests().some(m => m.type === 'image-write'))
-})
-
 test('an explicit image path request returns a path', async t => {
   const { client, socket } = setup(t)
   readyForImages(socket)
@@ -411,7 +403,7 @@ test('an explicit image path request returns a path', async t => {
   await settle()
   const paste = socket.requests().find(m => m.type === 'image-paste')
   assert.equal(paste.mode, 'path')
-  socket.message({ type: 'result', id: paste.id, ok: true, mode: 'path', delivery: 'path' })
+  socket.message({ type: 'result', id: paste.id, ok: true, delivery: 'path' })
   assert.equal(await pasted, 'path')
 })
 
@@ -425,7 +417,7 @@ test('an attachment request fulfilled via file path reports path delivery', asyn
   await settle()
   const paste = socket.requests().find(m => m.type === 'image-paste')
   assert.equal(paste.mode, 'attachment')
-  socket.message({ type: 'result', id: paste.id, ok: true, mode: 'attachment', delivery: 'path' })
+  socket.message({ type: 'result', id: paste.id, ok: true, delivery: 'path' })
   assert.equal(await pasted, 'path')
 })
 

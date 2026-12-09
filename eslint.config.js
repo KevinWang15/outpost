@@ -15,7 +15,6 @@ export default defineConfig([
     'crates',
     'target',
     'frontend/types/generated',
-    'machine/vendor/*.js',
   ]),
   js.configs.recommended,
   tseslint.configs.recommended,
@@ -29,15 +28,8 @@ export default defineConfig([
     },
   },
   {
-    files: [
-      '*.{js,ts}',
-      'backend/**/*.ts',
-      'machine/**/*.ts',
-      'desktop/scripts/**/*.mjs',
-      'tests/**/*.{js,ts}',
-      'scripts/**/*.mjs',
-    ],
-    languageOptions: { globals: { ...globals.node, Bun: 'readonly' } },
+    files: ['*.{js,ts}', 'desktop/scripts/**/*.mjs', 'tests/**/*.{js,ts}', 'scripts/**/*.mjs'],
+    languageOptions: { globals: globals.node },
   },
   {
     files: ['scripts/promo-video/stage/**/*.js'],

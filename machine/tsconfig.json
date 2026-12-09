@@ -1,5 +1,0 @@
-{
-  "extends": "../tsconfig.json",
-  "compilerOptions": { "types": ["bun", "node"], "lib": ["ES2023", "DOM"] },
-  "include": ["./**/*.ts", "./vendor/*.d.ts"]
-}

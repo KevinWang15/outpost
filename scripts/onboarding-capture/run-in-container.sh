@@ -44,15 +44,9 @@ if [[ "$MODE" == "all" || "$MODE" == "web" ]]; then
     printf '%s' "$LOCK_HASH" > /work/node_modules/.lock-hash
   fi
 
-  echo "==> Preparing the outpost-terminal binary..."
-  MACHINE_HASH="$(find machine shared scripts/build-terminal.mjs scripts/vendor-agents.mjs -type f | sort | xargs sha256sum | sha256sum | awk '{print $1}')"
-  ln -sfn /cache/machine_dist /work/machine/dist
-  ARCH="$(node -p 'process.arch')"
-  MACHINE_BIN="/work/machine/dist/outpost-terminal-linux-${ARCH}-glibc"
-  if [[ ! -x "$MACHINE_BIN" || ! -f /cache/machine_dist/.machine-hash || "$(cat /cache/machine_dist/.machine-hash)" != "$MACHINE_HASH" ]]; then
-    npm run build:terminal
-    printf '%s' "$MACHINE_HASH" > /cache/machine_dist/.machine-hash
-  fi
+  echo "==> Building Rust outpost-server & outpost-terminal..."
+  cargo build --locked -p outpost-server -p outpost-machine
+  npm run build:client
 
   echo "==> Capturing Web UI onboarding screenshots inside Xvfb..."
   xvfb-run -a -s "-screen 0 1600x1000x24" node scripts/onboarding-capture/capture-web.mjs

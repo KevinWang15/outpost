@@ -121,12 +121,28 @@ fn find_machine_assets_dir(exe: &Path) -> Option<PathBuf> {
     .find(|dir| dir.is_dir())
 }
 
+fn find_linux_helper_bin_dir(exe: &Path) -> Option<PathBuf> {
+    if std::env::var_os("OUTPOST_LOCAL_HELPER_BIN").is_some() {
+        return None;
+    }
+    let bin = exe.parent()?;
+    [
+        bin.join("../Resources/linux-desktop/bin"),
+        bin.join("resources/linux-desktop/bin"),
+    ]
+    .into_iter()
+    .find(|dir| dir.join("Xvfb").is_file())
+}
+
 fn server_command(exe: &Path) -> Result<Command> {
     let server = find_server_binary(exe)?;
     let mut cmd = Command::new(server);
     cmd.arg("--supervise-local");
     if let Some(assets) = find_machine_assets_dir(exe) {
         cmd.env("OUTPOST_TERMINAL_ASSET_DIR", assets);
+    }
+    if let Some(helpers) = find_linux_helper_bin_dir(exe) {
+        cmd.env("OUTPOST_LOCAL_HELPER_BIN", helpers);
     }
     Ok(cmd)
 }

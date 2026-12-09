@@ -19,7 +19,8 @@ export async function rustNotices(desktop, output) {
     ids.add(id)
     for (const dep of nodes.get(id).deps) if (dep.dep_kinds.some(k => k.kind === null)) visit(dep.pkg)
   }
-  visit(metadata.resolve.root)
+  const roots = metadata.resolve.root ? [metadata.resolve.root] : metadata.workspace_members
+  for (const root of roots) visit(root)
   const dependencies = metadata.packages.filter(p => ids.has(p.id) && p.source)
   const index = []
   for (const pkg of dependencies) {

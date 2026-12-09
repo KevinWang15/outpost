@@ -12,7 +12,7 @@ conversation, Outpost makes that one current in the session's timeline and recor
 the move in Logs. In a terminal, only the tool itself can report a move: reports from
 any other program are ignored, even when they carry the session's identity.
 
-The timeline is the session record in `~/.outpost/registry.json`. Restoring a session
+The timeline is the session record in `~/.outpost/machine.sqlite`. Restoring a session
 means starting its coding tool on the current conversation. Keeping a process alive
 is a separate mechanism, and restoring does not rely on it.
 
@@ -52,7 +52,7 @@ hooks.
 The coding tool runs under `setsid` with the session's PTY as its controlling
 terminal, so it leads a process session of its own. Tools run hook commands through
 a shell, so the program that ran a hook is its nearest ancestor that is not a shell
-(`runnerSession` in `machine/processes.ts`). The hook reports that program's process
+(`runner_session` in `crates/outpost-machine/src/process.rs`). The hook reports that program's process
 session, and the terminal service accepts the report only when it is the
 terminal's. Background services that a tool starts, such as Claude Code's
 agent-view service and the sessions it hosts, run in process sessions of their own,
@@ -74,8 +74,8 @@ empty, so a conversation whose file is gone starts afresh.
 In chat, the chat host starts and loads conversations itself over ACP, so it knows
 each move without hooks; the tools' hooks do nothing there.
 
-Both drivers apply a move with `followConversation` (`machine/registry.ts`). It
-records a `conversation` event in the machine's event log, which Logs shows as
+Both drivers apply a move with `follow_conversation` (`crates/outpost-machine/src/db.rs`). It
+records a `conversation` event in the machine's SQLite event log (`machine_events`), which Logs shows as
 "*session* moved to conversation *ID* in a terminal" or "… in chat". Moves the app
 makes, from **Conversations** or with **New conversation** on a stopped session,
 are logged by the server instead.
@@ -96,16 +96,8 @@ hook too, and the process-session check above decides whether its report counts.
 
 ## Tests
 
-- `tests/machine/activity.test.ts`: which hook reports change the conversation, and
-  that each change is recorded once.
-- `tests/integration/node-chat.test.ts`: the conversation a chat host starts becomes
-  current and is recorded; a Nex terminal learns the session Nex opens and resumes it.
-- `tests/integration/conversation-hooks.test.ts`: through the server, the machine
-  service and a real terminal service, the tool's own hook moves the session and
-  reaches Logs, a background service's hook does not, and the tool starts again on
-  the tracked conversation.
-- `tests/machine/native.test.ts` (opt-in, `OUTPOST_TEST_NATIVE_ACTIVITY=1`): the
-  installed coding tools report their conversations through these hooks.
+- `crates/outpost-machine/tests/` & `crates/outpost-server/tests/`: Rust unit and integration suites verifying conversation hook tracking, process-session scoping, chat-host conversation updates, Nex open-file tracking, and Logs propagation.
+- `tests/browser/`: Playwright Desktop and Mobile E2E suites running against compiled Rust `outpost-server` and `outpost-terminal`.
 
 Changes to this behaviour should also be checked by hand with the installed tools:
 `/new` or `/clear`, `/resume`, `/branch`, `/fork`, Claude Code's agent view, and a

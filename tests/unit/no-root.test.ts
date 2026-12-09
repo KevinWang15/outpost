@@ -3,48 +3,55 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { machineInstaller, sshServiceInstaller, sshToolInstaller } from '../../backend/machineInstaller'
-import { softwareIds } from '../../shared/schemas'
-import { loginShell } from '../../shared/node/loginShell'
-import { inspectionScript } from '../../shared/node/softwareInspection'
-import { toolInstaller } from '../../shared/node/toolInstaller'
 
-// Privilege escalation, package managers and system service managers.
-const privileged =
-  /\b(sudo|doas|pkexec|su\s+-|apt-get|apt\s+install|apk\s+add|dnf|yum|pacman|zypper|rc-update|rc-service|update-rc\.d|chown)\b|systemctl\s+(?!--user)|loginctl\s+enable-linger\s+\S/
+function rustSources(directory: string): string[] {
+  return readdirSync(directory, { withFileTypes: true }).flatMap(entry =>
+    entry.isDirectory()
+      ? entry.name === 'target'
+        ? []
+        : rustSources(join(directory, entry.name))
+      : entry.name.endsWith('.rs')
+        ? [join(directory, entry.name)]
+        : [],
+  )
+}
 
-test('every script Outpost runs on a machine stays within the execution account', () => {
-  const scripts: [string, string][] = [
-    ['outbound setup', machineInstaller()],
-    ['SSH setup', sshServiceInstaller('run/node-0123456789abcdef0123456789abcdef.sock', 'a'.repeat(64))],
-    ['offline tool package', sshToolInstaller('a'.repeat(64))],
-    ['software inspection', inspectionScript(softwareIds, 'marker')],
-    ['login shell', loginShell('interactive') + loginShell('noninteractive')],
-    ...softwareIds
-      .filter(id => id !== 'outpost-terminal')
-      .map(id => [`${id} installer`, toolInstaller(id)] as [string, string]),
+function stripComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+}
+
+// Privilege escalation, system package managers, and system-wide service managers.
+const privilegedCommand =
+  /\b(sudo|doas|pkexec|su\s+-|apt-get|apt\s+install|apk\s+add|dnf|yum|pacman|zypper|rc-update|rc-service|update-rc\.d|chown)\b/
+
+test('Rust machine service, installer templates, and All-in-One launcher run no privileged command', () => {
+  const files = [
+    ...rustSources('crates/outpost-machine/src'),
+    ...rustSources('crates/outpost-server/src'),
+    ...rustSources('desktop/all-in-one'),
   ]
-  for (const [name, script] of scripts) assert.doesNotMatch(script, privileged, name)
+  assert.ok(files.length > 0, 'expected Rust source files to audit')
+
+  for (const file of files) {
+    const code = stripComments(readFileSync(file, 'utf8'))
+    for (const program of ['sudo', 'doas', 'pkexec', 'su', 'chown', 'rc-update', 'rc-service'])
+      assert.doesNotMatch(code, new RegExp(`["']${program}["']`), `${file} invokes ${program}`)
+    assert.doesNotMatch(code, /\/var\/lib\/|\/etc\/(systemd|init\.d|cron|sudoers)/, `${file} writes a system path`)
+  }
 })
 
-test('the machine service runs no privileged command', () => {
-  const sources = (directory: string): string[] =>
-    readdirSync(directory, { withFileTypes: true }).flatMap(entry =>
-      entry.isDirectory()
-        ? entry.name === 'vendor'
-          ? []
-          : sources(join(directory, entry.name))
-        : entry.name.endsWith('.ts')
-          ? [join(directory, entry.name)]
-          : [],
-    )
-  for (const file of [...sources('machine'), ...sources('shared/node')]) {
-    // Strip comments: explaining what Outpost does not do is fine.
-    const code = readFileSync(file, 'utf8')
-      .replace(/\/\*[\s\S]*?\*\//g, '')
-      .replace(/^\s*\/\/.*$/gm, '')
-    for (const program of ['sudo', 'doas', 'pkexec', 'su', 'chown', 'rc-update', 'rc-service'])
-      assert.doesNotMatch(code, new RegExp(`['"\`]${program}['"\`]`), `${file} runs ${program}`)
-    assert.doesNotMatch(code, /\/var\/lib\/|\/etc\/(systemd|init\.d|cron|sudoers)/, `${file} writes a system path`)
+test('server installer and software inspection templates stay within the execution account', () => {
+  const templateFiles = [
+    'crates/outpost-server/src/installations.rs',
+    'crates/outpost-server/src/software.rs',
+    'crates/outpost-server/src/transport.rs',
+    'crates/outpost-machine/src/software.rs',
+    'crates/outpost-machine/src/boot_start.rs',
+  ]
+  for (const file of templateFiles) {
+    const code = stripComments(readFileSync(file, 'utf8'))
+    assert.doesNotMatch(code, privilegedCommand, `${file} contains a privileged command`)
+    assert.doesNotMatch(code, /systemctl\s+(?!--user\b|{})/, `${file} runs system-wide systemctl`)
+    assert.doesNotMatch(code, /loginctl\s+enable-linger\s+[^\s`"]+/, `${file} enables linger for another account`)
   }
 })

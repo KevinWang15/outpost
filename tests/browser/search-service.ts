@@ -28,7 +28,7 @@ function encodeControl(message: unknown): Buffer {
 }
 
 class FrameDecoder {
-  private buffer = Buffer.alloc(0)
+  private buffer: Buffer = Buffer.alloc(0)
 
   feed(chunk: Buffer): { kind: string; payload: Buffer }[] {
     this.buffer = this.buffer.length ? Buffer.concat([this.buffer, chunk]) : chunk

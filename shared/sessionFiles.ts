@@ -1,6 +1,6 @@
 import Type, { type Static } from 'typebox'
 import { Value } from 'typebox/value'
-import previews from './filePreviews.json' with { type: 'json' }
+import previews from '../shared-data/filePreviews.json' with { type: 'json' }
 import { imageMediaTypes } from './images'
 
 /** Session files are immutable snapshots, owned by one managed session: files

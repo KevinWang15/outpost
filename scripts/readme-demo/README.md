@@ -7,8 +7,8 @@ Run the capture locally on a Mac or Linux development machine. The native scenes
 Install Node.js 24, the native Desktop build prerequisites (including Rust), Python 3, and FFmpeg. Linux needs a graphical display or a virtual display with a software Vulkan renderer. The [onboarding container](../onboarding-capture/Dockerfile) lists the native Linux dependencies.
 
 ```sh
-ONNXRUNTIME_NODE_INSTALL=skip npm ci
-npm run build:terminal
+npm ci
+cargo build --locked -p outpost-server -p outpost-machine
 npx playwright install chromium
 npm run docs:demo
 ```

@@ -6,8 +6,8 @@ import { searchService } from './search-service'
 test.use({ launchOptions: { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] } })
 
 function snapshot(text: string, cols = 80, rows = 24): Checkpoint[] {
-  const parts: Checkpoint[] = [{ phase: 'begin', version: 1, cols, rows }]
-  if (text) parts.push({ phase: 'data', data: text })
+  const parts: Checkpoint[] = [{ phase: 'begin', version: 1, cols, rows, altScreen: false }]
+  if (text) parts.push({ phase: 'data', buffer: 'normal', data: text })
   parts.push({ phase: 'end', footer: '' })
   return parts
 }

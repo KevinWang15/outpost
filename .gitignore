@@ -36,10 +36,6 @@ dist-ssr
 /.outpost/
 /state/
 
-# Pinned third-party agent adapters, fetched by scripts/vendor-agents.mjs
-/machine/vendor/*
-!/machine/vendor/*.d.ts
-
 # Generated desktop packages and builds
 /desktop/release/
 /target/

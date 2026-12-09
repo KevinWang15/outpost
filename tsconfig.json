@@ -17,6 +17,5 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["frontend", "shared"],
-  "exclude": ["shared/node"]
+  "include": ["frontend", "shared"]
 }

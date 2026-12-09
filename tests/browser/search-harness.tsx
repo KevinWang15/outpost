@@ -88,7 +88,10 @@ function Harness() {
       bufferChanged,
     )
     renderer.begin()
-    renderer.restore({ type: 'restore', checkpoint: { phase: 'begin', version: 1, cols: 80, rows: 24 } }, () => {})
+    renderer.restore(
+      { type: 'restore', checkpoint: { phase: 'begin', version: 1, cols: 80, rows: 24, altScreen: false } },
+      () => {},
+    )
     renderer.restore({ type: 'restore', checkpoint: { phase: 'end', footer: '' } }, () => {})
     const frames: Sample[] = []
     const rendered = term.onRender(() =>

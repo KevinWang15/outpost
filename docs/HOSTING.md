@@ -1,13 +1,13 @@
 # Run an Outpost server
 
-The bundled app starts a local server on port 6620. To run the server separately, use a checkout with Node.js 24+, npm, and OpenSSH if you plan to connect to machines over SSH.
+The bundled app starts a local server on port 6620. To build and run the server separately from source, use a checkout with Rust (edition 2024), Node.js 24+ (for building the React frontend bundle only), and OpenSSH if you plan to connect to machines over SSH.
 
 ## From a checkout
 
 ```sh
-ONNXRUNTIME_NODE_INSTALL=skip npm ci
+npm ci
 npm run build
-npm start
+./target/release/outpost-server
 ```
 
 Open **http://127.0.0.1:3000**. Local mode uses the current user’s OpenSSH configuration and stores data in `~/.outpost`. Set `OUTPOST_DATA_DIR` to choose a different directory. To open a local instance on another computer, forward its loopback port to the same port on yours, for example with `ssh -L 3000:127.0.0.1:3000 that-machine`.
@@ -18,7 +18,6 @@ Use a separate data directory for the hosted instance. Each verified account has
 
 ```dotenv
 OUTPOST_MODE=hosted
-NODE_ENV=production
 PUBLIC_APP_URL=https://outpost.example.com
 OUTPOST_DATA_DIR=/var/lib/outpost
 OUTPOST_EMAIL=smtp

@@ -1,5 +1,5 @@
 import type { HarnessId } from '../../shared/harnesses'
-import marks from '../../shared/harnessMarks.json'
+import marks from '../../shared-data/harnessMarks.json'
 
 const harnessMarks: Record<HarnessId, { paths: string[]; evenOdd?: boolean }> = marks
 

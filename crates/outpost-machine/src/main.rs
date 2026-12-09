@@ -38,8 +38,23 @@ Usage: outpost COMMAND
   agent codex | kimi KIMI | deepseek DSH | antigravity AGY | pi PI | nex NEX   ACP adapters for chat
   --version";
 
-#[tokio::main]
-async fn main() {
+fn main() {
+    // Bound Tokio worker threads (2..=8) so high-core servers (48–128 CPUs) don't allocate
+    // dozens of idle threads per `outpost-terminal` process.
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(2)
+        .clamp(2, 8);
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(workers)
+        .max_blocking_threads(32)
+        .enable_all()
+        .build()
+        .expect("build tokio runtime");
+    rt.block_on(async_main());
+}
+
+async fn async_main() {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     let role = raw_args.first().map(String::as_str).unwrap_or("");
     let args = if raw_args.len() > 1 { &raw_args[1..] } else { &[] };

@@ -229,15 +229,10 @@ async fn connect_once(
                 expected_socket,
             ])
         );
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
         let mut c = Command::new("sh");
         c.args([
             "-c",
-            &format!(
-                "exec {} -lc {}",
-                crate::state::shell_quote(&shell),
-                crate::state::shell_quote(&exec_line)
-            ),
+            &outpost_protocol::software::posix_login_shell(true, Some(&exec_line)),
         ]);
         c
     };

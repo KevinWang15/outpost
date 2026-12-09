@@ -45,6 +45,23 @@ fn describe_cache() -> &'static Mutex<HashMap<String, DescribedEntry>> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// Bounded Rayon pool for history scanning so high-core servers (48–128 CPUs) don't spawn
+/// dozens of idle worker threads or thrash on futex contention inside `outpost-terminal node`.
+fn history_pool() -> &'static rayon::ThreadPool {
+    static POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(2)
+            .clamp(2, 8);
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .thread_name(|i| format!("outpost-hist-{i}"))
+            .build()
+            .expect("build bounded history rayon pool")
+    })
+}
+
 /// Harnesses whose `history_session()` metadata depends solely on `path` itself (no sibling files).
 fn is_self_contained_source(id: HarnessId, path: &Path) -> bool {
     match id {
@@ -289,25 +306,29 @@ pub fn catalog(
     let root_list: Vec<(&'static dyn Harness, String)> =
         roots(sessions).into_values().collect();
 
-    // Parallel filesystem walk across all (adapter, home) roots.
-    let mut candidates: Vec<(String, &'static dyn Harness, String, PathBuf)> = root_list
-        .par_iter()
-        .flat_map_iter(|(adapter, home)| {
-            let paths = adapter.history_paths(Path::new(home));
-            paths.into_iter().filter_map(move |path| {
-                let key = format!(
-                    "{}\0{home}\0{}",
-                    adapter.id().as_str(),
-                    path.to_string_lossy()
-                );
-                if after.is_none_or(|cur| key.as_str() > cur) {
-                    Some((key, *adapter, home.clone(), path))
-                } else {
-                    None
-                }
-            })
-        })
-        .collect();
+    // Parallel filesystem walk across all (adapter, home) roots on our bounded pool.
+    let mut candidates: Vec<(String, &'static dyn Harness, String, PathBuf)> = history_pool().install(
+        || {
+            root_list
+                .par_iter()
+                .flat_map_iter(|(adapter, home)| {
+                    let paths = adapter.history_paths(Path::new(home));
+                    paths.into_iter().filter_map(move |path| {
+                        let key = format!(
+                            "{}\0{home}\0{}",
+                            adapter.id().as_str(),
+                            path.to_string_lossy()
+                        );
+                        if after.is_none_or(|cur| key.as_str() > cur) {
+                            Some((key, *adapter, home.clone(), path))
+                        } else {
+                            None
+                        }
+                    })
+                })
+                .collect()
+        },
+    );
 
     candidates.sort_by(|a, b| a.0.cmp(&b.0));
 
@@ -319,18 +340,20 @@ pub fn catalog(
     let cache = ScanCache::default();
 
     type DescribedResult = Result<(HistorySource, String), DescribeError>;
-    // Describe the page in parallel via Rayon while preserving sorted order.
-    let described: Vec<(String, DescribedResult)> = page
-        .par_iter()
-        .map(|(key, adapter, home, path)| {
-            (key.clone(), describe(*adapter, home, path, &scan, &cache))
-        })
-        .collect();
+    // Describe the page in parallel via our bounded Rayon pool while preserving sorted order.
+    let described: Vec<(String, DescribedResult)> = history_pool().install(|| {
+        page.par_iter()
+            .map(|(key, adapter, home, path)| {
+                (key.clone(), describe(*adapter, home, path, &scan, &cache))
+            })
+            .collect()
+    });
 
     let mut sources = Vec::with_capacity(page_len);
     let mut warnings = Vec::new();
     let mut seen_warnings = HashSet::new();
     let mut last: Option<String> = None;
+    let mut hit_limit = false;
 
     for (key, result) in described {
         match result {
@@ -340,6 +363,7 @@ pub fn catalog(
                 last = Some(key);
             }
             Err(DescribeError::Limit) => {
+                hit_limit = true;
                 let msg = "History metadata scan reached its limit; the next refresh continues this page.".to_owned();
                 if seen_warnings.insert(msg.clone()) {
                     warnings.push(msg);
@@ -357,7 +381,7 @@ pub fn catalog(
     }
     warnings.truncate(10);
 
-    let next = if last.is_some() && (total_candidates > limit || sources.len() < page_len) {
+    let next = if last.is_some() && (total_candidates > limit || hit_limit) {
         last
     } else {
         None

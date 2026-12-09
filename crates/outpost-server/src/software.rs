@@ -9,9 +9,13 @@ use crate::machine_assets::{
 use crate::sessions::TargetContext;
 use crate::signed::now_iso;
 use crate::transport::{
-    run_command, shell_quote, CommandResult, CommandStdin, LoginMode, OutputCallback, RunOptions,
+    run_command, CommandResult, CommandStdin, LoginMode, OutputCallback, RunOptions,
 };
 use outpost_protocol::machine::MACHINE_PROTOCOL_VERSION;
+use outpost_protocol::software::{
+    claude_agent_meta, posix_inspection_script, posix_tool_installer as protocol_tool_installer,
+    software_command, software_id_str,
+};
 use outpost_protocol::target::{
     setup_targets, ExecutionEnvironment, SoftwareId, SoftwareReport, SoftwareState, SoftwareStatus,
     Target,
@@ -25,37 +29,6 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-const CHAT_AGENTS_JSON: &str = include_str!("../../../shared-data/chatAgents.json");
-
-#[derive(serde::Deserialize)]
-struct ChatAgentSpec {
-    version: String,
-    repository: String,
-}
-
-fn claude_acp_spec() -> ChatAgentSpec {
-    let mut map: HashMap<String, ChatAgentSpec> =
-        serde_json::from_str(CHAT_AGENTS_JSON).expect("valid shared-data/chatAgents.json");
-    map.remove("claude")
-        .expect("claude entry in shared-data/chatAgents.json")
-}
-
-fn software_id_str(id: SoftwareId) -> &'static str {
-    match id {
-        SoftwareId::Bash => "bash",
-        SoftwareId::OutpostTerminal => "outpost-terminal",
-        SoftwareId::Claude => "claude",
-        SoftwareId::Codex => "codex",
-        SoftwareId::Kimi => "kimi",
-        SoftwareId::Deepseek => "deepseek",
-        SoftwareId::Antigravity => "antigravity",
-        SoftwareId::Pi => "pi",
-        SoftwareId::Omp => "omp",
-        SoftwareId::Nex => "nex",
-        SoftwareId::ClaudeAgentAcp => "claude-agent-acp",
-    }
-}
-
 pub fn visible_software(ids: &[SoftwareId]) -> Vec<SoftwareId> {
     let visible: Vec<SoftwareId> = ids
         .iter()
@@ -65,103 +38,14 @@ pub fn visible_software(ids: &[SoftwareId]) -> Vec<SoftwareId> {
     if visible.is_empty() { ids.to_vec() } else { visible }
 }
 
-/// POSIX software inspection script (zero glibc/musl or python3-gi/GTK3 checks; Linux checks `Xvfb` only).
-pub fn posix_inspection_script(ids: &[SoftwareId], marker: &str, socket: Option<&str>) -> String {
-    let acp = claude_acp_spec();
-    let expected_ver = format!("outpost-terminal {WORKSPACE_VERSION} protocol {MACHINE_PROTOCOL_VERSION}");
-    let socket_flag = socket
-        .map(|s| format!(" --socket {}", shell_quote(s)))
-        .unwrap_or_default();
-
-    let mut lines = vec![
-        "set +e".to_owned(),
-        format!("printf '%s\\n' {}", shell_quote(marker)),
-        r#"printf 'ENV\thome\t%s\n' "${HOME:-}""#.to_owned(),
-        r#"printf 'ENV\tusername\t%s\n' "$(id -un 2>/dev/null || printf '%s' "${USER:-}")""#.to_owned(),
-        r#"printf 'ENV\tuid\t%s\n' "$(id -u 2>/dev/null || true)""#.to_owned(),
-        r#"printf 'ENV\tshell\t%s\n' "${SHELL:-/bin/sh}""#.to_owned(),
-        r#"if [ "$(uname -s 2>/dev/null)" = Linux ]; then
-  if ! command -v Xvfb >/dev/null 2>&1; then
-    printf 'WARN\tInstall Xvfb on this Linux machine so Outpost can paste clipboard images into terminal coding tools.\n'
-  fi
-fi"#
-        .to_owned(),
-        r#"emit() { printf 'ITEM\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5"; }"#.to_owned(),
-        r#"first_line() { printf '%s' "$1" | tr '\r' '\n' | sed -n '/[^[:space:]]/{s/\t/ /g;p;q;}'; }"#.to_owned(),
-    ];
-
-    for &id in ids {
-        let key = software_id_str(id);
-        match id {
-            SoftwareId::OutpostTerminal => {
-                lines.push(format!(
-                    r#"p="$HOME/.outpost/bin/outpost-terminal"
-if [ -x "$p" ]; then
-  v=$("$p" --version{socket_flag} 2>&1)
-  rc=$?
-  fl=$(first_line "$v")
-  if [ "$rc" -eq 0 ] && [ "$fl" = {} ]; then
-    emit {key} installed "$p" "$fl" ""
-  else
-    emit {key} broken "$p" "$fl" "Install or update the Outpost machine service."
-  fi
-else
-  emit {key} missing "" "" ""
-fi"#,
-                    shell_quote(&expected_ver)
-                ));
-            }
-            SoftwareId::ClaudeAgentAcp => {
-                lines.push(format!(
-                    r#"p="$HOME/.outpost/bin/claude-agent-acp"
-if [ -x "$p" ]; then
-  v=$("$p" --version 2>&1 </dev/null)
-  rc=$?
-  fl=$(first_line "$v")
-  if [ "$rc" -eq 0 ] && [ "$fl" = {} ]; then
-    emit {key} installed "$p" "$fl" ""
-  else
-    emit {key} broken "$p" "$fl" "Update the Claude Code chat adapter."
-  fi
-else
-  emit {key} missing "" "" ""
-fi"#,
-                    shell_quote(&acp.version)
-                ));
-            }
-            _ => {
-                let cmd = match id {
-                    SoftwareId::Bash => "bash",
-                    _ => id.to_harness().map(|h| h.definition().command.as_str()).unwrap_or(key),
-                };
-                lines.push(format!(
-                    r#"p=$(command -v {cmd} 2>/dev/null || true)
-if [ -n "$p" ] && [ -x "$p" ]; then
-  v=$("$p" --version 2>&1 </dev/null | head -n 1 | tr '\r\t' '  ')
-  emit {key} installed "$p" "$v" ""
-else
-  emit {key} missing "" "" ""
-fi"#
-                ));
-            }
-        }
-    }
-    lines.join("\n")
-}
-
-/// Parse the marked output produced by `posix_inspection_script` (TSV) OR `outpost-machine`'s
-/// `software.inspect` RPC (NUL-delimited across Unix & Windows).
+/// Parse the NUL-delimited software report produced by [`posix_inspection_script`]
+/// (both raw-transport bootstrap and `outpost-machine`'s `software.inspect` RPC).
 pub fn parse_software_report(
     ids: &[SoftwareId],
     marker: &str,
     result: &CommandResult,
 ) -> ServerResult<SoftwareReport> {
-    if let Some((_, nul_rest)) = result.stdout.split_once(&format!("\0{marker}\0")) {
-        return parse_nul_software_report(ids, nul_rest);
-    }
-
-    let text = result.stdout.replace("\r\n", "\n");
-    let Some(after) = text.split_once(&format!("{marker}\n")).map(|(_, rest)| rest) else {
+    let Some((_, nul_rest)) = result.stdout.split_once(&format!("\0{marker}\0")) else {
         let hint = result.stderr.trim();
         return Err(ServerError::bad_gateway(if hint.is_empty() {
             "Could not inspect software on this machine."
@@ -169,75 +53,7 @@ pub fn parse_software_report(
             hint
         }));
     };
-
-    let mut home = String::new();
-    let mut username = String::new();
-    let mut uid: Option<u32> = None;
-    let mut shell = String::new();
-    let mut warnings = Vec::new();
-    let mut by_id: HashMap<String, SoftwareStatus> = HashMap::new();
-
-    for line in after.lines() {
-        let parts: Vec<&str> = line.split('\t').collect();
-        match parts.first().copied() {
-            Some("ENV") if parts.len() >= 3 => match parts[1] {
-                "home" => home = parts[2].to_owned(),
-                "username" => username = parts[2].to_owned(),
-                "uid" => uid = parts[2].parse::<u32>().ok(),
-                "shell" => shell = parts[2].to_owned(),
-                _ => {}
-            },
-            Some("WARN") if parts.len() >= 2 => {
-                let w = parts[1..].join("\t").trim().to_owned();
-                if !w.is_empty() {
-                    warnings.push(w);
-                }
-            }
-            Some("ITEM") if parts.len() >= 6 => {
-                let id_str = parts[1];
-                let Ok(id) = serde_json::from_value::<SoftwareId>(Value::String(id_str.to_owned()))
-                else {
-                    continue;
-                };
-                let status = match parts[2] {
-                    "installed" => SoftwareState::Installed,
-                    "broken" => SoftwareState::Broken,
-                    _ => SoftwareState::Missing,
-                };
-                let opt = |s: &str| (!s.is_empty()).then(|| s.to_owned());
-                by_id.insert(
-                    id_str.to_owned(),
-                    SoftwareStatus {
-                        id,
-                        status,
-                        path: opt(parts[3]),
-                        version: opt(parts[4]),
-                        detail: opt(parts[5]),
-                    },
-                );
-            }
-            _ => {}
-        }
-    }
-
-    if home.is_empty() || username.is_empty() || shell.is_empty() {
-        return Err(ServerError::bad_gateway(
-            "Machine inspection returned an incomplete execution environment.",
-        ));
-    }
-
-    let mut software = Vec::with_capacity(ids.len());
-    for &id in ids {
-        if let Some(st) = by_id.remove(software_id_str(id)) {
-            software.push(st);
-        }
-    }
-    Ok(SoftwareReport {
-        environment: ExecutionEnvironment { home, username, uid, shell },
-        checked_at: now_iso(),
-        software,
-        warnings: (!warnings.is_empty()).then_some(warnings),
-    })
+    parse_nul_software_report(ids, nul_rest)
 }
 
 fn first_nonempty_line(s: &str) -> Option<String> {
@@ -267,7 +83,7 @@ fn parse_nul_software_report(ids: &[SoftwareId], rest: &str) -> ServerResult<Sof
 
     let expected_ver =
         format!("outpost-terminal {WORKSPACE_VERSION} protocol {MACHINE_PROTOCOL_VERSION}");
-    let acp = claude_acp_spec();
+    let acp = claude_agent_meta();
     let mut by_id: HashMap<String, SoftwareStatus> = HashMap::new();
     let mut warnings = Vec::new();
 
@@ -363,77 +179,16 @@ fn parse_nul_software_report(ids: &[SoftwareId], rest: &str) -> ServerResult<Sof
     })
 }
 
-/// POSIX non-interactive login-shell installer script for an optional coding tool.
+/// POSIX non-interactive login-shell installer script for an optional coding tool
+/// (delegates to the single source of truth in `outpost_protocol::software`).
 pub fn posix_tool_installer(id: SoftwareId) -> ServerResult<String> {
-    let acp = claude_acp_spec();
-    let script = match id {
-        SoftwareId::Claude => "set -eu\ncurl -fsSL https://claude.ai/install.sh | bash\n".to_owned(),
-        SoftwareId::Codex => {
-            "set -eu\ncommand -v npm >/dev/null 2>&1 || { echo 'Install Node.js/npm first to install Codex.' >&2; exit 1; }\nnpm install -g @openai/codex\n".to_owned()
-        }
-        SoftwareId::Kimi => "set -eu\ncurl -LsSf https://code.kimi.com/install.sh | bash\n".to_owned(),
-        SoftwareId::Deepseek => {
-            "set -eu\necho 'Install DeepSeek Harness (dsh) using your organization installer.' >&2; exit 1\n".to_owned()
-        }
-        SoftwareId::Antigravity => {
-            "set -eu\necho 'Install Antigravity CLI (agy) from https://antigravity.google.' >&2; exit 1\n".to_owned()
-        }
-        SoftwareId::Pi => {
-            "set -eu\ncommand -v npm >/dev/null 2>&1 || { echo 'Install Node.js/npm first to install Pi.' >&2; exit 1; }\nnpm install -g @mariozechner/pi-coding-agent\n".to_owned()
-        }
-        SoftwareId::Omp => {
-            "set -eu\ncommand -v npm >/dev/null 2>&1 || { echo 'Install Node.js/npm first to install Oh My Pi.' >&2; exit 1; }\nnpm install -g @oh-my-pi/pi-coding-agent\n".to_owned()
-        }
-        SoftwareId::Nex => "set -eu\ncurl -fsSL https://nex.dev/install.sh | sh\n".to_owned(),
-        SoftwareId::ClaudeAgentAcp => format!(
-            r#"set -eu
-version={}
-repo={}
-os=$(uname -s)
-arch=$(uname -m)
-case "$arch" in
-  x86_64|amd64) arch=x64 ;;
-  aarch64|arm64) arch=arm64 ;;
-  *) echo "Unsupported architecture: $arch" >&2; exit 1 ;;
-esac
-case "$os" in
-  Darwin) asset="claude-agent-acp-darwin-$arch.zip" ;;
-  Linux)
-    suffix=""
-    if [ ! -e /lib/ld-linux-x86-64.so.2 ] && [ ! -e /lib/ld-linux-aarch64.so.1 ] && [ ! -e /lib64/ld-linux-x86-64.so.2 ]; then
-      suffix="-musl"
-    fi
-    asset="claude-agent-acp-linux-$arch$suffix.tar.gz"
-    ;;
-  *) echo "Unsupported OS: $os" >&2; exit 1 ;;
-esac
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-url="https://github.com/$repo/releases/download/v$version/$asset"
-curl -fsSL "$url" -o "$work/$asset"
-mkdir -p "$work/unpacked" "$HOME/.outpost/agents" "$HOME/.outpost/bin"
-case "$asset" in
-  *.zip) unzip -q "$work/$asset" -d "$work/unpacked" ;;
-  *) tar -xzf "$work/$asset" -C "$work/unpacked" ;;
-esac
-chmod 700 "$work/unpacked/claude-agent-acp"
-[ "$("$work/unpacked/claude-agent-acp" --version)" = "$version" ] || {{ echo 'Unexpected adapter version.' >&2; exit 1; }}
-rm -rf "$HOME/.outpost/agents/claude-agent-acp-$version"
-mv "$work/unpacked" "$HOME/.outpost/agents/claude-agent-acp-$version"
-ln -sfn "../agents/claude-agent-acp-$version/claude-agent-acp" "$HOME/.outpost/bin/.claude-agent-acp.new"
-mv -f "$HOME/.outpost/bin/.claude-agent-acp.new" "$HOME/.outpost/bin/claude-agent-acp"
-"#,
-            shell_quote(&acp.version),
-            shell_quote(&acp.repository),
-        ),
-        SoftwareId::Bash | SoftwareId::OutpostTerminal => {
-            return Err(ServerError::bad_request(format!(
-                "{} is installed via the core machine setup.",
-                id.label()
-            )));
-        }
-    };
-    Ok(script)
+    if id == SoftwareId::Bash || id == SoftwareId::OutpostTerminal {
+        return Err(ServerError::bad_request(format!(
+            "{} is installed via the core machine setup.",
+            id.label()
+        )));
+    }
+    protocol_tool_installer(id).map_err(ServerError::bad_request)
 }
 
 pub struct SoftwareClient {
@@ -643,24 +398,50 @@ impl SoftwareClient {
             };
 
             if result.code != 0 {
+                output(&format!(
+                    "\n{} installer exited with status {}.\n",
+                    id.label(),
+                    result.code
+                ));
                 return Err(ServerError::bad_gateway(format!(
-                    "Installation failed for {}. Review the setup log and retry.",
-                    id.label()
+                    "Installation failed for {} (exit code {}). Review the setup log and retry.",
+                    id.label(),
+                    result.code
                 )));
             }
         }
 
         let verified = self.inspect(ctx, Some(&cancel)).await?;
-        let remaining: Vec<&str> = verified
+        let remaining: Vec<&SoftwareStatus> = verified
             .software
             .iter()
             .filter(|s| targets.contains(&s.id) && s.status != SoftwareState::Installed)
-            .map(|s| s.id.label())
             .collect();
         if !remaining.is_empty() {
+            for s in &remaining {
+                match s.status {
+                    SoftwareState::Missing => {
+                        output(&format!(
+                            "Verification failed for {}: `{}` was not found on login PATH (including ~/.local/bin) after installation.\n",
+                            s.id.label(),
+                            software_command(s.id)
+                        ));
+                    }
+                    SoftwareState::Broken => {
+                        let path = s.path.as_deref().unwrap_or(software_command(s.id));
+                        let detail = s.detail.as_deref().unwrap_or("version check failed");
+                        output(&format!(
+                            "Verification failed for {} ({path}): {detail}\n",
+                            s.id.label()
+                        ));
+                    }
+                    SoftwareState::Installed => {}
+                }
+            }
+            let names: Vec<&str> = remaining.iter().map(|s| s.id.label()).collect();
             return Err(ServerError::bad_gateway(format!(
-                "Check the installation of {}.",
-                remaining.join(", ")
+                "Verification failed for {} after installation. Review the setup log.",
+                names.join(", ")
             )));
         }
         ctx.db

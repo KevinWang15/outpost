@@ -130,12 +130,22 @@ struct MachineSyncState {
     warnings: Vec<String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SyncMode {
+    /// Start or continue a sweep across every configured machine (periodic timer / initial watch).
+    Full,
+    /// Continuation pass (100ms): only advance machines that still have catalog pages or pending
+    /// files, never restarting already-completed machines.
+    Continue,
+}
+
 struct AccountHistory {
     owner: Mutex<Owner>,
     store: HistoryStore,
     machines: Mutex<Vec<HistoryMachine>>,
     states: Mutex<HashMap<String, MachineSyncState>>,
     syncing: AtomicBool,
+    full_sync_requested: AtomicBool,
     embedding_running: AtomicBool,
     continuation_scheduled: AtomicBool,
     embedding_error: Mutex<Option<String>>,
@@ -216,6 +226,7 @@ impl HistoryHub {
             machines: Mutex::new(Vec::new()),
             states: Mutex::new(HashMap::new()),
             syncing: AtomicBool::new(false),
+            full_sync_requested: AtomicBool::new(false),
             embedding_running: AtomicBool::new(false),
             continuation_scheduled: AtomicBool::new(false),
             embedding_error: Mutex::new(None),
@@ -267,7 +278,7 @@ impl HistoryHub {
                                     acct.closed.store(true, Ordering::SeqCst);
                                 }
                             } else if let Some(acct) = this.accounts.get(&uid).map(|e| e.value().clone()) {
-                                this.spawn_sync(acct);
+                                this.spawn_sync(acct, SyncMode::Full);
                             }
                         }
                     }
@@ -281,7 +292,7 @@ impl HistoryHub {
             return;
         }
         if let Ok(acct) = self.account(owner) {
-            self.spawn_sync(acct);
+            self.spawn_sync(acct, SyncMode::Full);
         }
     }
 
@@ -320,7 +331,7 @@ impl HistoryHub {
         Ok(machines)
     }
 
-    fn spawn_sync(self: &Arc<Self>, acct: Arc<AccountHistory>) {
+    fn spawn_sync(self: &Arc<Self>, acct: Arc<AccountHistory>, mode: SyncMode) {
         if self.cancel.is_cancelled() || acct.closed.load(Ordering::Relaxed) {
             return;
         }
@@ -329,22 +340,33 @@ impl HistoryHub {
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .is_err()
         {
+            if mode == SyncMode::Full {
+                acct.full_sync_requested.store(true, Ordering::SeqCst);
+            }
             return;
         }
         let this = self.clone();
         tokio::spawn(async move {
-            let res = this.run_sync(&acct).await;
+            let res = this.run_sync(&acct, mode).await;
             if let Err(err) = res {
                 *acct.embedding_error.lock() = Some(err.message);
             }
             acct.syncing.store(false, Ordering::SeqCst);
 
+            let want_full = acct.full_sync_requested.swap(false, Ordering::SeqCst);
             let has_more = {
                 let st = acct.states.lock();
                 st.values()
                     .any(|s| s.error.is_none() && (s.after.is_some() || !s.pending.is_empty()))
             };
-            if has_more
+            let next_mode = if want_full {
+                Some(SyncMode::Full)
+            } else if has_more {
+                Some(SyncMode::Continue)
+            } else {
+                None
+            };
+            if let Some(next_mode) = next_mode
                 && !this.cancel.is_cancelled()
                 && !acct.closed.load(Ordering::Relaxed)
                 && acct
@@ -359,7 +381,7 @@ impl HistoryHub {
                         _ = this2.cancel.cancelled() => {}
                         _ = tokio::time::sleep(Duration::from_millis(100)) => {
                             acct2.continuation_scheduled.store(false, Ordering::SeqCst);
-                            this2.spawn_sync(acct2);
+                            this2.spawn_sync(acct2, next_mode);
                         }
                     }
                 });
@@ -367,11 +389,30 @@ impl HistoryHub {
         });
     }
 
-    async fn run_sync(self: &Arc<Self>, acct: &Arc<AccountHistory>) -> ServerResult<()> {
+    async fn run_sync(
+        self: &Arc<Self>,
+        acct: &Arc<AccountHistory>,
+        mode: SyncMode,
+    ) -> ServerResult<()> {
         let machines = self.load_machines(acct).await?;
+        let to_refresh: Vec<HistoryMachine> = match mode {
+            SyncMode::Full => machines.clone(),
+            SyncMode::Continue => {
+                let states = acct.states.lock();
+                machines
+                    .iter()
+                    .filter(|m| {
+                        states.get(&m.id).is_some_and(|s| {
+                            s.error.is_none() && (s.after.is_some() || !s.pending.is_empty())
+                        })
+                    })
+                    .cloned()
+                    .collect()
+            }
+        };
         let sem = Arc::new(Semaphore::new(3));
         let mut handles = Vec::new();
-        for m in machines.clone() {
+        for m in to_refresh {
             if self.cancel.is_cancelled() || acct.closed.load(Ordering::Relaxed) {
                 break;
             }
@@ -447,18 +488,56 @@ impl HistoryHub {
             if !batch_pending.is_empty() {
                 let sources_with_cp = acct
                     .store
-                    .checkpoints(machine.id.clone(), batch_pending)
+                    .checkpoints(machine.id.clone(), batch_pending.clone())
                     .await?;
+                let prev_offsets: HashMap<String, Option<u64>> = sources_with_cp
+                    .iter()
+                    .filter_map(|item| {
+                        let id = item.get("source")?.get("id")?.as_str()?.to_owned();
+                        let off = item
+                            .get("checkpoint")
+                            .and_then(|c| c.get("offset"))
+                            .and_then(Value::as_u64);
+                        Some((id, off))
+                    })
+                    .collect();
                 let batch = self.reader.read(ctx, sources_with_cp).await?;
                 if self.cancel.is_cancelled() || acct.closed.load(Ordering::Relaxed) {
                     return Ok(());
                 }
                 self.ingest_chunked(acct, machine, &batch).await?;
+                let returned_ids: HashSet<&str> =
+                    batch.files.iter().map(|f| f.source.id.as_str()).collect();
+                let last_returned_pos = batch_pending
+                    .iter()
+                    .rposition(|s| returned_ids.contains(s.id.as_str()));
+                let hit_metadata_limit = batch
+                    .warnings
+                    .iter()
+                    .any(|w| w.contains("metadata limit"));
+
                 let mut states = acct.states.lock();
                 let st = states.entry(machine.id.clone()).or_default();
                 for f in &batch.files {
-                    if !f.pending {
+                    // Remove completed files AND files that made zero forward progress (e.g., an
+                    // incomplete trailing record lacking '\n') so continuation doesn't spin every
+                    // 100ms; the next periodic sweep will pick them up once they grow.
+                    let stalled = f.pending
+                        && !f.reset
+                        && prev_offsets.get(&f.source.id).copied().flatten()
+                            == Some(f.checkpoint.offset);
+                    if !f.pending || stalled {
                         st.pending.remove(&f.source.id);
+                    }
+                }
+                // Drop sources that `read_batch` skipped (unreadable/deleted/outside store) so
+                // they cannot pin `st.pending` non-empty forever.
+                for (idx, src) in batch_pending.iter().enumerate() {
+                    if !returned_ids.contains(src.id.as_str()) {
+                        let skipped_before_tail = last_returned_pos.is_some_and(|last| idx < last);
+                        if skipped_before_tail || (batch.files.is_empty() && !hit_metadata_limit) {
+                            st.pending.remove(&src.id);
+                        }
                     }
                 }
                 for w in batch.warnings {
@@ -801,5 +880,245 @@ fn target_host_label(target: &Target) -> String {
             _ => format!("wsl:{distro}"),
         },
         Target::Outbound { name, .. } => name.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::history::embeddings::{Embedder, EMBEDDING_DIM};
+    use outpost_protocol::harness::HarnessId;
+    use outpost_protocol::history::HistoryCheckpoint;
+    use std::sync::atomic::AtomicUsize;
+
+    struct DummyEmbedder;
+    impl Embedder for DummyEmbedder {
+        fn embed_batch(
+            &self,
+            _kind: EmbedKind,
+            _priority: EmbedPriority,
+            texts: Vec<String>,
+        ) -> BoxFuture<'static, ServerResult<Vec<[f32; EMBEDDING_DIM]>>> {
+            Box::pin(async move { Ok(texts.into_iter().map(|_| [0.0; EMBEDDING_DIM]).collect()) })
+        }
+        fn close(&self) {}
+    }
+
+    struct PagedMockReader {
+        /// Map target_id -> total pages returned before `next: None`.
+        pages_by_target: HashMap<String, usize>,
+        /// Optional pending source returned on page 1 of a target that stalls with `pending: true`
+        /// and unchanged offset (simulating a trailing line without `\n`).
+        stalled_source_target: Option<String>,
+        catalog_calls: Arc<Mutex<HashMap<String, usize>>>,
+        read_calls: Arc<AtomicUsize>,
+    }
+
+    impl HistoryReader for PagedMockReader {
+        fn catalog(
+            &self,
+            ctx: TargetContext,
+            after: Option<String>,
+        ) -> BoxFuture<'static, ServerResult<HistoryCatalog>> {
+            let tid = ctx.target.id().to_owned();
+            let total = *self.pages_by_target.get(&tid).unwrap_or(&1);
+            let stalled = self.stalled_source_target.as_deref() == Some(tid.as_str());
+            let calls = self.catalog_calls.clone();
+            Box::pin(async move {
+                *calls.lock().entry(tid.clone()).or_insert(0) += 1;
+                let page_idx = after
+                    .as_deref()
+                    .and_then(|s| s.strip_prefix("page-"))
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .unwrap_or(0)
+                    + 1;
+                let next = if page_idx < total {
+                    Some(format!("page-{page_idx}"))
+                } else {
+                    None
+                };
+                let sources = if stalled && page_idx == 1 {
+                    vec![HistorySource {
+                        id: "stalled-src".into(),
+                        tool: HarnessId::Codex,
+                        native_id: "019d0000-0000-7000-8000-000000000001".into(),
+                        home: "/tmp/.codex".into(),
+                        path: "/tmp/.codex/sessions/stalled.jsonl".into(),
+                        title: "stalled".into(),
+                        cwd: "/tmp".into(),
+                        forked_from: None,
+                        managed_session_id: None,
+                        size: 50,
+                        modified: "100".into(),
+                    }]
+                } else {
+                    Vec::new()
+                };
+                Ok(HistoryCatalog { sources, next, warnings: Vec::new() })
+            })
+        }
+
+        fn read(
+            &self,
+            _ctx: TargetContext,
+            sources: Vec<Value>,
+        ) -> BoxFuture<'static, ServerResult<HistoryBatch>> {
+            let reads = self.read_calls.clone();
+            Box::pin(async move {
+                reads.fetch_add(1, Ordering::SeqCst);
+                let mut files = Vec::new();
+                for item in sources {
+                    let src: HistorySource =
+                        serde_json::from_value(item.get("source").cloned().unwrap()).unwrap();
+                    files.push(HistoryBatchFile {
+                        source: src,
+                        checkpoint: HistoryCheckpoint {
+                            offset: 20,
+                            size: 50,
+                            source_size: 50,
+                            modified: "100".into(),
+                            generation: "g1".into(),
+                            prefix: "p".into(),
+                            prefix_size: 20,
+                            tail: "t".into(),
+                            tail_size: 20,
+                            identity: None,
+                        },
+                        reset: false,
+                        messages: Vec::new(),
+                        pending: true,
+                    });
+                }
+                Ok(HistoryBatch { files, warnings: Vec::new() })
+            })
+        }
+
+        fn message(
+            &self,
+            _ctx: TargetContext,
+            _source: NativeMessageSource,
+        ) -> BoxFuture<'static, ServerResult<HistoryMessagePage>> {
+            Box::pin(async { Err(crate::error::ServerError::not_found("unused")) })
+        }
+    }
+
+    #[tokio::test]
+    async fn continuation_only_refreshes_unfinished_machines_and_drains_stalled_pending() {
+        let dir = tempfile::tempdir().unwrap();
+        let dep = Arc::new(
+            Deployment::open_local(dir.path().to_path_buf(), None, false, None).unwrap(),
+        );
+        let owner = Owner::local();
+
+        // Register two machines with coprime / out-of-phase page counts (6 pages vs 2 pages).
+        let t_six = Target::Outbound {
+            id: "m-six".into(),
+            name: "Main 114".into(),
+            created_at: now_iso(),
+            environment: None,
+        };
+        let t_two = Target::Outbound {
+            id: "m-two".into(),
+            name: "jxf".into(),
+            created_at: now_iso(),
+            environment: None,
+        };
+        dep.db.add_target(owner.user_id.clone(), t_six).await.unwrap();
+        dep.db.add_target(owner.user_id.clone(), t_two).await.unwrap();
+
+        let catalog_calls = Arc::new(Mutex::new(HashMap::new()));
+        let read_calls = Arc::new(AtomicUsize::new(0));
+        let mut pages = HashMap::new();
+        pages.insert("m-six".to_owned(), 6);
+        pages.insert("m-two".to_owned(), 2);
+
+        let reader = Arc::new(PagedMockReader {
+            pages_by_target: pages,
+            stalled_source_target: Some("m-two".to_owned()),
+            catalog_calls: catalog_calls.clone(),
+            read_calls: read_calls.clone(),
+        });
+
+        let machines = Arc::new(Machines::new("test-secret", None));
+        let hub = HistoryHub::new(
+            dep,
+            machines,
+            None,
+            HistoryHubOptions {
+                background: true,
+                embedder: Some(Arc::new(DummyEmbedder)),
+                reader: Some(reader),
+            },
+        );
+
+        // Pre-seed m-two out of phase (`after = Some("page-1")`) to simulate a machine that
+        // reconnected mid-cycle (the exact phase-lock condition that previously looped forever).
+        let acct = hub.account(&owner).unwrap();
+        acct.states.lock().insert(
+            "m-two".to_owned(),
+            MachineSyncState { after: Some("page-1".into()), ..Default::default() },
+        );
+
+        hub.spawn_sync(acct.clone(), SyncMode::Full);
+
+        // Wait up to 3s for all continuations to settle.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let settled = !acct.syncing.load(Ordering::SeqCst)
+                && !acct.continuation_scheduled.load(Ordering::SeqCst)
+                && acct
+                    .states
+                    .lock()
+                    .values()
+                    .all(|s| s.after.is_none() && s.pending.is_empty());
+            if settled {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "HistoryHub failed to settle (infinite continuation loop?)"
+            );
+        }
+
+        // Wait an extra 350ms to be certain no spurious continuations fire after settling.
+        tokio::time::sleep(Duration::from_millis(350)).await;
+        let counts = catalog_calls.lock().clone();
+        assert_eq!(counts.get("m-six").copied(), Some(6), "m-six must scan exactly 6 pages");
+        // m-two started at page-1 so it only needed 1 call (page 2 -> None) and must NOT restart
+        // while m-six continues pages 2..6!
+        assert_eq!(
+            counts.get("m-two").copied(),
+            Some(1),
+            "m-two must NOT restart from page 1 while m-six finishes its pages"
+        );
+
+        // Now trigger a fresh full sweep on m-two (with the stalled source at offset=20, size=50):
+        // First read sets offset=20 (progress from None -> Some(20)), second continuation read
+        // sees offset=20 == prev_offset=20 (stalled) and removes it from `pending` cleanly!
+        hub.spawn_sync(acct.clone(), SyncMode::Full);
+        let deadline2 = tokio::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let settled = !acct.syncing.load(Ordering::SeqCst)
+                && !acct.continuation_scheduled.load(Ordering::SeqCst)
+                && acct
+                    .states
+                    .lock()
+                    .values()
+                    .all(|s| s.after.is_none() && s.pending.is_empty());
+            if settled {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline2,
+                "Stalled pending file caused infinite continuation loop"
+            );
+        }
+        assert!(
+            read_calls.load(Ordering::SeqCst) <= 2,
+            "stalled pending file must stop after confirming zero progress"
+        );
+        hub.close();
     }
 }

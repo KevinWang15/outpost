@@ -427,11 +427,21 @@ fn glob_part_regex(part: &str) -> Regex {
 
 /// Walk `root` matching `/`-separated glob pattern (`*`, `?`, `**`), never following symlinks,
 /// and confining every result inside `within`.
+///
+/// Canonicalizes `root` and `within` once up front; because `walk_glob` skips every symlink
+/// (`!ft.is_symlink()`) and only traverses direct directory children (never `..`), every matched
+/// path is guaranteed confined inside `base` without O(N) per-file `canonicalize()` syscalls.
 pub fn glob_confined(root: &Path, pattern: &str, within: Option<&Path>) -> Vec<PathBuf> {
     let confine_root = within.unwrap_or(root);
     let Ok(base) = fs::canonicalize(confine_root) else {
         return Vec::new();
     };
+    let Ok(root_real) = fs::canonicalize(root) else {
+        return Vec::new();
+    };
+    if !(root_real == base || root_real.starts_with(&base)) {
+        return Vec::new();
+    }
     let parts: Vec<&str> = pattern.split('/').collect();
     let regexes: Vec<Option<Regex>> = parts
         .iter()
@@ -439,15 +449,7 @@ pub fn glob_confined(root: &Path, pattern: &str, within: Option<&Path>) -> Vec<P
         .collect();
     let mut raw_matches = Vec::new();
     walk_glob(root, &parts, &regexes, 0, &mut raw_matches);
-
     raw_matches
-        .into_iter()
-        .filter(|path| {
-            fs::canonicalize(path)
-                .map(|real| real == base || real.starts_with(&base))
-                .unwrap_or(false)
-        })
-        .collect()
 }
 
 fn walk_glob(
@@ -582,15 +584,17 @@ pub fn fold_string_map(
         entry.map.clear();
     }
     let start = entry.end;
-    let mut last_end = start;
-    visit_lines(path, start, |line| {
-        if let Some(ref rec) = line.record {
-            fold_fn(&mut entry.map, rec);
-        }
-        last_end = line.end_offset;
-        true
-    });
-    entry.end = last_end;
+    if start < meta.len() {
+        let mut last_end = start;
+        visit_lines(path, start, |line| {
+            if let Some(ref rec) = line.record {
+                fold_fn(&mut entry.map, rec);
+            }
+            last_end = line.end_offset;
+            true
+        });
+        entry.end = last_end;
+    }
     let cloned = entry.map.clone();
     if guard.len() > 4096 {
         guard.clear();

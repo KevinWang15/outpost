@@ -59,25 +59,11 @@ pub fn shell_join(args: &[String]) -> String {
     args.iter().map(|s| shell_quote(s)).collect::<Vec<_>>().join(" ")
 }
 
-/// Login-shell invocation snippet matching `shared/node/loginShell.ts` so probes,
-/// installers, and machine nodes enter the exact same target user login PATH.
+/// Login-shell invocation snippet matching `outpost_protocol::software::posix_login_shell`
+/// so probes, installers, and machine nodes all enter the exact same target login PATH
+/// (including `SUPPORTING_PATH`).
 pub fn login_shell_script(mode: LoginMode, command: Option<&str>) -> String {
-    let flags = match mode {
-        LoginMode::Interactive => "-lic",
-        LoginMode::NonInteractive => "-lc",
-    };
-    let run = command.unwrap_or("exec sh -s");
-    format!(
-        "shell=${{SHELL:-/bin/sh}}\n\
-         case \"$shell\" in /*) [ -x \"$shell\" ] || shell=/bin/sh ;; *) shell=/bin/sh ;; esac\n\
-         name=${{shell##*/}}\n\
-         case \"$name\" in\n\
-           bash|zsh|ksh|mksh|fish) exec \"$shell\" {flags} {} ;;\n\
-           *) exec \"$shell\" -lc {} ;;\n\
-         esac",
-        shell_quote(run),
-        shell_quote(run),
-    )
+    outpost_protocol::software::posix_login_shell(mode == LoginMode::Interactive, command)
 }
 
 pub fn supports_ssh_multiplexing() -> bool {

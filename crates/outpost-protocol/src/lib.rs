@@ -18,6 +18,7 @@ pub mod pages;
 pub mod provider;
 pub mod proxy;
 pub mod session;
+pub mod software;
 pub mod target;
 pub mod terminal;
 pub mod validate;

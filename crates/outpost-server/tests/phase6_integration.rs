@@ -1123,3 +1123,186 @@ async fn activity_logs_fts5_filtered_sse_and_ssrf_pinned_webhooks() {
     state.close().await;
     let _ = server_handle.await;
 }
+
+#[tokio::test]
+async fn history_status_config_and_hosted_security_boundaries() {
+    use axum::body::Body;
+    use outpost_server::history::embeddings::{
+        EmbeddingDownloadConfig, EmbeddingSourceMode, EMBEDDING_CONFIG_SETTING_KEY,
+    };
+    use outpost_server::history::{EmbeddingConfigInput, HistoryHub, HistoryHubOptions};
+    use outpost_server::machines::Machines;
+
+    let tmp = TempDir::new().unwrap();
+
+    // 1) Local mode HTTP routes: status, config persistence, upload rejection, retry & refresh.
+    let local_dep = Arc::new(
+        Deployment::open_local(tmp.path().join("local-data"), None, false, None).unwrap(),
+    );
+    let state = AppState::new(AppOptions {
+        deployment: local_dep.clone(),
+        env: HashMap::new(),
+        trust_proxy: TrustProxy::default(),
+        multiplex: false,
+        client_dir: None,
+        start_initial_local_setup: false,
+    })
+    .await
+    .unwrap();
+    let (addr, server_handle) = spawn_server(state.clone()).await;
+    let base = format!("http://{addr}");
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+
+    let status: Value = http
+        .get(format!("{base}/api/history/status"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(status["mode"], "local");
+    assert_eq!(status["canConfigure"], true);
+    assert!(status["embedding"]["modelDir"].as_str().is_some());
+    assert_eq!(status["embedding"]["config"]["source"], "auto");
+
+    let updated: Value = http
+        .put(format!("{base}/api/history/config"))
+        .header("x-outpost-request", "1")
+        .json(&json!({
+            "source": "custom",
+            "customEndpoint": "https://hf.internal.example/",
+            "proxyUrl": "http://127.0.0.1:7890"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(updated["embedding"]["config"]["source"], "custom");
+    assert_eq!(
+        updated["embedding"]["config"]["customEndpoint"],
+        "https://hf.internal.example"
+    );
+    assert_eq!(
+        updated["embedding"]["config"]["proxyUrl"],
+        "http://127.0.0.1:7890"
+    );
+
+    // Persisted in outpost.sqlite settings table.
+    let saved_raw = local_dep
+        .db
+        .get_setting_sync(EMBEDDING_CONFIG_SETTING_KEY)
+        .unwrap()
+        .unwrap();
+    let saved: EmbeddingDownloadConfig = serde_json::from_str(&saved_raw).unwrap();
+    assert_eq!(saved.source, EmbeddingSourceMode::Custom);
+    assert_eq!(
+        saved.custom_endpoint.as_deref(),
+        Some("https://hf.internal.example")
+    );
+
+    // Bad checksum upload is rejected with 400.
+    let bad_upload = http
+        .put(format!("{base}/api/history/model-file?file=config.json"))
+        .header("x-outpost-request", "1")
+        .body("corrupt-data")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_upload.status(), StatusCode::BAD_REQUEST);
+
+    // Retry and refresh endpoints respond 200.
+    let retried = http
+        .post(format!("{base}/api/history/retry"))
+        .header("x-outpost-request", "1")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(retried.status(), StatusCode::OK);
+    let refreshed = http
+        .post(format!("{base}/api/history/refresh"))
+        .header("x-outpost-request", "1")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refreshed.status(), StatusCode::OK);
+
+    state.close().await;
+    let _ = server_handle.await;
+
+    // 2) Hosted mode: allowlisted mirror preset is allowed, custom endpoint / proxy / upload are 403.
+    let hosted_dep = Arc::new(
+        Deployment::open_hosted(
+            tmp.path().join("hosted-data"),
+            "https://outpost.example.com",
+            Some(false),
+            Some(None),
+            &HashMap::new(),
+        )
+        .await
+        .unwrap(),
+    );
+    let hosted_machines = Arc::new(Machines::new(hosted_dep.secret.clone(), None));
+    let hosted_hub = HistoryHub::new(
+        hosted_dep,
+        hosted_machines,
+        None,
+        HistoryHubOptions { background: false, embedder: None, reader: None },
+    );
+    let hosted_owner = Owner { user_id: "user-1".into(), login_id: "login-1".into() };
+
+    let hosted_status = hosted_hub.status(&hosted_owner).await.unwrap();
+    assert!(!hosted_status.can_configure);
+
+    let mirror_ok = hosted_hub
+        .update_embedding_config(
+            &hosted_owner,
+            EmbeddingConfigInput {
+                source: EmbeddingSourceMode::HfMirror,
+                custom_endpoint: None,
+                proxy_url: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        mirror_ok.embedding.as_ref().unwrap().config.source,
+        EmbeddingSourceMode::HfMirror
+    );
+
+    let custom_err = hosted_hub
+        .update_embedding_config(
+            &hosted_owner,
+            EmbeddingConfigInput {
+                source: EmbeddingSourceMode::Custom,
+                custom_endpoint: Some("http://169.254.169.254".into()),
+                proxy_url: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(custom_err.status, StatusCode::FORBIDDEN);
+
+    let proxy_err = hosted_hub
+        .update_embedding_config(
+            &hosted_owner,
+            EmbeddingConfigInput {
+                source: EmbeddingSourceMode::Auto,
+                custom_endpoint: None,
+                proxy_url: Some("http://127.0.0.1:7890".into()),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(proxy_err.status, StatusCode::FORBIDDEN);
+
+    let upload_err = hosted_hub
+        .install_model_file(&hosted_owner, "config.json".into(), Body::from("x"))
+        .await
+        .unwrap_err();
+    assert_eq!(upload_err.status, StatusCode::FORBIDDEN);
+
+    hosted_hub.close();
+}

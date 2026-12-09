@@ -429,6 +429,31 @@ impl ServerDb {
         })
     }
 
+    pub fn get_setting_sync(&self, key: &str) -> ServerResult<Option<String>> {
+        let key = key.to_owned();
+        self.read_sync(|c| {
+            c.query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![key],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(Into::into)
+        })
+    }
+
+    pub async fn set_setting(&self, key: String, value: String) -> ServerResult<()> {
+        self.write(move |c| {
+            c.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![key, value],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
     // --------------------------------------------------------------------------------------------
     // Accounts & Web Sessions (Hosted mode)
     // --------------------------------------------------------------------------------------------

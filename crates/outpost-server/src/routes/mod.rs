@@ -5,6 +5,7 @@ pub mod auth;
 pub mod chat;
 pub mod desktop;
 pub mod enrollment;
+pub mod history;
 pub mod logs;
 pub mod sessions;
 pub mod workspace;
@@ -21,6 +22,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(sessions::router())
         .merge(desktop::router())
         .merge(chat::router())
+        .merge(history::router())
         .merge(logs::router())
         .fallback(serve_frontend_fallback)
         .layer(DefaultBodyLimit::max(128 * 1024))

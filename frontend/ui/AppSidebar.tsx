@@ -8,15 +8,22 @@ import {
   MessagesSquare,
   Monitor,
   ScrollText,
+  Search,
   Settings2,
+  TriangleAlert,
+  LoaderCircle,
   UserRound,
 } from 'lucide-react'
+import { historyHasHeavyLag, historyNeedsAttention } from '../../shared/history'
 import { pagePaths } from '../../shared/pages'
 import AccountDialog from '../auth/AccountDialog'
 import { useAuth } from '../auth/useAuth'
 import ConnectionPreferences from '../connect/ConnectionPreferences'
 import { useDesktopEntry } from '../desktop/useDesktopEntry'
 import type { RouteLocation } from '../router'
+import { HistoryDialog } from '../workspace/HistoryPanel'
+import { HistoryProvider } from '../workspace/HistoryProvider'
+import { useWorkspaceHistory } from '../workspace/useHistory'
 import { Link } from './Link'
 import { Menu } from './Menu'
 import { useShowError } from './error-context'
@@ -49,6 +56,8 @@ export function WorkspaceShell({
   location: RouteLocation
   children: ReactNode
 }) {
+  const { user } = useAuth()
+  const accountKey = user?.id ?? 'local'
   const [slot, setSlot] = useState<HTMLDivElement | null>(null)
 
   useEffect(() => {
@@ -56,25 +65,27 @@ export function WorkspaceShell({
   }, [page])
 
   return (
-    <div className={workspaceShellClass(page, location.search)}>
-      <aside className="sidebar">
-        <div className="sidebar-top">
-          <Link className="brand" href={pagePaths.workspace}>
-            <img src="/outpost.svg" width="26" height="26" alt="" decoding="sync" />
-            <span>Outpost</span>
-            <DeploymentBadge />
-          </Link>
-          {page !== 'machines' && (
-            <Link className="sidebar-link" href={pagePaths.workspace}>
-              <ArrowLeft size={15} /> Back to machines
+    <HistoryProvider key={`history:${accountKey}`}>
+      <div className={workspaceShellClass(page, location.search)}>
+        <aside className="sidebar">
+          <div className="sidebar-top">
+            <Link className="brand" href={pagePaths.workspace}>
+              <img src="/outpost.svg" width="26" height="26" alt="" decoding="sync" />
+              <span>Outpost</span>
+              <DeploymentBadge />
             </Link>
-          )}
-        </div>
-        <div className="sidebar-body" ref={setSlot} />
-        <SidebarFooter page={page} />
-      </aside>
-      <SidebarSlotContext.Provider value={slot}>{children}</SidebarSlotContext.Provider>
-    </div>
+            {page !== 'machines' && (
+              <Link className="sidebar-link" href={pagePaths.workspace}>
+                <ArrowLeft size={15} /> Back to machines
+              </Link>
+            )}
+          </div>
+          <div className="sidebar-body" ref={setSlot} />
+          <SidebarFooter page={page} />
+        </aside>
+        <SidebarSlotContext.Provider value={slot}>{children}</SidebarSlotContext.Provider>
+      </div>
+    </HistoryProvider>
   )
 }
 
@@ -92,10 +103,15 @@ function DeploymentBadge() {
 
 function SidebarFooter({ page }: { page: SidebarPage }) {
   const { mode, user, signOut } = useAuth()
+  const { status, error } = useWorkspaceHistory()
   const showError = useShowError()
   const openDesktop = useDesktopEntry()
   const [account, setAccount] = useState(false),
-    [preferences, setPreferences] = useState(false)
+    [preferences, setPreferences] = useState(false),
+    [historyOpen, setHistoryOpen] = useState(false)
+  const historyAttention = Boolean(error) || historyNeedsAttention(status)
+  const historyDownloading = status?.embedding?.state === 'downloading'
+  const historyLagging = historyHasHeavyLag(status)
   return (
     <div className="sidebar-footer">
       <nav className="workspace-tools" aria-label="Workspace tools">
@@ -130,6 +146,19 @@ function SidebarFooter({ page }: { page: SidebarPage }) {
         <Monitor size={16} />
         Open in Outpost Desktop
       </button>
+      <button type="button" className="sidebar-link" onClick={() => setHistoryOpen(true)}>
+        <Search size={16} />
+        <span>History search</span>
+        {historyAttention ? (
+          <TriangleAlert size={14} className="sidebar-status-warn" aria-label="Needs attention" />
+        ) : historyDownloading || historyLagging ? (
+          <LoaderCircle
+            size={14}
+            className="spin sidebar-status-busy"
+            aria-label={historyDownloading ? 'Downloading model' : 'Indexing backlog'}
+          />
+        ) : null}
+      </button>
       <button type="button" className="sidebar-link" onClick={() => setPreferences(true)}>
         <Settings2 size={16} />
         Connection preferences
@@ -159,6 +188,7 @@ function SidebarFooter({ page }: { page: SidebarPage }) {
         <p className="muted">Local Outpost server. Sessions keep running on your machines.</p>
       )}
       {account && <AccountDialog onClose={() => setAccount(false)} />}
+      {historyOpen && <HistoryDialog onClose={() => setHistoryOpen(false)} />}
       {preferences && <ConnectionPreferences onClose={() => setPreferences(false)} />}
     </div>
   )

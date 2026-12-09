@@ -9,12 +9,17 @@ pub mod embeddings;
 pub mod store;
 
 use crate::auth::{Deployment, Owner};
-use crate::error::ServerResult;
-use crate::history::embeddings::{EmbedKind, EmbedPriority, Embedder, PriorityEmbedder, DEFAULT_EMBED_BATCH_SIZE};
-use crate::history::store::{HistoryStore, NativeMessageSource};
+use crate::error::{ServerError, ServerResult};
+use crate::history::embeddings::{
+    is_download_restarted, normalize_http_endpoint, normalize_http_proxy, EmbedKind, EmbedPriority,
+    Embedder, EmbedderSnapshot, EmbedderState, EmbeddingDownloadConfig, EmbeddingSourceMode,
+    PriorityEmbedder, DEFAULT_EMBED_BATCH_SIZE, EMBEDDING_CONFIG_SETTING_KEY,
+};
+use crate::history::store::{Coverage, HistoryStore, NativeMessageSource};
 use crate::machines::Machines;
 use crate::sessions::{resolve_target, TargetContext};
 use crate::signed::{now_iso, now_ms};
+use axum::body::Body;
 use dashmap::DashMap;
 use futures_util::future::BoxFuture;
 use outpost_protocol::history::{
@@ -23,6 +28,7 @@ use outpost_protocol::history::{
 };
 use outpost_protocol::target::{DeploymentMode, Target};
 use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -150,6 +156,7 @@ struct AccountHistory {
     continuation_scheduled: AtomicBool,
     embedding_error: Mutex<Option<String>>,
     embedding_retry_at_ms: Mutex<i64>,
+    embedding_chunks_per_sec: Mutex<Option<f64>>,
     closed: AtomicBool,
 }
 
@@ -163,6 +170,44 @@ impl Default for HistoryHubOptions {
     fn default() -> Self {
         Self { background: true, embedder: None, reader: None }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryMachineStatus {
+    pub id: String,
+    pub name: String,
+    pub host: String,
+    pub checked_at: Option<String>,
+    pub error: Option<String>,
+    pub warnings: Vec<String>,
+    pub indexing: bool,
+}
+
+/// Conservative fallback embedding speed (chunks/sec) before the first batch completes.
+const INITIAL_EMBED_RATE_FALLBACK_CPS: f64 = 12.0;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryStatus {
+    pub mode: DeploymentMode,
+    pub can_configure: bool,
+    pub coverage: Coverage,
+    pub embedding_running: bool,
+    pub embedding_error: Option<String>,
+    pub embedding_eta_seconds: Option<u64>,
+    pub embedding: Option<EmbedderSnapshot>,
+    pub machines: Vec<HistoryMachineStatus>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbeddingConfigInput {
+    pub source: EmbeddingSourceMode,
+    #[serde(default)]
+    pub custom_endpoint: Option<String>,
+    #[serde(default)]
+    pub proxy_url: Option<String>,
 }
 
 pub struct HistoryHub {
@@ -184,7 +229,21 @@ impl HistoryHub {
         options: HistoryHubOptions,
     ) -> Arc<Self> {
         let embedder = options.embedder.unwrap_or_else(|| {
-            PriorityEmbedder::new(deployment.directory.clone(), None)
+            let mut saved = deployment
+                .db
+                .get_setting_sync(EMBEDDING_CONFIG_SETTING_KEY)
+                .ok()
+                .flatten()
+                .and_then(|raw| serde_json::from_str::<EmbeddingDownloadConfig>(&raw).ok())
+                .unwrap_or_default();
+            if deployment.mode() != DeploymentMode::Local {
+                if saved.source == EmbeddingSourceMode::Custom {
+                    saved.source = EmbeddingSourceMode::Auto;
+                }
+                saved.custom_endpoint = None;
+                saved.proxy_url = None;
+            }
+            PriorityEmbedder::with_config(deployment.directory.clone(), None, saved)
         });
         let reader = options
             .reader
@@ -231,6 +290,7 @@ impl HistoryHub {
             continuation_scheduled: AtomicBool::new(false),
             embedding_error: Mutex::new(None),
             embedding_retry_at_ms: Mutex::new(0),
+            embedding_chunks_per_sec: Mutex::new(None),
             closed: AtomicBool::new(false),
         });
         let entry = self
@@ -246,15 +306,21 @@ impl HistoryHub {
         }
         let this = self.clone();
         tokio::spawn(async move {
-            // Warm background owners & pre-warm the shared embedding engine without blocking startup.
+            // Warm background owners & pre-warm the shared embedding engine without blocking the sync loop.
             if let Ok(owners) = this.deployment.background_owners().await {
                 for owner in &owners {
                     this.watch(owner);
                 }
-                let _ = this
-                    .embedder
-                    .embed_batch(EmbedKind::Query, EmbedPriority::Background, vec!["warmup".into()])
-                    .await;
+                let embedder = this.embedder.clone();
+                tokio::spawn(async move {
+                    let _ = embedder
+                        .embed_batch(
+                            EmbedKind::Query,
+                            EmbedPriority::Background,
+                            vec!["warmup".into()],
+                        )
+                        .await;
+                });
             }
 
             let mut interval = tokio::time::interval(Duration::from_secs(10));
@@ -349,7 +415,7 @@ impl HistoryHub {
         tokio::spawn(async move {
             let res = this.run_sync(&acct, mode).await;
             if let Err(err) = res {
-                *acct.embedding_error.lock() = Some(err.message);
+                tracing::warn!(error = %err.message, "history background sync failed");
             }
             acct.syncing.store(false, Ordering::SeqCst);
 
@@ -634,13 +700,23 @@ impl HistoryHub {
                     break;
                 }
                 let ids: Vec<String> = acct.machines.lock().iter().map(|m| m.id.clone()).collect();
+                let batch_started = std::time::Instant::now();
                 match acct
                     .store
                     .embed_pending(&this.embedder, ids, DEFAULT_EMBED_BATCH_SIZE)
                     .await
                 {
                     Ok(0) => break,
-                    Ok(_) => {
+                    Ok(embedded) => {
+                        let secs = batch_started.elapsed().as_secs_f64().max(0.01);
+                        let sample_cps = (embedded as f64 / secs).clamp(0.1, 10_000.0);
+                        {
+                            let mut rate = acct.embedding_chunks_per_sec.lock();
+                            *rate = Some(match *rate {
+                                Some(prev) => prev * 0.75 + sample_cps * 0.25,
+                                None => sample_cps,
+                            });
+                        }
                         *acct.embedding_error.lock() = None;
                         tokio::time::sleep(Duration::from_millis(25)).await;
                     }
@@ -656,7 +732,11 @@ impl HistoryHub {
         });
     }
 
-    fn machine_status(&self, acct: &AccountHistory, machines: &[HistoryMachine]) -> Vec<Value> {
+    fn machine_status_list(
+        &self,
+        acct: &AccountHistory,
+        machines: &[HistoryMachine],
+    ) -> Vec<HistoryMachineStatus> {
         let states = acct.states.lock();
         machines
             .iter()
@@ -665,17 +745,214 @@ impl HistoryHub {
                 let indexing = st.is_none_or(|s| {
                     s.checked_at.is_none() || s.after.is_some() || !s.pending.is_empty()
                 });
-                json!({
-                    "id": m.id,
-                    "name": m.name,
-                    "host": m.host,
-                    "checkedAt": st.and_then(|s| s.checked_at.clone()),
-                    "error": st.and_then(|s| s.error.clone()),
-                    "warnings": st.map(|s| s.warnings.clone()).unwrap_or_default(),
-                    "indexing": indexing,
-                })
+                HistoryMachineStatus {
+                    id: m.id.clone(),
+                    name: m.name.clone(),
+                    host: m.host.clone(),
+                    checked_at: st.and_then(|s| s.checked_at.clone()),
+                    error: st.and_then(|s| s.error.clone()),
+                    warnings: st.map(|s| s.warnings.clone()).unwrap_or_default(),
+                    indexing,
+                }
             })
             .collect()
+    }
+
+    fn machine_status(&self, acct: &AccountHistory, machines: &[HistoryMachine]) -> Vec<Value> {
+        self.machine_status_list(acct, machines)
+            .into_iter()
+            .map(|item| serde_json::to_value(item).unwrap_or(Value::Null))
+            .collect()
+    }
+
+    fn current_embedding_error(&self, acct: &AccountHistory) -> Option<String> {
+        self.embedder
+            .snapshot()
+            .and_then(|snap| snap.error)
+            .or_else(|| acct.embedding_error.lock().clone())
+    }
+
+    fn spawn_warmup_and_pump(self: &Arc<Self>, acct: &Arc<AccountHistory>) {
+        let need_warmup = self
+            .embedder
+            .snapshot()
+            .is_some_and(|s| s.state != EmbedderState::Ready);
+        if need_warmup {
+            let embedder = self.embedder.clone();
+            let this = self.clone();
+            let acct_c = acct.clone();
+            tokio::spawn(async move {
+                match embedder
+                    .embed_batch(
+                        EmbedKind::Query,
+                        EmbedPriority::Background,
+                        vec!["warmup".into()],
+                    )
+                    .await
+                {
+                    Ok(_) => {
+                        for entry in this.accounts.iter() {
+                            let a = entry.value().clone();
+                            *a.embedding_error.lock() = None;
+                            *a.embedding_retry_at_ms.lock() = 0;
+                            this.pump_embeddings(a);
+                        }
+                    }
+                    Err(err) => {
+                        if !is_download_restarted(&err) {
+                            *acct_c.embedding_error.lock() =
+                                Some(err.message.chars().take(300).collect());
+                            *acct_c.embedding_retry_at_ms.lock() = now_ms() + 60_000;
+                        }
+                    }
+                }
+            });
+        } else {
+            self.pump_embeddings(acct.clone());
+        }
+    }
+
+    /// Snapshot of history search coverage, embedding model health, and per-machine sync state.
+    pub async fn status(self: &Arc<Self>, owner: &Owner) -> ServerResult<HistoryStatus> {
+        self.watch(owner);
+        let acct = self.account(owner)?;
+        let machines = self.load_machines(&acct).await?;
+        let ids: Vec<String> = machines.iter().map(|m| m.id.clone()).collect();
+        let coverage = acct.store.coverage(ids).await?;
+        let embedding = self.embedder.snapshot();
+        let embedding_error = embedding
+            .as_ref()
+            .and_then(|s| s.error.clone())
+            .or_else(|| acct.embedding_error.lock().clone());
+        let embedding_eta_seconds = if coverage.pending_chunks == 0 || embedding_error.is_some() {
+            None
+        } else {
+            let cps = acct
+                .embedding_chunks_per_sec
+                .lock()
+                .unwrap_or(INITIAL_EMBED_RATE_FALLBACK_CPS)
+                .max(0.1);
+            Some(((coverage.pending_chunks as f64) / cps).ceil() as u64)
+        };
+        let mode = self.deployment.mode();
+        Ok(HistoryStatus {
+            mode,
+            can_configure: mode == DeploymentMode::Local,
+            coverage,
+            embedding_running: acct.embedding_running.load(Ordering::Relaxed),
+            embedding_error,
+            embedding_eta_seconds,
+            embedding,
+            machines: self.machine_status_list(&acct, &machines),
+        })
+    }
+
+    /// Trigger a full machine sync and immediately retry embedding backfill.
+    pub async fn refresh_status(self: &Arc<Self>, owner: &Owner) -> ServerResult<HistoryStatus> {
+        let acct = self.account(owner)?;
+        *acct.embedding_retry_at_ms.lock() = 0;
+        *acct.embedding_error.lock() = None;
+        self.spawn_sync(acct.clone(), SyncMode::Full);
+        self.spawn_warmup_and_pump(&acct);
+        self.status(owner).await
+    }
+
+    /// Clear backoff and retry downloading/initializing the embedding model right away.
+    pub async fn retry_embeddings(self: &Arc<Self>, owner: &Owner) -> ServerResult<HistoryStatus> {
+        let acct = self.account(owner)?;
+        for entry in self.accounts.iter() {
+            *entry.value().embedding_retry_at_ms.lock() = 0;
+            *entry.value().embedding_error.lock() = None;
+        }
+        *acct.embedding_retry_at_ms.lock() = 0;
+        *acct.embedding_error.lock() = None;
+        self.spawn_warmup_and_pump(&acct);
+        self.status(owner).await
+    }
+
+    /// Update embedding model download source/proxy (subject to Local vs Hosted security rules)
+    /// and trigger an immediate retry.
+    pub async fn update_embedding_config(
+        self: &Arc<Self>,
+        owner: &Owner,
+        input: EmbeddingConfigInput,
+    ) -> ServerResult<HistoryStatus> {
+        let is_local = self.deployment.mode() == DeploymentMode::Local;
+        let raw_custom = input
+            .custom_endpoint
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let raw_proxy = input
+            .proxy_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        if !is_local
+            && (input.source == EmbeddingSourceMode::Custom
+                || raw_custom.is_some()
+                || raw_proxy.is_some())
+        {
+            return Err(ServerError::forbidden(
+                "Custom endpoints and proxies can only be configured in local mode. In hosted mode, set HF_ENDPOINT or HTTPS_PROXY on the server.",
+            ));
+        }
+
+        let custom_endpoint = match (input.source, raw_custom) {
+            (EmbeddingSourceMode::Custom, None) => {
+                return Err(ServerError::bad_request(
+                    "Custom mirror URL is required when source is custom.",
+                ));
+            }
+            (_, Some(raw)) => Some(normalize_http_endpoint(raw, "Custom mirror URL")?),
+            (_, None) => None,
+        };
+        let proxy_url = match raw_proxy {
+            Some(raw) => Some(normalize_http_proxy(raw)?),
+            None => None,
+        };
+
+        let config = EmbeddingDownloadConfig {
+            source: input.source,
+            custom_endpoint,
+            proxy_url,
+        };
+        let serialized = serde_json::to_string(&config)?;
+        self.deployment
+            .db
+            .set_setting(EMBEDDING_CONFIG_SETTING_KEY.to_owned(), serialized)
+            .await?;
+        self.embedder.update_config(config)?;
+        self.retry_embeddings(owner).await
+    }
+
+    /// Stream and SHA-256 verify a manually uploaded embedding model file (local mode only).
+    pub async fn install_model_file(
+        self: &Arc<Self>,
+        owner: &Owner,
+        rel: String,
+        body: Body,
+    ) -> ServerResult<HistoryStatus> {
+        if self.deployment.mode() != DeploymentMode::Local {
+            return Err(ServerError::forbidden(
+                "Manual model file uploads are only available in local mode.",
+            ));
+        }
+        self.embedder.install_model_file(rel, body).await?;
+        if self
+            .embedder
+            .snapshot()
+            .is_some_and(|s| s.state == EmbedderState::Ready)
+        {
+            for entry in self.accounts.iter() {
+                let a = entry.value().clone();
+                *a.embedding_error.lock() = None;
+                *a.embedding_retry_at_ms.lock() = 0;
+                self.pump_embeddings(a);
+            }
+        }
+        self.status(owner).await
     }
 
     /// Execute any of the 5 history MCP tools (`search_history`, `read_context`, `read_message`,
@@ -784,7 +1061,7 @@ impl HistoryHub {
                 if let Some(map) = res.as_object_mut() {
                     map.insert("machines".into(), Value::Array(status));
                     map.insert("partial".into(), Value::Bool(partial));
-                    if let Some(err) = acct.embedding_error.lock().clone() {
+                    if let Some(err) = self.current_embedding_error(&acct) {
                         map.insert("embeddingError".into(), Value::String(err));
                     }
                 }

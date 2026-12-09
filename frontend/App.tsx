@@ -9,6 +9,7 @@ import { replaceUrl } from './router'
 import { SidebarBody } from './ui/AppSidebar'
 import { Link } from './ui/Link'
 import { getCachedTargets, setCachedTargets } from './workspace/cache'
+import HistoryPanel from './workspace/HistoryPanel'
 import { address } from './workspace/labels'
 import { MachineIcon } from './workspace/MachineMethodFields'
 import TargetDialog from './workspace/TargetDialog'
@@ -144,6 +145,7 @@ export default function App() {
       <main className="content">
         {/* Without machines the welcome below already points to the guide. */}
         {Boolean(targets?.length) && <OnboardingBanner />}
+        {Boolean(targets?.length) && <HistoryPanel />}
         {error && (
           <p className="banner error" role="alert">
             {error}

@@ -35,6 +35,26 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, signa
   return response.status === 204 ? (undefined as T) : response.json()
 }
 
+export async function uploadBinary<T>(path: string, file: Blob, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(`/api${path}`, {
+    cache: 'no-store',
+    signal,
+    credentials: 'same-origin',
+    method: 'PUT',
+    headers: {
+      'x-outpost-request': '1',
+      'content-type': 'application/octet-stream',
+    },
+    body: file,
+  })
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({ message: response.statusText }))
+    unauthorized(path, response.status)
+    throw new ApiError(error.message, response.status, errorDetails(error))
+  }
+  return response.status === 204 ? (undefined as T) : response.json()
+}
+
 export async function streamInstallation(
   targetId: string,
   jobId: string,

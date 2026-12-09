@@ -8,7 +8,7 @@ use crate::db::{record_event_best_effort, MachineDb, StoredSession, TranscriptMa
 use crate::delivery::{now_ms, Deliveries, TranscriptAnswer};
 use crate::error::{MachineError, MachineResult};
 use crate::files::{list_files, read_file_chunk, remove_file, save_session_image};
-use crate::harnesses::{get_harness, HistoryMessageKind, HistoryMessageRole};
+use crate::harnesses::{get_harness, Harness, HistoryMessageKind, HistoryMessageRole};
 use crate::inline_images::{InlineImageRewriter, InlineImageStore, TerminalImages, TerminalUploads};
 use crate::ipc::{FrameCodec, IpcListener, IpcStream};
 use crate::launch::TerminalServeConfig;
@@ -549,70 +549,9 @@ pub async fn serve_terminal_with_config(
             now_ms(),
             mode,
             activity.current(),
-            || -> Option<TranscriptMark> {
-                let conv = activity.conversation();
-                if conv.is_empty() {
-                    return None;
-                }
-                let path = adapter.transcript(&record, conv)?;
-                let len = std::fs::metadata(path).ok()?.len();
-                Some(TranscriptMark { conversation: conv.to_owned(), offset: len })
-            },
+            || snapshot_transcript_mark(adapter, &record, activity.conversation()),
             |mark, prompt| {
-                let Some(mark) = mark else {
-                    return TranscriptAnswer::default();
-                };
-                let Some(path) = adapter.transcript(&record, &mark.conversation) else {
-                    return TranscriptAnswer::default();
-                };
-                let Ok(meta) = std::fs::symlink_metadata(&path) else {
-                    return TranscriptAnswer::default();
-                };
-                let size = meta.len();
-                let format = adapter
-                    .history_session(
-                        &path,
-                        &adapter.store_of(&record),
-                        &Scan::new(5, 16 * 1024 * 1024),
-                        &ScanCache::default(),
-                    )
-                    .map(|c| c.format)
-                    .unwrap_or_default();
-                let first = prompt
-                    .trim_start()
-                    .split('\n')
-                    .next()
-                    .unwrap_or("")
-                    .trim_end();
-                let start = if mark.offset <= size { mark.offset } else { 0 };
-                let mut prompted = false;
-                let mut ended = false;
-                let mut reply: Option<String> = None;
-                visit_lines(&path, start, |line| {
-                    let Some(rec) = line.record else {
-                        return true;
-                    };
-                    for message in adapter.history_messages(&rec, &format) {
-                        if message.kind != HistoryMessageKind::Message
-                            || message.text.trim().is_empty()
-                        {
-                            continue;
-                        }
-                        if message.role == HistoryMessageRole::User {
-                            if !first.is_empty() && message.text.contains(first) {
-                                prompted = true;
-                            }
-                        } else if prompted && message.role == HistoryMessageRole::Assistant {
-                            reply = Some(message.text.chars().take(16_000).collect());
-                        }
-                    }
-                    if prompted && adapter.ends_turn(&rec, &format) {
-                        ended = true;
-                        return false;
-                    }
-                    true
-                });
-                TranscriptAnswer { ended, reply }
+                read_transcript_answer(adapter, &record, activity.conversation(), mark, prompt)
             },
         );
         if let Some(waiting) = outcome.waiting_changed {
@@ -1767,7 +1706,9 @@ pub async fn serve_terminal_with_config(
     // Graceful teardown.
     accept_task.abort();
     let _ = activity.exited();
-    let _ = deliveries.exited(|_, _| TranscriptAnswer::default());
+    let _ = deliveries.exited(|mark, prompt| {
+        read_transcript_answer(adapter, &record, activity.conversation(), mark, prompt)
+    });
 
     for (_, waiter) in pending_signals.drain() {
         if let Some(c) = conns.get_mut(&waiter.caller_conn_id) {
@@ -1799,4 +1740,214 @@ pub async fn serve_terminal_with_config(
     // Give healthy viewers a short window to flush their exit frame before returning.
     tokio::time::sleep(Duration::from_millis(50)).await;
     Ok(())
+}
+
+/// Snapshot the current transcript position before typing a queued delivery.
+///
+/// Harnesses that name a conversation only at the first prompt (Codex, Antigravity CLI, Nex)
+/// start with an empty `conversation` and produce `None`; once their hook reports the new
+/// conversation, [`read_transcript_answer`] reads it from offset 0.
+fn snapshot_transcript_mark(
+    adapter: &dyn Harness,
+    record: &StoredSession,
+    conversation: &str,
+) -> Option<TranscriptMark> {
+    if conversation.is_empty() {
+        return None;
+    }
+    let offset = adapter
+        .transcript(record, conversation)
+        .and_then(|path| std::fs::symlink_metadata(path).ok())
+        .map(|meta| meta.len())
+        .unwrap_or(0);
+    Some(TranscriptMark { conversation: conversation.to_owned(), offset })
+}
+
+fn scan_transcript_for_answer(
+    adapter: &dyn Harness,
+    record: &StoredSession,
+    conversation: &str,
+    offset: u64,
+    prompt: &str,
+) -> TranscriptAnswer {
+    let Some(path) = adapter.transcript(record, conversation) else {
+        return TranscriptAnswer::default();
+    };
+    let Ok(meta) = std::fs::symlink_metadata(&path) else {
+        return TranscriptAnswer::default();
+    };
+    let size = meta.len();
+    let format = adapter
+        .history_session(
+            &path,
+            &adapter.store_of(record),
+            &Scan::new(5, 16 * 1024 * 1024),
+            &ScanCache::default(),
+        )
+        .map(|c| c.format)
+        .unwrap_or_default();
+    let first = prompt
+        .trim_start()
+        .split('\n')
+        .next()
+        .unwrap_or("")
+        .trim_end();
+    let start = if offset <= size { offset } else { 0 };
+    let mut prompted = false;
+    let mut ended = false;
+    let mut reply: Option<String> = None;
+    visit_lines(&path, start, |line| {
+        let Some(rec) = line.record else {
+            return true;
+        };
+        for message in adapter.history_messages(&rec, &format) {
+            if message.kind != HistoryMessageKind::Message || message.text.trim().is_empty() {
+                continue;
+            }
+            if message.role == HistoryMessageRole::User {
+                if !first.is_empty() && message.text.contains(first) {
+                    prompted = true;
+                }
+            } else if prompted && message.role == HistoryMessageRole::Assistant {
+                reply = Some(message.text.chars().take(16_000).collect());
+            }
+        }
+        if prompted && adapter.ends_turn(&rec, &format) {
+            ended = true;
+            return false;
+        }
+        true
+    });
+    TranscriptAnswer { ended, reply }
+}
+
+/// Read the transcript reply for a typed delivery, handling both pre-existing conversations and
+/// tools that create/report a new conversation on the first prompt (fresh start or post-`/new`).
+fn read_transcript_answer(
+    adapter: &dyn Harness,
+    record: &StoredSession,
+    active_conversation: &str,
+    mark: Option<&TranscriptMark>,
+    prompt: &str,
+) -> TranscriptAnswer {
+    match mark {
+        Some(m) => {
+            let ans = scan_transcript_for_answer(adapter, record, &m.conversation, m.offset, prompt);
+            if ans.ended {
+                return ans;
+            }
+            if !active_conversation.is_empty() && active_conversation != m.conversation {
+                let switched =
+                    scan_transcript_for_answer(adapter, record, active_conversation, 0, prompt);
+                if switched.ended || switched.reply.is_some() {
+                    return switched;
+                }
+            }
+            ans
+        }
+        None => {
+            if active_conversation.is_empty() {
+                TranscriptAnswer::default()
+            } else {
+                scan_transcript_for_answer(adapter, record, active_conversation, 0, prompt)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use outpost_protocol::session::{DeliveryMode, SessionConfig};
+    use std::collections::BTreeMap;
+    use std::path::Path;
+
+    fn agy_session(gemini_dir: &Path) -> StoredSession {
+        let mut storage = BTreeMap::new();
+        storage.insert(
+            "ANTIGRAVITY_GEMINI_DIR".into(),
+            gemini_dir.to_string_lossy().into_owned(),
+        );
+        StoredSession {
+            id: "sess-agy".into(),
+            name: "agy-delivery".into(),
+            tool: HarnessId::Antigravity,
+            root_dir: gemini_dir.to_string_lossy().into_owned(),
+            created_at: "2026-12-09T00:00:00Z".into(),
+            last_connected_at: None,
+            storage,
+            delivery: DeliveryMode::Auto,
+            config: SessionConfig { revision: 1, launch: Default::default() },
+            conversation: None,
+            conversations: Vec::new(),
+        }
+    }
+
+    fn write_agy_turn(gemini_dir: &Path, conv: &str, prompt: &str, reply: &str) {
+        let path = gemini_dir
+            .join("antigravity-cli/brain")
+            .join(conv)
+            .join(".system_generated/logs/transcript_full.jsonl");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let line1 = json!({
+            "type": "USER_INPUT",
+            "content": format!("<USER_REQUEST>\n{prompt}\n</USER_REQUEST>"),
+            "created_at": "2026-12-09T06:00:00Z",
+        });
+        let line2 = json!({
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "content": reply,
+            "created_at": "2026-12-09T06:00:01Z",
+        });
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .unwrap();
+        use std::io::Write;
+        writeln!(f, "{line1}").unwrap();
+        writeln!(f, "{line2}").unwrap();
+    }
+
+    #[test]
+    fn delivery_answer_resolves_for_fresh_and_switched_conversations() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gemini = tmp.path().join("gemini");
+        let record = agy_session(&gemini);
+        let adapter = get_harness(HarnessId::Antigravity);
+        let first_conv = "11111111-1111-1111-1111-111111111111";
+        let second_conv = "22222222-2222-2222-2222-222222222222";
+
+        // 1) Fresh session: mark is None before first prompt, then hook binds `first_conv`.
+        assert!(snapshot_transcript_mark(adapter, &record, "").is_none());
+        let prompt1 = "[Outpost: m1]\nFirst question";
+        write_agy_turn(&gemini, first_conv, prompt1, "First answer");
+        let ans1 = read_transcript_answer(adapter, &record, first_conv, None, prompt1);
+        assert!(ans1.ended);
+        assert_eq!(ans1.reply.as_deref(), Some("First answer"));
+
+        // 2) Existing conversation: mark captures current byte offset; next prompt resolves after it.
+        let mark2 = snapshot_transcript_mark(adapter, &record, first_conv).unwrap();
+        assert!(mark2.offset > 0);
+        let prompt2 = "[Outpost: m2]\nSecond question";
+        write_agy_turn(&gemini, first_conv, prompt2, "Second answer");
+        let ans2 = read_transcript_answer(adapter, &record, first_conv, Some(&mark2), prompt2);
+        assert!(ans2.ended);
+        assert_eq!(ans2.reply.as_deref(), Some("Second answer"));
+
+        // 3) Post-/new switch: mark recorded `first_conv`, then prompt moved active conversation to `second_conv`.
+        let mark3 = snapshot_transcript_mark(adapter, &record, first_conv).unwrap();
+        let prompt3 = "[Outpost: m3]\nAfter /new";
+        write_agy_turn(&gemini, second_conv, prompt3, "Fresh conversation answer");
+        let ans3 = read_transcript_answer(adapter, &record, second_conv, Some(&mark3), prompt3);
+        assert!(ans3.ended);
+        assert_eq!(ans3.reply.as_deref(), Some("Fresh conversation answer"));
+
+        // 4) Known conversation with no transcript file yet still gets a 0-offset mark.
+        let third_conv = "33333333-3333-3333-3333-333333333333";
+        let mark4 = snapshot_transcript_mark(adapter, &record, third_conv).unwrap();
+        assert_eq!(mark4.conversation, third_conv);
+        assert_eq!(mark4.offset, 0);
+    }
 }

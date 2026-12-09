@@ -199,6 +199,10 @@ elif tool == 'agy' and len(native_arguments) >= 2 and native_arguments[0] == '--
     gemini_dir = Path(os.environ.get('ANTIGRAVITY_GEMINI_DIR', str(Path.home() / '.gemini')))
     assert (gemini_dir / 'antigravity-cli' / 'conversations' / (cli_session_id + '.db')).exists()
     arguments = native_arguments[2:]
+elif tool == 'agy':
+    # Antigravity CLI names a new conversation itself and saves it with the first turn.
+    cli_session_id = str(uuid.uuid4())
+    arguments = native_arguments
 else:
     raise ValueError('Expected an exact coding CLI session ID')
 

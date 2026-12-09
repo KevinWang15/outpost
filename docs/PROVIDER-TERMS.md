@@ -25,8 +25,8 @@ providers' terms. It was last checked against the terms in December 2026.
   `pi --mode rpc`.
 - **Other tool commands.** Outpost runs `codex app-server` to list the hooks
   Codex would run, so Codex trusts exactly Outpost's own hook and no others. It
-  asks the ACP modes of Antigravity CLI (`agy acp`), Kimi Code and DeepSeek
-  Harness to create a new session's conversation ID.
+  asks the ACP modes of Kimi Code and DeepSeek Harness to create a new session's
+  conversation ID.
 - **Your own sign-in, untouched.** Each tool signs in with its own flow and keeps
   its own credentials. Outpost never reads, copies, stores or forwards them, and
   never calls a provider's API itself.

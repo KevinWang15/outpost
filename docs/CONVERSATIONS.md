@@ -59,10 +59,11 @@ agent-view service and the sessions it hosts, run in process sessions of their o
 so their hooks are ignored. The rule names no tool and no hook event; harness
 adapters only translate each tool's payload (`hookPayload`).
 
-A new Codex session starts plain `codex`, which names its conversation and saves it
-with the first prompt. The session has no conversation until then, and its hook
-reports the new one at that prompt. Restarted before its first prompt, the session
-starts afresh, as there is nothing to resume.
+New Codex and Antigravity CLI sessions start plain (`codex` / `agy`), letting the
+tool run its normal startup and name its conversation with the first prompt. The
+session has no conversation until then, and its hook reports the new one at that
+prompt. Restarted before its first prompt, the session starts afresh, as there is
+nothing to resume.
 
 Nex has no hooks, and names a session itself when it starts. Its terminal launches
 with no conversation, or `-r` with the current one, and the terminal service learns

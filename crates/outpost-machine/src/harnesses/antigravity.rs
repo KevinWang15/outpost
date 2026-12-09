@@ -1,7 +1,12 @@
 //! Antigravity CLI (`agy`) harness adapter: `conversation_summaries.db` read-only `rusqlite`
-//! and `transcript[_full].jsonl`, `agy acp` `session/new` (auth-required UUID fallback), persistent
-//! Outpost plugin (`plugin.json`, `mcp_config.json`, `hooks.json`, `rules/AGENTS.md`), and
-//! Gemini native (`--settings`) or OpenAI gateway (`AGY_LLM_GATEWAY_*`) providers.
+//! and `transcript[_full].jsonl`, persistent Outpost plugin (`plugin.json`, `mcp_config.json`,
+//! `hooks.json`, `rules/AGENTS.md`), and Gemini native (`--settings`) or OpenAI gateway
+//! (`AGY_LLM_GATEWAY_*`) providers.
+//!
+//! New Antigravity CLI sessions inherit the default `Harness::create() -> Ok(None)` so `agy`
+//! starts without `--conversation`, runs its normal startup/default-project initialization, and
+//! reports its conversation ID through the installed `SessionStart`/`PreInvocation` hooks on the
+//! first turn (while Chat allocates via `agy acp` `session/new` lazily).
 
 use crate::db::StoredSession;
 use crate::error::{MachineError, MachineResult};
@@ -10,7 +15,6 @@ use crate::harnesses::{
     LaunchContext, NativeConversation, ProviderLaunch, StdioLaunchServer,
 };
 use crate::providers::write_hashed_provider_file;
-use crate::rpc::with_rpc;
 use crate::state::{sha256_hex, write_file_atomic, write_if_changed, StateDir};
 use crate::stores::{
     confined, glob_confined, parse_iso_timestamp, timestamp_from_system_time,
@@ -26,7 +30,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
-use uuid::Uuid;
 
 const PLUGIN_ID: &str = "outpost";
 const TRANSCRIPT_NAMES: &[&str] = &["transcript_full.jsonl", "transcript.jsonl"];
@@ -328,56 +331,6 @@ async fn install_antigravity_plugin(
 impl Harness for AntigravityHarness {
     fn id(&self) -> HarnessId {
         HarnessId::Antigravity
-    }
-
-    fn create<'a>(
-        &'a self,
-        root: &'a str,
-        environment: &'a BTreeMap<String, String>,
-        executable: &'a Path,
-    ) -> BoxFuture<'a, MachineResult<Option<String>>> {
-        Box::pin(async move {
-            let home = self.home(environment, Some(Path::new(root)));
-            let cmd = vec![
-                executable.to_string_lossy().into_owned(),
-                "acp".into(),
-                "--gemini-dir".into(),
-                home,
-            ];
-            let root_owned = root.to_owned();
-            let res = with_rpc(&cmd, environment, Path::new(root), |rpc| async move {
-                rpc.call(
-                    "initialize",
-                    json!({
-                        "protocolVersion": 1,
-                        "clientCapabilities": {},
-                        "clientInfo": { "name": "outpost", "version": env!("CARGO_PKG_VERSION") },
-                    }),
-                )
-                .await?;
-                let created = rpc
-                    .call("session/new", json!({ "cwd": root_owned, "mcpServers": [] }))
-                    .await?;
-                let id = created
-                    .get("sessionId")
-                    .and_then(Value::as_str)
-                    .filter(|s| HarnessId::Antigravity.valid_native_id(s))
-                    .ok_or_else(|| {
-                        MachineError::conflict("Antigravity CLI returned an invalid session ID")
-                    })?
-                    .to_owned();
-                let _ = rpc.call("session/close", json!({ "sessionId": id })).await;
-                Ok(id)
-            })
-            .await;
-            match res {
-                Ok(id) => Ok(Some(id)),
-                Err(err) if err.message.to_ascii_lowercase().contains("authentication required") => {
-                    Ok(Some(Uuid::new_v4().to_string()))
-                }
-                Err(err) => Err(err),
-            }
-        })
     }
 
     fn transcript(&self, session: &StoredSession, conversation: &str) -> Option<PathBuf> {
@@ -688,5 +641,122 @@ impl Harness for AntigravityHarness {
 
     fn chat_resumable(&self, session: &StoredSession, conversation: &str) -> bool {
         has_conversation(session, conversation)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use outpost_protocol::session::{DeliveryMode, SessionConfig};
+
+    fn test_session(gemini_dir: &Path) -> StoredSession {
+        let mut storage = BTreeMap::new();
+        storage.insert(
+            "ANTIGRAVITY_GEMINI_DIR".into(),
+            gemini_dir.to_string_lossy().into_owned(),
+        );
+        StoredSession {
+            id: "sess-1".into(),
+            name: "agy-test".into(),
+            tool: HarnessId::Antigravity,
+            root_dir: gemini_dir.to_string_lossy().into_owned(),
+            created_at: "2026-12-09T00:00:00Z".into(),
+            last_connected_at: None,
+            storage,
+            delivery: DeliveryMode::Auto,
+            config: SessionConfig { revision: 1, launch: Default::default() },
+            conversation: None,
+            conversations: Vec::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn create_does_not_preallocate_conversation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gemini = tmp.path().join("gemini");
+        let mut env = BTreeMap::new();
+        env.insert(
+            "ANTIGRAVITY_GEMINI_DIR".into(),
+            gemini.to_string_lossy().into_owned(),
+        );
+        // Even with a non-existent binary, create() must return Ok(None) without spawning `agy acp`
+        // or writing into ANTIGRAVITY_GEMINI_DIR.
+        let created = AntigravityHarness
+            .create(
+                tmp.path().to_str().unwrap(),
+                &env,
+                Path::new("/nonexistent/agy"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(created, None);
+        assert!(!gemini.exists());
+    }
+
+    #[test]
+    fn resume_only_when_conversation_exists_on_disk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gemini = tmp.path().join("gemini");
+        let session = test_session(&gemini);
+        let conv = "11111111-2222-3333-4444-555555555555";
+
+        assert!(AntigravityHarness.resume(&session, conv).is_empty());
+        assert!(!AntigravityHarness.chat_resumable(&session, conv));
+
+        let db_path = gemini
+            .join("antigravity-cli/conversations")
+            .join(format!("{conv}.db"));
+        std::fs::create_dir_all(db_path.parent().unwrap()).unwrap();
+        std::fs::write(&db_path, b"").unwrap();
+
+        assert_eq!(
+            AntigravityHarness.resume(&session, conv),
+            vec!["--conversation", conv]
+        );
+        assert!(AntigravityHarness.chat_resumable(&session, conv));
+    }
+
+    #[test]
+    fn hook_payload_binds_real_turns_and_skips_empty_or_subagent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gemini = tmp.path().join("gemini");
+        let session = test_session(&gemini);
+        let conv = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+
+        // Empty startup without user input is ignored so no empty conversation is bound.
+        assert_eq!(
+            AntigravityHarness.hook_payload(
+                &session,
+                json!({
+                    "conversationId": conv,
+                    "hookEventName": "SessionStart",
+                    "hasUserInput": false,
+                }),
+            ),
+            None
+        );
+
+        assert_eq!(
+            AntigravityHarness.hook_payload(
+                &session,
+                json!({
+                    "conversationId": conv,
+                    "hookEventName": "SessionStart",
+                    "hasUserInput": true,
+                }),
+            ),
+            Some(json!({ "session_id": conv, "hook_event_name": "SessionStart" }))
+        );
+
+        assert_eq!(
+            AntigravityHarness.hook_payload(
+                &session,
+                json!({
+                    "conversationId": conv,
+                    "hookEventName": "PreInvocation",
+                }),
+            ),
+            Some(json!({ "session_id": conv, "hook_event_name": "UserPromptSubmit" }))
+        );
     }
 }

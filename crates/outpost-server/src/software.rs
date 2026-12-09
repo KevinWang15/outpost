@@ -511,7 +511,8 @@ impl SoftwareClient {
     ) -> ServerResult<()> {
         let native_windows = matches!(ctx.target, Target::Local { .. }) && cfg!(windows);
         let transport = if native_windows { None } else { ctx.transport.as_ref() };
-        let targets = setup_targets(requested.unwrap_or(&[]));
+        let requested_slice = requested.unwrap_or(&[]);
+        let mut targets = setup_targets(requested_slice);
         output("Checking the machine and installed software…\n");
 
         if native_windows
@@ -522,6 +523,13 @@ impl SoftwareClient {
         }
 
         let initial = self.report(ctx, Some(&cancel), !native_windows).await?;
+        // Native Windows targets (local or outbound) use PowerShell/ConPTY directly and do not
+        // require Bash unless explicitly requested.
+        if (native_windows || initial.environment.uid.is_none())
+            && !requested_slice.contains(&SoftwareId::Bash)
+        {
+            targets.retain(|&id| id != SoftwareId::Bash);
+        }
         let missing: Vec<SoftwareId> = initial
             .software
             .iter()

@@ -96,9 +96,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             let st = &*state_ptr;
             if msg == WM_RENDERFORMAT {
                 let fmt = wparam as u32;
-                if fmt == st.png_format && set_global_clipboard_bytes(st.png_format, &st.png) {
-                    st.was_read.store(true, Ordering::SeqCst);
-                } else if fmt == CF_DIB && set_global_clipboard_bytes(CF_DIB, &st.dib) {
+                let delivered = (fmt == st.png_format
+                    && set_global_clipboard_bytes(st.png_format, &st.png))
+                    || (fmt == CF_DIB && set_global_clipboard_bytes(CF_DIB, &st.dib));
+                if delivered {
                     st.was_read.store(true, Ordering::SeqCst);
                 }
                 return 0;

@@ -58,6 +58,9 @@ jobs:
           CC_aarch64_unknown_linux_musl: musl-gcc
         run: |
           set -euo pipefail
+          if [[ "${{ matrix.asset }}" == *.exe ]]; then
+            export RUSTFLAGS="-C target-feature=+crt-static"
+          fi
           cargo build --release --locked -p outpost-machine --target "${{ matrix.rust_target }}"
           mkdir -p machine-dist
           ext=""
@@ -139,8 +142,13 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libfontconfig-dev libxkbcommon-x11-dev libwayland-dev patchelf xvfb
       - name: Build Rust server (embedded SPA) and Desktop / All-in-One binaries
+        shell: bash
         run: |
+          set -euo pipefail
           cargo build --locked --release -p outpost-server --features embed-client
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            export RUSTFLAGS="-C target-feature=+crt-static"
+          fi
           cargo build --locked --release -p outpost-desktop --features all-in-one --bins
       - if: runner.os == 'Linux'
         run: python3 desktop/all-in-one/smoke.py supervisor target/release/outpost-server
@@ -151,6 +159,11 @@ jobs:
         run: |
           choco install nsis -y
           "MAKENSIS=${env:ProgramFiles(x86)}\NSIS\makensis.exe" | Out-File -FilePath $env:GITHUB_ENV -Append
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $crt = Get-ChildItem "$vsPath\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $crt) { throw "Could not locate MSVC CRT redistributable directory" }
+          "OUTPOST_VC_REDIST_DIR=$($crt.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
       - if: runner.os != 'Linux'
         run: node desktop/scripts/package.mjs
       - run: node desktop/scripts/package.mjs --all-in-one

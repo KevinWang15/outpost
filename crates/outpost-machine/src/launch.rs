@@ -140,10 +140,9 @@ fn base_environment_for(session: &StoredSession) -> BTreeMap<String, String> {
             .keys()
             .find(|k| k.eq_ignore_ascii_case("PATH") && k.as_str() != "PATH")
             .cloned()
+            && let Some(val) = env.remove(&alt_key)
         {
-            if let Some(val) = env.remove(&alt_key) {
-                env.insert("PATH".into(), val);
-            }
+            env.insert("PATH".into(), val);
         }
     }
     for (k, v) in &session.config.launch.env {

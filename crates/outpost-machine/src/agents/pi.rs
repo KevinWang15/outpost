@@ -378,12 +378,14 @@ pub async fn run_pi_agent(state: &StateDir, executable: &str) -> MachineResult<i
                                             }));
                                         };
                                         match rtype {
-                                            "message_start" => {
-                                                if rec.get("message").and_then(|m| m.get("role")).and_then(Value::as_str)
-                                                    == Some("assistant")
-                                                {
-                                                    cur_msg_id = Uuid::new_v4().to_string();
-                                                }
+                                            "message_start"
+                                                if rec
+                                                    .get("message")
+                                                    .and_then(|m| m.get("role"))
+                                                    .and_then(Value::as_str)
+                                                    == Some("assistant") =>
+                                            {
+                                                cur_msg_id = Uuid::new_v4().to_string();
                                             }
                                             "message_update" => {
                                                 if let Some(ev) = rec.get("assistantMessageEvent").and_then(Value::as_object) {

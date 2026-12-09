@@ -4,13 +4,16 @@
 
 use crate::db::StoredSession;
 use crate::error::{MachineError, MachineResult};
+#[cfg(unix)]
 use crate::state::expand_home_path;
 use outpost_protocol::harness::HarnessId;
 use std::collections::BTreeMap;
 use std::io::IsTerminal;
 #[cfg(unix)]
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
 
 #[derive(Clone, Debug)]
 pub struct NewSessionDraft {
@@ -44,6 +47,7 @@ pub enum FieldId {
     Submit,
 }
 
+#[cfg(unix)]
 impl FieldId {
     fn is_text(self) -> bool {
         matches!(
@@ -73,307 +77,311 @@ pub struct TuiOptions<'a> {
     pub format_env: &'a dyn Fn(&BTreeMap<String, String>) -> String,
 }
 
-const RESET: &str = "\x1b[0m";
-const BOLD: &str = "\x1b[1m";
-const DIM: &str = "\x1b[2m";
-const FG: &str = "\x1b[38;5;252m";
-const MUTED: &str = "\x1b[38;5;244m";
-const BORDER: &str = "\x1b[38;5;239m";
-const ACCENT: &str = "\x1b[38;5;75m";
-const ACCENT_BG: &str = "\x1b[48;5;24m";
-const GREEN: &str = "\x1b[38;5;114m";
-const AMBER: &str = "\x1b[38;5;214m";
-const RED: &str = "\x1b[38;5;203m";
-const INVERT_ACCENT: &str = "\x1b[1;30;48;5;75m";
-
 #[cfg(unix)]
-struct TuiTerminalGuard {
-    saved: libc::termios,
-}
+mod unix_impl {
+    use super::*;
 
-#[cfg(unix)]
-impl TuiTerminalGuard {
-    fn enter() -> Option<Self> {
-        unsafe {
-            let mut saved: libc::termios = std::mem::zeroed();
-            if libc::tcgetattr(libc::STDIN_FILENO, &mut saved) != 0 {
-                return None;
+    pub const RESET: &str = "\x1b[0m";
+    pub const BOLD: &str = "\x1b[1m";
+    pub const DIM: &str = "\x1b[2m";
+    pub const FG: &str = "\x1b[38;5;252m";
+    pub const MUTED: &str = "\x1b[38;5;244m";
+    pub const BORDER: &str = "\x1b[38;5;239m";
+    pub const ACCENT: &str = "\x1b[38;5;75m";
+    pub const ACCENT_BG: &str = "\x1b[48;5;24m";
+    pub const GREEN: &str = "\x1b[38;5;114m";
+    pub const AMBER: &str = "\x1b[38;5;214m";
+    pub const RED: &str = "\x1b[38;5;203m";
+    pub const INVERT_ACCENT: &str = "\x1b[1;30;48;5;75m";
+
+    pub struct TuiTerminalGuard {
+        saved: libc::termios,
+    }
+
+    impl TuiTerminalGuard {
+        pub fn enter() -> Option<Self> {
+            unsafe {
+                let mut saved: libc::termios = std::mem::zeroed();
+                if libc::tcgetattr(libc::STDIN_FILENO, &mut saved) != 0 {
+                    return None;
+                }
+                let mut raw = saved;
+                libc::cfmakeraw(&mut raw);
+                if libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &raw) != 0 {
+                    return None;
+                }
+                let mut out = std::io::stdout().lock();
+                let _ = out.write_all(b"\x1b[?1049h\x1b[?25l\x1b[?2004h");
+                let _ = out.flush();
+                Some(Self { saved })
             }
-            let mut raw = saved;
-            libc::cfmakeraw(&mut raw);
-            if libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &raw) != 0 {
-                return None;
-            }
+        }
+    }
+
+    impl Drop for TuiTerminalGuard {
+        fn drop(&mut self) {
             let mut out = std::io::stdout().lock();
-            let _ = out.write_all(b"\x1b[?1049h\x1b[?25l\x1b[?2004h");
+            let _ = out.write_all(b"\x1b[?2004l\x1b[?25h\x1b[?1049l");
             let _ = out.flush();
-            Some(Self { saved })
+            unsafe {
+                libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &self.saved);
+            }
         }
     }
-}
 
-#[cfg(unix)]
-impl Drop for TuiTerminalGuard {
-    fn drop(&mut self) {
-        let mut out = std::io::stdout().lock();
-        let _ = out.write_all(b"\x1b[?2004l\x1b[?25h\x1b[?1049l");
-        let _ = out.flush();
+    pub fn tty_cols() -> usize {
         unsafe {
-            libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &self.saved);
-        }
-    }
-}
-
-fn tty_cols() -> usize {
-    #[cfg(unix)]
-    unsafe {
-        let mut ws: libc::winsize = std::mem::zeroed();
-        if libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut ws) == 0 && ws.ws_col > 0 {
-            return usize::from(ws.ws_col);
-        }
-    }
-    80
-}
-
-fn resolve_dir(raw: &str, cwd: &Path) -> Option<PathBuf> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let expanded = expand_home_path(trimmed);
-    if expanded.is_absolute() {
-        Some(expanded)
-    } else {
-        Some(cwd.join(expanded))
-    }
-}
-
-fn dir_exists(raw: &str, cwd: &Path) -> bool {
-    resolve_dir(raw, cwd).is_some_and(|p| p.is_dir())
-}
-
-fn truncate_str(text: &str, max: usize) -> String {
-    if max == 0 {
-        return String::new();
-    }
-    let chars: Vec<char> = text.chars().collect();
-    if chars.len() <= max {
-        return text.to_owned();
-    }
-    if max == 1 {
-        return "…".into();
-    }
-    let mut s: String = chars[..max - 1].iter().collect();
-    s.push('…');
-    s
-}
-
-fn visible_len(ansi: &str) -> usize {
-    let mut len = 0usize;
-    let mut in_esc = false;
-    for ch in ansi.chars() {
-        if in_esc {
-            if matches!(ch, 'm' | 'K' | 'H') {
-                in_esc = false;
+            let mut ws: libc::winsize = std::mem::zeroed();
+            if libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut ws) == 0 && ws.ws_col > 0 {
+                return usize::from(ws.ws_col);
             }
-            continue;
         }
-        if ch == '\x1b' {
-            in_esc = true;
-            continue;
-        }
-        len += 1;
+        80
     }
-    len
-}
 
-fn pad_box_line(content: &str, inner: usize) -> String {
-    let used = visible_len(content);
-    let pad = inner.saturating_sub(used);
-    format!("{BORDER}│{RESET} {content}{} {BORDER}│{RESET}", " ".repeat(pad))
-}
-
-fn render_text_input(
-    value: &str,
-    cursor: usize,
-    width: usize,
-    focused: bool,
-    placeholder: &str,
-) -> String {
-    let chars: Vec<char> = value.chars().collect();
-    let clamped = cursor.min(chars.len());
-    if chars.is_empty() && !focused {
-        return format!("{DIM}{}{RESET}", truncate_str(placeholder, width));
+    pub fn resolve_dir(raw: &str, cwd: &Path) -> Option<PathBuf> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let expanded = expand_home_path(trimmed);
+        if expanded.is_absolute() {
+            Some(expanded)
+        } else {
+            Some(cwd.join(expanded))
+        }
     }
-    let view_w = width.max(4);
-    let start = if clamped >= view_w { clamped - view_w + 1 } else { 0 };
-    let end = (start + view_w).min(chars.len());
-    let slice = &chars[start..end];
-    if !focused {
-        let prefix = if start > 0 { "…" } else { "" };
-        let body: String = slice.iter().collect();
-        return format!("{FG}{}{RESET}", truncate_str(&format!("{prefix}{body}"), view_w));
+
+    pub fn dir_exists(raw: &str, cwd: &Path) -> bool {
+        resolve_dir(raw, cwd).is_some_and(|p| p.is_dir())
     }
-    let rel = clamped - start;
-    let before: String = slice[..rel.min(slice.len())].iter().collect();
-    let at = slice.get(rel).copied().unwrap_or(' ');
-    let after: String = if rel < slice.len() {
-        slice[rel + 1..].iter().collect()
-    } else {
-        String::new()
-    };
-    let tail = if chars.is_empty() && !placeholder.is_empty() {
-        format!("{DIM}{}{RESET}", truncate_str(placeholder, view_w.saturating_sub(1)))
-    } else {
-        String::new()
-    };
-    format!("{FG}{before}\x1b[7m{at}\x1b[27m{FG}{after}{tail}{RESET}")
-}
 
-enum Key {
-    Char(char),
-    Paste(String),
-    Up,
-    Down,
-    Left,
-    Right,
-    Home,
-    End,
-    Tab,
-    BackTab,
-    Enter,
-    Backspace,
-    Delete,
-    Escape,
-    CtrlC,
-    CtrlS,
-    CtrlA,
-    CtrlE,
-    CtrlU,
-    CtrlK,
-    CtrlW,
-}
+    pub fn truncate_str(text: &str, max: usize) -> String {
+        if max == 0 {
+            return String::new();
+        }
+        let chars: Vec<char> = text.chars().collect();
+        if chars.len() <= max {
+            return text.to_owned();
+        }
+        if max == 1 {
+            return "…".into();
+        }
+        let mut s: String = chars[..max - 1].iter().collect();
+        s.push('…');
+        s
+    }
 
-fn parse_keys(chunk: &str) -> Vec<Key> {
-    let mut keys = Vec::new();
-    let bytes = chunk.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let rest = &chunk[i..];
-        if let Some(after) = rest.strip_prefix("\x1b[200~") {
-            if let Some(end) = after.find("\x1b[201~") {
-                keys.push(Key::Paste(after[..end].to_owned()));
-                i += 6 + end + 6;
-            } else {
-                keys.push(Key::Paste(after.to_owned()));
-                i = bytes.len();
-            }
-            continue;
-        }
-        if rest.starts_with("\x1b[A") || rest.starts_with("\x1bOA") {
-            keys.push(Key::Up);
-            i += 3;
-            continue;
-        }
-        if rest.starts_with("\x1b[B") || rest.starts_with("\x1bOB") {
-            keys.push(Key::Down);
-            i += 3;
-            continue;
-        }
-        if rest.starts_with("\x1b[C") || rest.starts_with("\x1bOC") {
-            keys.push(Key::Right);
-            i += 3;
-            continue;
-        }
-        if rest.starts_with("\x1b[D") || rest.starts_with("\x1bOD") {
-            keys.push(Key::Left);
-            i += 3;
-            continue;
-        }
-        if rest.starts_with("\x1b[Z") {
-            keys.push(Key::BackTab);
-            i += 3;
-            continue;
-        }
-        if rest.starts_with("\x1b[H") || rest.starts_with("\x1bOH") {
-            keys.push(Key::Home);
-            i += 3;
-            continue;
-        }
-        if rest.starts_with("\x1b[1~") {
-            keys.push(Key::Home);
-            i += 4;
-            continue;
-        }
-        if rest.starts_with("\x1b[F") || rest.starts_with("\x1bOF") {
-            keys.push(Key::End);
-            i += 3;
-            continue;
-        }
-        if rest.starts_with("\x1b[4~") {
-            keys.push(Key::End);
-            i += 4;
-            continue;
-        }
-        if rest.starts_with("\x1b[3~") {
-            keys.push(Key::Delete);
-            i += 4;
-            continue;
-        }
-        if rest.starts_with("\x1b[") {
-            let mut j = 2;
-            while j < rest.len()
-                && matches!(rest.as_bytes()[j], b'0'..=b'9' | b';' | b'?')
-            {
-                j += 1;
-            }
-            if j < rest.len() {
-                i += j + 1;
+    pub fn visible_len(ansi: &str) -> usize {
+        let mut len = 0usize;
+        let mut in_esc = false;
+        for ch in ansi.chars() {
+            if in_esc {
+                if matches!(ch, 'm' | 'K' | 'H') {
+                    in_esc = false;
+                }
                 continue;
             }
+            if ch == '\x1b' {
+                in_esc = true;
+                continue;
+            }
+            len += 1;
         }
-        let ch = rest.chars().next().unwrap();
-        let len = ch.len_utf8();
-        match ch {
-            '\x1b' => keys.push(Key::Escape),
-            '\x03' => keys.push(Key::CtrlC),
-            '\x13' => keys.push(Key::CtrlS),
-            '\x01' => keys.push(Key::CtrlA),
-            '\x05' => keys.push(Key::CtrlE),
-            '\x15' => keys.push(Key::CtrlU),
-            '\x0b' => keys.push(Key::CtrlK),
-            '\x17' => keys.push(Key::CtrlW),
-            '\t' => keys.push(Key::Tab),
-            '\r' | '\n' => keys.push(Key::Enter),
-            '\x7f' | '\x08' => keys.push(Key::Backspace),
-            c if c >= ' ' => keys.push(Key::Char(c)),
-            _ => {}
-        }
-        i += len;
+        len
     }
-    keys
+
+    pub fn pad_box_line(content: &str, inner: usize) -> String {
+        let used = visible_len(content);
+        let pad = inner.saturating_sub(used);
+        format!("{BORDER}│{RESET} {content}{} {BORDER}│{RESET}", " ".repeat(pad))
+    }
+
+    pub fn render_text_input(
+        value: &str,
+        cursor: usize,
+        width: usize,
+        focused: bool,
+        placeholder: &str,
+    ) -> String {
+        let chars: Vec<char> = value.chars().collect();
+        let clamped = cursor.min(chars.len());
+        if chars.is_empty() && !focused {
+            return format!("{DIM}{}{RESET}", truncate_str(placeholder, width));
+        }
+        let view_w = width.max(4);
+        let start = if clamped >= view_w { clamped - view_w + 1 } else { 0 };
+        let end = (start + view_w).min(chars.len());
+        let slice = &chars[start..end];
+        if !focused {
+            let prefix = if start > 0 { "…" } else { "" };
+            let body: String = slice.iter().collect();
+            return format!("{FG}{}{RESET}", truncate_str(&format!("{prefix}{body}"), view_w));
+        }
+        let rel = clamped - start;
+        let before: String = slice[..rel.min(slice.len())].iter().collect();
+        let at = slice.get(rel).copied().unwrap_or(' ');
+        let after: String = if rel < slice.len() {
+            slice[rel + 1..].iter().collect()
+        } else {
+            String::new()
+        };
+        let tail = if chars.is_empty() && !placeholder.is_empty() {
+            format!("{DIM}{}{RESET}", truncate_str(placeholder, view_w.saturating_sub(1)))
+        } else {
+            String::new()
+        };
+        format!("{FG}{before}\x1b[7m{at}\x1b[27m{FG}{after}{tail}{RESET}")
+    }
+
+    pub enum Key {
+        Char(char),
+        Paste(String),
+        Up,
+        Down,
+        Left,
+        Right,
+        Home,
+        End,
+        Tab,
+        BackTab,
+        Enter,
+        Backspace,
+        Delete,
+        Escape,
+        CtrlC,
+        CtrlS,
+        CtrlA,
+        CtrlE,
+        CtrlU,
+        CtrlK,
+        CtrlW,
+    }
+
+    pub fn parse_keys(chunk: &str) -> Vec<Key> {
+        let mut keys = Vec::new();
+        let bytes = chunk.as_bytes();
+        let mut i = 0usize;
+        while i < bytes.len() {
+            let rest = &chunk[i..];
+            if let Some(after) = rest.strip_prefix("\x1b[200~") {
+                if let Some(end) = after.find("\x1b[201~") {
+                    keys.push(Key::Paste(after[..end].to_owned()));
+                    i += 6 + end + 6;
+                } else {
+                    keys.push(Key::Paste(after.to_owned()));
+                    i = bytes.len();
+                }
+                continue;
+            }
+            if rest.starts_with("\x1b[A") || rest.starts_with("\x1bOA") {
+                keys.push(Key::Up);
+                i += 3;
+                continue;
+            }
+            if rest.starts_with("\x1b[B") || rest.starts_with("\x1bOB") {
+                keys.push(Key::Down);
+                i += 3;
+                continue;
+            }
+            if rest.starts_with("\x1b[C") || rest.starts_with("\x1bOC") {
+                keys.push(Key::Right);
+                i += 3;
+                continue;
+            }
+            if rest.starts_with("\x1b[D") || rest.starts_with("\x1bOD") {
+                keys.push(Key::Left);
+                i += 3;
+                continue;
+            }
+            if rest.starts_with("\x1b[Z") {
+                keys.push(Key::BackTab);
+                i += 3;
+                continue;
+            }
+            if rest.starts_with("\x1b[H") || rest.starts_with("\x1bOH") {
+                keys.push(Key::Home);
+                i += 3;
+                continue;
+            }
+            if rest.starts_with("\x1b[1~") {
+                keys.push(Key::Home);
+                i += 4;
+                continue;
+            }
+            if rest.starts_with("\x1b[F") || rest.starts_with("\x1bOF") {
+                keys.push(Key::End);
+                i += 3;
+                continue;
+            }
+            if rest.starts_with("\x1b[4~") {
+                keys.push(Key::End);
+                i += 4;
+                continue;
+            }
+            if rest.starts_with("\x1b[3~") {
+                keys.push(Key::Delete);
+                i += 4;
+                continue;
+            }
+            if rest.starts_with("\x1b[") {
+                let mut j = 2;
+                while j < rest.len()
+                    && matches!(rest.as_bytes()[j], b'0'..=b'9' | b';' | b'?')
+                {
+                    j += 1;
+                }
+                if j < rest.len() {
+                    i += j + 1;
+                    continue;
+                }
+            }
+            let ch = rest.chars().next().unwrap();
+            let len = ch.len_utf8();
+            match ch {
+                '\x1b' => keys.push(Key::Escape),
+                '\x03' => keys.push(Key::CtrlC),
+                '\x13' => keys.push(Key::CtrlS),
+                '\x01' => keys.push(Key::CtrlA),
+                '\x05' => keys.push(Key::CtrlE),
+                '\x15' => keys.push(Key::CtrlU),
+                '\x0b' => keys.push(Key::CtrlK),
+                '\x17' => keys.push(Key::CtrlW),
+                '\t' => keys.push(Key::Tab),
+                '\r' | '\n' => keys.push(Key::Enter),
+                '\x7f' | '\x08' => keys.push(Key::Backspace),
+                c if c >= ' ' => keys.push(Key::Char(c)),
+                _ => {}
+            }
+            i += len;
+        }
+        keys
+    }
+
+    pub fn field_str_mut(draft: &mut NewSessionDraft, f: FieldId) -> Option<&mut String> {
+        match f {
+            FieldId::Name => Some(&mut draft.name),
+            FieldId::RootDir => Some(&mut draft.root_dir),
+            FieldId::Instructions => Some(&mut draft.instructions),
+            FieldId::Model => Some(&mut draft.model),
+            FieldId::Mode => Some(&mut draft.mode),
+            FieldId::Args => Some(&mut draft.args),
+            FieldId::EnvText => Some(&mut draft.env_text),
+            FieldId::McpText => Some(&mut draft.mcp_text),
+            _ => None,
+        }
+    }
+
+    pub fn char_to_byte(s: &str, char_idx: usize) -> usize {
+        s.char_indices()
+            .nth(char_idx)
+            .map(|(i, _)| i)
+            .unwrap_or(s.len())
+    }
 }
 
-fn field_str_mut(draft: &mut NewSessionDraft, f: FieldId) -> Option<&mut String> {
-    match f {
-        FieldId::Name => Some(&mut draft.name),
-        FieldId::RootDir => Some(&mut draft.root_dir),
-        FieldId::Instructions => Some(&mut draft.instructions),
-        FieldId::Model => Some(&mut draft.model),
-        FieldId::Mode => Some(&mut draft.mode),
-        FieldId::Args => Some(&mut draft.args),
-        FieldId::EnvText => Some(&mut draft.env_text),
-        FieldId::McpText => Some(&mut draft.mcp_text),
-        _ => None,
-    }
-}
-
-fn char_to_byte(s: &str, char_idx: usize) -> usize {
-    s.char_indices()
-        .nth(char_idx)
-        .map(|(i, _)| i)
-        .unwrap_or(s.len())
-}
+#[cfg(unix)]
+use unix_impl::*;
 
 /// Run the interactive `outpost new` form in the alternate screen buffer.
 pub fn run_new_session_tui(opts: TuiOptions<'_>) -> MachineResult<Option<NewSessionDraft>> {
@@ -386,9 +394,9 @@ pub fn run_new_session_tui(opts: TuiOptions<'_>) -> MachineResult<Option<NewSess
     #[cfg(not(unix))]
     {
         let _ = opts;
-        return Err(MachineError::bad_request(
+        Err(MachineError::bad_request(
             "Interactive TUI is currently Unix-only. Pass --yes on Windows.",
-        ));
+        ))
     }
 
     #[cfg(unix)]

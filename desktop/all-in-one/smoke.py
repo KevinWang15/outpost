@@ -27,7 +27,8 @@ def wait_for(check, seconds=60):
 
 
 def get(path, timeout=5):
-    with urllib.request.urlopen('http://127.0.0.1:6620' + path, timeout=timeout) as response:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open('http://127.0.0.1:6620' + path, timeout=timeout) as response:
         return response.read()
 
 

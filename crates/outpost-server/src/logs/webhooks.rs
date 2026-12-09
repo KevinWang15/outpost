@@ -666,6 +666,7 @@ impl Webhooks {
         };
 
         let mut builder = reqwest::Client::builder()
+            .no_proxy()
             .redirect(Policy::none())
             .timeout(REQUEST_TIMEOUT)
             .user_agent("Outpost");

@@ -198,17 +198,13 @@ impl LineEditor {
                     let seq = std::mem::take(&mut self.esc_buf);
                     self.in_esc = false;
                     match seq.as_slice() {
-                        b"[D" => {
-                            if self.cursor > 0 {
-                                self.cursor -= 1;
-                                display.push_str(&self.render_prompt());
-                            }
+                        b"[D" if self.cursor > 0 => {
+                            self.cursor -= 1;
+                            display.push_str(&self.render_prompt());
                         }
-                        b"[C" => {
-                            if self.cursor < self.char_len() {
-                                self.cursor += 1;
-                                display.push_str(&self.render_prompt());
-                            }
+                        b"[C" if self.cursor < self.char_len() => {
+                            self.cursor += 1;
+                            display.push_str(&self.render_prompt());
                         }
                         b"[H" => {
                             self.cursor = 0;
@@ -218,17 +214,15 @@ impl LineEditor {
                             self.cursor = self.char_len();
                             display.push_str(&self.render_prompt());
                         }
-                        b"[A" => {
-                            if !self.history.is_empty() {
-                                let next = match self.history_pos {
-                                    None => self.history.len() - 1,
-                                    Some(p) => p.saturating_sub(1),
-                                };
-                                self.history_pos = Some(next);
-                                self.line = self.history[next].clone();
-                                self.cursor = self.char_len();
-                                display.push_str(&self.render_prompt());
-                            }
+                        b"[A" if !self.history.is_empty() => {
+                            let next = match self.history_pos {
+                                None => self.history.len() - 1,
+                                Some(p) => p.saturating_sub(1),
+                            };
+                            self.history_pos = Some(next);
+                            self.line = self.history[next].clone();
+                            self.cursor = self.char_len();
+                            display.push_str(&self.render_prompt());
                         }
                         b"[B" => {
                             if let Some(p) = self.history_pos {

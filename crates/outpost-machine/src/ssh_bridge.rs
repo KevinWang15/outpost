@@ -422,6 +422,7 @@ struct ActiveSshImage {
 enum WrapEvent {
     StdinBytes(Vec<u8>),
     PtyBytes(Vec<u8>),
+    #[cfg(unix)]
     Resize(u16, u16),
     ChildExited(i32),
     ClipboardOsc52(Vec<u8>),
@@ -527,7 +528,7 @@ pub async fn run_ssh_wrap(
         .map_err(|e| MachineError::internal(e.to_string()))?;
     drop(pair.slave);
     let child_killer = child.clone_killer();
-    let pty_master = pair.master;
+    let _pty_master = pair.master;
 
     // Enter raw mode on stdin (automatically restored when guard drops).
     #[cfg(unix)]
@@ -657,8 +658,9 @@ pub async fn run_ssh_wrap(
                 exit_code = code;
                 break;
             }
+            #[cfg(unix)]
             WrapEvent::Resize(c, r) => {
-                let _ = pty_master.resize(PtySize {
+                let _ = _pty_master.resize(PtySize {
                     rows: r,
                     cols: c,
                     pixel_width: 0,

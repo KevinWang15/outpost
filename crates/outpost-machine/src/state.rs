@@ -226,8 +226,9 @@ fn check_windows_owner_only(dir: &Path) -> MachineResult<()> {
         GetNamedSecurityInfoW, SE_FILE_OBJECT,
     };
     use windows_sys::Win32::Security::{
-        EqualSid, GetTokenInformation, TokenUser, DACL_SECURITY_INFORMATION,
-        OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, TOKEN_QUERY, TOKEN_USER,
+        EqualSid, GetTokenInformation, TokenOwner, TokenUser, DACL_SECURITY_INFORMATION,
+        OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, TOKEN_OWNER, TOKEN_QUERY,
+        TOKEN_USER,
     };
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
@@ -273,6 +274,26 @@ fn check_windows_owner_only(dir: &Path) -> MachineResult<()> {
                 {
                     let user = &*(buf.as_ptr().cast::<TOKEN_USER>());
                     owned = EqualSid(owner_sid, user.User.Sid) != 0;
+                }
+            }
+            if !owned {
+                // Elevated Windows sessions (e.g. OpenSSH admin logins) assign TokenOwner
+                // (typically BUILTIN\Administrators) as the default owner of newly created dirs.
+                let mut owner_needed = 0u32;
+                GetTokenInformation(token, TokenOwner, ptr::null_mut(), 0, &mut owner_needed);
+                if owner_needed > 0 {
+                    let mut buf = vec![0u8; owner_needed as usize];
+                    if GetTokenInformation(
+                        token,
+                        TokenOwner,
+                        buf.as_mut_ptr().cast(),
+                        owner_needed,
+                        &mut owner_needed,
+                    ) != 0
+                    {
+                        let tok_owner = &*(buf.as_ptr().cast::<TOKEN_OWNER>());
+                        owned = EqualSid(owner_sid, tok_owner.Owner) != 0;
+                    }
                 }
             }
             windows_sys::Win32::Foundation::CloseHandle(token);

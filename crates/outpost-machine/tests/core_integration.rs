@@ -67,17 +67,41 @@ async fn pty_serve_checkpoint_restore_osc7501_files_and_orphan_exit() {
     // Script:
     // 1. Prints greeting + OSC 7501 working + done
     // 2. Waits for a line from stdin (`go`)
-    // 3. Spawns a background orphan (`sleep 30`) that inherits stdout, prints `BYE`, and exits!
-    let script = concat!(
-        "printf 'HELLO-OUTPOST\\r\\n'; ",
-        "printf '\\033]7501;state=working:app=claude\\007'; ",
-        "printf '\\033]7501;state=done:app=claude\\007'; ",
-        "IFS= read -r line; ",
-        "printf 'ECHO:%s\\r\\n' \"$line\"; ",
-        "(sleep 30) & ",
-        "printf 'BYE-NOW\\r\\n'; ",
-        "exit 0"
-    );
+    // 3. Spawns a background orphan (`sleep 30`) that inherits stdout, prints `BYE-NOW`, and exits!
+    #[cfg(unix)]
+    let command: Vec<String> = {
+        let script = concat!(
+            "printf 'HELLO-OUTPOST\\r\\n'; ",
+            "printf '\\033]7501;state=working:app=claude\\007'; ",
+            "printf '\\033]7501;state=done:app=claude\\007'; ",
+            "IFS= read -r line; ",
+            "printf 'ECHO:%s\\r\\n' \"$line\"; ",
+            "(sleep 30) & ",
+            "printf 'BYE-NOW\\r\\n'; ",
+            "exit 0"
+        );
+        vec!["/bin/sh".into(), "-c".into(), script.into()]
+    };
+    #[cfg(windows)]
+    let command: Vec<String> = {
+        let script = concat!(
+            "[Console]::Write(\"HELLO-OUTPOST`r`n\"); ",
+            "$e=[char]27; $b=[char]7; ",
+            "[Console]::Write(\"${e}]7501;state=working:app=claude${b}\"); ",
+            "[Console]::Write(\"${e}]7501;state=done:app=claude${b}\"); ",
+            "$line = [Console]::ReadLine(); ",
+            "[Console]::Write(\"ECHO:${line}`r`n\"); ",
+            "Start-Process -WindowStyle Hidden cmd.exe -ArgumentList '/c timeout /t 30 >nul'; ",
+            "[Console]::Write(\"BYE-NOW`r`n\"); ",
+            "exit 0"
+        );
+        vec![
+            "powershell.exe".into(),
+            "-NoProfile".into(),
+            "-Command".into(),
+            script.into(),
+        ]
+    };
 
     let cfg = TerminalServeConfig {
         scrollback: None,
@@ -85,7 +109,7 @@ async fn pty_serve_checkpoint_restore_osc7501_files_and_orphan_exit() {
         session: sid.clone(),
         revision: 1,
         conversation: String::new(),
-        command: vec!["/bin/sh".into(), "-c".into(), script.into()],
+        command,
         cwd: tmp.path().to_string_lossy().into_owned(),
         env,
         cols: 80,
@@ -113,8 +137,17 @@ async fn pty_serve_checkpoint_restore_osc7501_files_and_orphan_exit() {
     let status = status.expect("serve daemon did not become ready");
     assert_eq!(status["protocol"], TERMINAL_PROTOCOL_VERSION);
 
-    // Give the shell a moment to emit HELLO-OUTPOST and OSC 7501 reports.
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    // Wait for the shell (or PowerShell on Windows ConPTY) to emit HELLO-OUTPOST and OSC 7501 done.
+    for _ in 0..200 {
+        if let Ok(Some(s)) =
+            ipc::request(&state, &sock_rel, &json!({ "type": "status" }), Duration::from_secs(2))
+                .await
+            && s.pointer("/activity/state").and_then(|v| v.as_str()) == Some("finished")
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 
     // Attach viewer #1 and verify Checkpoint v1 restores `HELLO-OUTPOST` + activity `finished`.
     let stream1 = ipc::connect(&state, &sock_rel).await.unwrap().unwrap();
@@ -738,10 +771,7 @@ async fn windows_native_win32_clipboard_image_round_trip() {
 
     let delivered = cb
         .paste(
-            &TerminalImage {
-                bytes: png_bytes,
-                media_type: ImageMediaType::ImagePng,
-            },
+            &TerminalImage { mime: ImageMediaType::Png, bytes: png_bytes },
             Box::new(move || {
                 // Spawn a separate thread to open the clipboard and request registered "PNG",
                 // triggering WM_RENDERFORMAT on the clipboard owner's message pump.
@@ -777,7 +807,8 @@ async fn windows_native_win32_clipboard_image_round_trip() {
         .unwrap();
 
     assert!(delivered, "Windows clipboard must confirm delivery on WM_RENDERFORMAT");
-    if let Some(jh) = reader_handle.lock().unwrap().take() {
+    let jh = reader_handle.lock().unwrap().take();
+    if let Some(jh) = jh {
         tokio::task::spawn_blocking(move || jh.join().unwrap())
             .await
             .unwrap();
@@ -827,10 +858,7 @@ async fn macos_native_appkit_clipboard_image_round_trip() {
 
     let delivered = cb
         .paste(
-            &TerminalImage {
-                bytes: png_bytes,
-                media_type: ImageMediaType::ImagePng,
-            },
+            &TerminalImage { mime: ImageMediaType::Png, bytes: png_bytes },
             Box::new(move || {
                 let jh = std::thread::spawn(move || {
                     let board = NSPasteboard::generalPasteboard();
@@ -847,7 +875,8 @@ async fn macos_native_appkit_clipboard_image_round_trip() {
         .unwrap();
 
     assert!(delivered, "macOS clipboard must confirm delivery via NSPasteboardItemDataProvider");
-    if let Some(jh) = reader_handle.lock().unwrap().take() {
+    let jh = reader_handle.lock().unwrap().take();
+    if let Some(jh) = jh {
         tokio::task::spawn_blocking(move || jh.join().unwrap())
             .await
             .unwrap();

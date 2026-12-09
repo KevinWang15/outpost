@@ -47,13 +47,26 @@ const CACHED_MODEL_DIR: &str =
     "/root/.outpost/history-models/Xenova/multilingual-e5-small/761b726dd34fb83930e26aab4e9ac3899aa1fa78";
 
 fn machine_bin() -> PathBuf {
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let target_dir = manifest_dir.parent().unwrap().parent().unwrap().join("target/debug");
+    if let Ok(p) = std::env::var("OUTPOST_TEST_TERMINAL_BIN") {
+        let bin = PathBuf::from(p);
+        assert!(bin.is_file(), "OUTPOST_TEST_TERMINAL_BIN does not exist: {}", bin.display());
+        return bin;
+    }
     let exe = if cfg!(windows) {
         "outpost-terminal.exe"
     } else {
         "outpost-terminal"
     };
+    if let Ok(cur) = std::env::current_exe()
+        && let Some(profile_dir) = cur.parent().and_then(|p| p.parent())
+    {
+        let sibling = profile_dir.join(exe);
+        if sibling.is_file() {
+            return sibling;
+        }
+    }
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let target_dir = manifest_dir.parent().unwrap().parent().unwrap().join("target/debug");
     let bin = target_dir.join(exe);
     assert!(
         bin.is_file(),
@@ -418,7 +431,7 @@ async fn chat_ws_sqlite_channels_streaming_attachments_schedules_and_agent_tools
     .unwrap();
     let (addr, server_handle) = spawn_server(state.clone()).await;
     let base = format!("http://{addr}");
-    let http = reqwest::Client::new();
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
 
     // Enroll and connect live Rust `outpost-terminal` so ChatHub sees a real session.
     let target: Value = http
@@ -799,7 +812,7 @@ async fn activity_logs_fts5_filtered_sse_and_ssrf_pinned_webhooks() {
     .unwrap();
     let (addr, server_handle) = spawn_server(state.clone()).await;
     let base = format!("http://{addr}");
-    let http = reqwest::Client::new();
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
     let owner = Owner::local();
 
     // 1) Record diverse events synchronously into `outpost.sqlite:activity_logs`.

@@ -199,10 +199,14 @@ async fn async_main(cli: CliArgs, data_dir: PathBuf) -> anyhow::Result<()> {
     })
     .await?;
 
-    let host = if deployment.is_production() {
-        cli.host
-            .or_else(|| env.get("HOST").cloned())
-            .unwrap_or_else(|| "0.0.0.0".into())
+    let host = if mode == "hosted" {
+        cli.host.or_else(|| env.get("HOST").cloned()).unwrap_or_else(|| {
+            if deployment.is_production() {
+                "0.0.0.0".into()
+            } else {
+                "127.0.0.1".into()
+            }
+        })
     } else if let Some(h) = cli.host.or_else(|| env.get("HOST").cloned()) {
         loopback_host(Some(&h), "HOST").map_err(|e| anyhow::anyhow!(e))?
     } else if wsl {

@@ -364,10 +364,8 @@ fn extract_strings_depth(value: &Value, depth: usize, out: &mut Vec<String>) {
         return;
     }
     match value {
-        Value::String(s) => {
-            if !s.starts_with("data:") {
-                out.push(s.clone());
-            }
+        Value::String(s) if !s.starts_with("data:") => {
+            out.push(s.clone());
         }
         Value::Array(items) => {
             for item in items {

@@ -10,7 +10,9 @@ use crate::state::{ensure_private_dir, write_file_atomic, StateDir};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
+#[cfg(unix)]
 const SYSTEMD_UNIT: &str = "outpost-machine.service";
+#[cfg(unix)]
 const CRON_MARKER: &str = "# outpost-machine";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

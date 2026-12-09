@@ -28,7 +28,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::process::Command;
-use tokio::sync::{mpsc, oneshot, Notify};
+use tokio::sync::{mpsc, oneshot, Notify, Semaphore};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -67,6 +67,17 @@ pub struct StreamCloseInfo {
     pub data: Option<Value>,
 }
 
+/// Deliver a small control frame (`Credit`, `Close`, `Result`) without ever silently dropping it
+/// when the bounded outbound link channel is momentarily full under concurrent streaming load.
+fn send_reliable(tx: &mpsc::Sender<Bytes>, frame: Bytes) {
+    if let Err(mpsc::error::TrySendError::Full(frame)) = tx.try_send(frame) {
+        let tx = tx.clone();
+        tokio::spawn(async move {
+            let _ = tx.send(frame).await;
+        });
+    }
+}
+
 /// Multiplexed stream opened on a [`MachineConnection`].
 pub struct MachineStream {
     pub id: u32,
@@ -77,6 +88,7 @@ pub struct MachineStream {
     paused: Arc<AtomicBool>,
     owed_credit: Arc<AtomicU32>,
     closed_local: Arc<AtomicBool>,
+    send_credit: Option<Arc<Semaphore>>,
 }
 
 impl MachineStream {
@@ -88,8 +100,10 @@ impl MachineStream {
         if len > 0 {
             if self.paused.load(Ordering::Relaxed) {
                 self.owed_credit.fetch_add(len, Ordering::Relaxed);
-            } else {
-                self.send_credit(len);
+            } else if let Ok(frame) =
+                encode_control(&MachineMessage::Credit { stream: self.id, bytes: len })
+            {
+                let _ = self.write_tx.send(frame).await;
             }
         }
         Some(chunk)
@@ -109,16 +123,23 @@ impl MachineStream {
 
     fn send_credit(&self, bytes: u32) {
         if let Ok(frame) = encode_control(&MachineMessage::Credit { stream: self.id, bytes }) {
-            let _ = self.write_tx.try_send(frame);
+            send_reliable(&self.write_tx, frame);
         }
     }
 
-    /// Write raw bytes split into `<= 64 KiB` `D` frames with bounded backpressure.
+    /// Write raw bytes split into `<= 64 KiB` `D` frames with bounded credit-window backpressure.
     pub async fn write(&self, data: &[u8]) -> ServerResult<()> {
         if self.closed_local.load(Ordering::Relaxed) {
             return Err(ServerError::bad_gateway("Stream is closed."));
         }
         for chunk in data.chunks(STREAM_CHUNK_BYTES) {
+            if let Some(ref sem) = self.send_credit {
+                let permit = sem
+                    .acquire_many(chunk.len() as u32)
+                    .await
+                    .map_err(|_| ServerError::bad_gateway("Stream is closed."))?;
+                permit.forget();
+            }
             let frame = encode_stream_data(self.id, chunk)
                 .map_err(|e| ServerError::internal(e.to_string()))?;
             self.write_tx
@@ -145,7 +166,7 @@ impl MachineStream {
         true
     }
 
-    /// Send half-close (`close` control frame) to the machine.
+    /// Send half-close (`close` control frame) to the machine reliably from sync contexts.
     pub fn end(&self, error: Option<RemoteError>) {
         if self.closed_local.swap(true, Ordering::SeqCst) {
             return;
@@ -153,7 +174,19 @@ impl MachineStream {
         if let Ok(frame) =
             encode_control(&MachineMessage::Close { stream: self.id, error, data: None })
         {
-            let _ = self.write_tx.try_send(frame);
+            send_reliable(&self.write_tx, frame);
+        }
+    }
+
+    /// Send half-close (`close` control frame) in strict FIFO order after prior `write().await` frames.
+    pub async fn end_async(&self, error: Option<RemoteError>) {
+        if self.closed_local.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        if let Ok(frame) =
+            encode_control(&MachineMessage::Close { stream: self.id, error, data: None })
+        {
+            let _ = self.write_tx.send(frame).await;
         }
     }
 
@@ -189,6 +222,7 @@ impl MachineStream {
             id: self.id,
             write_tx: self.write_tx,
             closed_local: self.closed_local,
+            send_credit: self.send_credit,
         };
         (reader, writer, self.close_rx)
     }
@@ -212,7 +246,7 @@ impl MachineStreamReader {
             } else if let Ok(frame) =
                 encode_control(&MachineMessage::Credit { stream: self.id, bytes: len })
             {
-                let _ = self.write_tx.try_send(frame);
+                let _ = self.write_tx.send(frame).await;
             }
         }
         Some(chunk)
@@ -229,7 +263,7 @@ impl MachineStreamReader {
             && let Ok(frame) =
                 encode_control(&MachineMessage::Credit { stream: self.id, bytes: owed })
         {
-            let _ = self.write_tx.try_send(frame);
+            send_reliable(&self.write_tx, frame);
         }
     }
 }
@@ -239,6 +273,7 @@ pub struct MachineStreamWriter {
     id: u32,
     write_tx: mpsc::Sender<Bytes>,
     closed_local: Arc<AtomicBool>,
+    send_credit: Option<Arc<Semaphore>>,
 }
 
 impl MachineStreamWriter {
@@ -247,6 +282,13 @@ impl MachineStreamWriter {
             return Err(ServerError::bad_gateway("Stream is closed."));
         }
         for chunk in data.chunks(STREAM_CHUNK_BYTES) {
+            if let Some(ref sem) = self.send_credit {
+                let permit = sem
+                    .acquire_many(chunk.len() as u32)
+                    .await
+                    .map_err(|_| ServerError::bad_gateway("Stream is closed."))?;
+                permit.forget();
+            }
             let frame = encode_stream_data(self.id, chunk)
                 .map_err(|e| ServerError::internal(e.to_string()))?;
             self.write_tx
@@ -279,7 +321,18 @@ impl MachineStreamWriter {
         if let Ok(frame) =
             encode_control(&MachineMessage::Close { stream: self.id, error, data: None })
         {
-            let _ = self.write_tx.try_send(frame);
+            send_reliable(&self.write_tx, frame);
+        }
+    }
+
+    pub async fn end_async(&self, error: Option<RemoteError>) {
+        if self.closed_local.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        if let Ok(frame) =
+            encode_control(&MachineMessage::Close { stream: self.id, error, data: None })
+        {
+            let _ = self.write_tx.send(frame).await;
         }
     }
 }
@@ -297,9 +350,15 @@ pub fn close_info_into_result(info: StreamCloseInfo) -> Result<Option<Value>, Se
 // Active link state for one MachineConnection
 // ------------------------------------------------------------------------------------------------
 
+struct OpeningStream {
+    tx: oneshot::Sender<ServerResult<MachineStream>>,
+    paced_send: bool,
+}
+
 struct ActiveStream {
     data_tx: mpsc::UnboundedSender<Bytes>,
     close_tx: Option<oneshot::Sender<StreamCloseInfo>>,
+    send_credit: Option<Arc<Semaphore>>,
 }
 
 struct ActiveLink {
@@ -308,7 +367,7 @@ struct ActiveLink {
     cancel: CancellationToken,
     started: bool,
     calls: HashMap<String, oneshot::Sender<ServerResult<Value>>>,
-    opening: HashMap<u32, oneshot::Sender<ServerResult<MachineStream>>>,
+    opening: HashMap<u32, OpeningStream>,
     streams: HashMap<u32, ActiveStream>,
     waiters_ready: Vec<oneshot::Sender<ServerResult<()>>>,
 }
@@ -321,10 +380,13 @@ impl ActiveLink {
         for (_, tx) in self.calls.drain() {
             let _ = tx.send(Err(err.clone()));
         }
-        for (_, tx) in self.opening.drain() {
-            let _ = tx.send(Err(err.clone()));
+        for (_, opening) in self.opening.drain() {
+            let _ = opening.tx.send(Err(err.clone()));
         }
         for (_, mut st) in self.streams.drain() {
+            if let Some(ref sem) = st.send_credit {
+                sem.close();
+            }
             if let Some(close_tx) = st.close_tx.take() {
                 let _ = close_tx.send(StreamCloseInfo {
                     error: Some(err.clone()),
@@ -972,7 +1034,17 @@ impl MachineConnection {
                         Some(w) => {
                             let (data_tx, data_rx) = mpsc::unbounded_channel();
                             let (close_tx, close_rx) = oneshot::channel();
-                            link.streams.insert(stream, ActiveStream { data_tx, close_tx: Some(close_tx) });
+                            let send_credit = w
+                                .paced_send
+                                .then(|| Arc::new(Semaphore::new(STREAM_WINDOW_BYTES)));
+                            link.streams.insert(
+                                stream,
+                                ActiveStream {
+                                    data_tx,
+                                    close_tx: Some(close_tx),
+                                    send_credit: send_credit.clone(),
+                                },
+                            );
                             let ms = MachineStream {
                                 id: stream,
                                 opened: data,
@@ -982,8 +1054,9 @@ impl MachineConnection {
                                 paused: Arc::new(AtomicBool::new(false)),
                                 owed_credit: Arc::new(AtomicU32::new(0)),
                                 closed_local: Arc::new(AtomicBool::new(false)),
+                                send_credit,
                             };
-                            (Some((w, ms)), wtx)
+                            (Some((w.tx, ms)), wtx)
                         }
                         None => (None, wtx),
                     }
@@ -1001,12 +1074,14 @@ impl MachineConnection {
                                 }),
                                 data: None,
                             }) {
-                                let _ = write_tx.try_send(f);
+                                send_reliable(&write_tx, f);
                             }
                             if let Some(ref mut l) = self.inner.lock().link
                                 && l.id == link_id
+                                && let Some(st) = l.streams.remove(&stream)
+                                && let Some(ref sem) = st.send_credit
                             {
-                                l.streams.remove(&stream);
+                                sem.close();
                             }
                         }
                     }
@@ -1020,7 +1095,7 @@ impl MachineConnection {
                             }),
                             data: None,
                         }) {
-                            let _ = write_tx.try_send(f);
+                            send_reliable(&write_tx, f);
                         }
                     }
                 }
@@ -1035,14 +1110,17 @@ impl MachineConnection {
                     };
                     (link.opening.remove(&stream), link.streams.remove(&stream))
                 };
-                if let Some(tx) = opening_tx {
-                    let _ = tx.send(Err(err.unwrap_or_else(|| {
+                if let Some(opening) = opening_tx {
+                    let _ = opening.tx.send(Err(err.unwrap_or_else(|| {
                         ServerError::bad_gateway("The machine closed the stream.")
                     })));
-                } else if let Some(mut st) = active_st
-                    && let Some(close_tx) = st.close_tx.take()
-                {
-                    let _ = close_tx.send(StreamCloseInfo { error: err, data });
+                } else if let Some(mut st) = active_st {
+                    if let Some(ref sem) = st.send_credit {
+                        sem.close();
+                    }
+                    if let Some(close_tx) = st.close_tx.take() {
+                        let _ = close_tx.send(StreamCloseInfo { error: err, data });
+                    }
                 }
                 true
             }
@@ -1062,7 +1140,7 @@ impl MachineConnection {
                 };
                 let send_reply = move |ok: bool, data: Option<Value>, err: Option<RemoteError>| {
                     if let Ok(f) = encode_control(&MachineMessage::Result { id, ok, data, error: err }) {
-                        let _ = write_tx.try_send(f);
+                        send_reliable(&write_tx, f);
                     }
                 };
                 if op != "agent" {
@@ -1115,7 +1193,23 @@ impl MachineConnection {
                 });
                 true
             }
-            MachineMessage::Credit { .. } | MachineMessage::Open { .. } => true,
+            MachineMessage::Credit { stream, bytes } => {
+                let sem = {
+                    let g = self.inner.lock();
+                    g.link
+                        .as_ref()
+                        .filter(|l| l.id == link_id && l.started)
+                        .and_then(|l| l.streams.get(&stream))
+                        .and_then(|st| st.send_credit.clone())
+                };
+                if let Some(sem) = sem
+                    && bytes > 0
+                {
+                    sem.add_permits(bytes as usize);
+                }
+                true
+            }
+            MachineMessage::Open { .. } => true,
         }
     }
 
@@ -1253,7 +1347,13 @@ impl MachineConnection {
                 ));
             };
             let (tx, rx) = oneshot::channel();
-            link.opening.insert(sid, tx);
+            link.opening.insert(
+                sid,
+                OpeningStream {
+                    tx,
+                    paced_send: kind == StreamKind::FileReceive,
+                },
+            );
             (sid, rx)
         };
         let frame = encode_control(&MachineMessage::Open { stream: stream_id, kind, args })

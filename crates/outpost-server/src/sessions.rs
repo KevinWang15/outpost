@@ -496,7 +496,7 @@ impl SessionFileClient {
 
         match send_res {
             Ok(()) => {
-                wr.end(None);
+                wr.end_async(None).await;
                 let reply = close_rx
                     .await
                     .map_err(|_| ServerError::bad_gateway("The connection to the machine was lost."))
@@ -506,11 +506,12 @@ impl SessionFileClient {
                     .map_err(|e| ServerError::bad_gateway(format!("Invalid uploaded file metadata: {e}")))
             }
             Err(err) => {
-                wr.end(Some(RemoteError {
+                wr.end_async(Some(RemoteError {
                     status: err.status.as_u16(),
                     message: err.message.clone(),
                     details: Default::default(),
-                }));
+                }))
+                .await;
                 Err(err)
             }
         }

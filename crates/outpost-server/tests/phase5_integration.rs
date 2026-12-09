@@ -43,10 +43,21 @@ fn workspace_root() -> PathBuf {
 }
 
 fn machine_bin() -> PathBuf {
-    let exe = workspace_root()
-        .join("target")
-        .join("debug")
-        .join(if cfg!(windows) { "outpost-terminal.exe" } else { "outpost-terminal" });
+    if let Ok(p) = std::env::var("OUTPOST_TEST_TERMINAL_BIN") {
+        let exe = PathBuf::from(p);
+        assert!(exe.is_file(), "OUTPOST_TEST_TERMINAL_BIN does not exist: {}", exe.display());
+        return exe;
+    }
+    let name = if cfg!(windows) { "outpost-terminal.exe" } else { "outpost-terminal" };
+    if let Ok(cur) = std::env::current_exe()
+        && let Some(profile_dir) = cur.parent().and_then(|p| p.parent())
+    {
+        let sibling = profile_dir.join(name);
+        if sibling.is_file() {
+            return sibling;
+        }
+    }
+    let exe = workspace_root().join("target").join("debug").join(name);
     assert!(
         exe.is_file(),
         "build outpost-machine first (expected {})",
@@ -89,7 +100,7 @@ async fn request_guard_installers_spa_and_supervisor_lock() {
     .unwrap();
     let (addr, handle) = spawn_server(state.clone()).await;
     let base = format!("http://{addr}");
-    let http = reqwest::Client::new();
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
 
     // 1) Health + security headers + SPA pages.json fallback + 404 for unknown path.
     let health = http.get(format!("{base}/health")).send().await.unwrap();
@@ -226,7 +237,7 @@ async fn hosted_auth_ssh_keygen_pkce_and_desktop_sse_work() {
     .unwrap();
     let (addr, handle) = spawn_server(state.clone()).await;
     let base = format!("http://{addr}");
-    let http = reqwest::Client::new();
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
 
     // 1) Sign up -> returns devUrl for verification.
     let signup_resp = http
@@ -442,7 +453,7 @@ async fn live_rust_server_and_machine_outbound_terminal_streaming_files_and_prev
     .unwrap();
     let (addr, server_handle) = spawn_server(state.clone()).await;
     let base = format!("http://{addr}");
-    let http = reqwest::Client::new();
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
 
     // 1) Add an outbound target and issue an enrollment code.
     let target: Value = http

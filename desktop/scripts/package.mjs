@@ -51,6 +51,16 @@ async function resources(dir) {
     const serverSrc = process.env.OUTPOST_BUNDLE_SERVER || join(cargo.target_directory, profile, serverName)
     await copy(serverSrc, join(dir, serverName))
     if (process.platform !== 'win32') await chmod(join(dir, serverName), 0o755)
+    if (process.platform === 'win32') {
+      // `outpost-server.exe` links ONNX Runtime (`/MD`). Ship Microsoft's app-local VC++ CRT DLLs
+      // right beside it so the per-user installer starts on fresh Windows installs without VC++ Redist.
+      const redistDir = process.env.OUTPOST_VC_REDIST_DIR
+      if (redistDir) {
+        for (const dll of ['vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'msvcp140_1.dll']) {
+          await copy(join(redistDir, dll), join(dir, dll))
+        }
+      }
+    }
 
     const assetsDir = process.env.OUTPOST_TERMINAL_ASSET_DIR
     if (!assetsDir) throw Error('Set OUTPOST_TERMINAL_ASSET_DIR to the 6-target machine binaries directory.')

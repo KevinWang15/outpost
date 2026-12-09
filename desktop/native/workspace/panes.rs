@@ -1,4 +1,5 @@
 use super::*;
+use std::time::Duration;
 
 fn activity_state_from_str(activity: &str) -> Option<ActivityState> {
     match activity {
@@ -206,6 +207,7 @@ pub(super) fn header_button(
         .hover(|s| s.bg(rgba(0xffffff1c)).text_color(rgb(0xf0f0f0)))
         .when(show_hint, |e| {
             e.tooltip(move |w, cx| Tooltip::text(label, w, cx))
+                .tooltip_show_delay(Duration::from_millis(800))
         })
         // A pointer action should leave typing in the terminal. Keyboard users can still focus the button.
         .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
@@ -310,6 +312,7 @@ impl Workspace {
             .tooltip(|w, cx| {
                 Tooltip::text("Drag to move pane · Double-click to zoom or restore", w, cx)
             })
+            .tooltip_show_delay(Duration::from_millis(800))
             .child(
                 lucide_icon(LucideIcon::GripVertical)
                     .size(px(12.))

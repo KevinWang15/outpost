@@ -1,4 +1,5 @@
 use super::*;
+use std::time::Duration;
 
 const TAB_IDEAL_W: f32 = 210.;
 const TAB_MAX_W: f32 = 240.;
@@ -6,6 +7,8 @@ const TAB_MIN_W: f32 = 108.;
 const TAB_GAP: f32 = 2.;
 const TAB_TOP_RADIUS: f32 = 7.;
 const COMPACT_BAR_WIDTH: f32 = 760.;
+const CHROME_TOOLTIP_DELAY: Duration = Duration::from_millis(800);
+const TAB_TITLE_TOOLTIP_DELAY: Duration = Duration::from_millis(850);
 
 /// Lay out the real tab in its drop slot, then paint it above its neighbors at the grab point.
 struct FloatingTab {
@@ -78,6 +81,7 @@ struct ChromeLayout {
     show_overflow_menu: bool,
     drag_min: f32,
     est_max_scroll_x: f32,
+    tab_w: f32,
 }
 
 fn compute_chrome_layout(
@@ -115,13 +119,47 @@ fn compute_chrome_layout(
     } else {
         0.
     };
+    let tab_w = if slot_count == 0 {
+        0.
+    } else if overflowing {
+        TAB_MIN_W
+    } else {
+        let total_gaps = (slot_count - 1) as f32 * TAB_GAP;
+        ((avail_without_arrows - total_gaps) / slot_count as f32).clamp(TAB_MIN_W, TAB_IDEAL_W)
+    };
     ChromeLayout {
         compact_bar,
         overflowing,
         show_overflow_menu,
         drag_min,
         est_max_scroll_x,
+        tab_w,
     }
+}
+
+/// Measure whether a tab title overflows its available width so non-truncated tabs stay quiet.
+fn tab_title_is_truncated(w: &Window, title: &str, active: bool, avail_w: f32) -> bool {
+    if title.is_empty() || avail_w <= 0. {
+        return false;
+    }
+    let style = w.text_style();
+    let mut font = style.font();
+    if active {
+        font.weight = FontWeight::MEDIUM;
+    }
+    let font_size = style.font_size.to_pixels(w.rem_size());
+    let run = TextRun {
+        len: title.len(),
+        font,
+        color: style.color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = w
+        .text_system()
+        .shape_line(title.to_owned().into(), font_size, &[run], None);
+    f32::from(line.width) > avail_w - 1.
 }
 
 fn show_tab_divider(
@@ -508,6 +546,7 @@ impl Workspace {
             .when(open, |e| e.bg(rgba(0xffffff18)))
             .when(!open, move |e| {
                 e.tooltip(move |w, cx| Tooltip::text(split_tip, w, cx))
+                    .tooltip_show_delay(CHROME_TOOLTIP_DELAY)
             })
             .on_mouse_down(MouseButton::Left, toggle(Axis::Across))
             .on_mouse_down(MouseButton::Right, toggle(Axis::Down))
@@ -660,9 +699,25 @@ impl Workspace {
                         .flex_none()
                         .when(floating_left.is_none(), |e| {
                             e.tooltip(move |w, cx| Tooltip::text(status_tip.clone(), w, cx))
+                                .tooltip_show_delay(CHROME_TOOLTIP_DELAY)
                         })
                         .child(badge)
                 });
+            let mark = self.panes[&id].read(cx).mark;
+            let has_split_count = !matches!(tab.layout, Layout::Pane(_));
+            // Tab chrome widths: 2px borders + 5px pr + 2px gap + 22px close + 8px handle pl = 39px.
+            let mut chrome_w = 39.;
+            if tab_status.is_some() {
+                chrome_w += 16. + 5.;
+            }
+            if mark.is_some() {
+                chrome_w += 14. + 5.;
+            }
+            if has_split_count {
+                chrome_w += 14. + 5.;
+            }
+            let title_truncated = floating_left.is_none()
+                && tab_title_is_truncated(w, &title, active, (layout.tab_w - chrome_w).max(0.));
             let tab_tip = title.clone();
             let handle = row()
                 .id(("tab-handle", tab.id))
@@ -670,8 +725,9 @@ impl Workspace {
                 .aria_selected(active)
                 .focusable()
                 .tab_stop(i == self.current)
-                .when(floating_left.is_none(), |e| {
+                .when(title_truncated, |e| {
                     e.tooltip(move |w, cx| Tooltip::text(tab_tip.clone(), w, cx))
+                        .tooltip_show_delay(TAB_TITLE_TOOLTIP_DELAY)
                 })
                 .on_click(cx.listener(move |s, e: &ClickEvent, w, cx| {
                     if !matches!(e, ClickEvent::Mouse(_)) {
@@ -778,7 +834,7 @@ impl Workspace {
                         ("tab-close", tab.id),
                         LucideIcon::X,
                         "Close tab",
-                        floating_left.is_none(),
+                        false,
                         cx.listener(move |s, _, w, cx| s.close_tab(id, w, cx)),
                     )
                     .size(px(22.))
@@ -836,6 +892,7 @@ impl Workspace {
                     e.cursor_pointer()
                         .hover(|s| s.bg(rgba(0xffffff18)).text_color(rgb(0xf0f0f0)))
                         .tooltip(move |w, cx| Tooltip::text(tip, w, cx))
+                        .tooltip_show_delay(CHROME_TOOLTIP_DELAY)
                         .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
                         .on_click(cx.listener(move |s, _, w, cx| {
                             s.scroll_tab_strip(direction, fallback_max, w, cx)
@@ -1000,14 +1057,16 @@ impl Workspace {
                     icon("switch", LucideIcon::Search, cx, |s, w, cx| {
                         s.show(Page::Switch, w, cx)
                     })
-                    .tooltip(move |w, cx| Tooltip::text(switch_tip, w, cx)),
+                    .tooltip(move |w, cx| Tooltip::text(switch_tip, w, cx))
+                    .tooltip_show_delay(CHROME_TOOLTIP_DELAY),
                 )
                 .child(self.split_button(cx))
                 .child(
                     icon("settings", LucideIcon::Settings, cx, |s, w, cx| {
                         s.show(Page::Settings, w, cx)
                     })
-                    .tooltip(move |w, cx| Tooltip::text(settings_tip, w, cx)),
+                    .tooltip(move |w, cx| Tooltip::text(settings_tip, w, cx))
+                    .tooltip_show_delay(CHROME_TOOLTIP_DELAY),
                 )
             })
             .when(cfg!(windows), |bar| {
@@ -1138,6 +1197,7 @@ mod tests {
         assert!(!wide.overflowing);
         assert!(!wide.show_overflow_menu);
         assert_eq!(wide.drag_min, 80.);
+        assert_eq!(wide.tab_w, super::TAB_IDEAL_W);
 
         // Wide window with 10 tabs: keeps full toolbar, adds scroll arrows & tab-list menu.
         let wide_many = compute_chrome_layout(1100., 10, false, true);
@@ -1145,6 +1205,7 @@ mod tests {
         assert!(wide_many.overflowing);
         assert!(wide_many.show_overflow_menu);
         assert!(wide_many.est_max_scroll_x > 0.);
+        assert_eq!(wide_many.tab_w, super::TAB_MIN_W);
 
         // Narrow 540px window with 2 tabs: compact toolbar collapses right actions into ⌄, tabs fit without arrows.
         let narrow_two = compute_chrome_layout(540., 2, false, true);

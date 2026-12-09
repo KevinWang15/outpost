@@ -786,13 +786,12 @@ pub async fn build_session_form_options(
     active_check: impl Fn(&Owner) -> bool,
     ctx: &TargetContext,
     cancel: Option<&CancellationToken>,
-) -> ServerResult<(SessionFormOptions, Vec<SoftwareId>)> {
+) -> ServerResult<SessionFormOptions> {
     let (report, proxies, providers) = tokio::try_join!(
         inspect_target_software(software, active_check, ctx, cancel),
         sessions.list_proxies(ctx, cancel),
         sessions.list_providers(ctx, cancel),
     )?;
-    let (_, missing_core) = session_creation_readiness(&report.software);
     let proxy_choices: Vec<ProxyChoice> = proxies
         .into_iter()
         .map(|p| ProxyChoice { id: p.id, name: p.name })
@@ -801,8 +800,7 @@ pub async fn build_session_form_options(
         .into_iter()
         .map(|p| ProviderChoice { id: p.id, name: p.name, api: p.api })
         .collect();
-    let opts = SessionFormOptions::from_software(&report, proxy_choices, provider_choices);
-    Ok((opts, missing_core))
+    Ok(SessionFormOptions::from_software(&report, proxy_choices, provider_choices))
 }
 
 pub async fn available_machine_methods(

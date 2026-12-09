@@ -158,6 +158,7 @@ type CapturedCerts = Arc<Mutex<Vec<Vec<u8>>>>;
 impl CaptureCertVerifier {
     pub(crate) fn new() -> (Arc<Self>, CapturedCerts) {
         let captured = Arc::new(Mutex::new(Vec::new()));
+        #[allow(deprecated)]
         let provider = rustls::crypto::ring::default_provider();
         let schemes = provider.signature_verification_algorithms.supported_schemes();
         (Arc::new(Self { captured: captured.clone(), schemes }), captured)
@@ -206,6 +207,7 @@ impl ServerCertVerifier for CaptureCertVerifier {
 }
 
 async fn fetch_peer_cert_pems(host: &str, port: u16) -> Vec<String> {
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let (verifier, captured) = CaptureCertVerifier::new();
     let Ok(config) = rustls::ClientConfig::builder_with_provider(provider)

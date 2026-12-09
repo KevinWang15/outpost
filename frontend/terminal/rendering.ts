@@ -1,5 +1,6 @@
 import type { Terminal } from '@xterm/xterm'
-import { CheckpointReader, clearTerminal, remoteTerminalReplies } from '../../shared/terminalCheckpoint'
+import { CheckpointV1Reader } from './checkpointV1'
+import { clearTerminal, remoteTerminalReplies } from './xtermHelpers'
 import { terminalSize } from '../../shared/terminalService'
 import type { ScreenUpdate, TerminalRendering } from '../../shared/terminal/rendering'
 
@@ -19,7 +20,7 @@ export class TerminalRenderer implements TerminalRendering {
   private generation = 0
   private stopped = false
   private disposed = false
-  private checkpoints: CheckpointReader
+  private checkpoints: CheckpointV1Reader
   private phase: 'waiting' | 'restoring' | 'live' = 'waiting'
 
   constructor(
@@ -27,7 +28,7 @@ export class TerminalRenderer implements TerminalRendering {
     private failed: (message: string) => void,
     private bufferChanged: () => void = () => {},
   ) {
-    this.checkpoints = new CheckpointReader(terminal)
+    this.checkpoints = new CheckpointV1Reader(terminal)
     remoteTerminalReplies(terminal)
   }
 
@@ -40,7 +41,7 @@ export class TerminalRenderer implements TerminalRendering {
     this.pendingWrite = null
     this.stopped = false
     this.phase = 'waiting'
-    this.checkpoints = new CheckpointReader(this.terminal)
+    this.checkpoints = new CheckpointV1Reader(this.terminal)
   }
 
   output(bytes: Uint8Array, rendered: () => void) {
@@ -79,7 +80,7 @@ export class TerminalRenderer implements TerminalRendering {
 
   restore(message: ScreenUpdate, rendered: () => void) {
     this.pendingWrite = null
-    this.enqueue(() => {
+    this.enqueue(async () => {
       if (message.type === 'clear') {
         if (this.phase !== 'live') throw new Error('Clear arrived before restoration finished')
         this.terminal.clearSelection()
@@ -91,12 +92,12 @@ export class TerminalRenderer implements TerminalRendering {
         this.terminal.resize(message.cols, message.rows)
         this.terminal.refresh(0, this.terminal.rows - 1)
       } else {
-        if (message.checkpoint.part === 'begin') {
+        if (message.checkpoint.phase === 'begin') {
           if (this.phase !== 'waiting') throw new Error('Unexpected terminal checkpoint')
           this.phase = 'restoring'
         } else if (!this.restoring) throw new Error('Missing terminal checkpoint header')
-        this.checkpoints.accept(message.checkpoint)
-        if (message.checkpoint.part === 'end') {
+        const done = await this.checkpoints.accept(message.checkpoint)
+        if (done) {
           this.phase = 'live'
           this.bufferChanged()
         }

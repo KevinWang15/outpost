@@ -46,7 +46,7 @@ test('logs show what sessions did, filter by kind, and webhooks deliver it', asy
 
   // The viewer follows the newest entries; the quick views narrow them by kind.
   await page.goto('/logs')
-  const viewer = page.frameLocator('iframe.log-frame')
+  const viewer = page.locator('.log-console')
   await expect(viewer.getByText('Logger finished its turn').last()).toBeVisible()
   const kinds = page.getByRole('button', { name: /^Activity types:/ })
   await kinds.click()
@@ -87,7 +87,7 @@ test('field filters can be edited, shared and restored from browser history', as
   }
 
   await page.goto('/logs?keep=1#activity')
-  const viewer = page.frameLocator('iframe.log-frame')
+  const viewer = page.locator('.log-console')
   const filters = page.getByRole('region', { name: 'Field filters' })
   const row = (name: string) => viewer.getByText(`Webhook ${name} was created`, { exact: true }).first()
   await row(first).click()
@@ -127,7 +127,7 @@ test('field filters can be edited, shared and restored from browser history', as
 
   const linked = await context.newPage()
   await linked.goto(shared)
-  const linkedViewer = linked.frameLocator('iframe.log-frame')
+  const linkedViewer = linked.locator('.log-console')
   await expect(linked.getByRole('button', { name: 'Edit webhook = ' + first })).toBeVisible()
   await expect(linkedViewer.getByText(`Webhook ${second} was created`, { exact: true })).toBeVisible()
   await linked.close()
@@ -145,17 +145,17 @@ test('field filters can be edited, shared and restored from browser history', as
   await expect(search).toBeFocused()
   await severity.click()
   await page.getByRole('menuitemcheckbox', { name: 'Warnings and errors' }).click()
-  await expect.poll(() => new URL(page.url()).searchParams.getAll('level')).toEqual(['3', '4', '5'])
+  await expect.poll(() => new URL(page.url()).searchParams.getAll('level')).toEqual(['warning', 'error'])
   await severity.click()
   await page.getByRole('menuitemcheckbox', { name: 'Warning', exact: true }).click()
   await page.keyboard.press('Escape')
-  await expect.poll(() => new URL(page.url()).searchParams.getAll('level')).toEqual(['4', '5'])
+  await expect.poll(() => new URL(page.url()).searchParams.getAll('level')).toEqual(['error'])
   const combined = page.url()
   await page.reload()
   await expect(chip('webhook = ' + first)).toBeVisible()
   await expect(search).toHaveValue(first)
   await expect(kinds).toHaveAccessibleName('Activity types: Machines')
-  await expect(severity).toHaveText('Error, Fatal')
+  await expect(severity).toHaveText('Error')
   await page.getByRole('link', { name: 'Webhooks', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Webhooks' })).toBeVisible()
   await page.getByRole('link', { name: 'Activity log', exact: true }).click()
@@ -171,9 +171,8 @@ test('field filters can be edited, shared and restored from browser history', as
 
 test('the activity toolbar uses the available width on desktop and phone', async ({ page }) => {
   await page.goto('/logs?field.session=Example')
-  const viewer = page.frameLocator('iframe.log-frame')
+  const viewer = page.locator('.log-console')
   await expect(viewer.getByRole('button', { name: 'Follow new entries' })).toBeVisible()
-  await expect(viewer.getByRole('textbox', { name: 'Filter log text' })).toBeHidden()
   for (const width of [1360, 390, 320]) {
     await page.setViewportSize({ width, height: 850 })
     const toolbar = page.getByRole('region', { name: 'Activity filters' })

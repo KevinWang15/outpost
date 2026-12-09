@@ -50,10 +50,28 @@ const VIEWER_MAX_PENDING_BYTES: usize = 8 * 1024 * 1024;
 const SIGNAL_TIMEOUT_SECS: u64 = 12;
 const MAX_CONCURRENT_FILE_READS: usize = 4;
 
+/// RAII permit tracking an in-flight checkpoint restore; always decrements on drop
+/// even if the connection fails or closes before `FinishRestore` is flushed.
+#[derive(Debug)]
+struct RestoreGuard(Arc<AtomicUsize>);
+
+impl RestoreGuard {
+    fn acquire(counter: Arc<AtomicUsize>) -> Self {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Self(counter)
+    }
+}
+
+impl Drop for RestoreGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 #[derive(Debug)]
 enum WriterItem {
     Packet(Bytes),
-    FinishRestore,
+    FinishRestore(RestoreGuard),
     Shutdown,
 }
 
@@ -66,11 +84,7 @@ struct ConnWriter {
 }
 
 impl ConnWriter {
-    fn spawn(
-        mut writer: tokio::io::WriteHalf<IpcStream>,
-        restoring_count: Arc<AtomicUsize>,
-        is_viewer_restore: bool,
-    ) -> Self {
+    fn spawn(mut writer: tokio::io::WriteHalf<IpcStream>) -> Self {
         let (tx, mut rx) = mpsc::unbounded_channel::<WriterItem>();
         let queued_bytes = Arc::new(AtomicUsize::new(0));
         let closed = Arc::new(AtomicBool::new(false));
@@ -78,7 +92,6 @@ impl ConnWriter {
         let cl = closed.clone();
 
         tokio::spawn(async move {
-            let mut held_restore = is_viewer_restore;
             while let Some(item) = rx.recv().await {
                 match item {
                     WriterItem::Packet(bytes) => {
@@ -93,12 +106,9 @@ impl ConnWriter {
                             break;
                         }
                     }
-                    WriterItem::FinishRestore => {
+                    WriterItem::FinishRestore(_guard) => {
                         let _ = writer.flush().await;
-                        if held_restore {
-                            held_restore = false;
-                            restoring_count.fetch_sub(1, Ordering::SeqCst);
-                        }
+                        // `_guard` drops here, releasing the restoring slot.
                     }
                     WriterItem::Shutdown => {
                         let _ = writer.flush().await;
@@ -106,9 +116,6 @@ impl ConnWriter {
                         break;
                     }
                 }
-            }
-            if held_restore {
-                restoring_count.fetch_sub(1, Ordering::SeqCst);
             }
             cl.store(true, Ordering::SeqCst);
         });
@@ -140,8 +147,8 @@ impl ConnWriter {
         }
     }
 
-    fn mark_restore_end(&self) {
-        let _ = self.tx.send(WriterItem::FinishRestore);
+    fn mark_restore_end(&self, guard: RestoreGuard) {
+        let _ = self.tx.send(WriterItem::FinishRestore(guard));
     }
 
     fn end(&mut self) {
@@ -951,7 +958,7 @@ pub async fn serve_terminal_with_config(
                         let conn_id = next_conn_id;
                         next_conn_id += 1;
                         let (rd, wr) = tokio::io::split(stream);
-                        let writer = ConnWriter::spawn(wr, restoring_count.clone(), false);
+                        let writer = ConnWriter::spawn(wr);
                         conns.insert(conn_id, ConnState { writer, attached: false });
                         let tx = loop_tx.clone();
                         tokio::spawn(async move {
@@ -1329,7 +1336,7 @@ pub async fn serve_terminal_with_config(
 
                             if let Some(conn) = conns.get_mut(&conn_id) {
                                 conn.attached = true;
-                                restoring_count.fetch_add(1, Ordering::SeqCst);
+                                let guard = RestoreGuard::acquire(restoring_count.clone());
                                 for part in checkpoint_parts {
                                     conn.writer.send_control(&json!({
                                         "type": "restore",
@@ -1337,7 +1344,7 @@ pub async fn serve_terminal_with_config(
                                     }));
                                 }
                                 conn.writer.send_control(&json!({ "type": "ready" }));
-                                conn.writer.mark_restore_end();
+                                conn.writer.mark_restore_end(guard);
                                 conn.writer.send_control(&json!({
                                     "type": "activity",
                                     "activity": activity.current(),

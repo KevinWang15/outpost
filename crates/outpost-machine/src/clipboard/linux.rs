@@ -57,6 +57,9 @@ pub struct LinuxClipboard {
     pasting: Arc<AtomicBool>,
     closed: Arc<AtomicBool>,
     cleanup: Arc<Mutex<Option<XvfbCleanup>>>,
+    /// When sharing WSLg's `:0` display (because `/tmp/.X11-unix` is a read-only mount),
+    /// serialize clipboard pastes across sessions via `system-clipboard.lock`.
+    shared_state: Option<StateDir>,
 }
 
 struct XvfbCleanup {
@@ -106,14 +109,25 @@ fn write_xauth_file(path: &PathBuf, display_num: Option<&str>, cookie: &[u8; 16]
     f.sync_all()
 }
 
-fn spawn_xvfb(state: &StateDir, path_env: Option<&str>) -> Option<(X11DisplayEnv, [u8; 16], XvfbCleanup)> {
-    let xvfb = which("Xvfb", path_env)?;
-    // On WSL2 with WSLg, `/tmp/.X11-unix` is a read-only tmpfs bind-mount; avoid spinning Xvfb.
+fn spawn_xvfb(
+    state: &StateDir,
+    path_env: Option<&str>,
+) -> Option<(X11DisplayEnv, Option<[u8; 16]>, Option<XvfbCleanup>)> {
+    // On WSL2 with WSLg, `/tmp/.X11-unix` is a read-only tmpfs bind-mount so Xvfb cannot create
+    // a new Unix display socket. Connect directly to WSLg's `:0` X11 server when present.
     if std::path::Path::new("/tmp/.X11-unix").exists()
         && unsafe { libc::access(c"/tmp/.X11-unix".as_ptr(), libc::W_OK) } != 0
     {
+        if std::path::Path::new("/tmp/.X11-unix/X0").exists() {
+            return Some((
+                X11DisplayEnv { display: ":0".into(), authority: String::new() },
+                None,
+                None,
+            ));
+        }
         return None;
     }
+    let xvfb = which("Xvfb", path_env)?;
     let run_dir = state.path("run");
     ensure_private_dir(&run_dir).ok()?;
     let auth_file = run_dir.join(format!("xauth-{}", Uuid::new_v4().simple()));
@@ -201,7 +215,7 @@ fn spawn_xvfb(state: &StateDir, path_env: Option<&str>) -> Option<(X11DisplayEnv
     let _ = write_xauth_file(&auth_file, Some(&num_str), &cookie);
     let display = format!(":{num_str}");
     let env = X11DisplayEnv { display, authority: auth_file.to_string_lossy().into_owned() };
-    Some((env, cookie, XvfbCleanup { child, auth_file }))
+    Some((env, Some(cookie), Some(XvfbCleanup { child, auth_file })))
 }
 
 struct Atoms {
@@ -281,7 +295,7 @@ struct IncrRecv {
 
 fn run_x11_worker(
     display: String,
-    cookie: [u8; 16],
+    cookie: Option<[u8; 16]>,
     cmd_rx: std_mpsc::Receiver<WorkerCmd>,
     ready_tx: oneshot::Sender<bool>,
     on_copy: Option<Arc<dyn Fn(Vec<u8>) + Send + Sync>>,
@@ -299,12 +313,13 @@ fn run_x11_worker(
         return;
     };
 
-    let Ok(conn) = RustConnection::connect_to_stream_with_auth_info(
-        stream,
-        screen_num,
-        b"MIT-MAGIC-COOKIE-1".to_vec(),
-        cookie.to_vec(),
-    ) else {
+    let (auth_name, auth_data) = match cookie {
+        Some(c) => (b"MIT-MAGIC-COOKIE-1".to_vec(), c.to_vec()),
+        None => (Vec::new(), Vec::new()),
+    };
+    let Ok(conn) =
+        RustConnection::connect_to_stream_with_auth_info(stream, screen_num, auth_name, auth_data)
+    else {
         let _ = ready_tx.send(false);
         return;
     };
@@ -712,12 +727,16 @@ impl LinuxClipboard {
                 .await
                 .ok()??;
 
+        let is_shared = cleanup.is_none();
+        // Never watch XFixes on a shared display (WSLg :0) so host clipboard text is not leaked.
+        let copy_cb = if is_shared { None } else { on_copy };
+
         let (cmd_tx, cmd_rx) = std_mpsc::channel();
         let (ready_tx, ready_rx) = oneshot::channel();
         let display = x11.display.clone();
         std::thread::Builder::new()
             .name("outpost-x11-clipboard".into())
-            .spawn(move || run_x11_worker(display, cookie, cmd_rx, ready_tx, on_copy))
+            .spawn(move || run_x11_worker(display, cookie, cmd_rx, ready_tx, copy_cb))
             .ok()?;
 
         let started = tokio::time::timeout(Duration::from_secs(4), ready_rx)
@@ -735,7 +754,8 @@ impl LinuxClipboard {
             cmd_tx,
             pasting: Arc::new(AtomicBool::new(false)),
             closed: Arc::new(AtomicBool::new(false)),
-            cleanup: Arc::new(Mutex::new(Some(cleanup))),
+            cleanup: Arc::new(Mutex::new(cleanup)),
+            shared_state: if is_shared { Some(state.clone()) } else { None },
         })
     }
 
@@ -763,6 +783,12 @@ impl LinuxClipboard {
             }
         }
         let _reset = ResetFlag(self.pasting.clone());
+
+        let _shared_guard = if let Some(ref st) = self.shared_state {
+            Some(st.lock("system-clipboard", Duration::from_secs(10)).await?)
+        } else {
+            None
+        };
 
         let img_clone = image.clone();
         let png = match tokio::task::spawn_blocking(move || ensure_png(&img_clone)).await {
@@ -798,7 +824,10 @@ impl LinuxClipboard {
             return Ok(false);
         }
 
-        if let Err(err) = send_key() {
+        let send_res = tokio::task::spawn_blocking(send_key)
+            .await
+            .map_err(|e| MachineError::internal(e.to_string()))?;
+        if let Err(err) = send_res {
             let _ = self.cmd_tx.send(WorkerCmd::Clear { id });
             return Err(err);
         }

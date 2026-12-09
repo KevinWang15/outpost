@@ -344,7 +344,7 @@ async fn get_desktop_session_options(
             .installations
             .wait_for_core(&ctx.owner, ctx.target.id(), None)
             .await?;
-        let (opts, missing_core) = build_session_form_options(
+        let opts = build_session_form_options(
             &state.software,
             &state.sessions,
             |o| state.is_owner_active(o),
@@ -354,12 +354,8 @@ async fn get_desktop_session_options(
         .await?;
         ensure_app_active(&state, &owner)?;
         Ok(Json(json!({
-            "home": opts.home,
-            "coreReady": opts.core_ready,
-            "tools": opts.installed_tools,
-            "installedTools": opts.installed_tools,
-            "missingTools": opts.missing_tools,
-            "missing": missing_core.into_iter().map(|s| s.label()).collect::<Vec<_>>(),
+            "tools": opts.tools,
+            "missing": opts.missing.into_iter().map(|s| s.label()).collect::<Vec<_>>(),
             "proxies": opts.proxies,
             "providers": opts.providers,
         })))

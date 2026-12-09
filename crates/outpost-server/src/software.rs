@@ -29,19 +29,15 @@ const CHAT_AGENTS_JSON: &str = include_str!("../../../shared-data/chatAgents.jso
 
 #[derive(serde::Deserialize)]
 struct ChatAgentSpec {
-    package: String,
     version: String,
-    binary: String,
+    repository: String,
 }
 
 fn claude_acp_spec() -> ChatAgentSpec {
-    let map: HashMap<String, ChatAgentSpec> =
-        serde_json::from_str(CHAT_AGENTS_JSON).unwrap_or_default();
-    map.into_values().next().unwrap_or(ChatAgentSpec {
-        package: "@agentclientprotocol/claude-agent-acp".into(),
-        version: "0.28.0".into(),
-        binary: "claude-agent-acp".into(),
-    })
+    let mut map: HashMap<String, ChatAgentSpec> =
+        serde_json::from_str(CHAT_AGENTS_JSON).expect("valid shared-data/chatAgents.json");
+    map.remove("claude")
+        .expect("claude entry in shared-data/chatAgents.json")
 }
 
 fn software_id_str(id: SoftwareId) -> &'static str {
@@ -119,11 +115,13 @@ fi"#,
                 lines.push(format!(
                     r#"p="$HOME/.outpost/bin/claude-agent-acp"
 if [ -x "$p" ]; then
-  v=$(cat "$HOME/.outpost/chat-agents/claude/version" 2>/dev/null || true)
-  if [ "$v" = {} ]; then
-    emit {key} installed "$p" "$v" ""
+  v=$("$p" --version 2>&1 </dev/null)
+  rc=$?
+  fl=$(first_line "$v")
+  if [ "$rc" -eq 0 ] && [ "$fl" = {} ]; then
+    emit {key} installed "$p" "$fl" ""
   else
-    emit {key} broken "$p" "$v" "Update the Claude Code chat adapter."
+    emit {key} broken "$p" "$fl" "Update the Claude Code chat adapter."
   fi
 else
   emit {key} missing "" "" ""
@@ -151,12 +149,17 @@ fi"#
     lines.join("\n")
 }
 
-/// Parse the marked TSV output produced by `posix_inspection_script` OR `software.inspect` RPC.
+/// Parse the marked output produced by `posix_inspection_script` (TSV) OR `outpost-machine`'s
+/// `software.inspect` RPC (NUL-delimited across Unix & Windows).
 pub fn parse_software_report(
     ids: &[SoftwareId],
     marker: &str,
     result: &CommandResult,
 ) -> ServerResult<SoftwareReport> {
+    if let Some((_, nul_rest)) = result.stdout.split_once(&format!("\0{marker}\0")) {
+        return parse_nul_software_report(ids, nul_rest);
+    }
+
     let text = result.stdout.replace("\r\n", "\n");
     let Some(after) = text.split_once(&format!("{marker}\n")).map(|(_, rest)| rest) else {
         let hint = result.stderr.trim();
@@ -237,6 +240,129 @@ pub fn parse_software_report(
     })
 }
 
+fn first_nonempty_line(s: &str) -> Option<String> {
+    s.replace('\r', "\n")
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(str::to_owned)
+}
+
+fn parse_nul_software_report(ids: &[SoftwareId], rest: &str) -> ServerResult<SoftwareReport> {
+    let fields: Vec<&str> = rest.split('\0').collect();
+    if fields.len() < 4 {
+        return Err(ServerError::bad_gateway(
+            "Machine inspection returned an incomplete execution environment.",
+        ));
+    }
+    let home = fields[0].to_owned();
+    let uid = fields[1].parse::<u32>().ok();
+    let username = fields[2].to_owned();
+    let shell = fields[3].to_owned();
+    if home.is_empty() || username.is_empty() || shell.is_empty() {
+        return Err(ServerError::bad_gateway(
+            "Machine inspection returned an incomplete execution environment.",
+        ));
+    }
+
+    let expected_ver =
+        format!("outpost-terminal {WORKSPACE_VERSION} protocol {MACHINE_PROTOCOL_VERSION}");
+    let acp = claude_acp_spec();
+    let mut by_id: HashMap<String, SoftwareStatus> = HashMap::new();
+    let mut warnings = Vec::new();
+
+    let mut idx = 4;
+    while idx < fields.len() {
+        let key = fields[idx];
+        if key == "END" {
+            idx += 1;
+            while idx + 1 < fields.len() {
+                let tag = fields[idx];
+                let val = fields[idx + 1];
+                match (tag, val) {
+                    ("CLIPBOARD", "missing:xvfb") => warnings.push(
+                        "Install Xvfb on this Linux machine so Outpost can paste clipboard images into terminal coding tools.".into(),
+                    ),
+                    ("WSL_KEEPALIVE", "interop-disabled") => warnings.push(
+                        "WSL interop is disabled; sessions may stop if WSL idles out.".into(),
+                    ),
+                    ("WSL_KEEPALIVE", "missing-wsl-exe") => warnings.push(
+                        "Could not find wsl.exe from WSL; sessions may stop if WSL idles out.".into(),
+                    ),
+                    ("WSL_KEEPALIVE", "no-interop-socket" | "failed") => warnings.push(
+                        "WSL keepalive could not start; sessions may stop if WSL idles out.".into(),
+                    ),
+                    _ => {}
+                }
+                idx += 2;
+            }
+            break;
+        }
+        if idx + 3 >= fields.len() {
+            break;
+        }
+        let path_str = fields[idx + 1];
+        let code = fields[idx + 2].parse::<i32>().unwrap_or(1);
+        let output = fields[idx + 3];
+        idx += 4;
+
+        let Ok(id) = serde_json::from_value::<SoftwareId>(Value::String(key.to_owned())) else {
+            continue;
+        };
+        let path = (!path_str.is_empty()).then(|| path_str.to_owned());
+        let first_line = first_nonempty_line(output);
+        let (status, version, detail) = if path.is_none() {
+            (SoftwareState::Missing, None, None)
+        } else if code != 0 {
+            (
+                SoftwareState::Broken,
+                first_line.clone(),
+                Some(first_line.unwrap_or_else(|| format!("{} exited with status {code}.", id.label()))),
+            )
+        } else {
+            match id {
+                SoftwareId::OutpostTerminal => {
+                    if first_line.as_deref() == Some(expected_ver.as_str()) {
+                        (SoftwareState::Installed, first_line, None)
+                    } else {
+                        (
+                            SoftwareState::Broken,
+                            first_line,
+                            Some("Install or update the Outpost machine service.".into()),
+                        )
+                    }
+                }
+                SoftwareId::ClaudeAgentAcp => {
+                    if first_line.as_deref() == Some(acp.version.as_str()) {
+                        (SoftwareState::Installed, first_line, None)
+                    } else {
+                        (
+                            SoftwareState::Broken,
+                            first_line,
+                            Some("Update the Claude Code chat adapter.".into()),
+                        )
+                    }
+                }
+                _ => (SoftwareState::Installed, first_line, None),
+            }
+        };
+        by_id.insert(key.to_owned(), SoftwareStatus { id, status, path, version, detail });
+    }
+
+    let mut software = Vec::with_capacity(ids.len());
+    for &id in ids {
+        if let Some(st) = by_id.remove(software_id_str(id)) {
+            software.push(st);
+        }
+    }
+    Ok(SoftwareReport {
+        environment: ExecutionEnvironment { home, username, uid, shell },
+        checked_at: now_iso(),
+        software,
+        warnings: (!warnings.is_empty()).then_some(warnings),
+    })
+}
+
 /// POSIX non-interactive login-shell installer script for an optional coding tool.
 pub fn posix_tool_installer(id: SoftwareId) -> ServerResult<String> {
     let acp = claude_acp_spec();
@@ -260,21 +386,45 @@ pub fn posix_tool_installer(id: SoftwareId) -> ServerResult<String> {
         }
         SoftwareId::Nex => "set -eu\ncurl -fsSL https://nex.dev/install.sh | sh\n".to_owned(),
         SoftwareId::ClaudeAgentAcp => format!(
-            "set -eu\n\
-             command -v npm >/dev/null 2>&1 || {{ echo 'Install Node.js/npm first to install Claude Code chat adapter.' >&2; exit 1; }}\n\
-             dir=\"$HOME/.outpost/chat-agents/claude\"\n\
-             mkdir -p \"$dir\" \"$HOME/.outpost/bin\"\n\
-             npm install --prefix \"$dir\" --no-audit --no-fund {}@{}\n\
-             printf '%s' {} > \"$dir/version\"\n\
-             cat > \"$HOME/.outpost/bin/claude-agent-acp\" <<'EOF'\n\
-             #!/bin/sh\n\
-             exec \"$HOME/.outpost/chat-agents/claude/node_modules/.bin/{}\" \"$@\"\n\
-             EOF\n\
-             chmod 700 \"$HOME/.outpost/bin/claude-agent-acp\"\n",
-            shell_quote(&acp.package),
+            r#"set -eu
+version={}
+repo={}
+os=$(uname -s)
+arch=$(uname -m)
+case "$arch" in
+  x86_64|amd64) arch=x64 ;;
+  aarch64|arm64) arch=arm64 ;;
+  *) echo "Unsupported architecture: $arch" >&2; exit 1 ;;
+esac
+case "$os" in
+  Darwin) asset="claude-agent-acp-darwin-$arch.zip" ;;
+  Linux)
+    suffix=""
+    if [ ! -e /lib/ld-linux-x86-64.so.2 ] && [ ! -e /lib/ld-linux-aarch64.so.1 ] && [ ! -e /lib64/ld-linux-x86-64.so.2 ]; then
+      suffix="-musl"
+    fi
+    asset="claude-agent-acp-linux-$arch$suffix.tar.gz"
+    ;;
+  *) echo "Unsupported OS: $os" >&2; exit 1 ;;
+esac
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+url="https://github.com/$repo/releases/download/v$version/$asset"
+curl -fsSL "$url" -o "$work/$asset"
+mkdir -p "$work/unpacked" "$HOME/.outpost/agents" "$HOME/.outpost/bin"
+case "$asset" in
+  *.zip) unzip -q "$work/$asset" -d "$work/unpacked" ;;
+  *) tar -xzf "$work/$asset" -C "$work/unpacked" ;;
+esac
+chmod 700 "$work/unpacked/claude-agent-acp"
+[ "$("$work/unpacked/claude-agent-acp" --version)" = "$version" ] || {{ echo 'Unexpected adapter version.' >&2; exit 1; }}
+rm -rf "$HOME/.outpost/agents/claude-agent-acp-$version"
+mv "$work/unpacked" "$HOME/.outpost/agents/claude-agent-acp-$version"
+ln -sfn "../agents/claude-agent-acp-$version/claude-agent-acp" "$HOME/.outpost/bin/.claude-agent-acp.new"
+mv -f "$HOME/.outpost/bin/.claude-agent-acp.new" "$HOME/.outpost/bin/claude-agent-acp"
+"#,
             shell_quote(&acp.version),
-            shell_quote(&acp.version),
-            acp.binary,
+            shell_quote(&acp.repository),
         ),
         SoftwareId::Bash | SoftwareId::OutpostTerminal => {
             return Err(ServerError::bad_request(format!(
@@ -322,7 +472,7 @@ impl SoftwareClient {
             ctx.machine
                 .call::<CommandResult>(
                     "software.inspect",
-                    json!({ "marker": marker }),
+                    json!({ "ids": ids, "marker": marker }),
                     Duration::from_secs(50),
                     cancel,
                 )

@@ -1,26 +1,22 @@
 import { test, expect, type Page } from '@playwright/test'
-import headless from '@xterm/headless'
-import { checkpoint } from '../../shared/terminalCheckpoint'
+import type { Checkpoint } from '../../frontend/types/generated/Checkpoint'
 import type {} from './search-harness'
 import { searchService } from './search-service'
 
 test.use({ launchOptions: { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] } })
 
-async function snapshot(text: string) {
-  const term = new headless.Terminal({ cols: 80, rows: 24, allowProposedApi: true, scrollback: 10_000 })
-  try {
-    await new Promise<void>(resolve => term.write(text, resolve))
-    return [...checkpoint(term)]
-  } finally {
-    term.dispose()
-  }
+function snapshot(text: string, cols = 80, rows = 24): Checkpoint[] {
+  const parts: Checkpoint[] = [{ phase: 'begin', version: 1, cols, rows }]
+  if (text) parts.push({ phase: 'data', data: text })
+  parts.push({ phase: 'end', footer: '' })
+  return parts
 }
 
 async function mount(page: Page, remote = false, gpu = false) {
   await page.goto(`/tests/browser/search-harness.html?${remote ? 'remote=1&' : ''}${gpu ? 'gpu=1' : ''}`)
   await page.waitForFunction(() => !!window.terminalSearchFixture)
   if (gpu) await expect(page.locator('.xterm-screen canvas')).not.toHaveCount(0)
-  if (remote) await page.evaluate(parts => window.terminalSearchFixture.restore(parts), await snapshot(''))
+  if (remote) await page.evaluate(parts => window.terminalSearchFixture.restore(parts), snapshot(''))
 }
 
 async function output(page: Page, text: string) {
@@ -286,7 +282,7 @@ for (const gpu of [false, true]) {
       await mount(page, true, gpu)
       await output(page, '\x1b[3;1Hneedle\x1b[H')
       await find(page)
-      const parts = await snapshot(
+      const parts = snapshot(
         'needle\r\n' + Array.from({ length: 90 }, (_, i) => `history ${i}\r\n`).join('') + 'needle',
       )
       await page.evaluate(async parts => {

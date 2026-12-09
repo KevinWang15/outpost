@@ -655,10 +655,8 @@ pub struct DirectorySuggestions {
 #[cfg_attr(feature = "ts-export", ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct SessionFormOptions {
-    pub home: String,
-    pub core_ready: bool,
-    pub installed_tools: Vec<HarnessId>,
-    pub missing_tools: Vec<HarnessId>,
+    pub tools: Vec<HarnessId>,
+    pub missing: Vec<crate::target::SoftwareId>,
     pub proxies: Vec<ProxyChoice>,
     pub providers: Vec<ProviderChoice>,
 }
@@ -669,35 +667,38 @@ impl SessionFormOptions {
         proxies: Vec<ProxyChoice>,
         providers: Vec<ProviderChoice>,
     ) -> Self {
-        let core_ready = crate::target::SoftwareId::CORE.iter().all(|id| {
-            report
-                .software
+        let required_core: Vec<crate::target::SoftwareId> = if report.software.is_empty() {
+            crate::target::SoftwareId::CORE.to_vec()
+        } else {
+            crate::target::SoftwareId::CORE
                 .iter()
-                .find(|s| s.id == *id)
-                .is_some_and(|s| s.status == SoftwareState::Installed)
-        });
-        let mut installed_tools = Vec::new();
-        let mut missing_tools = Vec::new();
-        for tool in HarnessId::ALL {
-            let sid = crate::target::SoftwareId::from_harness(tool);
-            let ok = report
-                .software
-                .iter()
-                .find(|s| s.id == sid)
-                .is_some_and(|s| s.status == SoftwareState::Installed);
-            if ok {
-                installed_tools.push(tool);
-            } else {
-                missing_tools.push(tool);
-            }
-        }
-        Self {
-            home: report.environment.home.clone(),
-            core_ready,
-            installed_tools,
-            missing_tools,
-            proxies,
-            providers,
-        }
+                .copied()
+                .filter(|id| {
+                    *id == crate::target::SoftwareId::OutpostTerminal
+                        || report.software.iter().any(|s| s.id == *id)
+                })
+                .collect()
+        };
+        let missing = required_core
+            .into_iter()
+            .filter(|id| {
+                !report
+                    .software
+                    .iter()
+                    .any(|s| s.id == *id && s.status == SoftwareState::Installed)
+            })
+            .collect();
+        let tools = HarnessId::ALL
+            .iter()
+            .copied()
+            .filter(|tool| {
+                let sid = crate::target::SoftwareId::from_harness(*tool);
+                report
+                    .software
+                    .iter()
+                    .any(|s| s.id == sid && s.status == SoftwareState::Installed)
+            })
+            .collect();
+        Self { tools, missing, proxies, providers }
     }
 }

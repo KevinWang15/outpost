@@ -1,14 +1,14 @@
 /** Release and protocol contract shared by the server, renderer and target binary. */
 export const terminalService = {
-  version: '3.0.16',
-  protocol: 11,
+  version: '2.0.0',
+  protocol: 1,
   scrollback: 10_000,
   maxCols: 400,
   maxRows: 200,
 } as const
 
 export const machineServiceFilename = (platform: string) =>
-  platform === 'win32' ? `outpost-terminal-${terminalService.version}.exe` : 'outpost-terminal'
+  platform === 'win32' ? 'outpost-terminal.exe' : 'outpost-terminal'
 
 export type Scrollback = number | 'unlimited'
 

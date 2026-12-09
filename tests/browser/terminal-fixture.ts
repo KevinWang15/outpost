@@ -1,28 +1,23 @@
 import { randomBytes, createHash } from 'node:crypto'
-import type { APIRequestContext } from '@playwright/test'
+import type { APIRequestContext, WebSocketRoute } from '@playwright/test'
 import { parseDesktopLoginCallback } from '../fixtures/desktop-login'
 import type { DesktopLaunch } from '../../shared/desktopAuth'
-import type { WebSocketRoute } from '@playwright/test'
-import headless from '@xterm/headless'
-import { checkpoint } from '../../shared/terminalCheckpoint'
+import type { Checkpoint } from '../../frontend/types/generated/Checkpoint'
 
-/** Browser socket fixtures use the same initial checkpoint as the real service. */
+/** Browser socket fixtures use the same Checkpoint v1 initial handshake as the real service. */
 export function restoreEmptyTerminal(socket: WebSocketRoute) {
   const params = new URL(socket.url()).searchParams
-  const terminal = new headless.Terminal({
-    cols: Number(params.get('cols')),
-    rows: Number(params.get('rows')),
-    allowProposedApi: true,
-  })
-  try {
-    for (const part of checkpoint(terminal)) socket.send(JSON.stringify({ type: 'restore', checkpoint: part }))
-    socket.send(JSON.stringify({ type: 'ready' }))
-  } finally {
-    terminal.dispose()
-  }
+  const cols = Number(params.get('cols')) || 80
+  const rows = Number(params.get('rows')) || 24
+  const parts: Checkpoint[] = [
+    { phase: 'begin', version: 1, cols, rows },
+    { phase: 'end', footer: '' },
+  ]
+  for (const checkpoint of parts) socket.send(JSON.stringify({ type: 'restore', checkpoint }))
+  socket.send(JSON.stringify({ type: 'ready' }))
 }
 
-/** Obtain app-owned terminal grants through the same approval/exchange API as the V3 desktop bridge. */
+/** Obtain app-owned terminal grants through the same approval/exchange API as the Desktop bridge. */
 export async function appConnection(
   request: APIRequestContext,
   targetId: string,

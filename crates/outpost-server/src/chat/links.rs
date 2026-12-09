@@ -28,8 +28,8 @@ const RETRY_DELAYS_MS: [u64; 5] = [1_000, 2_000, 5_000, 10_000, 30_000];
 #[derive(Debug, Clone)]
 pub enum LinkEvent {
     Journal,
-    Entry(ChatEntry),
-    Info(ChatInfo),
+    Entry(Box<ChatEntry>),
+    Info(Box<ChatInfo>),
     Link { state: LinkState, message: Option<String> },
 }
 
@@ -431,7 +431,7 @@ impl ChatLink {
                 if !accepted {
                     return false;
                 }
-                self.emit(LinkEvent::Entry(entry));
+                self.emit(LinkEvent::Entry(Box::new(entry)));
                 true
             }
             ChatHostMessage::Info { info } => {
@@ -442,7 +442,7 @@ impl ChatLink {
                     }
                     g.info = Some(info.clone());
                 }
-                self.emit(LinkEvent::Info(info));
+                self.emit(LinkEvent::Info(Box::new(info)));
                 self.schedule_idle();
                 true
             }

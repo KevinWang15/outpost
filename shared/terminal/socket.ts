@@ -84,7 +84,6 @@ export class TerminalSocket {
   private heartbeat: ReturnType<typeof setTimeout> | undefined
   private probe: { id: string; deadline: number; timer: ReturnType<typeof setTimeout> } | null = null
   private cleanup: (() => void) | null = null
-  private strictImagePaste = false
   private upload: AbortController | null = null
   private pending = new Map<
     string,
@@ -192,7 +191,6 @@ export class TerminalSocket {
         if (message.type === 'restore') lastRestoreAt = this.receivedAt
         this.rendering.restore(message, () => rendered(length))
       } else if (message.type === 'ready') {
-        this.strictImagePaste = message.strictImagePaste === true
         this.rendering.flush(() => {
           if (this.socket !== socket || socket.readyState !== WebSocket.OPEN) return
           if (this.ready) return this.fail('Outpost sent duplicate terminal readiness.')
@@ -716,10 +714,6 @@ export class TerminalSocket {
   /** Upload independently of interactive input, then paste into this attachment only. */
   async pasteImage(file: File, mode: ImagePasteMode = 'attachment'): Promise<ImagePasteMode> {
     if (!this.connected) throw new Error('Connect the terminal before attaching an image.')
-    if (mode === 'attachment' && !this.strictImagePaste)
-      throw new Error(
-        'Update the Outpost server and machine service, then restart this session to paste clipboard images.',
-      )
     if (this.upload) throw new Error('Wait for the previous image to finish.')
     const socket = this.socket
     const controller = new AbortController()
@@ -735,7 +729,7 @@ export class TerminalSocket {
         throw new Error('The terminal changed before the image was pasted. Attach it again.')
       const result = await this.request({ type: 'image-paste', id: crypto.randomUUID(), transfer, mode })
       if (!result.ok) throw new Error(result.message)
-      if (result.delivery === 'path' || result.mode === 'path') return 'path'
+      if (result.delivery === 'path') return 'path'
       return 'attachment'
     } finally {
       clearTimeout(timeout)

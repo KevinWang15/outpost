@@ -210,6 +210,7 @@ async fn send_http_reply(
 }
 
 fn build_tls_connector(skip_verify: bool) -> Result<TlsConnector, String> {
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let cfg = if skip_verify {
         let (verifier, _) = CaptureCertVerifier::new();

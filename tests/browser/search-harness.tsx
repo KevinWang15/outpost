@@ -1,4 +1,3 @@
-import { checkpoint } from '../../shared/terminalCheckpoint'
 import { useCallback, useLayoutEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Terminal, type IDecoration } from '@xterm/xterm'
@@ -8,7 +7,7 @@ import { TerminalRenderer } from '../../frontend/terminal/rendering'
 import { useTerminalSearch } from '../../frontend/terminal/useTerminalSearch'
 import TerminalSearch from '../../frontend/terminal/TerminalSearch'
 import { attachClipboard } from '../../frontend/terminal/clipboard'
-import type { Checkpoint } from '../../shared/terminalState'
+import type { Checkpoint } from '../../frontend/types/generated/Checkpoint'
 
 type Sample = ReturnType<typeof sample>
 declare global {
@@ -89,7 +88,8 @@ function Harness() {
       bufferChanged,
     )
     renderer.begin()
-    for (const part of checkpoint(term)) renderer.restore({ type: 'restore', checkpoint: part }, () => {})
+    renderer.restore({ type: 'restore', checkpoint: { phase: 'begin', version: 1, cols: 80, rows: 24 } }, () => {})
+    renderer.restore({ type: 'restore', checkpoint: { phase: 'end', footer: '' } }, () => {})
     const frames: Sample[] = []
     const rendered = term.onRender(() =>
       queueMicrotask(() => {

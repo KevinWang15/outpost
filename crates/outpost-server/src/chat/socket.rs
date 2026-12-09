@@ -300,12 +300,12 @@ impl ChatServer {
                                                                 LinkEvent::Entry(entry) => ChatServerMessage::Entry {
                                                                     target_id: tid.clone(),
                                                                     session_id: sid.clone(),
-                                                                    entry,
+                                                                    entry: *entry,
                                                                 },
                                                                 LinkEvent::Info(info) => ChatServerMessage::Info {
                                                                     target_id: tid.clone(),
                                                                     session_id: sid.clone(),
-                                                                    info,
+                                                                    info: *info,
                                                                 },
                                                                 LinkEvent::Link { state, message } => ChatServerMessage::Link {
                                                                     target_id: tid.clone(),

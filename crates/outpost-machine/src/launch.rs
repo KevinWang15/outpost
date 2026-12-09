@@ -129,6 +129,10 @@ fn base_environment_for(session: &StoredSession) -> BTreeMap<String, String> {
     let mut env: BTreeMap<String, String> = std::env::vars().collect();
     env.remove("TMUX");
     env.remove("TMUX_PANE");
+    // Never inherit an outer Outpost session's image protocol choice; each session picks its own
+    // default (Kitty for Kimi, iTerm2 otherwise) unless explicitly overridden in session launch env.
+    env.remove("PI_IMAGE_PROTOCOL");
+    env.remove("PI_FORCE_IMAGE_PROTOCOL");
     #[cfg(windows)]
     {
         if let Some(alt_key) = env

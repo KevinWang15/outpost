@@ -2,5 +2,6 @@
 import type { HarnessId } from "./HarnessId";
 import type { ProviderChoice } from "./ProviderChoice";
 import type { ProxyChoice } from "./ProxyChoice";
+import type { SoftwareId } from "./SoftwareId";
 
-export type SessionFormOptions = { home: string, coreReady: boolean, installedTools: Array<HarnessId>, missingTools: Array<HarnessId>, proxies: Array<ProxyChoice>, providers: Array<ProviderChoice>, };
+export type SessionFormOptions = { tools: Array<HarnessId>, missing: Array<SoftwareId>, proxies: Array<ProxyChoice>, providers: Array<ProviderChoice>, };

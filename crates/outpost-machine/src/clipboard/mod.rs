@@ -36,7 +36,11 @@ pub fn configure_clipboard_env(env: &mut BTreeMap<String, String>, x11: Option<&
         return;
     };
     env.insert("DISPLAY".into(), x11.display.clone());
-    env.insert("XAUTHORITY".into(), x11.authority.clone());
+    if x11.authority.is_empty() {
+        env.remove("XAUTHORITY");
+    } else {
+        env.insert("XAUTHORITY".into(), x11.authority.clone());
+    }
     env.insert("XDG_SESSION_TYPE".into(), "x11".into());
     env.insert("GDK_BACKEND".into(), "x11".into());
     env.remove("WAYLAND_DISPLAY");

@@ -16,7 +16,7 @@ import {
 import { fileIdPattern, sessionFileSchema } from './sessionFiles'
 import type { ErrorDetails } from './errors'
 
-export const chatProtocol = 5
+export const chatProtocol = 1
 export const chatLimits = {
   text: 32 * 1024,
   members: 24,

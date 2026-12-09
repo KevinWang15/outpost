@@ -71,7 +71,7 @@ pub fn kimi_plugin_manifest(
 
     Ok(json!({
         "name": PLUGIN_ID,
-        "version": "1.0.0",
+        "version": env!("CARGO_PKG_VERSION"),
         "description": "Conversation tracking and Outpost tools for Outpost sessions.",
         "interface": { "displayName": "Outpost" },
         "hooks": [

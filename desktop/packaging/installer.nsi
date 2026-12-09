@@ -26,16 +26,11 @@ UninstPage instfiles
 Section
   SetOutPath "$INSTDIR"
   File /r "${APP}\*"
-!ifdef ALL_IN_ONE
-  ReadRegStr $0 HKCU "Software\Classes\outpost\shell\open\command" ""
-  StrCmp $0 "" 0 registered
-!endif
   WriteRegStr HKCU "Software\Classes\outpost" "" "URL:Outpost session"
   WriteRegStr HKCU "Software\Classes\outpost" "URL Protocol" ""
   WriteRegStr HKCU "Software\Classes\outpost\DefaultIcon" "" '"$INSTDIR\Outpost.exe",0'
   WriteRegStr HKCU "Software\Classes\outpost\shell\open\command" "" '"$INSTDIR\Outpost.exe" "%1"'
 !ifdef ALL_IN_ONE
-  registered:
   CreateDirectory "$SMPROGRAMS\Outpost"
   Delete "$SMPROGRAMS\Outpost All-in-One.lnk"
   Delete "$DESKTOP\Outpost All-in-One.lnk"
@@ -56,10 +51,8 @@ Section
   WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd
 Section "Uninstall"
-!ifdef ALL_IN_ONE
   ReadRegStr $0 HKCU "Software\Classes\outpost\shell\open\command" ""
   StrCmp $0 '"$INSTDIR\Outpost.exe" "%1"' 0 +2
-!endif
   DeleteRegKey HKCU "Software\Classes\outpost"
   Delete "$SMPROGRAMS\${START_LINK}.lnk"
 !ifdef ALL_IN_ONE

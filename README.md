@@ -1,6 +1,6 @@
-![Outpost: your coding agents, on your machines, in one window](docs/images/banner.png)
+![Outpost, the batteries-included manager for terminal AI agents](docs/images/banner.png)
 
-Run Claude Code, Codex, Kimi Code, and other coding agents on your own machines, and keep all of them in one window. Each agent works in a session on its machine and keeps going after you close your laptop. Pick it up again from Outpost Desktop, a browser, or your phone.
+Outpost is a batteries-included manager for terminal AI agents like Claude Code, Codex, and Kimi Code. Run agents on your own machines, give them a shared chat, and schedule follow-ups. When a task comes up again, an agent can search past conversations across tools and machines to find how it was solved. Sessions keep running when you close your laptop. Reconnect from Outpost Desktop, a browser, or your phone.
 
 **[Get Outpost](docs/GET-OUTPOST.md)** · [Get started](#get-started) · [Read the user guide](docs/guide/01-overview.md)
 

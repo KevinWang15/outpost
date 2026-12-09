@@ -248,7 +248,6 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             "antigravity",
             "pi",
             "omp",
-            "nex",
         ] {
             test.update_window(window.into(), |root, _, cx| {
                 root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {

@@ -22,7 +22,7 @@ The entire runtime stack—server (`outpost-server`), machine service (`outpost-
 | `crates/alacritty_terminal` | Vendored `alacritty_terminal 0.26` with minimal read-only state getters for exact Checkpoint v1 capture. |
 | `crates/outpost-protocol` | Wire DTOs (`#[serde(deny_unknown_fields)]`), validators, 5-byte binary frame codec (`bytes::Bytes`), multiplexed node protocol, OSC 7770/7502/SSH-bridge codecs, `ChatJournal`, IANA cron (`jiff`), mentions, and `ts-rs` TypeScript bindings. |
 | `crates/outpost-vt` | Shared headless VT engine (`HeadlessTerm`), OSC 7501/7770/7502 & Kitty graphics scanners, and **Checkpoint v1** streaming VT capture/restore consumed by both `outpost-desktop` and Web `xterm.js`. |
-| `crates/outpost-machine` | Single binary `outpost-terminal` (symlinked as `outpost`): `machine.sqlite` (WAL), multiplexed `node` daemon, persistent PTY daemon (`serve`), ACP chat host (`chat-serve`), native `agent codex` (`codex app-server` ↔ ACP v1) + 5 agent adapters, 8 coding harnesses, Rayon parallel history scanner, loopback proxy tunnel, Rustls TLS CA bundler, native OS clipboards (`x11rb`/AppKit/Win32), SSH bridge (`ssh-shell`/`ssh-wrap`), stdio MCP server, and CLI/TUI. |
+| `crates/outpost-machine` | Single binary `outpost-terminal` (symlinked as `outpost`): `machine.sqlite` (WAL), multiplexed `node` daemon, persistent PTY daemon (`serve`), ACP chat host (`chat-serve`), native `agent codex` (`codex app-server` ↔ ACP v1) + 4 agent adapters, 7 coding harnesses, Rayon parallel history scanner, loopback proxy tunnel, Rustls TLS CA bundler, native OS clipboards (`x11rb`/AppKit/Win32), SSH bridge (`ssh-shell`/`ssh-wrap`), stdio MCP server, and CLI/TUI. |
 | `crates/outpost-server` | Multi-threaded Axum/Tower HTTP+WS server with `rust-embed` SPA assets (`--features embed-client`), `outpost.sqlite` (WAL), `history.sqlite` (WAL + FTS5 trigram + static `sqlite-vec` + batched `ort`/`candle` embeddings), Local & Hosted deployments, SSH/WSL/Local/Outbound transports, Terminal Broker, SQLite Chat Hub, Native Activity Log + SSRF-safe webhooks, and `--supervise-local` mode for All-in-One. |
 | `desktop/` | `outpost-desktop` (GPUI native terminal workspace using zero-copy typed `ServiceCommand`/`ServiceEvent` channels) and `outpost-all-in-one` (spawns sibling `outpost-server --supervise-local` detached with zero shell/Node runtime). |
 | `shared-data/` | Static JSON tables embedded in Rust via `include_str!` and imported by Vite (`harnesses.json`, `harnessMarks.json`, `filePreviews.json`, `historyTools.json`, `pages.json`, `chatAgents.json`). |
@@ -82,9 +82,9 @@ WAL mode with OS `File::lock()` (`flock`/`LockFileEx`) for process singletons (`
 
 ## Coding Harnesses & Chat
 
-All 8 harnesses implement `crates/outpost-machine/src/harnesses/mod.rs`: `claude`, `codex`, `kimi`, `deepseek`, `antigravity`, `pi`, `omp`, and `nex`.
+All 7 harnesses implement `crates/outpost-machine/src/harnesses/mod.rs`: `claude`, `codex`, `kimi`, `deepseek`, `antigravity`, `pi`, and `omp`.
 
-- **ACP Chat (`chat-serve`)**: Native NDJSON JSON-RPC 2.0 ACP v1 host with `ChatJournal` compaction, inline images, and built-in pure-Rust adapters (`agent codex` bridging `codex app-server` ↔ ACP v1, `agent pi`, `agent deepseek`, `agent kimi`, `agent antigravity`, `agent nex`).
+- **ACP Chat (`chat-serve`)**: Native NDJSON JSON-RPC 2.0 ACP v1 host with `ChatJournal` compaction, inline images, and built-in pure-Rust adapters (`agent codex` bridging `codex app-server` ↔ ACP v1, `agent pi`, `agent deepseek`, `agent kimi`, `agent antigravity`).
 - **Cross-interface views**: `ChatTerminal` exposes a chat session in a PTY; `TerminalChat` exposes a terminal session in the chat UI.
 - **Native Activity Log**: Stored in `outpost.sqlite`, queried via `/api/logs/events`, streamed live via native Axum SSE `/api/logs/stream`, and rendered natively in `frontend/logs/ActivityLog.tsx`.
 

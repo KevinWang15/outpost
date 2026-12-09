@@ -24,7 +24,7 @@ async function populateFixtureHome(home: string, copyGitFrom?: string) {
   await chmod(stateDir, 0o700)
   await mkdir(service, { recursive: true, mode: 0o700 })
   await symlink(terminalBin, join(service, 'outpost-terminal'))
-  for (const tool of ['claude', 'codex', 'kimi', 'dsh', 'agy', 'pi', 'omp', 'nex']) {
+  for (const tool of ['claude', 'codex', 'kimi', 'dsh', 'agy', 'pi', 'omp']) {
     const dest = join(bin, tool)
     await copyFile(join(fixtures, 'coding-tool-fixture.py'), dest)
     await chmod(dest, 0o700)

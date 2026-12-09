@@ -175,32 +175,6 @@ export const harnesses = [
       fresh: () => [] as string[],
     },
   },
-  {
-    id: 'nex',
-    label: 'Nex',
-    command: 'nex',
-    // Installed on the machine beforehand: Outpost has no installer for it.
-    installer: null,
-    nativeId: '^[0-9a-f]{8}$',
-    nativeIdHint: 'an 8-character Nex session ID (e.g. 0e90f078)',
-    selectionOptions: ['-r', '--resume'],
-    // Nex keeps its store in ~/.config/nex: the home directory selects it.
-    storageKey: 'HOME',
-    storageDirectory: '',
-    instructions: [],
-    // A Nex terminal connects MCP servers only when the user turns them on (/mcp).
-    servers: ['chat'],
-    terminal: true,
-    imagePaste: 'path',
-    chatAdapter: null,
-    preview: {
-      instructions: null,
-      model: null,
-      resume: (id: string) => ['-r', id],
-      // Nex names a new session itself when it starts.
-      fresh: () => [] as string[],
-    },
-  },
 ] as const
 
 export type HarnessId = (typeof harnesses)[number]['id']

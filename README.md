@@ -12,7 +12,7 @@ https://github.com/user-attachments/assets/f6474a30-8b8b-4def-b9a0-7112dba6d0eb
 - **Every agent in one window.** Outpost Desktop is a native terminal for macOS, Windows, and Ubuntu Desktop. Remote agents and local shells share its tabs and split panes, and each tab shows whether its agent is working or needs you.
 - **Search every agent's history.** Agents search past conversations from every coding tool on every machine, by keyword or by meaning, and read how an earlier session solved the same problem.
 - **Files in both directions.** Drop files on a session to upload them to its machine, and let agents send you screenshots and documents back. You don't need a file server or `scp`.
-- **The coding tools you already use.** Claude Code, Codex, Kimi Code, DeepSeek Harness, Antigravity CLI, Pi, omp, and Nex run in their own terminal interfaces, signed in to your own accounts.
+- **The coding tools you already use.** Claude Code, Codex, Kimi Code, DeepSeek Harness, Antigravity CLI, Pi, and omp run in their own terminal interfaces, signed in to your own accounts.
 - **Machines wherever they are.** Add this computer, a host you reach over SSH, or a machine behind a router that connects out to your server. A session can reach its model provider through an HTTP or SOCKS5 proxy.
 - **Agents that work together.** Put sessions from several machines in a Chat channel and @mention the one that should answer. Agents can also message other sessions and schedule follow-ups with Outpost's built-in tools.
 - **Your servers, your data.** The app runs an Outpost server on your computer. You can host another one for machines outside your network. Each server keeps its own machines and history.

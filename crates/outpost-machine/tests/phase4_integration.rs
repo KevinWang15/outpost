@@ -1,5 +1,5 @@
 //! Phase 4 end-to-end integration tests:
-//! 1. All 8 harnesses + parallel history catalog, incremental checkpointing & pagination (including DeepSeek Zstd).
+//! 1. All 7 harnesses + parallel history catalog, incremental checkpointing & pagination (including DeepSeek Zstd).
 //! 2. `chat-serve` persistent ACP v1 host against `acp-agent-fixture.py` + `ChatTerminal` cross-interface view.
 //! 3. `outpost-terminal agent pi` against `pi-rpc-fixture.py`.
 //! 4. Native Rust `outpost-terminal agent codex` against real `codex app-server` (when `codex` is installed).
@@ -101,23 +101,7 @@ fn harnesses_and_parallel_history_catalog_checkpoint_and_pagination() {
     fs::write(&codex_root_path, &codex_root).unwrap();
     fs::write(&codex_fork_path, &codex_fork).unwrap();
 
-    // 2) Seed Nex session with clear/undo semantics.
-    let nex_home = tmp.path().join("nex-home");
-    let nex_dir = nex_home.join(".config").join("nex").join("sessions");
-    fs::create_dir_all(&nex_dir).unwrap();
-    let nex_id = "a1b2c3d4";
-    let nex_path = nex_dir.join(format!("{nex_id}.jsonl"));
-    fs::write(
-        &nex_path,
-        concat!(
-            "{\"type\":\"session\",\"cwd\":\"/tmp/nex\"}\n",
-            "{\"type\":\"message\",\"msg\":{\"role\":\"user\",\"content\":\"hello nex\"}}\n",
-            "{\"type\":\"message\",\"msg\":{\"role\":\"assistant\",\"content\":\"hi from nex\"}}\n",
-        ),
-    )
-    .unwrap();
-
-    // 3) Seed Pi session with parentSession fork metadata.
+    // 2) Seed Pi session with parentSession fork metadata.
     let pi_home = tmp.path().join("pi-home");
     let pi_dir = pi_home.join("sessions").join("--tmp-pi--");
     fs::create_dir_all(&pi_dir).unwrap();
@@ -146,12 +130,6 @@ fn harnesses_and_parallel_history_catalog_checkpoint_and_pagination() {
             HarnessId::Codex,
             &work,
             get_harness(HarnessId::Codex).storage(codex_home.to_string_lossy().into_owned()),
-        ),
-        sample_session(
-            &Uuid::new_v4().to_string(),
-            HarnessId::Nex,
-            &work,
-            get_harness(HarnessId::Nex).storage(nex_home.to_string_lossy().into_owned()),
         ),
         sample_session(
             &Uuid::new_v4().to_string(),
@@ -184,10 +162,6 @@ fn harnesses_and_parallel_history_catalog_checkpoint_and_pagination() {
         codex_fork_src.forked_from.is_some(),
         "codex fork metadata should preserve forkedFrom"
     );
-    let nex_src = all_sources
-        .iter()
-        .find(|s| s.path == nex_path.to_string_lossy())
-        .expect("nex source found");
     let pi_src = all_sources
         .iter()
         .find(|s| s.path == pi_path.to_string_lossy())
@@ -207,14 +181,6 @@ fn harnesses_and_parallel_history_catalog_checkpoint_and_pagination() {
             },
             HistoryBatchItemRequest {
                 source: HistorySourceRef {
-                    tool: nex_src.tool,
-                    home: nex_src.home.clone(),
-                    path: nex_src.path.clone(),
-                },
-                checkpoint: None,
-            },
-            HistoryBatchItemRequest {
-                source: HistorySourceRef {
                     tool: pi_src.tool,
                     home: pi_src.home.clone(),
                     path: pi_src.path.clone(),
@@ -224,29 +190,28 @@ fn harnesses_and_parallel_history_catalog_checkpoint_and_pagination() {
         ],
     )
     .unwrap();
-    assert_eq!(batch1.files.len(), 3);
+    assert_eq!(batch1.files.len(), 2);
     assert!(batch1.files[0].reset);
     assert!(!batch1.files[0].messages.is_empty());
     assert_eq!(batch1.files[1].messages.len(), 2);
-    assert_eq!(batch1.files[2].messages.len(), 2);
 
-    // Append one line to Nex and verify incremental read (reset == false, only 1 new message).
-    let nex_cp = batch1.files[1].checkpoint.clone();
-    let mut nex_append = fs::read_to_string(&nex_path).unwrap();
-    nex_append.push_str(
-        "{\"type\":\"message\",\"msg\":{\"role\":\"user\",\"content\":\"incremental followup\"}}\n",
+    // Append one line to Pi and verify incremental read (reset == false, only 1 new message).
+    let pi_cp = batch1.files[1].checkpoint.clone();
+    let mut pi_append = fs::read_to_string(&pi_path).unwrap();
+    pi_append.push_str(
+        "{\"type\":\"message\",\"id\":\"m3\",\"timestamp\":\"2026-11-27T00:00:03Z\",\"message\":{\"role\":\"user\",\"content\":\"incremental followup\"}}\n",
     );
-    fs::write(&nex_path, nex_append).unwrap();
+    fs::write(&pi_path, pi_append).unwrap();
 
     let batch2 = read_batch(
         &sessions,
         &[HistoryBatchItemRequest {
             source: HistorySourceRef {
-                tool: nex_src.tool,
-                home: nex_src.home.clone(),
-                path: nex_src.path.clone(),
+                tool: pi_src.tool,
+                home: pi_src.home.clone(),
+                path: pi_src.path.clone(),
             },
-            checkpoint: Some(nex_cp),
+            checkpoint: Some(pi_cp),
         }],
     )
     .unwrap();
@@ -260,9 +225,9 @@ fn harnesses_and_parallel_history_catalog_checkpoint_and_pagination() {
         &sessions,
         &HistoryReadMessageRequest {
             source: HistorySourceRef {
-                tool: nex_src.tool,
-                home: nex_src.home.clone(),
-                path: nex_src.path.clone(),
+                tool: pi_src.tool,
+                home: pi_src.home.clone(),
+                path: pi_src.path.clone(),
             },
             position: msg.position,
             offset: 0,

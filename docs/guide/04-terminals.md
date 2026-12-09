@@ -61,7 +61,7 @@ Press `Ctrl+Shift+F` (`Cmd+F` on macOS) in Outpost Desktop, or `Ctrl+F` (`Cmd+F`
 
 When you run interactive `ssh` from an **Outpost Desktop local shell** (PowerShell, Command Prompt, WSL, zsh, or bash) to a Linux machine that has the Outpost machine service installed, Outpost transparently upgrades that SSH session (connections to hosts without Outpost pass through unchanged).
 
-Running `claude`, `codex`, `kimi`, `agy`, `pi`, `omp` or `nex` inside that SSH session automatically gains Outpost Desktop conveniences without creating a managed session first:
+Running `claude`, `codex`, `kimi`, `agy`, `pi`, or `omp` inside that SSH session automatically gains Outpost Desktop conveniences without creating a managed session first:
 
 - **Image paste over SSH**: Paste screenshots with `Ctrl+V` / `Cmd+V` (or **Paste image as file path** from the right-click menu) directly into the remote agent.
 - **Live status badges**: Tab and pane headers display live working, waiting, and turn-finished indicators via OSC 7501.

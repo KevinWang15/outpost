@@ -40,7 +40,7 @@ Outpost server: ChatHub, which links to chat hosts, channels, deliveries, schedu
         ⇅  the machine connection, as for terminals: a chat stream through the node
 machine: outpost-terminal chat-serve (one per session, persistent)
         ⇅  ACP over stdio
-coding tool's ACP server: claude-agent-acp · codex-acp (bundled) · kimi acp · dsh · agy acp · Pi bridge · omp acp · nex acp
+coding tool's ACP server: claude-agent-acp · codex-acp (bundled) · kimi acp · dsh · agy acp · Pi bridge · omp acp
         ⇅  the tool's own CLI and native store
 ```
 
@@ -66,7 +66,6 @@ coding tool's ACP server: claude-agent-acp · codex-acp (bundled) · kimi acp ·
 | Antigravity CLI | `agy acp`, through `outpost-terminal agent antigravity` | Antigravity CLI itself |
 | Pi | Outpost's bridge to `pi --mode rpc` (`outpost-terminal agent pi`); Pi has no ACP server | Pi itself (npm) |
 | omp | `omp acp` | omp itself |
-| Nex | `nex acp`, through `outpost-terminal agent nex` | Installed beforehand; Outpost has no installer for it |
 
 The Claude adapter depends on Anthropic's proprietary Agent SDK. Outpost does not
 redistribute it. SSH setup can reuse an installed adapter or transfer
@@ -77,7 +76,7 @@ dependencies are Apache-2.0/MIT/BSD JavaScript using only Node built-ins.
 Session instructions (part of the session's configuration) are sent as ACP
 `systemPrompt` in `append` mode. Claude Code, Codex and Antigravity CLI advertise
 it, and so does Outpost's Pi bridge (as `--append-system-prompt`); Kimi,
-DeepSeek, omp and Nex do not, and the chat says so. The session's MCP servers
+DeepSeek and omp do not, and the chat says so. The session's MCP servers
 follow Outpost's in `mcpServers` (for Kimi, Outpost's plugin supplies Outpost's
 server, so `mcpServers` carries only the session's); servers by URL only when
 the agent advertises `mcpCapabilities.http`, and otherwise the chat names the
@@ -170,8 +169,7 @@ sessions deleted outside the server. An unavailable machine keeps its members.
 **Session messages.** Outpost's MCP server (`machine/mcp.ts`) serves
 `list_machines`, `list_sessions`, `message_session`, `read_session`,
 `start_session`, `post_to_channel`, `fetch_file`, the schedule tools and the
-history tools to every session, in Chat or in a terminal (a Nex terminal gets
-none; see "Outpost MCP" in ARCHITECTURE.md). The MCP process reads the
+history tools to every session, in Chat or in a terminal. The MCP process reads the
 machine's current enrollment and sends the caller's session ID and
 request through its node to the server's Chat hub. The
 recipient works in its own chat, or in its terminal, where the message is typed

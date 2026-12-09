@@ -88,7 +88,7 @@ outpost new -y --json --no-open
 | --- | --- |
 | `[DIR]` or `-d, --dir <PATH>` | Project directory (defaults to current working directory) |
 | `-n, --name <NAME>` | Session name (defaults to unique directory basename) |
-| `-t, --tool <TOOL>` | Coding tool: `claude`, `codex`, `kimi`, `deepseek`, `antigravity`, `pi`, `omp`, or `nex` |
+| `-t, --tool <TOOL>` | Coding tool: `claude`, `codex`, `kimi`, `deepseek`, `antigravity`, `pi`, or `omp` |
 | `--create-dir` / `--no-create-dir` | Create the target directory if it does not exist |
 | `--copy-from <SESSION>` | Copy launch settings from an existing session (name or ID prefix) |
 | `-i, --instructions <TEXT>` | Session instructions |

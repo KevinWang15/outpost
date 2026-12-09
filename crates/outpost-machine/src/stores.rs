@@ -1,6 +1,6 @@
 //! Bounded, read-only, symlink-confined access to coding tools' native transcript stores.
 //!
-//! Used by all 8 harness adapters and the parallel `history` scanner. Nothing here writes.
+//! Used by all 7 harness adapters and the parallel `history` scanner. Nothing here writes.
 
 use crate::error::{MachineError, MachineResult};
 use regex::Regex;

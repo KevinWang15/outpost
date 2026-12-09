@@ -14,7 +14,7 @@ TypeBox, and xterm.js are distributed under MIT/ISC licenses. Build-time
 frontend packages retain the license notices supplied with their distributions
 in `node_modules`.
 
-- The Claude Code, Codex, Kimi Code, DeepSeek, Antigravity, Pi, omp, and Nex
+- The Claude Code, Codex, Kimi Code, DeepSeek, Antigravity, Pi, and omp
   marks (`shared-data/harnessMarks.json`) include monochrome icons from
   [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT License). The marks
   themselves belong to their owners.

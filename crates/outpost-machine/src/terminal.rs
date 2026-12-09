@@ -575,29 +575,6 @@ pub async fn serve_terminal_with_config(
         }
     };
 
-    // Optional open-conversation polling for harnesses without session-selection hooks (e.g., Nex).
-    if let Some(pid) = child_pid {
-        let st = state.clone();
-        let rec = record.clone();
-        let tool = record.tool;
-        tokio::spawn(async move {
-            let adapter = get_harness(tool);
-            let mut last = rec.conversation.clone().unwrap_or_default();
-            loop {
-                tokio::time::sleep(Duration::from_secs(1)).await;
-                if crate::processes::process_stat(pid).is_none() {
-                    break;
-                }
-                if let Some(conv) = adapter.open_conversation(pid, &rec)
-                    && conv != last
-                {
-                    last = conv.clone();
-                    let _ = follow_conversation(&st, &rec.id, DriverKind::Terminal, &conv, false).await;
-                }
-            }
-        });
-    }
-
     // Main authoritative event loop.
     loop {
         tokio::select! {
@@ -1744,7 +1721,7 @@ pub async fn serve_terminal_with_config(
 
 /// Snapshot the current transcript position before typing a queued delivery.
 ///
-/// Harnesses that name a conversation only at the first prompt (Codex, Antigravity CLI, Nex)
+/// Harnesses that name a conversation only at the first prompt (Codex, Antigravity CLI)
 /// start with an empty `conversation` and produce `None`; once their hook reports the new
 /// conversation, [`read_transcript_answer`] reads it from offset 0.
 fn snapshot_transcript_mark(

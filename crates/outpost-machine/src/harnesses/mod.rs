@@ -1,6 +1,6 @@
 //! Coding harness adapter trait and registry.
 //!
-//! Each coding tool (`claude`, `codex`, `kimi`, `deepseek`, `antigravity`, `pi`, `omp`, `nex`)
+//! Each coding tool (`claude`, `codex`, `kimi`, `deepseek`, `antigravity`, `pi`, `omp`)
 //! implements [`Harness`] to own its native conversation IDs, transcript store format, hooks,
 //! MCP server injection, 3rd-party provider wiring, and ACP chat adapter.
 
@@ -9,7 +9,6 @@ pub mod claude;
 pub mod codex;
 pub mod deepseek;
 pub mod kimi;
-pub mod nex;
 pub mod pi;
 
 use crate::db::StoredSession;
@@ -249,10 +248,6 @@ pub trait Harness: Send + Sync {
         None
     }
 
-    fn open_conversation(&self, _pid: u32, _session: &StoredSession) -> Option<String> {
-        None
-    }
-
     fn hook_payload(&self, _session: &StoredSession, payload: Value) -> Option<Value> {
         Some(payload)
     }
@@ -368,7 +363,6 @@ static DEEPSEEK_ADAPTER: deepseek::DeepSeekHarness = deepseek::DeepSeekHarness;
 static ANTIGRAVITY_ADAPTER: antigravity::AntigravityHarness = antigravity::AntigravityHarness;
 static PI_ADAPTER: pi::PiHarness = pi::PiHarness;
 static OMP_ADAPTER: pi::OmpHarness = pi::OmpHarness;
-static NEX_ADAPTER: nex::NexHarness = nex::NexHarness;
 
 pub fn get_harness(id: HarnessId) -> &'static dyn Harness {
     match id {
@@ -379,11 +373,10 @@ pub fn get_harness(id: HarnessId) -> &'static dyn Harness {
         HarnessId::Antigravity => &ANTIGRAVITY_ADAPTER,
         HarnessId::Pi => &PI_ADAPTER,
         HarnessId::Omp => &OMP_ADAPTER,
-        HarnessId::Nex => &NEX_ADAPTER,
     }
 }
 
-pub fn all_harnesses() -> [&'static dyn Harness; 8] {
+pub fn all_harnesses() -> [&'static dyn Harness; 7] {
     [
         &CLAUDE_ADAPTER,
         &CODEX_ADAPTER,
@@ -392,7 +385,6 @@ pub fn all_harnesses() -> [&'static dyn Harness; 8] {
         &ANTIGRAVITY_ADAPTER,
         &PI_ADAPTER,
         &OMP_ADAPTER,
-        &NEX_ADAPTER,
     ]
 }
 

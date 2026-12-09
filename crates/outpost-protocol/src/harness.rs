@@ -19,11 +19,10 @@ pub enum HarnessId {
     Antigravity,
     Pi,
     Omp,
-    Nex,
 }
 
 impl HarnessId {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 7] = [
         Self::Claude,
         Self::Codex,
         Self::Kimi,
@@ -31,7 +30,6 @@ impl HarnessId {
         Self::Antigravity,
         Self::Pi,
         Self::Omp,
-        Self::Nex,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -43,7 +41,6 @@ impl HarnessId {
             Self::Antigravity => "antigravity",
             Self::Pi => "pi",
             Self::Omp => "omp",
-            Self::Nex => "nex",
         }
     }
 
@@ -56,7 +53,6 @@ impl HarnessId {
             "antigravity" => Some(Self::Antigravity),
             "pi" => Some(Self::Pi),
             "omp" => Some(Self::Omp),
-            "nex" => Some(Self::Nex),
             _ => None,
         }
     }
@@ -282,10 +278,6 @@ pub fn preview_start_command(
             }
             HarnessId::Pi => {
                 parts.push("--session-id".into());
-                parts.push(conv.into());
-            }
-            HarnessId::Nex => {
-                parts.push("-r".into());
                 parts.push(conv.into());
             }
             HarnessId::Deepseek => {}

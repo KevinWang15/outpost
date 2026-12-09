@@ -2,7 +2,7 @@
 
 Outpost runs persistent AI coding sessions across local, SSH, WSL, and outbound NAT-traversal machines, accessible from a web workspace and a native GPUI desktop application.
 
-The entire runtime stack—server (`outpost-server`), machine service (`outpost-terminal`), shared VT engine (`outpost-vt`), wire protocols (`outpost-protocol`), and desktop/All-in-One applications (`outpost-desktop`, `outpost-all-in-one`)—is written in **Rust** (`edition = "2024"`, unified Cargo workspace version `2.0.0`). Node.js and Vite are used strictly at build time for the browser React 19 SPA (`frontend/`) and Playwright E2E testing; **zero Node.js or Bun runtime exists in production**.
+The entire runtime stack—server (`outpost-server`), machine service (`outpost-terminal`), shared VT engine (`outpost-vt`), wire protocols (`outpost-protocol`), and desktop/All-in-One applications (`outpost-desktop`, `outpost-all-in-one`)—is written in **Rust** (`edition = "2024"`, unified Cargo workspace version `1.0.0`). Node.js and Vite are used strictly at build time for the browser React 19 SPA (`frontend/`) and Playwright E2E testing; **zero Node.js or Bun runtime exists in production**.
 
 ---
 

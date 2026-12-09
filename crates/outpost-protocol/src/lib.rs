@@ -23,7 +23,7 @@ pub mod target;
 pub mod terminal;
 pub mod validate;
 
-/// Unified Outpost 2.0 release version shared by server, machine service, and desktop.
+/// Unified Outpost release version shared by server, machine service, and desktop.
 pub const WORKSPACE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[cfg(test)]

@@ -19,7 +19,7 @@ https://github.com/user-attachments/assets/f6474a30-8b8b-4def-b9a0-7112dba6d0eb
 
 ## Get started
 
-1. **Install Outpost.** On the [downloads page](https://github.com/KevinWang15/outpost/releases/latest), choose the all-in-one **Outpost** DMG for your Mac, the EXE for Windows, or the user-installable `.run` for Ubuntu Desktop. The app includes Node.js and starts its local server at **http://127.0.0.1:6620**. It keeps running after you close the window. [Which download do I need?](docs/GET-OUTPOST.md)
+1. **Install Outpost.** On the [downloads page](https://github.com/KevinWang15/outpost/releases/latest), choose the all-in-one **Outpost** DMG for your Mac, the EXE for Windows, or the user-installable `.run` for Ubuntu Desktop. The app starts its local server at **http://127.0.0.1:6620** and keeps it running after you close the window. [Which download do I need?](docs/GET-OUTPOST.md)
 2. **Add your machine.** Open that address and select **This computer**. If it's missing, choose **Add a machine → Add local machine**. Outpost sets up the machine service under your account. Under **Software**, check that your coding tool is available, or choose **Set up** and sign in to the tool as usual.
 3. **Start your first session.** On the machine page, choose **New session**, name it, and select the tool and project directory. Choose **Connect → Outpost Desktop** and approve the connection in your browser when prompted.
 

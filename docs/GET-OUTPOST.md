@@ -4,9 +4,9 @@ The [releases page](https://github.com/KevinWang15/outpost/releases/latest) has 
 
 | Download | Size | What's inside | Choose it when |
 | --- | --- | --- | --- |
-| **Outpost**: `Outpost-VERSION-…` as a DMG or ZIP for macOS, an EXE for Windows, or a `.run` or `.deb` for Ubuntu Desktop | about 450 MB | Outpost Desktop, a local Outpost server, Node.js, and the machine service | You're trying Outpost for the first time, or your machines are this computer and hosts it reaches over SSH. |
-| **Outpost Desktop**: `Outpost-Desktop-VERSION-…` as a DMG or ZIP for macOS, or an EXE for Windows | about 15 MB | Only the native terminal | You already have an Outpost server, such as one you host for machines behind NAT. |
-| `outpost-terminal-…` | 70–100 MB each | The machine service for each platform | Usually never. Machine setup installs it for you. A server without internet access can serve these files itself. |
+| **Outpost**: `Outpost-VERSION-…` as a DMG or ZIP for macOS, an EXE for Windows, or a `.run` or `.deb` for Ubuntu Desktop | about 70–85 MB | Outpost Desktop, a local Outpost server, and the machine service | You're trying Outpost for the first time, or your machines are this computer and hosts it reaches over SSH. |
+| **Outpost Desktop**: `Outpost-Desktop-VERSION-…` as a DMG or ZIP for macOS, or an EXE for Windows | about 12 MB | Only the native terminal | You already have an Outpost server, such as one you host for machines behind NAT. |
+| `outpost-terminal-…` | 13–18 MB each | The machine service for each platform | Usually never. Machine setup installs it for you. A server without internet access can serve these files itself. |
 
 `SHA256SUMS` lists a checksum for every download.
 
@@ -41,7 +41,7 @@ This setup has three parts:
 
 ### 1. Run the container
 
-The image is published as `ghcr.io/kevinwang15/outpost:v3` for x86-64 Linux. It runs in hosted mode, where every user signs in with an email address and a password. Hosted mode requires HTTPS and a way to send verification and password reset emails: an SMTP server, a webhook to your own service, or EngageLab. For a trial only you use, Outpost can write the links to its log instead. [Account email](HOSTING.md#account-email)
+The image is published as `ghcr.io/kevinwang15/outpost:latest` (and `:v1` / `:v1.0.0`) for `linux/amd64` and `linux/arm64`. It runs in hosted mode, where every user signs in with an email address and a password. Hosted mode requires HTTPS and a way to send verification and password reset emails: an SMTP server, a webhook to your own service, or EngageLab. For a trial only you use, Outpost can write the links to its log instead. [Account email](HOSTING.md#account-email)
 
 Put the settings in a file, for example `outpost.env`:
 
@@ -64,7 +64,7 @@ docker run -d --name outpost --restart unless-stopped \
   --env-file outpost.env \
   -p 127.0.0.1:3000:3000 \
   -v outpost-state:/state \
-  ghcr.io/kevinwang15/outpost:v3
+  ghcr.io/kevinwang15/outpost:latest
 ```
 
 The `outpost-state` volume holds accounts, workspaces, SSH keys, history indexes, and the server secret. Back it up, and run only one container with it. To upgrade, pull the image, remove the container, and run the same command again.

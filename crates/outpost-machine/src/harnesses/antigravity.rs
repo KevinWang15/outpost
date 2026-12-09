@@ -256,7 +256,7 @@ async fn install_antigravity_plugin(
     let handler = json!([{ "type": "command", "command": command, "timeout": 2 }]);
     let manifest = json!({
         "name": PLUGIN_ID,
-        "version": "2.0.0",
+        "version": "1.0.0",
         "description": "Conversation tracking and Outpost tools for Outpost sessions.",
     });
     let mcp_config = json!({

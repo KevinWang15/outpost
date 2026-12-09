@@ -87,7 +87,7 @@ jobs:
           docker buildx imagetools create \
             -t "ghcr.io/kevinwang15/outpost:${GITHUB_SHA}" \
             -t "ghcr.io/kevinwang15/outpost:v${version}" \
-            -t "ghcr.io/kevinwang15/outpost:v2" \
+            -t "ghcr.io/kevinwang15/outpost:v1" \
             -t "ghcr.io/kevinwang15/outpost:latest" \
             "${refs[@]}"
       - name: Inspect published manifest

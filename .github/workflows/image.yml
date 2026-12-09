@@ -12,29 +12,83 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
+  build:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux/amd64
+            arch: amd64
+          - os: ubuntu-24.04-arm
+            platform: linux/arm64
+            arch: arm64
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and publish multi-arch single-binary Rust image
+      - name: Build and push ${{ matrix.platform }} image by digest
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: .
-          push: true
-          platforms: linux/amd64,linux/arm64
-          tags: |
-            ghcr.io/kevinwang15/outpost:${{ github.sha }}
-            ghcr.io/kevinwang15/outpost:v2
-            ghcr.io/kevinwang15/outpost:latest
+          platforms: ${{ matrix.platform }}
           labels: org.opencontainers.image.revision=${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          outputs: type=image,name=ghcr.io/kevinwang15/outpost,push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,scope=${{ matrix.arch }},mode=max
+      - name: Export digest
+        run: |
+          mkdir -p /tmp/digests
+          digest="${{ steps.build.outputs.digest }}"
+          touch "/tmp/digests/${digest#sha256:}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digests-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@v4
+        with:
+          path: /tmp/digests
+          pattern: digests-*
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Create multi-arch manifest list and push tags
+        run: |
+          set -euo pipefail
+          version=$(node --input-type=module -e "import { outpostVersion } from './shared/outpostRelease.ts'; console.log(outpostVersion)")
+          refs=()
+          for f in /tmp/digests/*; do
+            refs+=("ghcr.io/kevinwang15/outpost@sha256:$(basename "$f")")
+          done
+          docker buildx imagetools create \
+            -t "ghcr.io/kevinwang15/outpost:${GITHUB_SHA}" \
+            -t "ghcr.io/kevinwang15/outpost:v${version}" \
+            -t "ghcr.io/kevinwang15/outpost:v2" \
+            -t "ghcr.io/kevinwang15/outpost:latest" \
+            "${refs[@]}"
+      - name: Inspect published manifest
+        run: docker buildx imagetools inspect ghcr.io/kevinwang15/outpost:latest

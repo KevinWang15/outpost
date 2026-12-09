@@ -66,7 +66,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 tempfile = "3"
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-gpui_apple = { git = "https://github.com/KevinWang15/gpui", rev = "cbe66ce554a5486a5ec712f7ec9379805f104257", features = ["font-kit"] }
+gpui_apple = { git = "https://github.com/KevinWang15/gpui", rev = "e3dc27ad0a3f1be816152d6eb906bc15bc51ca80", features = ["font-kit"] }
 
 # The system's web view, for HTML and PDF previews (the `web_view` cfg in build.rs).
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]

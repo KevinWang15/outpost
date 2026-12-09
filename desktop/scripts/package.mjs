@@ -109,6 +109,24 @@ try {
     const plist = await readFile(join(desktop, 'packaging', 'Info.plist'), 'utf8')
     const info = plist.replace('@BUNDLE_ID@', allInOne ? 'dev.outpost.all-in-one' : 'dev.outpost.desktop')
     await writeFile(join(contents, 'Info.plist'), info.replaceAll('@VERSION@', version))
+    if (allInOne) {
+      // Ad-hoc sign nested Mach-O binaries before signing the app bundle so `codesign --verify --deep --strict`
+      // succeeds on Intel Macs too (where ld does not ad-hoc sign x86_64 binaries automatically).
+      run('codesign', ['--force', '--sign', '-', join(res, 'outpost-server')])
+      const darwinAssets = new Set(['outpost-terminal-darwin-arm64', 'outpost-terminal-darwin-x64'])
+      for (const name of darwinAssets) {
+        run('codesign', ['--force', '--sign', '-', join(res, 'machine-assets', name)])
+      }
+      const manifestPath = join(res, 'machine-assets', 'SHA256SUMS')
+      const manifestLines = (await readFile(manifestPath, 'utf8')).split(/\r?\n/).filter(Boolean)
+      const updated = []
+      for (const line of manifestLines) {
+        const [digest, name] = line.split('  ')
+        const nextDigest = darwinAssets.has(name) ? await sha256File(join(res, 'machine-assets', name)) : digest
+        updated.push(`${nextDigest}  ${name}\n`)
+      }
+      await writeFile(manifestPath, updated.join(''))
+    }
     run('codesign', ['--force', '--sign', '-', app])
     const base = join(output, `${assetName}-${version}-mac-${process.arch}`)
     run('ditto', ['-c', '-k', '--keepParent', app, base + '.zip'])

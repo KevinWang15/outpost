@@ -4,6 +4,7 @@
 //! Local + Hosted parity, true streaming 256 MiB session file transfers, 6-target machine asset
 //! installers, and zero-copy terminal brokering.
 
+mod account_mail;
 pub mod activity_bus;
 pub mod app;
 pub mod auth;

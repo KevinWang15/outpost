@@ -51,6 +51,14 @@ CREATE TABLE IF NOT EXISTS account_tokens (
 );
 CREATE INDEX IF NOT EXISTS idx_account_tokens_user_purpose ON account_tokens(user_id, purpose);
 
+CREATE TABLE IF NOT EXISTS account_mail_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT NOT NULL,
+    purpose TEXT NOT NULL CHECK(purpose IN ('verify', 'reset')),
+    requested_at INTEGER NOT NULL,
+    lease_until INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS desktop_logins (
     id TEXT PRIMARY KEY,
     token_hash TEXT NOT NULL UNIQUE,

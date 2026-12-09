@@ -209,6 +209,160 @@ async fn request_guard_installers_spa_and_supervisor_lock() {
 }
 
 #[tokio::test]
+async fn recovery_acknowledges_requests_while_the_mail_provider_is_blocked() {
+    use axum::{Json, Router, routing::post};
+    use outpost_server::auth::AccountMailer;
+    use tokio::sync::{Notify, mpsc};
+    use tokio::time::timeout;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let webhook = format!("http://{}/mail", listener.local_addr().unwrap());
+    let (sent, mut mail) = mpsc::unbounded_channel();
+    let release = Arc::new(Notify::new());
+    let gate = release.clone();
+    let router = Router::new().route(
+        "/mail",
+        post(move |Json(message): Json<Value>| {
+            let gate = gate.clone();
+            let sent = sent.clone();
+            async move {
+                sent.send(message).unwrap();
+                gate.notified().await;
+                StatusCode::NO_CONTENT
+            }
+        }),
+    );
+    let provider = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let env = HashMap::new();
+    let deployment = Arc::new(
+        Deployment::open_hosted(
+            tmp.path().join("data"),
+            "http://127.0.0.1:6620",
+            Some(false),
+            Some(Some(AccountMailer::Webhook {
+                client: http.clone(),
+                url: webhook,
+                secret: None,
+                from: None,
+            })),
+            &env,
+        )
+        .await
+        .unwrap(),
+    );
+    let known = "registered@example.invalid";
+    let pending = "pending@example.invalid";
+    let missing = "missing@example.invalid";
+    for email in [known, pending] {
+        deployment
+            .db
+            .create_user(email.into(), "Test".into(), "unused".into())
+            .await
+            .unwrap();
+    }
+    // Simulate a request persisted before a server restart.
+    deployment.db.write(move |db| {
+        db.execute("UPDATE users SET verified_at=created_at WHERE email=?1", [known])?;
+        db.execute("INSERT INTO account_mail_requests(email,purpose,requested_at) VALUES (?1,'reset',?2)",
+            rusqlite::params![known, outpost_server::signed::now_ms()])?;
+        Ok(())
+    }).await.unwrap();
+    let state = AppState::new(AppOptions {
+        deployment,
+        env,
+        trust_proxy: TrustProxy::default(),
+        multiplex: false,
+        client_dir: None,
+        start_initial_local_setup: false,
+    })
+    .await
+    .unwrap();
+    let (addr, server) = spawn_server(state.clone()).await;
+    let url = format!("http://{addr}/api/auth");
+    let post = |path: &str, body: Value| {
+        http.post(format!("{url}/{path}"))
+            .header("x-outpost-request", "1")
+            .json(&body)
+            .send()
+    };
+    let guard = Duration::from_secs(5);
+    let first = timeout(guard, mail.recv()).await.unwrap().unwrap();
+    assert_eq!(first["to"], known);
+    assert_eq!(first["purpose"], "reset");
+
+    for (path, addresses) in [
+        ("forgot-password", vec![known, missing]),
+        ("resend-verification", vec![pending, missing, known]),
+    ] {
+        let mut replies = Vec::new();
+        for email in addresses {
+            let reply = timeout(guard, post(path, json!({"email": email})))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(reply.status(), StatusCode::OK);
+            let body: Value = reply.json().await.unwrap();
+            assert_eq!(body.as_object().unwrap().len(), 1);
+            assert!(body["message"].is_string());
+            replies.push(body);
+        }
+        assert!(replies.windows(2).all(|pair| pair[0] == pair[1]));
+    }
+
+    for (recipient, purpose, path) in [
+        (known, "reset", "reset-password"),
+        (pending, "verify", "verify-email"),
+    ] {
+        release.notify_one();
+        let msg = timeout(guard, mail.recv()).await.unwrap().unwrap();
+        assert_eq!(msg["purpose"], purpose);
+        assert_eq!(msg["to"], recipient);
+        let link = url::Url::parse(msg["link"].as_str().unwrap()).unwrap();
+        let token = link
+            .query_pairs()
+            .find(|(k, _)| k == "token")
+            .unwrap()
+            .1
+            .into_owned();
+        let body = if purpose == "reset" {
+            json!({"token":token,"password":"new-test-password"})
+        } else {
+            json!({"token":token})
+        };
+        assert_eq!(post(path, body).await.unwrap().status(), StatusCode::OK);
+    }
+    release.notify_one();
+    timeout(guard, async {
+        loop {
+            let count: i64 = state
+                .deployment
+                .db
+                .read(|db| {
+                    Ok(
+                        db.query_row("SELECT count(*) FROM account_mail_requests", [], |r| {
+                            r.get(0)
+                        })?,
+                    )
+                })
+                .await
+                .unwrap();
+            if count == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(mail.try_recv().is_err());
+    state.close().await;
+    server.await.unwrap();
+    provider.abort();
+}
+
+#[tokio::test]
 async fn hosted_auth_ssh_keygen_pkce_and_desktop_sse_work() {
     let tmp = tempfile::tempdir().unwrap();
     let mut env: HashMap<String, String> = std::env::vars().collect();

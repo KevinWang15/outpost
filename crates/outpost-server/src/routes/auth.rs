@@ -1,9 +1,8 @@
 //! Authentication & Hosted account routes (`/api/auth/*`, `/api/account/*`).
 
+use crate::account_mail::issue_link;
 use crate::app::{respond, AppState, ClientIp};
-use crate::auth::{
-    build_account_email, hash_password, verify_password, SESSION_COOKIE,
-};
+use crate::auth::{hash_password, verify_password, SESSION_COOKIE};
 use crate::db::{random_token_b64url, sha256_hex};
 use crate::error::{ServerError, ServerResult};
 use crate::loopback::parse_cookies;
@@ -20,7 +19,6 @@ use outpost_protocol::validate::{is_base64url_43, is_valid_name};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::net::IpAddr;
-use url::Url;
 use uuid::Uuid;
 
 pub fn router() -> Router<AppState> {
@@ -151,44 +149,6 @@ async fn issue_web_cookie(
     Ok(())
 }
 
-async fn deliver_account_link(
-    state: &AppState,
-    user: &AccountUser,
-    purpose: &'static str,
-) -> ServerResult<(bool, Option<String>)> {
-    let hosted = state
-        .deployment
-        .hosted()
-        .ok_or_else(|| ServerError::not_found("Not found"))?;
-    let token = random_token_b64url();
-    let ttl = if purpose == "verify" { 24 * 60 * 60_000 } else { 60 * 60_000 };
-    state
-        .deployment
-        .db
-        .issue_account_token(
-            user.id.clone(),
-            purpose,
-            sha256_hex(token.as_bytes()),
-            now_ms() + ttl,
-        )
-        .await?;
-    let path = if purpose == "verify" { "/verify-email" } else { "/reset-password" };
-    let mut url: Url = hosted
-        .public_url
-        .join(path)
-        .map_err(|e| ServerError::internal(e.to_string()))?;
-    url.query_pairs_mut().append_pair("token", &token);
-    let href: String = url.into();
-    let Some(ref mailer) = hosted.mailer else {
-        return Ok((true, Some(href)));
-    };
-    let msg = build_account_email(&user.name, &user.email, &href, purpose);
-    match mailer.send(&msg).await {
-        Ok(()) => Ok((true, None)),
-        Err(_) => Ok((false, None)),
-    }
-}
-
 async fn get_session(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let res: ServerResult<Value> = async {
         let user = state.deployment.session_user_from_headers(&headers).await?;
@@ -212,16 +172,18 @@ async fn signup(
     Json(body): Json<SignupBody>,
 ) -> Response {
     let res: ServerResult<(StatusCode, Json<Value>)> = async {
-        if state.deployment.mode() != DeploymentMode::Hosted {
-            return Err(ServerError::not_found("Not found"));
-        }
+        let hosted = state.deployment.hosted().ok_or_else(|| ServerError::not_found("Not found"))?;
         rate_limit_auth(&state, "signup", ip, Some(&body.email))?;
         let email = normalize_email(&body.email)?;
         let name = normalize_name(&body.name)?;
         check_new_password(&body.password)?;
         let hash = hash_password(&body.password).await?;
         let user = state.deployment.db.create_user(email.clone(), name, hash).await?;
-        let (delivered, dev_url) = deliver_account_link(&state, &user, "verify").await?;
+        let link = issue_link(&state.deployment, &user, "verify").await?;
+        let (delivered, dev_url) = match &hosted.mailer {
+            Some(mailer) => (mailer.send(&link).await.is_ok(), None),
+            None => (true, Some(link.link)),
+        };
         let message = if delivered {
             "Account created. Check your email to verify it before signing in."
         } else {
@@ -339,21 +301,8 @@ async fn resend_verification(
         }
         rate_limit_auth(&state, "resend", ip, Some(&body.email))?;
         let email = normalize_email(&body.email)?;
-        let user = state.deployment.db.user_by_email(email).await?;
-        let mut dev_url = None;
-        if let Some(u) = user
-            && u.user.email_verified_at.is_none()
-        {
-            let (_, url) = deliver_account_link(&state, &u.user, "verify").await?;
-            dev_url = url;
-        }
-        let mut resp = json!({
-            "message": "If an unverified account exists, a new verification link has been sent."
-        });
-        if let Some(u) = dev_url {
-            resp["devUrl"] = Value::String(u);
-        }
-        Ok(Json(resp))
+        state.account_mail.enqueue(email, "verify").await?;
+        Ok(Json(json!({ "message": "If an unverified account exists, check your email for a verification link." })))
     }
     .await;
     respond(&state, res)
@@ -414,19 +363,8 @@ async fn forgot_password(
         }
         rate_limit_auth(&state, "forgot", ip, Some(&body.email))?;
         let email = normalize_email(&body.email)?;
-        let user = state.deployment.db.user_by_email(email).await?;
-        let mut dev_url = None;
-        if let Some(u) = user {
-            let (_, url) = deliver_account_link(&state, &u.user, "reset").await?;
-            dev_url = url;
-        }
-        let mut resp = json!({
-            "message": "If an account exists, a password reset link has been sent."
-        });
-        if let Some(u) = dev_url {
-            resp["devUrl"] = Value::String(u);
-        }
-        Ok(Json(resp))
+        state.account_mail.enqueue(email, "reset").await?;
+        Ok(Json(json!({ "message": "If an account exists, check your email for a password reset link." })))
     }
     .await;
     respond(&state, res)

@@ -1,6 +1,7 @@
 //! Central `AppState`, `AppOptions`, request-guard middleware (Host/Origin/CSRF/CSP/5xx redaction),
 //! static frontend asset serving (`rust-embed` + `--client-dir` override + `pages.json` SPA fallback).
 
+use crate::account_mail::AccountMailQueue;
 use crate::activity_bus::ActivityBus;
 use crate::auth::{Deployment, DesktopAccess, Owner};
 use crate::chat::{is_chat_agent_tool, ChatHub, ChatServer};
@@ -200,6 +201,7 @@ pub struct AppState {
     pub trust_proxy: Arc<TrustProxy>,
     pub multiplex_dir: Option<PathBuf>,
     pub client_dir: Option<PathBuf>,
+    pub(crate) account_mail: AccountMailQueue,
     pub auth_limits: Arc<RateLimit>,
     pub desktop_limits: Arc<RateLimit>,
     pub enroll_limits: Arc<RateLimit>,
@@ -314,7 +316,9 @@ impl AppState {
             });
         }
 
+        let account_mail = AccountMailQueue::start(deployment.clone(), shutdown.clone());
         let state = Self {
+            account_mail,
             deployment,
             desktop,
             machines,

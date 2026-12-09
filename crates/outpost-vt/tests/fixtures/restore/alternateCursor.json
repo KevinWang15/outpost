@@ -1,0 +1,58 @@
+{
+  "events": [
+    {
+      "event": "reset",
+      "pane": 1,
+      "cols": 20,
+      "rows": 6
+    },
+    {
+      "event": "output",
+      "pane": 1,
+      "data": "YmVmb3JlDQptb3Jl"
+    },
+    {
+      "event": "output",
+      "pane": 1,
+      "data": "G1s/NmwbWzNnG1sxOzFIG0gbWzE7OUgbSBtbMTsxN0gbSBtbMTs2chtbMjs1SBtbMG0bNxtbMjs1SBtbMG0="
+    },
+    {
+      "event": "cursor",
+      "pane": 1,
+      "x": 4,
+      "y": 1
+    },
+    {
+      "event": "output",
+      "pane": 1,
+      "data": "G1s/MTA0OWgbW0gNChtbNEN4eHh4eHh4eHh4eHh4eHh4eHh4eA=="
+    },
+    {
+      "event": "output",
+      "pane": 1,
+      "data": "G1s/NmwbWzNnG1sxOzFIG0gbWzE7OUgbSBtbMTsxN0gbSBtbMTs2chtbMTsxSBtbMG0bNxtbMzs1SBtbMG0="
+    },
+    {
+      "event": "cursor",
+      "pane": 1,
+      "x": 4,
+      "y": 2
+    },
+    {
+      "event": "output",
+      "pane": 1,
+      "data": "G1s/MjVo"
+    },
+    {
+      "event": "barrier",
+      "pane": 1,
+      "seq": 1
+    },
+    {
+      "event": "barrier",
+      "pane": 1,
+      "seq": 2
+    }
+  ],
+  "scrollback": null
+}

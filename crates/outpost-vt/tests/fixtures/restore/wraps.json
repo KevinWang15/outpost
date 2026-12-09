@@ -1,0 +1,42 @@
+{
+  "events": [
+    {
+      "event": "reset",
+      "pane": 1,
+      "cols": 20,
+      "rows": 14
+    },
+    {
+      "event": "output",
+      "pane": 1,
+      "data": "YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhDQpiYmJiYmJiYmJiYmJiYmJiYmJiYg0KG1s0NG1kZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkG1swbQ0KZWVlZWVlZWVlZWVlZWVlG1s0Q2ZnDQobWzQzbWhoaGhoaGhoaGhoaGhoaGhoaGhoLRtbMUQbWzFYG1swbWlpaQ0KampqampqampqampqampqampqamprDQpsbGxsbGxsbGxsbGxsbC0tLS0tLS0bWzFEG1sxWBtbQRtbMTRDG1s2WBtbMTREG1tCbA0KbW1tbW1tbW1tbW1tbW1tbW1tbeeVjA0Kbm5ubm5ubm5ubm5ubm5ubm5ubm4="
+    },
+    {
+      "event": "output",
+      "pane": 1,
+      "data": "G1s/NmwbWzNnG1sxOzFIG0gbWzE7OUgbSBtbMTsxN0gbSBtbMTsxNHIbWzE7MUgbWzBtGzcbWzE0OzIwSBtbMG0="
+    },
+    {
+      "event": "cursor",
+      "pane": 1,
+      "x": 20,
+      "y": 13
+    },
+    {
+      "event": "output",
+      "pane": 1,
+      "data": "G1s/MjVo"
+    },
+    {
+      "event": "barrier",
+      "pane": 1,
+      "seq": 1
+    },
+    {
+      "event": "barrier",
+      "pane": 1,
+      "seq": 2
+    }
+  ],
+  "scrollback": null
+}

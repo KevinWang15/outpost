@@ -1,0 +1,42 @@
+{
+  "events": [
+    {
+      "event": "reset",
+      "pane": 1,
+      "cols": 20,
+      "rows": 4
+    },
+    {
+      "event": "output",
+      "pane": 1,
+      "data": "G1szMW1yZWQbWzBt"
+    },
+    {
+      "event": "output",
+      "pane": 1,
+      "data": "G1s/NmwbWzNnG1sxOzFIG0gbWzE7OUgbSBtbMTsxN0gbSBtbMTs0chtbMTsxSBtbMG0bNxtbMTs0SBtbMG0="
+    },
+    {
+      "event": "cursor",
+      "pane": 1,
+      "x": 3,
+      "y": 0
+    },
+    {
+      "event": "output",
+      "pane": 1,
+      "data": "G1s/MjVoG100OzE7cmdiOmZmLzAwLzAwG1wbXTQ7MjAwO3JnYjoxMi8zNC81NhtcG10xMDtyZ2I6YWEvYmIvY2MbXBtdMTE7cmdiOjAxLzAyLzAzG1wbXTEyO3JnYjpmZS9kYy9iYRtc"
+    },
+    {
+      "event": "barrier",
+      "pane": 1,
+      "seq": 1
+    },
+    {
+      "event": "barrier",
+      "pane": 1,
+      "seq": 2
+    }
+  ],
+  "scrollback": null
+}

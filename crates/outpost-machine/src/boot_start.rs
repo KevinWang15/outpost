@@ -4,7 +4,9 @@
 //! - Windows: Startup folder shortcut (`Outpost Machine.lnk`).
 
 use crate::error::{MachineError, MachineResult};
-use crate::state::{ensure_private_dir, shell_quote, write_file_atomic, StateDir};
+#[cfg(unix)]
+use crate::state::shell_quote;
+use crate::state::{ensure_private_dir, write_file_atomic, StateDir};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 

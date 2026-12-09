@@ -2,6 +2,7 @@
 //! `.cmd` npm-shim unwrapping (zero `/bin/ps` on Linux, zero `bun:ffi`, zero PowerShell WMI).
 
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, PartialEq, Eq)]

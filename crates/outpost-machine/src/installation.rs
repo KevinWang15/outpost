@@ -496,7 +496,7 @@ mod tests {
     #[tokio::test]
     async fn ssh_enrollment_authorization_and_unenroll_work() {
         let tmp = tempfile::tempdir().unwrap();
-        let state = StateDir::from_path(tmp.path());
+        let state = StateDir::from_path(tmp.path().join(".outpost"));
         let sock = format!("run/node-{}.sock", "a".repeat(32));
         assert!(read_installation(&state).unwrap().is_none());
 

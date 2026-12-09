@@ -2,7 +2,9 @@
 //! on Windows) + framed control request/reply helpers.
 
 use crate::error::{MachineError, MachineResult};
-use crate::state::{ensure_private_dir, StateDir};
+#[cfg(unix)]
+use crate::state::ensure_private_dir;
+use crate::state::StateDir;
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 use futures_util::{SinkExt, StreamExt};
 use outpost_protocol::frame::{Frame, FrameKind, FRAME_HEADER_LEN, MAX_FRAME_BYTES};

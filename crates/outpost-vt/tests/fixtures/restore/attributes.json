@@ -1,0 +1,114 @@
+{
+  "events": [
+    {
+      "event": "reset",
+      "pane": 1,
+      "cols": 60,
+      "rows": 10
+    },
+    {
+      "event": "output",
+      "pane": 1,
+      "data": "G1sxbWJvbGQbWzBtIBtbMm1kaW0bWzBtIBtbM21pdGFsaWMbWzBtIBtbNG11bmRlchtbMG0gG1s1bWJsaW5rG1swbSAbWzdtaW52ZXJzZRtbMG0gG1s4bWhpZGRlbhtbMG0gG1s5bXN0cmlrZRtbMG0gG1s1M21vdmVyG1swbSAbWzE7NDszOzltYWxsDQobWzIyOzIzOzI5bWN1cmx5G1swbSBjb2xvcmVkIHVuZGVybGluZSAbWzRtZG91YmxlDQpmZyB1bmRlcmxpbmUgdGhlbiBsaW5rZWQNChtbMzE7NDQ7MTsyNG1jb21ibxtbMG0gcGxhaW4gG1szMjs3bXJldhtbMUEbWzExRBtbMzU7Mjc7MW0="
+    },
+    {
+      "event": "output",
+      "pane": 1,
+      "data": "G1s/NmwbWzNnG1sxOzFIG0gbWzE7OUgbSBtbMTsxN0gbSBtbMTsyNUgbSBtbMTszM0gbSBtbMTs0MUgbSBtbMTs0OUgbSBtbMTs1N0gbSBtbMTsxMHIbWzE7MUgbWzBtGzcbWzM7NUgbWzA7MTszODs1OzVt"
+    },
+    {
+      "event": "links",
+      "pane": 1,
+      "cells": [
+        [
+          2,
+          13,
+          "1",
+          "https://example.com/u"
+        ],
+        [
+          2,
+          14,
+          "1",
+          "https://example.com/u"
+        ],
+        [
+          2,
+          15,
+          "1",
+          "https://example.com/u"
+        ],
+        [
+          2,
+          16,
+          "1",
+          "https://example.com/u"
+        ],
+        [
+          2,
+          17,
+          "1",
+          "https://example.com/u"
+        ],
+        [
+          2,
+          18,
+          "1",
+          "https://example.com/u"
+        ],
+        [
+          2,
+          19,
+          "1",
+          "https://example.com/u"
+        ],
+        [
+          2,
+          20,
+          "1",
+          "https://example.com/u"
+        ],
+        [
+          2,
+          21,
+          "1",
+          "https://example.com/u"
+        ],
+        [
+          2,
+          22,
+          "1",
+          "https://example.com/u"
+        ],
+        [
+          2,
+          23,
+          "1",
+          "https://example.com/u"
+        ]
+      ]
+    },
+    {
+      "event": "cursor",
+      "pane": 1,
+      "x": 4,
+      "y": 2
+    },
+    {
+      "event": "output",
+      "pane": 1,
+      "data": "G1s/MjVo"
+    },
+    {
+      "event": "barrier",
+      "pane": 1,
+      "seq": 1
+    },
+    {
+      "event": "barrier",
+      "pane": 1,
+      "seq": 2
+    }
+  ],
+  "scrollback": null
+}

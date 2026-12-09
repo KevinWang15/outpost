@@ -264,12 +264,12 @@ impl JsonRpcProcess {
         self.reader_task.abort();
         drop(self.client);
         let _ = tokio::time::timeout(Duration::from_millis(200), self.writer_task).await;
-        let pid = self.child.id();
+        let _pid = self.child.id();
         if let Ok(Ok(_)) = tokio::time::timeout(Duration::from_secs(2), self.child.wait()).await {
             return;
         }
         #[cfg(unix)]
-        if let Some(p) = pid {
+        if let Some(p) = _pid {
             unsafe {
                 libc::kill(-(p as libc::pid_t), libc::SIGKILL);
             }

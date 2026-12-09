@@ -305,7 +305,7 @@ pub fn sync_directory(dir: &Path) {
 }
 
 /// Atomically replace `path` with `data` using a sibling temp file, fsync, and rename.
-pub fn write_file_atomic(path: &Path, data: &[u8], mode: u32) -> MachineResult<()> {
+pub fn write_file_atomic(path: &Path, data: &[u8], _mode: u32) -> MachineResult<()> {
     let parent = path
         .parent()
         .ok_or_else(|| MachineError::internal("Cannot write file without parent directory."))?;
@@ -314,7 +314,7 @@ pub fn write_file_atomic(path: &Path, data: &[u8], mode: u32) -> MachineResult<(
     let mut opts = OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
-    opts.mode(mode);
+    opts.mode(_mode);
     let write_res = (|| -> std::io::Result<()> {
         let mut file = opts.open(&tmp)?;
         file.write_all(data)?;

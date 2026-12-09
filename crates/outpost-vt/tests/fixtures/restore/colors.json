@@ -1,0 +1,42 @@
+{
+  "events": [
+    {
+      "event": "reset",
+      "pane": 1,
+      "cols": 70,
+      "rows": 12
+    },
+    {
+      "event": "output",
+      "pane": 1,
+      "data": "G1szMG1rG1szMW1yG1szMm1nG1szM215G1szNG1iG1szNW1tG1szNm1jG1szN213G1s5MG1LG1s5MW1SG1s5Mm1HG1s5M21ZG1s5NG1CG1s5NW1NG1s5Nm1DG1s5N21XDQobWzM5OzQwbTAbWzQxbTEbWzQybTIbWzQzbTMbWzQ0bTQbWzQ1bTUbWzQ2bTYbWzQ3bTcbWzEwMG04G1sxMDFtORtbMTAybUEbWzEwM21CG1sxMDRtQxtbMTA1bUQbWzEwNm1FG1sxMDdtRhtbMG0NChtbMzg7NTsxNm0xNiAbWzM4OzU7MjA4bTIwOCAbWzM4OzU7MjU1bTI1NSAbWzQ4OzU7MTdtIGJnMTcgG1s0ODs1OzIzMm0gYmcyMzIgG1swbQ0KG1szODsyOzEwOzIwOzMwbXJnYiAbWzQ4OzI7MjAwOzEwMDs1MG1yZ2IgYmcbWzM4OzI7MDswOzBtIGJsYWNrIG9uIHJnYhtbMG0NChtbNDFtICAgIBtbMG0gIGdhcCAgG1s0Mm0gIBtbMG0NChtbNDRtYmx1ZSB0byB0aGUgZW5kG1s1NVgNChtbNDNtG1s3MFgNChtbMG1sZWZ0G1sxMENyaWdodCAgYWZ0ZXIbWzFCG1syNkQbWzQ4OzU7OTlt"
+    },
+    {
+      "event": "output",
+      "pane": 1,
+      "data": "G1s/NmwbWzNnG1sxOzFIG0gbWzE7OUgbSBtbMTsxN0gbSBtbMTsyNUgbSBtbMTszM0gbSBtbMTs0MUgbSBtbMTs0OUgbSBtbMTs1N0gbSBtbMTs2NUgbSBtbMTsxMnIbWzE7MUgbWzBtGzcbWzk7MUgbWzA7NDg7NTs5OW0="
+    },
+    {
+      "event": "cursor",
+      "pane": 1,
+      "x": 0,
+      "y": 8
+    },
+    {
+      "event": "output",
+      "pane": 1,
+      "data": "G1s/MjVo"
+    },
+    {
+      "event": "barrier",
+      "pane": 1,
+      "seq": 1
+    },
+    {
+      "event": "barrier",
+      "pane": 1,
+      "seq": 2
+    }
+  ],
+  "scrollback": null
+}

@@ -10,10 +10,11 @@ use crate::installation::install_helper_scripts;
 use crate::providers::{resolve_provider_tls_env, session_provider};
 use crate::proxies::session_proxy;
 use crate::sessions::switch_conversation_in_list;
+#[cfg(unix)]
 use crate::ssh_bridge::install_ssh_helpers;
-use crate::state::{
-    ensure_private_dir, shell_join, shell_quote, validate_shell_args, which, StateDir,
-};
+#[cfg(unix)]
+use crate::state::{shell_join, shell_quote};
+use crate::state::{ensure_private_dir, validate_shell_args, which, StateDir};
 use outpost_protocol::harness::{args_select_session, DriverKind};
 use outpost_protocol::session::McpServer;
 use outpost_protocol::terminal::Scrollback;

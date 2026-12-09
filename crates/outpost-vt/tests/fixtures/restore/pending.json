@@ -1,0 +1,42 @@
+{
+  "events": [
+    {
+      "event": "reset",
+      "pane": 1,
+      "cols": 10,
+      "rows": 4
+    },
+    {
+      "event": "output",
+      "pane": 1,
+      "data": "MDEyMzQ1Njc4OQ=="
+    },
+    {
+      "event": "output",
+      "pane": 1,
+      "data": "G1s/NmwbWzNnG1sxOzFIG0gbWzE7OUgbSBtbMTs0chtbMTsxSBtbMG0bNxtbMTsxMEgbWzBt"
+    },
+    {
+      "event": "cursor",
+      "pane": 1,
+      "x": 10,
+      "y": 0
+    },
+    {
+      "event": "output",
+      "pane": 1,
+      "data": "G1s/MjVo"
+    },
+    {
+      "event": "barrier",
+      "pane": 1,
+      "seq": 1
+    },
+    {
+      "event": "barrier",
+      "pane": 1,
+      "seq": 2
+    }
+  ],
+  "scrollback": null
+}

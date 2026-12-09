@@ -307,7 +307,7 @@ mod tests {
     #[tokio::test]
     async fn provider_crud_enforces_uniqueness_and_keeps_secret_on_edit() {
         let tmp = tempfile::tempdir().unwrap();
-        let state = StateDir::from_path(tmp.path());
+        let state = StateDir::from_path(tmp.path().join(".outpost"));
         let saved = save_provider(
             &state,
             ProviderInput {

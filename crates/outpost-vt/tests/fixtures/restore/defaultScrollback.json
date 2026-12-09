@@ -1,0 +1,42 @@
+{
+  "events": [
+    {
+      "event": "reset",
+      "pane": 1,
+      "cols": 16,
+      "rows": 4
+    },
+    {
+      "event": "output",
+      "pane": 1,
+      "data": "cm93IDANCnJvdyAxDQpyb3cgMg0Kcm93IDMNCnJvdyA0DQpyb3cgNQ0Kcm93IDYNCnJvdyA3DQpyb3cgOA0Kcm93IDkNCnJvdyAxMA0Kcm93IDExDQpyb3cgMTINCnJvdyAxMw0Kcm93IDE0DQpyb3cgMTUNCnJvdyAxNg0Kcm93IDE3DQpyb3cgMTgNCnJvdyAxOQ0Kcm93IDIwDQpyb3cgMjENCnJvdyAyMg0Kcm93IDIzDQpyb3cgMjQNCnJvdyAyNQ0Kcm93IDI2DQpyb3cgMjcNCnJvdyAyOA0Kcm93IDI5DQobWzQ0bWJsdWUbWzEyWA=="
+    },
+    {
+      "event": "output",
+      "pane": 1,
+      "data": "G1s/NmwbWzNnG1sxOzFIG0gbWzE7OUgbSBtbMTs0chtbMTsxSBtbMG0bNxtbNDs1SBtbMDs0ODs1OzRt"
+    },
+    {
+      "event": "cursor",
+      "pane": 1,
+      "x": 4,
+      "y": 3
+    },
+    {
+      "event": "output",
+      "pane": 1,
+      "data": "G1s/MjVo"
+    },
+    {
+      "event": "barrier",
+      "pane": 1,
+      "seq": 1
+    },
+    {
+      "event": "barrier",
+      "pane": 1,
+      "seq": 2
+    }
+  ],
+  "scrollback": null
+}

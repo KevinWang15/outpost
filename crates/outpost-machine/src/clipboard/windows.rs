@@ -21,9 +21,11 @@ use windows_sys::Win32::System::DataExchange::{
 use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetWindowLongPtrW,
-    PeekMessageW, RegisterClassW, SetWindowLongPtrW, TranslateMessage, CF_DIB, GWLP_USERDATA,
-    HWND_MESSAGE, MSG, PM_REMOVE, WM_RENDERALLFORMATS, WM_RENDERFORMAT, WNDCLASSW,
+    PeekMessageW, RegisterClassW, SetWindowLongPtrW, TranslateMessage, GWLP_USERDATA, HWND_MESSAGE,
+    MSG, PM_REMOVE, WM_RENDERALLFORMATS, WM_RENDERFORMAT, WNDCLASSW,
 };
+
+const CF_DIB: u32 = 8;
 
 struct DelayedState {
     png: Vec<u8>,
@@ -72,42 +74,46 @@ fn encode_cf_dib(png: &[u8]) -> MachineResult<Vec<u8>> {
 }
 
 unsafe fn set_global_clipboard_bytes(format: u32, bytes: &[u8]) -> bool {
-    let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
-    if hmem.is_null() {
-        return false;
+    unsafe {
+        let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
+        if hmem.is_null() {
+            return false;
+        }
+        let ptr = GlobalLock(hmem);
+        if ptr.is_null() {
+            return false;
+        }
+        ptr::copy_nonoverlapping(bytes.as_ptr(), ptr.cast::<u8>(), bytes.len());
+        GlobalUnlock(hmem);
+        !SetClipboardData(format, hmem).is_null()
     }
-    let ptr = GlobalLock(hmem);
-    if ptr.is_null() {
-        return false;
-    }
-    ptr::copy_nonoverlapping(bytes.as_ptr(), ptr.cast::<u8>(), bytes.len());
-    GlobalUnlock(hmem);
-    !SetClipboardData(format, hmem).is_null()
 }
 
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    let state_ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const DelayedState;
-    if !state_ptr.is_null() {
-        let st = &*state_ptr;
-        if msg == WM_RENDERFORMAT {
-            let fmt = wparam as u32;
-            if fmt == st.png_format && set_global_clipboard_bytes(st.png_format, &st.png) {
-                st.was_read.store(true, Ordering::SeqCst);
-            } else if fmt == u32::from(CF_DIB) && set_global_clipboard_bytes(u32::from(CF_DIB), &st.dib) {
-                st.was_read.store(true, Ordering::SeqCst);
+    unsafe {
+        let state_ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const DelayedState;
+        if !state_ptr.is_null() {
+            let st = &*state_ptr;
+            if msg == WM_RENDERFORMAT {
+                let fmt = wparam as u32;
+                if fmt == st.png_format && set_global_clipboard_bytes(st.png_format, &st.png) {
+                    st.was_read.store(true, Ordering::SeqCst);
+                } else if fmt == CF_DIB && set_global_clipboard_bytes(CF_DIB, &st.dib) {
+                    st.was_read.store(true, Ordering::SeqCst);
+                }
+                return 0;
             }
-            return 0;
-        }
-        if msg == WM_RENDERALLFORMATS {
-            if OpenClipboard(hwnd) != 0 {
-                let _ = set_global_clipboard_bytes(st.png_format, &st.png);
-                let _ = set_global_clipboard_bytes(u32::from(CF_DIB), &st.dib);
-                CloseClipboard();
+            if msg == WM_RENDERALLFORMATS {
+                if OpenClipboard(hwnd) != 0 {
+                    let _ = set_global_clipboard_bytes(st.png_format, &st.png);
+                    let _ = set_global_clipboard_bytes(CF_DIB, &st.dib);
+                    CloseClipboard();
+                }
+                return 0;
             }
-            return 0;
         }
+        DefWindowProcW(hwnd, msg, wparam, lparam)
     }
-    DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
 pub struct WinClipboard {
@@ -192,7 +198,7 @@ impl WinClipboard {
                 EmptyClipboard();
                 // Delayed rendering: NULL handle causes Windows to send WM_RENDERFORMAT on paste!
                 SetClipboardData(png_format, ptr::null_mut());
-                SetClipboardData(u32::from(CF_DIB), ptr::null_mut());
+                SetClipboardData(CF_DIB, ptr::null_mut());
                 CloseClipboard();
 
                 let send_res = send_key();
@@ -215,7 +221,7 @@ impl WinClipboard {
                 // Materialize both formats before destroying the owner window so subsequent pastes work.
                 if GetClipboardOwner() == hwnd && OpenClipboard(hwnd) != 0 {
                     let _ = set_global_clipboard_bytes(png_format, &png);
-                    let _ = set_global_clipboard_bytes(u32::from(CF_DIB), &dib);
+                    let _ = set_global_clipboard_bytes(CF_DIB, &dib);
                     CloseClipboard();
                 }
 

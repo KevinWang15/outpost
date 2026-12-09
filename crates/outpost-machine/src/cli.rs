@@ -14,7 +14,9 @@ use outpost_protocol::osc::{encode_open_session_osc, OpenSessionRequest};
 use outpost_protocol::session::{McpServer, SessionInput, SessionStatus};
 use outpost_protocol::validate::is_valid_env_name;
 use std::collections::{BTreeMap, HashSet};
-use std::fs::{self, OpenOptions};
+#[cfg(unix)]
+use std::fs::OpenOptions;
+use std::fs;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 

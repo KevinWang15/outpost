@@ -7,7 +7,9 @@ use crate::error::{MachineError, MachineResult};
 use crate::state::expand_home_path;
 use outpost_protocol::harness::HarnessId;
 use std::collections::BTreeMap;
-use std::io::{IsTerminal, Read, Write};
+use std::io::IsTerminal;
+#[cfg(unix)]
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug)]
@@ -383,6 +385,7 @@ pub fn run_new_session_tui(opts: TuiOptions<'_>) -> MachineResult<Option<NewSess
 
     #[cfg(not(unix))]
     {
+        let _ = opts;
         return Err(MachineError::bad_request(
             "Interactive TUI is currently Unix-only. Pass --yes on Windows.",
         ));

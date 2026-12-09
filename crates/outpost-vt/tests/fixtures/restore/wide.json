@@ -1,0 +1,42 @@
+{
+  "events": [
+    {
+      "event": "reset",
+      "pane": 1,
+      "cols": 24,
+      "rows": 10
+    },
+    {
+      "event": "output",
+      "pane": 1,
+      "data": "d2lkZSDnlYwgY2hhcnMg5Lit5paH5a2XDQplbW9qaSDwn5mCIGFuZCBlzIEgY29tYmluaW5nDQpmbGFncyDwn4e68J+HuCB6d2og8J+RqeKAjfCfkrsgZW5kDQp4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eOeVjHRhaWwNCnl5eXl5eXl5eXl5eXl5eXl5eXl5eXnkuK3mlocNChtbNDFt55WMG1s0Mm3kuK0bWzBtDQrlhajop5Llhajop5Llhajop5Llhajop5Llhajop5Llhajop5Llhajop5Llhajop5I="
+    },
+    {
+      "event": "output",
+      "pane": 1,
+      "data": "G1s/NmwbWzNnG1sxOzFIG0gbWzE7OUgbSBtbMTsxN0gbSBtbMTsxMHIbWzE7MUgbWzBtGzcbWzEwOzlIG1swbQ=="
+    },
+    {
+      "event": "cursor",
+      "pane": 1,
+      "x": 8,
+      "y": 9
+    },
+    {
+      "event": "output",
+      "pane": 1,
+      "data": "G1s/MjVo"
+    },
+    {
+      "event": "barrier",
+      "pane": 1,
+      "seq": 1
+    },
+    {
+      "event": "barrier",
+      "pane": 1,
+      "seq": 2
+    }
+  ],
+  "scrollback": null
+}

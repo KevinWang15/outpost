@@ -192,7 +192,7 @@ fn assert_terms_match(label: &str, original: &mut Screen, restored: &mut Screen)
 
 #[test]
 fn all_15_golden_restore_fixtures_round_trip_through_checkpoint_v1() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../desktop/tests/fixtures/restore");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/restore");
     let mut paths: Vec<PathBuf> = std::fs::read_dir(&dir)
         .expect("restore fixtures directory")
         .map(|e| e.unwrap().path())

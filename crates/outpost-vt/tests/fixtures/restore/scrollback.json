@@ -1,0 +1,42 @@
+{
+  "events": [
+    {
+      "event": "reset",
+      "pane": 1,
+      "cols": 30,
+      "rows": 6
+    },
+    {
+      "event": "output",
+      "pane": 1,
+      "data": "G1szMG1saW5lIDQwG1swbSAuLi4uLi4uLi4uLi4uLi4NChtbMzFtbGluZSA0MRtbMG0gLi4uLi4uLi4uLi4uLi4uLg0KG1szMm1saW5lIDQyG1swbSAuLi4uLi4uLi4uLi4uLi4uLg0KG1szM21saW5lIDQzG1swbSAuLi4uLi4uLi4uLi4uLi4uLi4NChtbMzRtbGluZSA0NBtbMG0gLi4uLi4uLi4uLi4uLi4uLi4uLg0KG1szNW1saW5lIDQ1G1swbSAuLi4uLi4uLi4uLi4uLi4uLi4uLg0KG1szNm1saW5lIDQ2G1swbSAuLi4uLi4uLi4uLi4uLi4uLi4uLi4NChtbMzdtbGluZSA0NxtbMG0gLi4uLi4uLi4uLi4uLi4uLi4uLi4uLg0KG1szMG1saW5lIDQ4G1swbSAuLi4uLi4uLi4uLi4uLi4uLi4uLi4uLg0KG1szMW1saW5lIDQ5G1swbSAuLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4NChtbMzJtbGluZSA1MBtbMG0gDQobWzMzbWxpbmUgNTEbWzBtIC4NChtbMzRtbGluZSA1MhtbMG0gLi4NChtbMzVtbGluZSA1MxtbMG0gLi4uDQobWzM2bWxpbmUgNTQbWzBtIC4uLi4NChtbMzdtbGluZSA1NRtbMG0gLi4uLi4NChtbMzBtbGluZSA1NhtbMG0gLi4uLi4uDQobWzMxbWxpbmUgNTcbWzBtIC4uLi4uLi4NChtbMzJtbGluZSA1OBtbMG0gLi4uLi4uLi4NChtbMzNtbGluZSA1ORtbMG0gLi4uLi4uLi4uDQobWzM0bWxpbmUgNjAbWzBtIC4uLi4uLi4uLi4NChtbMzVtbGluZSA2MRtbMG0gLi4uLi4uLi4uLi4NChtbMzZtbGluZSA2MhtbMG0gLi4uLi4uLi4uLi4uDQobWzM3bWxpbmUgNjMbWzBtIC4uLi4uLi4uLi4uLi4NChtbMzBtbGluZSA2NBtbMG0gLi4uLi4uLi4uLi4uLi4NChtbMzFtbGluZSA2NRtbMG0gLi4uLi4uLi4uLi4uLi4uDQobWzMybWxpbmUgNjYbWzBtIC4uLi4uLi4uLi4uLi4uLi4NChtbMzNtbGluZSA2NxtbMG0gLi4uLi4uLi4uLi4uLi4uLi4NChtbMzRtbGluZSA2OBtbMG0gLi4uLi4uLi4uLi4uLi4uLi4uDQobWzM1bWxpbmUgNjkbWzBtIC4uLi4uLi4uLi4uLi4uLi4uLi4NChtbMzZtbGluZSA3MBtbMG0gLi4uLi4uLi4uLi4uLi4uLi4uLi4NChtbMzdtbGluZSA3MRtbMG0gLi4uLi4uLi4uLi4uLi4uLi4uLi4uDQobWzMwbWxpbmUgNzIbWzBtIC4uLi4uLi4uLi4uLi4uLi4uLi4uLi4NChtbMzFtbGluZSA3MxtbMG0gLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4NChtbMzJtbGluZSA3NBtbMG0gLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uDQobWzMzbWxpbmUgNzUbWzBtIA0KG1szNG1saW5lIDc2G1swbSAuDQobWzM1bWxpbmUgNzcbWzBtIC4uDQobWzM2bWxpbmUgNzgbWzBtIC4uLg0KG1szN21saW5lIDc5G1swbSAuLi4uDQpsYXN0IHp6enp6enp6enp6enp6enp6enp6enp6enp6enp6enp6enp6enp6eno="
+    },
+    {
+      "event": "output",
+      "pane": 1,
+      "data": "G1s/NmwbWzNnG1sxOzFIG0gbWzE7OUgbSBtbMTsxN0gbSBtbMTsyNUgbSBtbMTs2chtbMTsxSBtbMG0bNxtbNjsxNkgbWzBt"
+    },
+    {
+      "event": "cursor",
+      "pane": 1,
+      "x": 15,
+      "y": 5
+    },
+    {
+      "event": "output",
+      "pane": 1,
+      "data": "G1s/MjVo"
+    },
+    {
+      "event": "barrier",
+      "pane": 1,
+      "seq": 1
+    },
+    {
+      "event": "barrier",
+      "pane": 1,
+      "seq": 2
+    }
+  ],
+  "scrollback": 40
+}

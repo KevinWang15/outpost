@@ -1032,7 +1032,7 @@ mod tests {
     #[test]
     fn machine_sqlite_round_trips_all_tables() {
         let tmp = tempfile::tempdir().unwrap();
-        let state = StateDir::from_path(tmp.path());
+        let state = StateDir::from_path(tmp.path().join(".outpost"));
         let mut db = MachineDb::open(&state).unwrap();
 
         // Installation

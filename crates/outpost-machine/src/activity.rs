@@ -298,7 +298,7 @@ mod tests {
     #[test]
     fn osc_7501_activity_latches_finished_across_idle_and_acknowledges() {
         let tmp = tempfile::tempdir().unwrap();
-        let state = StateDir::from_path(tmp.path());
+        let state = StateDir::from_path(tmp.path().join(".outpost"));
         let sid = Uuid::new_v4().to_string();
         let mut db = MachineDb::open(&state).unwrap();
         db.insert_session(

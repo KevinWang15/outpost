@@ -27,6 +27,7 @@ use crate::sessions::{
     new_session_conversation, switch_session, terminate_session, update_session,
 };
 use crate::software::{inspect_software, install_tool};
+#[cfg(unix)]
 use crate::ssh_bridge::install_ssh_helpers;
 use crate::state::{restrict_umask, StateDir};
 use crate::wsl_keepalive::WslKeepalive;

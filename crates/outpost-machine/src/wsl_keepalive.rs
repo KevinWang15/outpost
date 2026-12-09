@@ -5,7 +5,10 @@
 //! Uses a native Unix FIFO (`libc::mkfifo`) held open solely on its write end so even `SIGKILL`
 //! immediately delivers EOF to Windows `wsl.exe`.
 
-use crate::state::{ensure_private_dir, shell_quote, StateDir};
+#[cfg(target_os = "linux")]
+use crate::state::{ensure_private_dir, shell_quote};
+use crate::state::StateDir;
+#[cfg(target_os = "linux")]
 use std::path::PathBuf;
 
 pub struct WslKeepalive {

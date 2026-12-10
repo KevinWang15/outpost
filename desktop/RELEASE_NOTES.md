@@ -1,4 +1,4 @@
-# Outpost 1.0.1
+# Outpost 1.0.2
 
 Outpost is a batteries-included manager for terminal AI coding agents — built in pure Rust for low latency, native multi-threaded performance, and minimal resource usage, with zero Node.js runtime dependencies.
 
@@ -8,19 +8,18 @@ Open the app to start or reconnect to your local server on port 6620. Closing th
 
 | Platform | Bundled Outpost installer |
 | --- | --- |
-| Apple silicon Mac | `Outpost-1.0.1-mac-arm64.dmg` |
-| Intel Mac | `Outpost-1.0.1-mac-x64.dmg` |
-| Windows x64 | `Outpost-1.0.1-windows-x64.exe` |
-| Ubuntu Desktop 24.04+ | `Outpost-1.0.1-linux-amd64.run` or `Outpost-1.0.1-linux-arm64.run` |
+| Apple silicon Mac | `Outpost-1.0.2-mac-arm64.dmg` |
+| Intel Mac | `Outpost-1.0.2-mac-x64.dmg` |
+| Windows x64 | `Outpost-1.0.2-windows-x64.exe` |
+| Ubuntu Desktop 24.04+ | `Outpost-1.0.2-linux-amd64.run` or `Outpost-1.0.2-linux-arm64.run` |
 
 On macOS, open the DMG and drag Outpost into Applications. You can use `~/Applications` for a per-user installation. Both Mac editions are signed with Developer ID and notarized by Apple. ZIPs are also available.
 
 On Windows, run the installer as your regular user, then launch Outpost from Start. Windows may display a SmartScreen prompt. On Ubuntu, run `sh ./filename.run` from the download folder to install for your account. The `.deb` packages support system-wide installs.
 
-**Standalone terminal.** Choose an `Outpost-Desktop-1.0.1` download for macOS or Windows if you already have an Outpost server. The six `outpost-terminal-*` files are standalone native machine service binaries for remote machines (Linux x64/arm64 static musl, macOS arm64/x64, and Windows x64/arm64). Outpost installs these automatically. `SHA256SUMS` covers every download.
+**Standalone terminal.** Choose an `Outpost-Desktop-1.0.2` download for macOS or Windows if you already have an Outpost server. The six `outpost-terminal-*` files are standalone native machine service binaries for remote machines (Linux x64/arm64 static musl, macOS arm64/x64, and Windows x64/arm64). Outpost installs these automatically. `SHA256SUMS` covers every download.
 
-## What's new in 1.0.1
+## What's new in 1.0.2
 
-- **Bounded ONNX embedding memory usage (~5× lower RSS).** Disables ONNX Runtime's unbounded arena/memory-pattern retention on variable sequence lengths and introduces length-sorted, attention-budgeted micro-batching so history embedding stays well under ~600 MiB instead of spiking above 2.3 GiB on large backlogs.
-- **Actionable history embedding recovery & mirror fallback.** Automatically falls back from `huggingface.co` to `hf-mirror.com` with pinned SHA-256 verification on all model files, supports `HF_ENDPOINT` / custom endpoints / HTTP proxies / offline file uploads (with strict allowlist boundaries in hosted mode), and self-heals corrupt cached files.
-- **Smart auto-hiding History search UI.** Surfaces embedding errors, live model download progress, and heavy indexing backlogs (`> 1 min` estimated catch-up) at the top of the workspace, stays completely hidden during normal operation, and remains accessible anytime from the **History search** dialog in the sidebar.
+- **Complete Kitty inline-image rendering & scrollback fidelity.** Fixed Kitty (`C=1`) placements in both the Web and native Desktop terminals now render their full height across bottom-edge scroll-ins and `EL 2K` line-clear redraws (eliminating the half-black Kimi Code image bug without needing a resize), stay visible and interactive when scrolled into scrollback, preserve non-blank text and colored overlays, honor Kitty `d=a`/`d=A` vs `d=i`/`d=I` scrollback deletion scopes, and support Kitty `y=`/`h=` vertical source cropping end-to-end through Checkpoint v1.
+- **Reliable Kimi Code custom provider configuration.** Fixed Kimi session creation so 3rd-party model providers apply cleanly on first launch without pre-allocating a first-party session, validated explicit model requirements for Kimi custom providers, and surfaced the active provider and effective model across session creation, settings, and session lists.

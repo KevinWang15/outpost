@@ -104,9 +104,10 @@ pub fn acknowledge_resting(state: &StateDir, session_id: &str, completion_id: &s
     }
 }
 
-/// Keys the user typed, as opposed to automatic focus in/out reports (`\x1b[I` / `\x1b[O`).
+/// Keys or clicks the user initiated, as opposed to automatic terminal reports
+/// (focus in/out `\x1b[I`/`\x1b[O`, query replies, or passive mouse hover motion).
 pub fn is_user_input(data: &[u8]) -> bool {
-    !data.is_empty() && data != b"\x1b[I" && data != b"\x1b[O"
+    crate::delivery::is_user_input_bytes(data)
 }
 
 struct RootProgramState {

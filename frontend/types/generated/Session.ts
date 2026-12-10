@@ -7,4 +7,8 @@ import type { SessionActivity } from "./SessionActivity";
 import type { SessionConfig } from "./SessionConfig";
 import type { SessionStatus } from "./SessionStatus";
 
-export type Session = { id: string, name: string, tool: HarnessId, rootDir: string, createdAt: string, lastConnectedAt: string | null, storage: { [key in string]: string }, delivery: DeliveryMode, config: SessionConfig, conversation: string | null, conversations: Array<Conversation>, status: SessionStatus, driver: DriverKind | null, runningRevision: number | null, activity: SessionActivity, };
+export type Session = { id: string, name: string, tool: HarnessId, rootDir: string, createdAt: string, lastConnectedAt: string | null, storage: { [key in string]: string }, delivery: DeliveryMode, config: SessionConfig, conversation: string | null, conversations: Array<Conversation>, status: SessionStatus, driver: DriverKind | null, runningRevision: number | null, activity: SessionActivity, 
+/**
+ * Number of non-empty pending prompts queued in this session's TODO list.
+ */
+pendingPrompts?: number, };

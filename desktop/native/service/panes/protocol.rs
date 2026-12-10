@@ -318,7 +318,7 @@ pub enum Server {
     Geometry { cols: u16, rows: u16 },
     Clear,
     Activity(SessionActivity),
-    Deliveries(u64),
+    Deliveries { waiting: u64, reason: Option<String> },
     Result(String, Reply),
     Signal(String, Value),
     Closed(CloseReason, String),
@@ -368,7 +368,15 @@ pub fn parse_server(text: &str) -> Option<Server> {
         }
         "clear" => Server::Clear,
         "activity" => Server::Activity(parse_activity(message.get("activity")?)?),
-        "deliveries" => Server::Deliveries(message.get("waiting")?.as_u64()?),
+        "deliveries" => {
+            let waiting = message.get("waiting")?.as_u64()?;
+            let reason = message
+                .get("reason")
+                .and_then(Value::as_str)
+                .filter(|r| matches!(*r, "manual" | "busy" | "draft" | "typing"))
+                .map(str::to_owned);
+            Server::Deliveries { waiting, reason }
+        }
         "result" => {
             let id = message.get("id")?.as_str()?.to_owned();
             message.get("ok")?.as_bool()?;
@@ -516,5 +524,17 @@ mod tests {
             reply.check("Could not list session files.").unwrap_err().message,
             "Could not list session files."
         );
+        assert!(matches!(
+            parse_server(r#"{"type":"deliveries","waiting":2,"reason":"typing"}"#),
+            Some(Server::Deliveries { waiting: 2, ref reason }) if reason.as_deref() == Some("typing")
+        ));
+        assert!(matches!(
+            parse_server(r#"{"type":"deliveries","waiting":1}"#),
+            Some(Server::Deliveries { waiting: 1, reason: None })
+        ));
+        assert!(matches!(
+            parse_server(r#"{"type":"deliveries","waiting":1,"reason":"unknown"}"#),
+            Some(Server::Deliveries { waiting: 1, reason: None })
+        ));
     }
 }

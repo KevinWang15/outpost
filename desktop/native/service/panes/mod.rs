@@ -802,8 +802,8 @@ impl Pane {
         }
     }
 
-    fn on_deliveries(&mut self, waiting: u64) {
-        self.emit("deliveries", json!({ "waiting": waiting }));
+    fn on_deliveries(&mut self, waiting: u64, reason: Option<String>) {
+        self.emit("deliveries", json!({ "waiting": waiting, "reason": reason }));
     }
 
     // The pane's attachment.

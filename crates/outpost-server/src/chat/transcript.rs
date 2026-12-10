@@ -157,25 +157,53 @@ pub fn turn_files(entries: &[ChatEntry], turn: &str) -> Vec<SessionFile> {
 
 pub fn reply_text(entries: &[ChatEntry], turn: &str, limit: usize) -> String {
     let mut messages: Vec<(Option<String>, String)> = Vec::new();
+    let mut unkeyed_open = false;
     for entry in entries {
-        if let ChatEntryBody::Update { turn: Some(t), update } = &entry.body
-            && t == turn
-            && update.get("sessionUpdate").and_then(Value::as_str) == Some("agent_message_chunk")
-            && let Some(content) = update.get("content")
-            && content.get("type").and_then(Value::as_str) == Some("text")
-            && let Some(text) = content.get("text").and_then(Value::as_str)
-        {
-            let msg_id = update
-                .get("messageId")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned);
-            if let Some((last_id, last_text)) = messages.last_mut()
-                && *last_id == msg_id
-            {
-                last_text.push_str(text);
-            } else {
-                messages.push((msg_id, text.to_owned()));
+        let ChatEntryBody::Update { turn: Some(t), update } = &entry.body else {
+            continue;
+        };
+        if t != turn {
+            continue;
+        }
+        match update.get("sessionUpdate").and_then(Value::as_str) {
+            Some("agent_message_chunk") => {
+                if let Some(content) = update.get("content")
+                    && content.get("type").and_then(Value::as_str) == Some("text")
+                    && let Some(text) = content.get("text").and_then(Value::as_str)
+                {
+                    let msg_id = update
+                        .get("messageId")
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned);
+                    match msg_id {
+                        Some(id) => {
+                            unkeyed_open = false;
+                            if let Some((last_id, last_text)) = messages.last_mut()
+                                && last_id.as_deref() == Some(id.as_str())
+                            {
+                                last_text.push_str(text);
+                            } else {
+                                messages.push((Some(id), text.to_owned()));
+                            }
+                        }
+                        None => {
+                            if unkeyed_open
+                                && let Some((None, last_text)) = messages.last_mut()
+                            {
+                                last_text.push_str(text);
+                            } else {
+                                messages.push((None, text.to_owned()));
+                                unkeyed_open = true;
+                            }
+                        }
+                    }
+                }
             }
+            // Start a fresh bubble after tool calls or thoughts when chunks lack `messageId`.
+            Some("tool_call" | "tool_call_update" | "agent_thought_chunk") => {
+                unkeyed_open = false;
+            }
+            _ => {}
         }
     }
     let text = messages
@@ -261,6 +289,7 @@ struct DigestTurn {
     status: String,
     error: Option<String>,
     texts: Vec<(Option<String>, String)>,
+    unkeyed_open: bool,
     tools: Vec<ToolInfo>,
     perms: Vec<PermInfo>,
     started_at: Option<String>,
@@ -277,6 +306,7 @@ impl DigestTurn {
             status: status.to_owned(),
             error: None,
             texts: Vec::new(),
+            unkeyed_open: false,
             tools: Vec::new(),
             perms: Vec::new(),
             started_at: None,
@@ -301,16 +331,35 @@ impl DigestTurn {
                         .get("messageId")
                         .and_then(Value::as_str)
                         .map(ToOwned::to_owned);
-                    if let Some((lid, ltext)) = self.texts.last_mut()
-                        && *lid == mid
-                    {
-                        ltext.push_str(text);
-                    } else {
-                        self.texts.push((mid, text.to_owned()));
+                    match mid {
+                        Some(id) => {
+                            self.unkeyed_open = false;
+                            if let Some((lid, ltext)) = self.texts.last_mut()
+                                && lid.as_deref() == Some(id.as_str())
+                            {
+                                ltext.push_str(text);
+                            } else {
+                                self.texts.push((Some(id), text.to_owned()));
+                            }
+                        }
+                        None => {
+                            if self.unkeyed_open
+                                && let Some((None, ltext)) = self.texts.last_mut()
+                            {
+                                ltext.push_str(text);
+                            } else {
+                                self.texts.push((None, text.to_owned()));
+                                self.unkeyed_open = true;
+                            }
+                        }
                     }
                 }
             }
+            Some("agent_thought_chunk") => {
+                self.unkeyed_open = false;
+            }
             Some("tool_call") | Some("tool_call_update") => {
+                self.unkeyed_open = false;
                 let Some(tc_id) = update.get("toolCallId").and_then(Value::as_str) else {
                     return;
                 };
@@ -548,4 +597,74 @@ pub fn digest_journal(entries: &[ChatEntry], count: usize) -> Value {
         "earlier": earlier,
         "queued": queued,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn update_entry(seq: u64, turn: &str, update: Value) -> ChatEntry {
+        ChatEntry {
+            seq,
+            at: "2026-12-10T00:00:00Z".into(),
+            body: ChatEntryBody::Update { turn: Some(turn.into()), update },
+        }
+    }
+
+    #[test]
+    fn reply_text_splits_unkeyed_chunks_across_tool_calls_and_thoughts() {
+        let entries = vec![
+            update_entry(
+                1,
+                "t1",
+                json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Let me check "}}),
+            ),
+            update_entry(
+                2,
+                "t1",
+                json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "the repo..."}}),
+            ),
+            update_entry(
+                3,
+                "t1",
+                json!({"sessionUpdate": "tool_call", "toolCallId": "tc1", "title": "Read file"}),
+            ),
+            update_entry(
+                4,
+                "t1",
+                json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Final "}}),
+            ),
+            update_entry(
+                5,
+                "t1",
+                json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "answer."}}),
+            ),
+        ];
+        assert_eq!(reply_text(&entries, "t1", 1000), "Final answer.");
+
+        // Explicit `messageId` keeps chunks with the same ID merged and still picks the latest bubble.
+        let keyed = vec![
+            update_entry(
+                1,
+                "t2",
+                json!({"sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": {"type": "text", "text": "First"}}),
+            ),
+            update_entry(
+                2,
+                "t2",
+                json!({"sessionUpdate": "tool_call", "toolCallId": "tc1", "title": "Run"}),
+            ),
+            update_entry(
+                3,
+                "t2",
+                json!({"sessionUpdate": "agent_message_chunk", "messageId": "m2", "content": {"type": "text", "text": "Second "}}),
+            ),
+            update_entry(
+                4,
+                "t2",
+                json!({"sessionUpdate": "agent_message_chunk", "messageId": "m2", "content": {"type": "text", "text": "bubble"}}),
+            ),
+        ];
+        assert_eq!(reply_text(&keyed, "t2", 1000), "Second bubble");
+    }
 }

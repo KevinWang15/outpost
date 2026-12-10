@@ -539,11 +539,18 @@ impl TerminalBroker {
                                         }
                                     }
                                     "deliveries" => {
-                                        if let Some(w) = obj.get("waiting").and_then(Value::as_u64)
-                                            && let Ok(txt) = serde_json::to_string(&ServerMessage::Deliveries { waiting: w as u32 })
-                                            && ws_tx.send(Message::Text(txt.into())).await.is_err()
-                                        {
-                                            break 'main;
+                                        if let Some(w) = obj.get("waiting").and_then(Value::as_u64) {
+                                            let reason = obj
+                                                .get("reason")
+                                                .cloned()
+                                                .and_then(|v| serde_json::from_value::<outpost_protocol::terminal::DeliveryWaitReason>(v).ok());
+                                            if let Ok(txt) = serde_json::to_string(&ServerMessage::Deliveries {
+                                                waiting: w as u32,
+                                                reason,
+                                            }) && ws_tx.send(Message::Text(txt.into())).await.is_err()
+                                            {
+                                                break 'main;
+                                            }
                                         }
                                     }
                                     "files" => {

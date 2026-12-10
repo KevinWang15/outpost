@@ -66,6 +66,8 @@ interface SignalMessage {
   type: string
   payload: unknown
 }
+export type DeliveryWaitReason = 'manual' | 'busy' | 'draft' | 'typing'
+
 export type ServerMessage =
   | {
       type: 'hello'
@@ -79,7 +81,7 @@ export type ServerMessage =
   | { type: 'clear' }
   | { type: 'activity'; activity: SessionActivity }
   /** Messages from other sessions, channels or schedules waiting to be typed in. */
-  | { type: 'deliveries'; waiting: number }
+  | { type: 'deliveries'; waiting: number; reason?: DeliveryWaitReason | null }
   | {
       type: 'result'
       id: string

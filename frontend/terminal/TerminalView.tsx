@@ -17,7 +17,7 @@ import {
 } from 'lucide-react'
 import '@xterm/xterm/css/xterm.css'
 import '../styles/terminal.scss'
-import { type CloseReason } from '../../shared/protocol'
+import { type CloseReason, type DeliveryWaitReason } from '../../shared/protocol'
 import { imageMediaTypes } from '../../shared/images'
 import { harnessLabel, type HarnessId } from '../../shared/harnesses'
 import { countPendingPrompts, type SessionTodo } from '../../shared/model'
@@ -82,7 +82,10 @@ export default function TerminalView({ token, session: shown, title, onClose }: 
   const [state, setState] = useState<TerminalState>({ kind: 'connecting' })
   const [mountAttempt, setMountAttempt] = useState(0)
   /** Messages from other sessions, channels or schedules waiting to be typed in. */
-  const [waiting, setWaiting] = useState(0)
+  const [waiting, setWaiting] = useState<{ count: number; reason: DeliveryWaitReason | null }>({
+    count: 0,
+    reason: null,
+  })
   const [name, setName] = useState(title)
   const [tool, setTool] = useState<HarnessId>()
   const [bellRinging, setBellRinging] = useState(false)
@@ -219,7 +222,7 @@ export default function TerminalView({ token, session: shown, title, onClose }: 
           setState(next)
           if (next.kind === 'connected') setConnection({ token, socket: current.connection })
         },
-        deliveries: setWaiting,
+        deliveries: (count, reason) => setWaiting({ count, reason: count > 0 ? (reason ?? null) : null }),
         titleChanged: setName,
         toolChanged: setTool,
         bellChanged: setBellRinging,
@@ -517,9 +520,20 @@ export default function TerminalView({ token, session: shown, title, onClose }: 
               </button>
             </div>
           )}
-          {waiting > 0 && connected && (
+          {waiting.count > 0 && connected && (
             <div className="terminal-notice" role="status">
-              <span>{waiting === 1 ? '1 message' : `${waiting} messages`} from other sessions waiting</span>
+              <span>
+                {waiting.count === 1 ? '1 message' : `${waiting.count} messages`} from other sessions waiting
+                {waiting.reason === 'manual'
+                  ? ' · manual mode'
+                  : waiting.reason === 'busy'
+                    ? ' · agent busy'
+                    : waiting.reason === 'draft'
+                      ? ' · paused for draft'
+                      : waiting.reason === 'typing'
+                        ? ' · paused while typing'
+                        : ''}
+              </span>
               <button className="button small" onClick={() => session.current?.connection.deliverNow()}>
                 Deliver now
               </button>

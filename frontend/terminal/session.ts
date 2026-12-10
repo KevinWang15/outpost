@@ -22,6 +22,7 @@ import { uploadBatch, type UploadProgress } from '../../shared/terminal/uploads'
 import { TerminalGeometry } from './geometry'
 import { terminalKey, type TerminalModifiers } from './keys'
 import { attachTerminalLinks } from './links'
+import type { DeliveryWaitReason } from '../../shared/protocol'
 import { TerminalRenderer } from './rendering'
 import { clearScreenShortcut } from './shortcuts'
 import { attachTouchScroll } from './touch'
@@ -32,7 +33,7 @@ interface SessionOptions {
   title: string
   token: string
   state(value: TerminalState): void
-  deliveries(waiting: number): void
+  deliveries(waiting: number, reason?: DeliveryWaitReason | null): void
   titleChanged(value: string): void
   toolChanged(value: HarnessId): void
   bellChanged(value: boolean): void
@@ -157,8 +158,8 @@ export class TerminalSession {
         activity: value => {
           if (!this.disposed) this.activity.update(value)
         },
-        deliveries: waiting => {
-          if (!this.disposed) options.deliveries(waiting)
+        deliveries: (waiting, reason) => {
+          if (!this.disposed) options.deliveries(waiting, reason ?? null)
         },
         signal: ({ signal }) => {
           if (signal.type === 'files.changed') {

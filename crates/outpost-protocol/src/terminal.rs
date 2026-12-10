@@ -384,6 +384,22 @@ pub struct SignalMessage {
     pub payload: Value,
 }
 
+/// Why queued terminal deliveries are paused rather than typed in immediately.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export))]
+#[serde(rename_all = "lowercase")]
+pub enum DeliveryWaitReason {
+    /// Session delivery mode is set to Manual.
+    Manual,
+    /// Agent is busy (`working`/`waiting`/`error`) or another delivery is still running.
+    Busy,
+    /// A viewer has text open in the Compose draft box.
+    Draft,
+    /// Unsubmitted input or recent keystrokes detected in the terminal.
+    Typing,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-export", ts(export))]
@@ -408,6 +424,8 @@ pub enum ServerMessage {
     },
     Deliveries {
         waiting: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<DeliveryWaitReason>,
     },
     Result {
         id: String,

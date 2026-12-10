@@ -751,7 +751,7 @@ impl Pane {
                 }
             }
             Server::Activity(activity) => self.on_activity(Some(activity)),
-            Server::Deliveries(waiting) => self.on_deliveries(waiting),
+            Server::Deliveries { waiting, reason } => self.on_deliveries(waiting, reason),
             Server::Result(id, reply) => {
                 if self.socket.probe.as_ref().is_some_and(|probe| probe.id == id) {
                     if !reply.ok {

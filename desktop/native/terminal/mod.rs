@@ -143,6 +143,7 @@ pub struct Pane {
     pub activity_detail: Option<String>,
     pub activity_completion_id: Option<String>,
     pub waiting: u64,
+    pub waiting_reason: Option<String>,
     pub pending_prompts: u32,
     pub draft: String,
     pub sending: bool,
@@ -345,6 +346,7 @@ impl Pane {
             activity_detail: None,
             activity_completion_id: None,
             waiting: 0,
+            waiting_reason: None,
             pending_prompts: 0,
             draft: String::new(),
             sending: false,
@@ -437,6 +439,7 @@ impl Pane {
         self.status = "Connecting…".into();
         self.sending = false;
         self.waiting = 0;
+        self.waiting_reason = None;
         self.activity.clear();
         self.activity_blocked_kind = None;
         self.activity_progress = None;

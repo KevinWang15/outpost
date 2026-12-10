@@ -1878,8 +1878,15 @@ impl Workspace {
                 }
                 let status = self.pane_status_overlay(id, pane, cx);
                 if pane.waiting > 0 {
+                    let suffix = match pane.waiting_reason.as_deref() {
+                        Some("manual") => " · manual mode",
+                        Some("busy") => " · agent busy",
+                        Some("draft") => " · paused for draft",
+                        Some("typing") => " · paused while typing",
+                        _ => "",
+                    };
                     body = body.child(control(
-                        format!("Deliver waiting message ({})", pane.waiting),
+                        format!("Deliver waiting message ({}){suffix}", pane.waiting),
                         false,
                         cx,
                         move |s, _, cx| s.panes[&id].read(cx).command("deliver", json!({})),

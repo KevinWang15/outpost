@@ -5,7 +5,7 @@
 use crate::activity::{is_user_input, TerminalActivity};
 use crate::clipboard::{configure_clipboard_env, paste_terminal_image, TerminalClipboard};
 use crate::db::{record_event_best_effort, MachineDb, StoredSession, TranscriptMark};
-use crate::delivery::{now_ms, Deliveries, TranscriptAnswer};
+use crate::delivery::{now_ms, Deliveries, DeliveryStatus, TranscriptAnswer};
 use crate::error::{MachineError, MachineResult};
 use crate::files::{list_files, read_file_chunk, remove_file, save_session_image};
 use crate::harnesses::{get_harness, Harness, HistoryMessageKind, HistoryMessageRole};
@@ -531,6 +531,14 @@ pub async fn serve_terminal_with_config(
         }
     };
 
+    let current_delivery_mode = || {
+        MachineDb::open(&state)
+            .ok()
+            .and_then(|db| db.get_session(&record.id).ok().flatten())
+            .map(|s| s.delivery)
+            .unwrap_or(outpost_protocol::session::DeliveryMode::Manual)
+    };
+
     let run_delivery_tick = |deliveries: &mut Deliveries,
                                  activity: &TerminalActivity,
                                  term: &HeadlessTerm,
@@ -540,11 +548,7 @@ pub async fn serve_terminal_with_config(
                                  conns: &HashMap<u64, ConnState>,
                                  viewers: &HashMap<u64, ViewerState>,
                                  loop_tx: &mpsc::UnboundedSender<LoopMsg>| {
-        let mode = MachineDb::open(&state)
-            .ok()
-            .and_then(|db| db.get_session(&record.id).ok().flatten())
-            .map(|s| s.delivery)
-            .unwrap_or(outpost_protocol::session::DeliveryMode::Manual);
+        let mode = current_delivery_mode();
         let outcome = deliveries.tick(
             now_ms(),
             mode,
@@ -554,8 +558,8 @@ pub async fn serve_terminal_with_config(
                 read_transcript_answer(adapter, &record, activity.conversation(), mark, prompt)
             },
         );
-        if let Some(waiting) = outcome.waiting_changed {
-            broadcast_control(&json!({ "type": "deliveries", "waiting": waiting }), conns, viewers);
+        if let Some(status) = outcome.status_changed {
+            broadcast_control(&deliveries_control_payload(status), conns, viewers);
         }
         if let Some(text) = outcome.text_to_type
             && !child_exited
@@ -736,7 +740,7 @@ pub async fn serve_terminal_with_config(
                             if let Some(act) = activity.on_user_input() {
                                 broadcast_control(&json!({ "type": "activity", "activity": act }), &conns, &viewers);
                             }
-                            deliveries.on_input(b"image", now_ms());
+                            deliveries.on_paste(b"x", now_ms());
                             let _ = reply_tx.send(Ok(()));
                         }
                     }
@@ -757,7 +761,7 @@ pub async fn serve_terminal_with_config(
                                         path_str.as_bytes().to_vec()
                                     };
                                     write_pty(bytes, &mut held_input, child_exited, &pty_write_tx);
-                                    deliveries.on_input(path_str.as_bytes(), now_ms());
+                                    deliveries.on_paste(path_str.as_bytes(), now_ms());
                                     if let Some(act) = activity.on_user_input() {
                                         broadcast_control(&json!({ "type": "activity", "activity": act }), &conns, &viewers);
                                     }
@@ -1005,27 +1009,32 @@ pub async fn serve_terminal_with_config(
                                         let payload = message.get("payload").cloned().unwrap_or(Value::Null);
                                         if let Some(mapped) = adapter.hook_payload(&record, payload)
                                             && let Some(event) = mapped.get("hook_event_name").and_then(Value::as_str)
-                                            && matches!(event, "SessionStart" | "UserPromptSubmit")
-                                            && mapped.get("agent_id").is_none_or(|v| v.is_null() || v.as_str() == Some("main"))
-                                            && !mapped.get("isSidechain").and_then(Value::as_bool).unwrap_or(false)
-                                            && let Some(conv_id) = mapped.get("session_id").and_then(Value::as_str)
-                                            && adapter.valid_id(conv_id)
-                                            && conv_id != activity.conversation()
                                         {
-                                            let conv_owned = conv_id.to_owned();
-                                            activity.set_conversation(conv_owned.clone());
-                                            let st = state.clone();
-                                            let sid = record.id.clone();
-                                            tokio::spawn(async move {
-                                                let _ = follow_conversation(
-                                                    &st,
-                                                    &sid,
-                                                    DriverKind::Terminal,
-                                                    &conv_owned,
-                                                    false,
-                                                )
-                                                .await;
-                                            });
+                                            if event == "UserPromptSubmit" {
+                                                deliveries.on_prompt_submitted();
+                                            }
+                                            if matches!(event, "SessionStart" | "UserPromptSubmit")
+                                                && mapped.get("agent_id").is_none_or(|v| v.is_null() || v.as_str() == Some("main"))
+                                                && !mapped.get("isSidechain").and_then(Value::as_bool).unwrap_or(false)
+                                                && let Some(conv_id) = mapped.get("session_id").and_then(Value::as_str)
+                                                && adapter.valid_id(conv_id)
+                                                && conv_id != activity.conversation()
+                                            {
+                                                let conv_owned = conv_id.to_owned();
+                                                activity.set_conversation(conv_owned.clone());
+                                                let st = state.clone();
+                                                let sid = record.id.clone();
+                                                tokio::spawn(async move {
+                                                    let _ = follow_conversation(
+                                                        &st,
+                                                        &sid,
+                                                        DriverKind::Terminal,
+                                                        &conv_owned,
+                                                        false,
+                                                    )
+                                                    .await;
+                                                });
+                                            }
                                         }
                                     }
                                     if let Some(c) = conns.get_mut(&conn_id) {
@@ -1061,10 +1070,7 @@ pub async fn serve_terminal_with_config(
                                         continue;
                                     }
                                     match deliveries.add(key, text.unwrap(), &files.unwrap()) {
-                                        Ok((delivery, waiting_changed)) => {
-                                            if let Some(w) = waiting_changed {
-                                                broadcast_control(&json!({ "type": "deliveries", "waiting": w }), &conns, &viewers);
-                                            }
+                                        Ok(delivery) => {
                                             if let Some(c) = conns.get_mut(&conn_id) {
                                                 c.writer.send_control(&json!({
                                                     "type": "result",
@@ -1098,9 +1104,13 @@ pub async fn serve_terminal_with_config(
                                 }
                                 "undeliver" => {
                                     let key = message.get("key").and_then(Value::as_str).unwrap_or("");
-                                    let (ok, changed) = deliveries.remove(key);
-                                    if let Some(w) = changed {
-                                        broadcast_control(&json!({ "type": "deliveries", "waiting": w }), &conns, &viewers);
+                                    let ok = deliveries.remove(key);
+                                    if let Some(status) = deliveries.take_status_change(
+                                        now_ms(),
+                                        current_delivery_mode(),
+                                        activity.current(),
+                                    ) {
+                                        broadcast_control(&deliveries_control_payload(status), &conns, &viewers);
                                     }
                                     if let Some(c) = conns.get_mut(&conn_id) {
                                         c.writer.send_control(&json!({ "type": "result", "ok": ok }));
@@ -1265,10 +1275,12 @@ pub async fn serve_terminal_with_config(
                                     "type": "activity",
                                     "activity": activity.current(),
                                 }));
-                                conn.writer.send_control(&json!({
-                                    "type": "deliveries",
-                                    "waiting": deliveries.waiting_count(),
-                                }));
+                                let delivery_status = deliveries.status_snapshot(
+                                    now_ms(),
+                                    current_delivery_mode(),
+                                    activity.current(),
+                                );
+                                conn.writer.send_control(&deliveries_control_payload(delivery_status));
                             }
                             viewers.insert(
                                 conn_id,
@@ -1310,6 +1322,17 @@ pub async fn serve_terminal_with_config(
                             "draft" => {
                                 if let Some(active) = message.get("active").and_then(Value::as_bool) {
                                     deliveries.set_draft(conn_id, active);
+                                    run_delivery_tick(
+                                        &mut deliveries,
+                                        &activity,
+                                        &term,
+                                        child_exited,
+                                        &mut held_input,
+                                        &pty_write_tx,
+                                        &conns,
+                                        &viewers,
+                                        &loop_tx,
+                                    );
                                 }
                             }
                             "deliver-now" => {
@@ -1455,7 +1478,11 @@ pub async fn serve_terminal_with_config(
                                     if let Some(act) = activity.on_user_input() {
                                         broadcast_control(&json!({ "type": "activity", "activity": act }), &conns, &viewers);
                                     }
-                                    deliveries.on_input(data.as_bytes(), now_ms());
+                                    if msg_type == "paste" {
+                                        deliveries.on_paste(data.as_bytes(), now_ms());
+                                    } else {
+                                        deliveries.on_input(data.as_bytes(), now_ms());
+                                    }
                                     if let Some(c) = conns.get(&conn_id) {
                                         c.writer.send_control(&json!({ "type": "result", "id": req_id, "ok": true }));
                                     }
@@ -1683,7 +1710,7 @@ pub async fn serve_terminal_with_config(
     // Graceful teardown.
     accept_task.abort();
     let _ = activity.exited();
-    let _ = deliveries.exited(|mark, prompt| {
+    deliveries.exited(|mark, prompt| {
         read_transcript_answer(adapter, &record, activity.conversation(), mark, prompt)
     });
 
@@ -1740,6 +1767,54 @@ fn snapshot_transcript_mark(
     Some(TranscriptMark { conversation: conversation.to_owned(), offset })
 }
 
+fn deliveries_control_payload(status: DeliveryStatus) -> Value {
+    match status.reason {
+        Some(reason) => json!({
+            "type": "deliveries",
+            "waiting": status.waiting,
+            "reason": reason,
+        }),
+        None => json!({
+            "type": "deliveries",
+            "waiting": status.waiting,
+        }),
+    }
+}
+
+fn prompt_anchor_line(line: &str) -> &str {
+    let trimmed = line.trim();
+    match trimmed.char_indices().nth(200) {
+        Some((idx, _)) => &trimmed[..idx],
+        None => trimmed,
+    }
+}
+
+fn prompt_matches_user_message(prompt: &str, recorded: &str) -> bool {
+    let norm_prompt = prompt.replace("\r\n", "\n");
+    let norm_prompt = norm_prompt.trim();
+    if norm_prompt.is_empty() {
+        return false;
+    }
+    let norm_recorded = recorded.replace("\r\n", "\n");
+    if norm_recorded.contains(norm_prompt) {
+        return true;
+    }
+    let mut lines = norm_prompt
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty());
+    let Some(first) = lines.next() else {
+        return false;
+    };
+    if !norm_recorded.contains(prompt_anchor_line(first)) {
+        return false;
+    }
+    if let Some(second) = lines.next() {
+        return norm_recorded.contains(prompt_anchor_line(second));
+    }
+    true
+}
+
 fn scan_transcript_for_answer(
     adapter: &dyn Harness,
     record: &StoredSession,
@@ -1763,16 +1838,10 @@ fn scan_transcript_for_answer(
         )
         .map(|c| c.format)
         .unwrap_or_default();
-    let first = prompt
-        .trim_start()
-        .split('\n')
-        .next()
-        .unwrap_or("")
-        .trim_end();
     let start = if offset <= size { offset } else { 0 };
-    let mut prompted = false;
-    let mut ended = false;
-    let mut reply: Option<String> = None;
+    let mut in_match = false;
+    let mut cur_ended = false;
+    let mut last_match: Option<TranscriptAnswer> = None;
     visit_lines(&path, start, |line| {
         let Some(rec) = line.record else {
             return true;
@@ -1782,20 +1851,29 @@ fn scan_transcript_for_answer(
                 continue;
             }
             if message.role == HistoryMessageRole::User {
-                if !first.is_empty() && message.text.contains(first) {
-                    prompted = true;
+                if prompt_matches_user_message(prompt, &message.text) {
+                    in_match = true;
+                    cur_ended = false;
+                    last_match = Some(TranscriptAnswer::default());
+                } else {
+                    in_match = false;
                 }
-            } else if prompted && message.role == HistoryMessageRole::Assistant {
-                reply = Some(message.text.chars().take(16_000).collect());
+            } else if in_match && !cur_ended && message.role == HistoryMessageRole::Assistant {
+                let text: String = message.text.chars().take(16_000).collect();
+                if let Some(m) = last_match.as_mut() {
+                    m.reply = Some(text);
+                }
             }
         }
-        if prompted && adapter.ends_turn(&rec, &format) {
-            ended = true;
-            return false;
+        if in_match && !cur_ended && adapter.ends_turn(&rec, &format) {
+            cur_ended = true;
+            if let Some(m) = last_match.as_mut() {
+                m.ended = true;
+            }
         }
         true
     });
-    TranscriptAnswer { ended, reply }
+    last_match.unwrap_or_default()
 }
 
 /// Read the transcript reply for a typed delivery, handling both pre-existing conversations and
@@ -1926,5 +2004,62 @@ mod tests {
         let mark4 = snapshot_transcript_mark(adapter, &record, third_conv).unwrap();
         assert_eq!(mark4.conversation, third_conv);
         assert_eq!(mark4.offset, 0);
+    }
+
+    #[test]
+    fn delivery_answer_distinguishes_same_sender_turns_on_offset_zero_and_ignores_later_user_turns() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gemini = tmp.path().join("gemini");
+        let record = agy_session(&gemini);
+        let adapter = get_harness(HarnessId::Antigravity);
+        let conv = "44444444-4444-4444-4444-444444444444";
+
+        // Two messages from the exact same sender header `[Outpost: From @gpui]` with different bodies.
+        let first_prompt = "[Outpost: From @gpui]\nFirst task body\n\nThis is a message from the Outpost session @gpui.";
+        let second_prompt = "[Outpost: From @gpui]\nSecond task body\n\nThis is a message from the Outpost session @gpui.";
+        write_agy_turn(&gemini, conv, first_prompt, "Old answer from turn 1");
+        write_agy_turn(&gemini, conv, second_prompt, "New answer from turn 2");
+        // Follow-up unrelated human turn after the delivered turn finished.
+        write_agy_turn(&gemini, conv, "manual user follow-up", "Manual reply");
+
+        // Scanning from offset 0 (`mark = None`) must NOT return "Old answer from turn 1" or "Manual reply".
+        let ans = read_transcript_answer(adapter, &record, conv, None, second_prompt);
+        assert!(ans.ended);
+        assert_eq!(ans.reply.as_deref(), Some("New answer from turn 2"));
+
+        // Even if the exact same prompt body is sent a second time, scanning from offset 0
+        // resolves to the latest matching turn rather than an earlier completed turn.
+        let path = gemini
+            .join("antigravity-cli/brain")
+            .join(conv)
+            .join(".system_generated/logs/transcript_full.jsonl");
+        let pending_user = json!({
+            "type": "USER_INPUT",
+            "content": format!("<USER_REQUEST>\n{second_prompt}\n</USER_REQUEST>"),
+            "created_at": "2026-12-09T06:05:00Z",
+        });
+        {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+            writeln!(f, "{pending_user}").unwrap();
+        }
+        let still_running = read_transcript_answer(adapter, &record, conv, None, second_prompt);
+        assert!(!still_running.ended);
+        assert!(still_running.reply.is_none());
+
+        let final_reply = json!({
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "content": "Fresh third turn answer",
+            "created_at": "2026-12-09T06:05:05Z",
+        });
+        {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+            writeln!(f, "{final_reply}").unwrap();
+        }
+        let finished = read_transcript_answer(adapter, &record, conv, None, second_prompt);
+        assert!(finished.ended);
+        assert_eq!(finished.reply.as_deref(), Some("Fresh third turn answer"));
     }
 }

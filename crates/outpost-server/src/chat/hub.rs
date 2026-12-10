@@ -2348,15 +2348,10 @@ impl ChatHub {
         text: String,
     ) {
         let r = delivery_ref(delivery);
-        let member = acct.find_session(&r);
-        let handle = member
-            .as_ref()
-            .map(|s| s.handle.clone())
+        let handle = acct
+            .find_session(&r)
+            .map(|s| s.handle)
             .unwrap_or_else(|| "session".into());
-        let name = member
-            .as_ref()
-            .map(|s| s.session.name.clone())
-            .unwrap_or_else(|| handle.clone());
         let body = match stop.as_ref().map(|(r, _)| r.as_str()) {
             Some("end_turn") | Some("max_tokens") => text,
             other => {
@@ -2369,7 +2364,33 @@ impl ChatHub {
                 format!("(@{handle} {verb} without replying{err_sfx}.)")
             }
         };
+        self.send_session_reply(acct, delivery, thread_id, hop, from, body)
+            .await;
+    }
+
+    async fn send_session_reply(
+        self: &Arc<Self>,
+        acct: &Arc<AccountState>,
+        delivery: &Delivery,
+        thread_id: String,
+        hop: u32,
+        from: ChannelMember,
+        body: String,
+    ) {
+        let r = delivery_ref(delivery);
         let to_ref = SessionRef { target_id: from.target_id, session_id: from.session_id };
+        if to_ref == r || acct.find_session(&to_ref).is_none() {
+            return;
+        }
+        let member = acct.find_session(&r);
+        let handle = member
+            .as_ref()
+            .map(|s| s.handle.clone())
+            .unwrap_or_else(|| "session".into());
+        let name = member
+            .as_ref()
+            .map(|s| s.session.name.clone())
+            .unwrap_or_else(|| handle.clone());
         let reply_del = new_delivery(
             &to_ref,
             DeliverySource::Session {
@@ -2428,48 +2449,31 @@ impl ChatHub {
             .map(|s| format!("@{}", s.handle))
             .unwrap_or_else(|| "The session".into());
 
-        match &delivery.source {
+        match delivery.source.clone() {
             DeliverySource::Channel { channel_id, root, .. } => {
-                if let Ok(Some(ch)) = self.store.get_channel(&acct.user_id, channel_id).await
+                if let Ok(Some(ch)) = self.store.get_channel(&acct.user_id, &channel_id).await
                     && let Some(recipient) = ch.members.iter().find(|m| {
                         m.target_id == delivery.target_id && m.session_id == delivery.session_id
                     })
                 {
                     self.post_notice(
                         acct,
-                        channel_id,
+                        &channel_id,
                         NoticeLevel::Warning,
                         format!("@{} could not reply: {error}", recipient.handle),
-                        root.clone(),
+                        root,
                         None,
                     )
                     .await;
                 }
             }
-            DeliverySource::Session { from, reply: false, .. } => {
-                let from_ref = SessionRef {
-                    target_id: from.target_id.clone(),
-                    session_id: from.session_id.clone(),
-                };
-                if let Ok(sender) = self.link(&acct.owner(), &from_ref).await {
-                    sender.ensure(false);
-                    let req_id = Uuid::new_v4().to_string();
-                    let _ = sender
-                        .request(
-                            ChatHostRequest::Note {
-                                id: req_id.clone(),
-                                level: NoticeLevel::Warning,
-                                text: format!("{member_name} could not receive your message: {error}"),
-                            },
-                            req_id,
-                            Duration::from_secs(10),
-                            None,
-                        )
-                        .await;
-                }
+            DeliverySource::Session { thread_id, hop, from, reply: false } => {
+                let body = format!("({member_name} could not reply: {error})");
+                self.send_session_reply(acct, &delivery, thread_id, hop, from, body)
+                    .await;
             }
             DeliverySource::Schedule { schedule_id } => {
-                self.schedule_ran(acct, schedule_id, false, Some(error.to_owned()))
+                self.schedule_ran(acct, &schedule_id, false, Some(error.to_owned()))
                     .await;
             }
             DeliverySource::Session { reply: true, .. } => {}

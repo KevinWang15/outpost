@@ -444,7 +444,17 @@ impl Workspace {
                                 p.title = strval(&e, "title");
                                 p.mark = AgentMark::get(e["tool"].as_str());
                             }
-                            "deliveries" => p.waiting = e["waiting"].as_u64().unwrap_or(0),
+                            "deliveries" => {
+                                p.waiting = e["waiting"].as_u64().unwrap_or(0);
+                                p.waiting_reason = if p.waiting > 0 {
+                                    e["reason"]
+                                        .as_str()
+                                        .filter(|s| !s.is_empty())
+                                        .map(str::to_owned)
+                                } else {
+                                    None
+                                };
+                            }
                             "activity" => {
                                 p.activity = strval(&e["activity"], "state");
                                 p.activity_blocked_kind = e["activity"]["blockedKind"]

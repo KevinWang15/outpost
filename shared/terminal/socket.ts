@@ -2,7 +2,7 @@ import type { ImagePasteMode } from '../terminalFiles'
 import type { Scrollback } from '../terminalService'
 import { terminalFileChunk, type TerminalFileReader } from '../terminalFiles'
 import { maxSessionFiles, maxUploadBytes, parseSessionFile } from '../sessionFiles'
-import type { ClientMessage, ServerMessage } from '../protocol'
+import type { ClientMessage, DeliveryWaitReason, ServerMessage } from '../protocol'
 import { maxInputMessage, maxInputQueue, protocolVersion, terminalConnectionPolicy } from '../protocol'
 import { imageProblem } from '../images'
 import type { SessionActivity } from '../activity'
@@ -15,7 +15,7 @@ interface Handlers {
   signal(message: Extract<ServerMessage, { type: 'signal' }>): void
   activity(state: SessionActivity | null): void
   /** Messages from other sessions waiting to be typed in. */
-  deliveries(waiting: number): void
+  deliveries(waiting: number, reason?: DeliveryWaitReason | null): void
 }
 
 // Leading-edge coalescing intervals keep worst-case client frame rate
@@ -209,7 +209,7 @@ export class TerminalSocket {
       } else if (message.type === 'activity') {
         this.handlers.activity(message.activity)
       } else if (message.type === 'deliveries') {
-        this.handlers.deliveries(message.waiting)
+        this.handlers.deliveries(message.waiting, message.reason ?? null)
       } else if (message.type === 'result') {
         if (message.id === this.probe?.id) {
           if (!message.ok) return this.unresponsive(socket)

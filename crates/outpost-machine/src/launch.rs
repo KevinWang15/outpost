@@ -154,6 +154,80 @@ fn base_environment_for(session: &StoredSession) -> BTreeMap<String, String> {
     env
 }
 
+fn apply_provider_env(
+    env: &mut BTreeMap<String, String>,
+    provider_config: &ProviderLaunch,
+    include_chat_env: bool,
+) {
+    for key in &provider_config.unset {
+        #[cfg(windows)]
+        {
+            let matching: Vec<String> = env
+                .keys()
+                .filter(|k| k.eq_ignore_ascii_case(key))
+                .cloned()
+                .collect();
+            for m in matching {
+                env.remove(&m);
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            env.remove(key);
+        }
+    }
+    for (k, v) in &provider_config.env {
+        env.insert(k.clone(), v.clone());
+    }
+    if include_chat_env {
+        for (k, v) in &provider_config.chat_env {
+            env.insert(k.clone(), v.clone());
+        }
+    }
+}
+
+/// Resolve the full environment (base env + session env + storage + optional provider/TLS env)
+/// for harnesses whose `create()` spawns the coding tool.
+pub(crate) async fn create_environment_for(
+    state: &StateDir,
+    session: &StoredSession,
+    adapter: &'static dyn Harness,
+    executable: &Path,
+) -> MachineResult<BTreeMap<String, String>> {
+    let mut env = base_environment_for(session);
+    if !adapter.create_uses_provider_env() {
+        return Ok(env);
+    }
+    let Some(ref pid) = session.config.launch.provider else {
+        return Ok(env);
+    };
+    let prov = session_provider(state, pid)?;
+    let launch = LaunchContext {
+        state: state.clone(),
+        session: session.clone(),
+        conversation: String::new(),
+        executable: executable.to_path_buf(),
+        environment: env.clone(),
+        outpost: outpost_mcp_server(state, session, DriverKind::Terminal),
+        servers: session_mcp_servers(session),
+        hook: vec![
+            state.executable_path().to_string_lossy().into_owned(),
+            "hook".into(),
+        ],
+        provider: Some(prov.clone()),
+    };
+    let mut provider_config = adapter.provider(&launch, &prov).await?;
+    if prov.skip_tls_verify {
+        let mut merged = resolve_provider_tls_env(state, &prov).await;
+        for (k, v) in provider_config.env {
+            merged.insert(k, v);
+        }
+        provider_config.env = merged;
+    }
+    apply_provider_env(&mut env, &provider_config, true);
+    Ok(env)
+}
+
 pub async fn prepare(
     state: &StateDir,
     session: &StoredSession,
@@ -196,21 +270,7 @@ pub async fn prepare(
     #[cfg(unix)]
     let _ = install_ssh_helpers(state);
 
-    let mut conversation = active.map(|c| c.id.clone()).unwrap_or_default();
-    if conversation.is_empty()
-        && driver == DriverKind::Terminal
-        && !args_select_session(session.tool, &session.config.launch.args)
-        && let Some(created) = adapter.create(&session.root_dir, &environment, &executable).await?
-    {
-        conversation = created.clone();
-        let _reg = state.lock("registry", Duration::from_secs(15)).await?;
-        let mut db = MachineDb::open(state)?;
-        let mut all = db.list_sessions()?;
-        if switch_conversation_in_list(&mut all, &session.id, &created, false)? {
-            db.save_sessions_atomic(&all)?;
-        }
-    }
-
+    let conversation = active.map(|c| c.id.clone()).unwrap_or_default();
     let mut launch_env = environment;
     for (k, v) in binding_env(state, session, driver) {
         launch_env.insert(k, v);
@@ -246,26 +306,30 @@ pub async fn prepare(
         }
         provider_config.env = merged;
     }
-    for key in &provider_config.unset {
-        #[cfg(windows)]
-        {
-            let matching: Vec<String> = launch
-                .environment
-                .keys()
-                .filter(|k| k.eq_ignore_ascii_case(key))
-                .cloned()
-                .collect();
-            for m in matching {
-                launch.environment.remove(&m);
+    apply_provider_env(&mut launch.environment, &provider_config, false);
+
+    if launch.conversation.is_empty()
+        && driver == DriverKind::Terminal
+        && !args_select_session(session.tool, &session.config.launch.args)
+    {
+        let mut create_env = launch.environment.clone();
+        if adapter.create_uses_provider_env() {
+            for (k, v) in &provider_config.chat_env {
+                create_env.insert(k.clone(), v.clone());
             }
         }
-        #[cfg(not(windows))]
+        if let Some(created) = adapter
+            .create(&session.root_dir, &create_env, &launch.executable)
+            .await?
         {
-            launch.environment.remove(key);
+            launch.conversation = created.clone();
+            let _reg = state.lock("registry", Duration::from_secs(15)).await?;
+            let mut db = MachineDb::open(state)?;
+            let mut all = db.list_sessions()?;
+            if switch_conversation_in_list(&mut all, &session.id, &created, false)? {
+                db.save_sessions_atomic(&all)?;
+            }
         }
-    }
-    for (k, v) in &provider_config.env {
-        launch.environment.insert(k.clone(), v.clone());
     }
 
     Ok(PreparedLaunch { adapter, launch, provider_config })

@@ -1,7 +1,7 @@
 import { useId, useRef, useState, type FormEvent } from 'react'
 import { Braces, ListChecks, RotateCcw, X } from 'lucide-react'
 import type { Session, SessionSettings, SessionUpdate } from '../../shared/model'
-import { providerCompatibilityWarning, type ProviderChoice } from '../../shared/providers'
+import { providerCompatibilityWarning, providerModelWarning, type ProviderChoice } from '../../shared/providers'
 import { FieldError } from '../../shared/errors'
 import { harnessIds, harnessLabel, previewStartCommand, supportsTerminal, type HarnessId } from '../../shared/harnesses'
 import { Dialog } from '../ui/Dialog'
@@ -116,6 +116,10 @@ export default function SessionSettingsDialog({
 
   const chosenProvider = (providers ?? []).find(provider => provider.id === launch.provider)
   const providerProblem = source === null && chosenProvider ? providerCompatibilityWarning(chosenProvider, tool) : null
+  const modelProblem =
+    source === null && chosenProvider && !providerProblem
+      ? providerModelWarning(chosenProvider, tool, launch.model)
+      : null
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -123,6 +127,7 @@ export default function SessionSettingsDialog({
     errors.clear()
     try {
       if (providerProblem) throw new FieldError(providerProblem, 'provider')
+      if (modelProblem) throw new FieldError(modelProblem, 'model')
       const settings = source === null ? formSettings(fields(), launch) : parseSource(source)
       const { update, restart } = settingsChange(session, settings)
       if (!update) {
@@ -352,6 +357,7 @@ export default function SessionSettingsDialog({
               onChange={setLaunch}
               proxies={proxies}
               providers={providers}
+              existingConversation={Boolean(conversation.trim())}
               errorFor={errors.errorFor}
             />
           </fieldset>

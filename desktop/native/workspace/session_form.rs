@@ -1180,13 +1180,16 @@ impl Workspace {
         for provider in listed {
             let api_id = strval(provider, "api");
             let api = super::providers::provider_api_label(&api_id);
+            let default_model = strval(provider, "model");
             let compatible = self.form.tool.is_empty()
                 || super::providers::provider_supports_tool(&api_id, &self.form.tool);
-            let mut opt = ComboBoxOption::new(
-                strval(provider, "id"),
-                format!("{} · {api}", strval(provider, "name")),
-            )
-            .icon(if compatible { LucideIcon::Server } else { LucideIcon::CircleExclamationPoint });
+            let title = if default_model.is_empty() {
+                format!("{} · {api}", strval(provider, "name"))
+            } else {
+                format!("{} · {api} · {default_model}", strval(provider, "name"))
+            };
+            let mut opt = ComboBoxOption::new(strval(provider, "id"), title)
+                .icon(if compatible { LucideIcon::Server } else { LucideIcon::CircleExclamationPoint });
             if !compatible {
                 opt = opt
                     .description(format!("Incompatible with {tool_name}"))
@@ -1950,9 +1953,32 @@ impl Workspace {
         }
         let provider_problem = self.form.field_problem("provider", cx);
         let provider_warning = self.incompatible_provider_warning();
+        let chosen_provider = items(&self.form.options["providers"])
+            .iter()
+            .find(|p| strval(p, "id") == self.form.provider);
+        let session_model = self.form.model.read(cx).value().to_string();
+        let provider_model = chosen_provider
+            .map(|p| strval(p, "model"))
+            .filter(|m| !m.is_empty());
+        let model_warning = if provider_warning.is_none()
+            && !self.form.tool.is_empty()
+            && let Some(prov) = chosen_provider
+        {
+            super::providers::provider_model_warning(
+                provider_model.as_deref(),
+                &strval(prov, "api"),
+                &self.form.tool,
+                tool_name,
+                Some(session_model.as_str()),
+            )
+        } else {
+            None
+        };
         let tool_protocol_hint = (!self.form.tool.is_empty())
             .then(|| super::providers::tool_provider_hint(&self.form.tool, tool_name));
         let (provider_hint, provider_hint_color) = if let Some(warning) = provider_warning {
+            (warning, 0xe3b341)
+        } else if let Some(warning) = model_warning {
             (warning, 0xe3b341)
         } else if items(&self.form.options["providers"]).is_empty() && !self.form.options.is_null() {
             (
@@ -1970,8 +1996,32 @@ impl Workspace {
                 },
                 0x7e7e7e,
             )
+        } else if let Some(model) = super::providers::effective_provider_model(
+            provider_model.as_deref(),
+            Some(session_model.as_str()),
+        ) {
+            let source = if !session_model.trim().is_empty() {
+                "session"
+            } else {
+                "default"
+            };
+            let kimi_note = if self.form.tool == "kimi"
+                && editing.is_some()
+                && !self.form.conversation.read(cx).value().trim().is_empty()
+            {
+                " Existing Kimi conversations keep their previous model until you start a new conversation or switch via /model."
+            } else {
+                ""
+            };
+            (
+                format!("{tool_name} uses this 3rd-party provider with {source} model {model}.{kimi_note}"),
+                0x7e7e7e,
+            )
         } else {
-            (format!("{tool_name} uses this 3rd-party provider for this session."), 0x7e7e7e)
+            (
+                format!("{tool_name} uses this 3rd-party provider (no default model set; {tool_name} uses its own default unless Model is set above)."),
+                0x7e7e7e,
+            )
         };
         let mut provider_label = row().w_full().justify_between().child(field_label("Provider"));
         if !self.form.target.is_empty() && (self.form.options.is_object() || editing.is_some_and(|e| e.loaded)) {

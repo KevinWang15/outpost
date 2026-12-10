@@ -1,5 +1,6 @@
-//! Kimi Code harness adapter: `wire.jsonl` + `session_index.jsonl`, `kimi acp` `session/new`,
-//! persistent Outpost plugin with `./outpost-mcp` launcher + hooks, and `KIMI_MODEL_*` providers.
+//! Kimi Code harness adapter: `wire.jsonl` + `session_index.jsonl`, lazy conversation binding via
+//! persistent Outpost plugin (`./outpost-mcp` launcher + `SessionStart`/`UserPromptSubmit` hooks),
+//! and `KIMI_MODEL_*` providers.
 
 use crate::db::StoredSession;
 use crate::error::{MachineError, MachineResult};
@@ -7,16 +8,17 @@ use crate::harnesses::{
     hook_command, plugin_mcp_command, ChatLaunch, Harness, HistoryMessage, HistoryMessageKind,
     HistoryMessageRole, LaunchContext, NativeConversation, ProviderLaunch, StdioLaunchServer,
 };
-use crate::rpc::with_rpc;
 use crate::state::{now_iso, sha256_hex, write_file_atomic, StateDir};
 use crate::stores::{
     fold_string_map, glob_confined, join_extracted_strings, newest_path, timestamp_from_value,
     Scan, ScanCache,
 };
 use futures_util::future::BoxFuture;
+use outpost_protocol::error::ErrorField;
 use outpost_protocol::harness::HarnessId;
-use outpost_protocol::provider::{Provider, ProviderApi};
-use regex::Regex;
+use outpost_protocol::provider::{
+    effective_provider_model, provider_model_warning, Provider, ProviderApi,
+};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -25,34 +27,6 @@ use std::time::Duration;
 const PLUGIN_ID: &str = "outpost";
 
 pub struct KimiHarness;
-
-fn default_kimi_model(home: &Path) -> String {
-    let file = home.join("config.toml");
-    let Ok(text) = std::fs::read_to_string(&file) else {
-        return "kimi-for-coding".into();
-    };
-    let Ok(def_re) = Regex::new(r#"(?m)^\s*default_model\s*=\s*"([^"]+)""#) else {
-        return "kimi-for-coding".into();
-    };
-    let Some(caps) = def_re.captures(&text) else {
-        return "kimi-for-coding".into();
-    };
-    let alias = &caps[1];
-    let escaped = regex::escape(alias);
-    if let Ok(sec_re) = Regex::new(&format!(r#"\[models\."{escaped}"\]([\s\S]*?)(?:\n\[|$)"#))
-        && let Some(sec) = sec_re.captures(&text)
-        && let Ok(mod_re) = Regex::new(r#"(?m)^\s*model\s*=\s*"([^"]+)""#)
-        && let Some(m) = mod_re.captures(&sec[1])
-    {
-        return m[1].to_owned();
-    }
-    alias
-        .rsplit('/')
-        .next()
-        .filter(|s| !s.is_empty())
-        .unwrap_or("kimi-for-coding")
-        .to_owned()
-}
 
 pub fn kimi_plugin_manifest(
     plugin_root: &Path,
@@ -166,38 +140,6 @@ fn kimi_session_index(home: &Path) -> std::collections::HashMap<String, String> 
 impl Harness for KimiHarness {
     fn id(&self) -> HarnessId {
         HarnessId::Kimi
-    }
-
-    fn create<'a>(
-        &'a self,
-        root: &'a str,
-        environment: &'a BTreeMap<String, String>,
-        executable: &'a Path,
-    ) -> BoxFuture<'a, MachineResult<Option<String>>> {
-        Box::pin(async move {
-            let cmd = vec![executable.to_string_lossy().into_owned(), "acp".into()];
-            let root_owned = root.to_owned();
-            let result = with_rpc(&cmd, environment, Path::new(root), |rpc| async move {
-                rpc.call(
-                    "initialize",
-                    json!({
-                        "protocolVersion": 1,
-                        "clientCapabilities": {},
-                        "clientInfo": { "name": "outpost", "version": env!("CARGO_PKG_VERSION") },
-                    }),
-                )
-                .await?;
-                rpc.call("session/new", json!({ "cwd": root_owned, "mcpServers": [] }))
-                    .await
-            })
-            .await?;
-            let sid = result
-                .get("sessionId")
-                .and_then(Value::as_str)
-                .filter(|s| self.valid_id(s))
-                .ok_or_else(|| MachineError::conflict("Kimi returned an invalid session ID"))?;
-            Ok(Some(sid.to_owned()))
-        })
     }
 
     fn transcript(&self, session: &StoredSession, conversation: &str) -> Option<PathBuf> {
@@ -407,25 +349,22 @@ impl Harness for KimiHarness {
         provider: &'a Provider,
     ) -> BoxFuture<'a, MachineResult<ProviderLaunch>> {
         Box::pin(async move {
-            let home = PathBuf::from(launch.session.primary_storage_home());
-            let model = launch
-                .session
-                .config
-                .launch
-                .model
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .or_else(|| {
-                    provider
-                        .model
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned)
-                })
-                .unwrap_or_else(|| default_kimi_model(&home));
+            let Some(model) = effective_provider_model(
+                provider.model.as_deref(),
+                launch.session.config.launch.model.as_deref(),
+            )
+            .map(str::to_owned) else {
+                let message = provider_model_warning(
+                    provider.model.as_deref(),
+                    provider.api,
+                    HarnessId::Kimi,
+                    launch.session.config.launch.model.as_deref(),
+                )
+                .unwrap_or_else(|| {
+                    "Kimi Code requires a model ID when using a 3rd-party provider.".into()
+                });
+                return Err(MachineError::bad_request(message).with_field(ErrorField::Model));
+            };
             let provider_type = if provider.api == ProviderApi::Anthropic {
                 "anthropic"
             } else {
@@ -478,5 +417,142 @@ impl Harness for KimiHarness {
             install_kimi_plugin(&launch.state, &home, &launch.outpost, &launch.hook).await?;
             Ok(launch.servers.iter().map(|s| s.to_acp_json()).collect())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use outpost_protocol::session::{DeliveryMode, LaunchSettings, SessionConfig};
+
+    fn test_session(home: &Path, model: Option<&str>) -> StoredSession {
+        let mut storage = BTreeMap::new();
+        storage.insert("KIMI_CODE_HOME".into(), home.to_string_lossy().into_owned());
+        StoredSession {
+            id: "00000000-0000-4000-8000-000000000001".into(),
+            name: "kimi-test".into(),
+            tool: HarnessId::Kimi,
+            root_dir: "/tmp".into(),
+            created_at: "2026-12-10T00:00:00Z".into(),
+            last_connected_at: None,
+            storage,
+            delivery: DeliveryMode::Auto,
+            config: SessionConfig {
+                revision: 1,
+                launch: LaunchSettings {
+                    model: model.map(str::to_owned),
+                    ..Default::default()
+                },
+            },
+            conversation: None,
+            conversations: Vec::new(),
+        }
+    }
+
+    fn test_launch(state: StateDir, session: StoredSession, provider: Provider) -> LaunchContext {
+        LaunchContext {
+            state,
+            session,
+            conversation: String::new(),
+            executable: PathBuf::from("/nonexistent/kimi"),
+            environment: BTreeMap::new(),
+            outpost: StdioLaunchServer {
+                name: "outpost".into(),
+                command: "outpost-terminal".into(),
+                args: vec!["mcp".into()],
+                env: BTreeMap::new(),
+            },
+            servers: Vec::new(),
+            hook: vec!["outpost-terminal".into(), "hook".into()],
+            provider: Some(provider),
+        }
+    }
+
+    #[tokio::test]
+    async fn create_does_not_preallocate_conversation() {
+        let harness = KimiHarness;
+        let created = harness
+            .create("/tmp", &BTreeMap::new(), Path::new("/nonexistent/kimi"))
+            .await
+            .unwrap();
+        assert_eq!(created, None);
+    }
+
+    #[tokio::test]
+    async fn provider_requires_explicit_model_and_ignores_first_party_config_toml() {
+        let dir = tempfile::tempdir().unwrap();
+        let kimi_home = dir.path().join("kimi-home");
+        std::fs::create_dir_all(&kimi_home).unwrap();
+        // Even with a first-party Moonshot default_model in config.toml, a 3rd-party gateway
+        // must not silently inherit it.
+        std::fs::write(
+            kimi_home.join("config.toml"),
+            "default_model = \"kimi-code/k3.1-pro\"\n",
+        )
+        .unwrap();
+
+        let state = StateDir::from_path(dir.path().join("state"));
+        let provider_without_model = Provider {
+            id: "4bf0e0a7e4a920e2b6e48e5b7381e0a1".into(),
+            name: "Company Gateway".into(),
+            api: ProviderApi::OpenAiCompletions,
+            base_url: "https://gw.example.com/openai/v1".into(),
+            model: None,
+            skip_tls_verify: false,
+            api_key: "secret-key".into(),
+        };
+
+        let harness = KimiHarness;
+        let launch_missing = test_launch(
+            state.clone(),
+            test_session(&kimi_home, None),
+            provider_without_model.clone(),
+        );
+        let err = harness
+            .provider(&launch_missing, &provider_without_model)
+            .await
+            .unwrap_err();
+        assert_eq!(err.details.field, Some(ErrorField::Model));
+
+        // Provider default model is used when session model is absent.
+        let mut provider_with_model = provider_without_model.clone();
+        provider_with_model.model = Some("moonshot/k3.1-pro".into());
+        let launch_default = test_launch(
+            state.clone(),
+            test_session(&kimi_home, None),
+            provider_with_model.clone(),
+        );
+        let cfg = harness
+            .provider(&launch_default, &provider_with_model)
+            .await
+            .unwrap();
+        assert_eq!(cfg.env.get("KIMI_MODEL_NAME").map(String::as_str), Some("moonshot/k3.1-pro"));
+        assert_eq!(
+            cfg.env.get("KIMI_MODEL_BASE_URL").map(String::as_str),
+            Some("https://gw.example.com/openai/v1")
+        );
+        assert_eq!(
+            cfg.env.get("KIMI_MODEL_PROVIDER_TYPE").map(String::as_str),
+            Some("openai")
+        );
+        assert_eq!(
+            cfg.env.get("KIMI_MODEL_DISPLAY_NAME").map(String::as_str),
+            Some("Company Gateway / moonshot/k3.1-pro")
+        );
+
+        // Session model overrides provider default model.
+        let launch_override = test_launch(
+            state,
+            test_session(&kimi_home, Some("custom/override-model")),
+            provider_with_model.clone(),
+        );
+        let cfg_override = harness
+            .provider(&launch_override, &provider_with_model)
+            .await
+            .unwrap();
+        assert_eq!(
+            cfg_override.env.get("KIMI_MODEL_NAME").map(String::as_str),
+            Some("custom/override-model")
+        );
     }
 }

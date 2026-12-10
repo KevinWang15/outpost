@@ -243,6 +243,10 @@ impl Harness for DeepSeekHarness {
         HarnessId::Deepseek
     }
 
+    fn create_uses_provider_env(&self) -> bool {
+        true
+    }
+
     fn create<'a>(
         &'a self,
         root: &'a str,

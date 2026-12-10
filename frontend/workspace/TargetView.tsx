@@ -179,6 +179,7 @@ export default function TargetView({
           <ProvidersPanel targetId={target.id} state={providers} />
           <SessionTable
             sessions={sessions}
+            providers={providers.providers}
             error={missing.length > 0 ? '' : error}
             refreshing={refreshing}
             canCreate={ready}

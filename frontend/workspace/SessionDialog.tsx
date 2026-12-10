@@ -1,7 +1,7 @@
 import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Download, LoaderCircle } from 'lucide-react'
 import { coreSoftware, type Session, type SessionInput, type SoftwareId, type Target } from '../../shared/model'
-import { providerCompatibilityWarning, type ProviderChoice } from '../../shared/providers'
+import { providerCompatibilityWarning, providerModelWarning, type ProviderChoice } from '../../shared/providers'
 import { FieldError } from '../../shared/errors'
 import { harnessLabel, type HarnessId } from '../../shared/harnesses'
 import { ToolIcon } from '../ui/ToolIcon'
@@ -94,6 +94,8 @@ export default function SessionDialog({
   const copyId = useId()
   const chosenProvider = (providers ?? []).find(provider => provider.id === launch.provider)
   const providerProblem = chosenProvider && tool ? providerCompatibilityWarning(chosenProvider, tool) : null
+  const modelProblem =
+    chosenProvider && tool && !providerProblem ? providerModelWarning(chosenProvider, tool, launch.model) : null
   const available = target && Boolean(tool)
   const coreSetupRunning = settingUpTools.some(id => coreSoftware.includes(id))
   const installable = onSetupTool ? unavailableTools : []
@@ -111,6 +113,7 @@ export default function SessionDialog({
     try {
       if (!tool) throw new Error('Install a coding tool on this machine first.')
       if (providerProblem) throw new FieldError(providerProblem, 'provider')
+      if (modelProblem) throw new FieldError(modelProblem, 'model')
       input = newSessionInput(
         {
           tool,

@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { LoaderCircle, MessagesSquare, Plus, RefreshCw, Search, SquareTerminal } from 'lucide-react'
+import { KeyRound, LoaderCircle, MessagesSquare, Plus, RefreshCw, Search, SquareTerminal } from 'lucide-react'
 import { compareSessionsByRecency, type Session } from '../../shared/model'
 import { harnessLabel } from '../../shared/harnesses'
+import { effectiveProviderModel, type ProviderChoice } from '../../shared/providers'
 import { Link } from '../ui/Link'
 import { ToolIcon } from '../ui/ToolIcon'
 import ActivityBadge from './ActivityBadge'
@@ -10,6 +11,7 @@ import { SessionMenu, type SessionActions } from './SessionMenu'
 
 export default function SessionTable({
   sessions,
+  providers = null,
   error,
   refreshing,
   canCreate,
@@ -23,6 +25,7 @@ export default function SessionTable({
   onCheck,
 }: {
   sessions: Session[] | null
+  providers?: readonly ProviderChoice[] | null
   error: string
   refreshing: boolean
   canCreate: boolean
@@ -37,13 +40,14 @@ export default function SessionTable({
   onCheck: (session: Session) => void
 }) {
   const [filter, setFilter] = useState('')
-  const visible = [...(sessions ?? [])]
-    .sort(compareSessionsByRecency)
-    .filter(session =>
-      `${session.name} ${session.rootDir} ${harnessLabel(session.tool)}`
-        .toLowerCase()
-        .includes(filter.trim().toLowerCase()),
-    )
+  const providerById = new Map((providers ?? []).map(provider => [provider.id, provider]))
+  const visible = [...(sessions ?? [])].sort(compareSessionsByRecency).filter(session => {
+    const provider = session.config.provider ? providerById.get(session.config.provider) : undefined
+    const model = effectiveProviderModel(provider, session.config.model)
+    return `${session.name} ${session.rootDir} ${harnessLabel(session.tool)} ${provider?.name ?? ''} ${model ?? ''}`
+      .toLowerCase()
+      .includes(filter.trim().toLowerCase())
+  })
   return (
     <section className="card sessions">
       <header className="card-header">
@@ -111,6 +115,11 @@ export default function SessionTable({
               ? session.conversations.find(c => c.id === session.conversation && c.tool === session.tool)
               : null
             const moved = activeConv?.movedTo ?? null
+            const provider = session.config.provider ? providerById.get(session.config.provider) : undefined
+            const effectiveModel = effectiveProviderModel(provider, session.config.model)
+            const providerLabel = session.config.provider
+              ? [provider?.name ?? 'Custom provider', effectiveModel].filter(Boolean).join(' · ')
+              : (session.config.model?.trim() ?? '')
             return (
               <div className="table-row" role="row" key={session.id}>
                 <div className="session-name" role="cell">
@@ -120,6 +129,12 @@ export default function SessionTable({
                       <ToolIcon tool={session.tool} size={11} />
                       {harnessLabel(session.tool)}
                     </span>
+                    {providerLabel && (
+                      <span className="chip provider-chip" title={providerLabel}>
+                        {session.config.provider && <KeyRound size={11} />}
+                        <span>{providerLabel}</span>
+                      </span>
+                    )}
                   </div>
                   <code title={session.rootDir}>{session.rootDir}</code>
                   {pending && (

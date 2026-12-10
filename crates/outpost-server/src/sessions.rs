@@ -799,7 +799,7 @@ pub async fn build_session_form_options(
         .collect();
     let provider_choices: Vec<ProviderChoice> = providers
         .into_iter()
-        .map(|p| ProviderChoice { id: p.id, name: p.name, api: p.api })
+        .map(|p| ProviderChoice { id: p.id, name: p.name, api: p.api, model: p.model })
         .collect();
     Ok(SessionFormOptions::from_software(&report, proxy_choices, provider_choices))
 }

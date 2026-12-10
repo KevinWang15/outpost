@@ -4,4 +4,4 @@ import type { ProviderApi } from "./ProviderApi";
 /**
  * Provider as listed in session pickers.
  */
-export type ProviderChoice = { id: string, name: string, api: ProviderApi, };
+export type ProviderChoice = { id: string, name: string, api: ProviderApi, model: string | null, };

@@ -1492,6 +1492,18 @@ textarea.code,
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+    .provider-chip {
+      max-width: 240px;
+      color: var(--muted);
+      > svg {
+        flex-shrink: 0;
+      }
+      > span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+    }
   }
   code {
     overflow: hidden;

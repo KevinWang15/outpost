@@ -21,7 +21,7 @@ use crate::state::{
 use outpost_protocol::error::{ErrorCode, ErrorField};
 use outpost_protocol::harness::{args_select_session, HarnessId};
 use outpost_protocol::machine::MachineEvent;
-use outpost_protocol::provider::provider_compatibility_warning;
+use outpost_protocol::provider::{provider_compatibility_warning, provider_model_warning};
 use outpost_protocol::session::{
     Conversation, DeliveryMode, LaunchSettings, MovedToSession, Session, SessionConfig,
     SessionInput, SessionStatus, SessionUpdate,
@@ -265,6 +265,14 @@ fn validate_launch(state: &StateDir, launch: &LaunchSettings, tool: HarnessId) -
         if let Some(problem) = provider_compatibility_warning(resolved.api, tool) {
             return Err(MachineError::bad_request(problem).with_field(ErrorField::Provider));
         }
+        if let Some(problem) = provider_model_warning(
+            resolved.model.as_deref(),
+            resolved.api,
+            tool,
+            launch.model.as_deref(),
+        ) {
+            return Err(MachineError::bad_request(problem).with_field(ErrorField::Model));
+        }
     }
     let payload_size = serde_json::to_vec(&serde_json::json!({
         "env": &launch.env,
@@ -484,11 +492,27 @@ pub async fn create_session(
         .to_string_lossy()
         .into_owned();
     let storage = adapter.storage(adapter.home(&env, Some(Path::new(&root))));
+    let created_at = now_iso();
+    let mut record = StoredSession {
+        id: Uuid::new_v4().to_string(),
+        name: input.name.trim().to_owned(),
+        tool: input.tool,
+        root_dir: root.clone(),
+        created_at: created_at.clone(),
+        last_connected_at: None,
+        storage,
+        delivery: DeliveryMode::Auto,
+        config: SessionConfig { revision: 1, launch },
+        conversation: None,
+        conversations: Vec::new(),
+    };
 
-    let conversation = if args_select_session(input.tool, &launch.args) {
+    let conversation = if args_select_session(input.tool, &record.config.launch.args) {
         None
     } else {
-        match adapter.create(&root, &env, &executable).await {
+        let create_env =
+            crate::launch::create_environment_for(state, &record, adapter, &executable).await?;
+        match adapter.create(&root, &create_env, &executable).await {
             Ok(c) => c,
             Err(err) => {
                 if worktree.is_some() {
@@ -502,32 +526,18 @@ pub async fn create_session(
         }
     };
 
-    let created_at = now_iso();
-    let conversations = conversation
+    record.conversations = conversation
         .as_ref()
         .map(|cid| {
             vec![StoredConversation {
                 id: cid.clone(),
                 tool: input.tool,
-                started_at: created_at.clone(),
+                started_at: created_at,
                 moved_to: None,
             }]
         })
         .unwrap_or_default();
-
-    let record = StoredSession {
-        id: Uuid::new_v4().to_string(),
-        name: input.name.trim().to_owned(),
-        tool: input.tool,
-        root_dir: root,
-        created_at,
-        last_connected_at: None,
-        storage,
-        delivery: DeliveryMode::Auto,
-        config: SessionConfig { revision: 1, launch },
-        conversation,
-        conversations,
-    };
+    record.conversation = conversation;
 
     let _reg_guard = state.lock("registry", Duration::from_secs(15)).await?;
     let mut db = MachineDb::open(state)?;
@@ -774,7 +784,9 @@ pub async fn new_session_conversation(state: &StateDir, id: &str) -> MachineResu
             adapter.command()
         ))
     })?;
-    let conversation = adapter.create(&record.root_dir, &env, &executable).await?;
+    let create_env =
+        crate::launch::create_environment_for(state, &record, adapter, &executable).await?;
+    let conversation = adapter.create(&record.root_dir, &create_env, &executable).await?;
 
     let _reg_guard = state.lock("registry", Duration::from_secs(15)).await?;
     let mut db = MachineDb::open(state)?;

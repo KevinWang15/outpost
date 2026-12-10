@@ -87,6 +87,42 @@ pub fn provider_compatibility_warning(api: ProviderApi, tool: HarnessId) -> Opti
     }
 }
 
+/// Whether `tool` requires an explicit model ID to activate a 3rd-party provider.
+pub fn provider_requires_model(_api: ProviderApi, tool: HarnessId) -> bool {
+    tool == HarnessId::Kimi
+}
+
+/// Effective model ID when a 3rd-party provider is selected: session model overrides provider default.
+pub fn effective_provider_model<'a>(
+    provider_model: Option<&'a str>,
+    session_model: Option<&'a str>,
+) -> Option<&'a str> {
+    session_model
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| provider_model.map(str::trim).filter(|s| !s.is_empty()))
+}
+
+/// Validation warning when a selected 3rd-party provider requires a model ID that neither the
+/// session nor the provider supplies.
+pub fn provider_model_warning(
+    provider_model: Option<&str>,
+    api: ProviderApi,
+    tool: HarnessId,
+    session_model: Option<&str>,
+) -> Option<String> {
+    if !provider_requires_model(api, tool) {
+        return None;
+    }
+    if effective_provider_model(provider_model, session_model).is_some() {
+        return None;
+    }
+    Some(format!(
+        "{} requires a model ID when using a 3rd-party provider. Set Model on this session or a default model on the provider.",
+        tool.label()
+    ))
+}
+
 /// Provider as listed in session pickers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -96,6 +132,8 @@ pub struct ProviderChoice {
     pub id: String,
     pub name: String,
     pub api: ProviderApi,
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 /// Provider as stored on the machine (includes secret `api_key`).
@@ -125,7 +163,12 @@ impl Provider {
     }
 
     pub fn to_choice(&self) -> ProviderChoice {
-        ProviderChoice { id: self.id.clone(), name: self.name.clone(), api: self.api }
+        ProviderChoice {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            api: self.api,
+            model: self.model.clone(),
+        }
     }
 }
 
@@ -199,5 +242,64 @@ impl ProviderInput {
             _ => {}
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_model_requirements_and_resolution() {
+        assert!(provider_requires_model(ProviderApi::OpenAiCompletions, HarnessId::Kimi));
+        assert!(provider_requires_model(ProviderApi::Anthropic, HarnessId::Kimi));
+        assert!(!provider_requires_model(ProviderApi::Anthropic, HarnessId::Claude));
+        assert!(!provider_requires_model(ProviderApi::OpenAiResponses, HarnessId::Codex));
+
+        assert_eq!(effective_provider_model(Some("prov-m"), Some("sess-m")), Some("sess-m"));
+        assert_eq!(effective_provider_model(Some("prov-m"), Some("   ")), Some("prov-m"));
+        assert_eq!(effective_provider_model(None, Some("sess-m")), Some("sess-m"));
+        assert_eq!(effective_provider_model(None, None), None);
+
+        assert!(
+            provider_model_warning(None, ProviderApi::OpenAiCompletions, HarnessId::Kimi, None)
+                .is_some()
+        );
+        assert!(
+            provider_model_warning(
+                Some("gateway/kimi"),
+                ProviderApi::OpenAiCompletions,
+                HarnessId::Kimi,
+                None
+            )
+            .is_none()
+        );
+        assert!(
+            provider_model_warning(
+                None,
+                ProviderApi::OpenAiCompletions,
+                HarnessId::Kimi,
+                Some("gateway/kimi")
+            )
+            .is_none()
+        );
+        assert!(
+            provider_model_warning(None, ProviderApi::Anthropic, HarnessId::Claude, None).is_none()
+        );
+    }
+
+    #[test]
+    fn provider_choice_deserializes_with_and_without_model() {
+        let legacy: ProviderChoice = serde_json::from_str(
+            r#"{"id":"0123456789abcdef0123456789abcdef","name":"GW","api":"openai-completions"}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.model, None);
+
+        let with_model: ProviderChoice = serde_json::from_str(
+            r#"{"id":"0123456789abcdef0123456789abcdef","name":"GW","api":"openai-completions","model":"moonshot/k3"}"#,
+        )
+        .unwrap();
+        assert_eq!(with_model.model.as_deref(), Some("moonshot/k3"));
     }
 }

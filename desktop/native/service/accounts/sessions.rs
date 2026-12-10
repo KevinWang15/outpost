@@ -418,6 +418,8 @@ struct ProviderChoice {
     id: String,
     name: String,
     api: String,
+    #[serde(default)]
+    model: Option<String>,
 }
 
 /// A proxy as the server shows it (`ProxyView`): never its password.
@@ -594,6 +596,7 @@ impl<'a> SessionServer<'a> {
                     "id": provider.id,
                     "name": provider.name.chars().take(80).collect::<String>(),
                     "api": provider.api,
+                    "model": provider.model.as_deref().map(|m| m.chars().take(200).collect::<String>()),
                 })
             })
             .collect();

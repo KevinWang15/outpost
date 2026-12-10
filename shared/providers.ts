@@ -50,6 +50,33 @@ export function providerCompatibilityWarning(
   return `${harnessLabel(tool)} uses ${listLabels(harnessProviderApis[tool])}, not ${providerApiLabels[provider.api]}.`
 }
 
+/** Whether a coding tool requires an explicit model ID to activate a 3rd-party provider. */
+export function providerRequiresModel(_api: ProviderApi, tool: HarnessId): boolean {
+  return tool === 'kimi'
+}
+
+/** Effective model ID when a 3rd-party provider is selected: session model overrides provider default. */
+export function effectiveProviderModel(
+  provider: Pick<ProviderChoice, 'model'> | null | undefined,
+  sessionModel: string | null | undefined,
+): string | null {
+  const fromSession = sessionModel?.trim()
+  if (fromSession) return fromSession
+  const fromProvider = provider?.model?.trim()
+  return fromProvider || null
+}
+
+/** Warning shown when a selected 3rd-party provider requires a model ID that neither the session nor provider sets. */
+export function providerModelWarning(
+  provider: Pick<ProviderChoice, 'api' | 'model'>,
+  tool: HarnessId,
+  sessionModel: string | null | undefined,
+): string | null {
+  if (!providerRequiresModel(provider.api, tool)) return null
+  if (effectiveProviderModel(provider, sessionModel)) return null
+  return `${harnessLabel(tool)} requires a model ID when using a 3rd-party provider. Set Model on this session or a default model on the provider.`
+}
+
 /** How sessions and clients name a provider. */
 export const providerIdPattern = /^[0-9a-f]{32}$/
 export const providerId = Type.String({ pattern: providerIdPattern.source })
@@ -59,6 +86,7 @@ export interface ProviderChoice {
   id: string
   name: string
   api: ProviderApi
+  model?: string | null
 }
 
 export const maxProviders = 32

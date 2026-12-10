@@ -147,10 +147,33 @@ elif tool == 'claude' and len(native_arguments) >= 2 and native_arguments[0] in 
             )
             + '\n'
         )
-elif tool == 'kimi' and len(native_arguments) >= 2 and native_arguments[0] == '--session':
-    cli_session_id = native_arguments[1]
-    assert any((Path(os.environ['KIMI_CODE_HOME']) / 'sessions').glob('*/' + cli_session_id + '/state.json'))
-    arguments = native_arguments[2:]
+elif tool == 'kimi':
+    # Kimi names a new session itself and reports it through its installed Outpost plugin hook,
+    # or resumes an existing session with --session.
+    if len(native_arguments) >= 2 and native_arguments[0] == '--session':
+        cli_session_id = native_arguments[1]
+        assert any((Path(os.environ['KIMI_CODE_HOME']) / 'sessions').glob('*/' + cli_session_id + '/state.json'))
+        arguments = native_arguments[2:]
+    else:
+        cli_session_id = 'session_' + str(uuid.uuid4())
+        session_dir = Path(os.environ['KIMI_CODE_HOME']) / 'sessions' / 'wd_fixture' / cli_session_id
+        (session_dir / 'agents' / 'main').mkdir(parents=True, exist_ok=True)
+        (session_dir / 'state.json').write_text(
+            json.dumps({'id': cli_session_id, 'version': 2, 'cwd': str(Path.cwd())})
+        )
+        (session_dir / 'agents' / 'main' / 'wire.jsonl').write_text('')
+        arguments = native_arguments
+    registry = Path(os.environ['KIMI_CODE_HOME']) / 'plugins' / 'installed.json'
+    if registry.exists():
+        for plugin in json.loads(registry.read_text()).get('plugins', []):
+            manifest = Path(plugin.get('root', '')) / 'kimi.plugin.json'
+            if plugin.get('enabled') and manifest.exists():
+                for hook in json.loads(manifest.read_text()).get('hooks', []):
+                    if hook.get('event') == 'SessionStart' and hook.get('command'):
+                        payload = json.dumps(
+                            {'session_id': cli_session_id, 'hook_event_name': 'SessionStart', 'source': 'startup'}
+                        ).encode()
+                        subprocess.run(['sh', '-c', hook['command']], input=payload, timeout=10)
 elif tool == 'pi' and len(native_arguments) >= 2 and native_arguments[0] == '--session-id':
     cli_session_id = native_arguments[1]
     arguments = native_arguments[2:]

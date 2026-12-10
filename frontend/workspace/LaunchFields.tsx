@@ -4,8 +4,11 @@ import { appliesIn, harnessLabel, supportsTerminal, type HarnessId } from '../..
 import { envRow, type LaunchDraft } from '../../shared/sessionSettings'
 import type { ErrorField } from '../../shared/errors'
 import {
+  effectiveProviderModel,
   providerApiLabels,
   providerCompatibilityWarning,
+  providerModelWarning,
+  providerRequiresModel,
   providerSupportsTool,
   toolProviderHint,
   type ProviderChoice,
@@ -28,6 +31,7 @@ export default function LaunchFields({
   onChange,
   proxies,
   providers,
+  existingConversation = false,
   errorFor = () => undefined,
 }: {
   tool: HarnessId | undefined
@@ -37,6 +41,8 @@ export default function LaunchFields({
   proxies?: readonly { id: string; name: string }[] | null
   /** The machine's 3rd-party providers for the Provider field, or null while they load. */
   providers?: readonly ProviderChoice[] | null
+  /** Whether the session already has a conversation (used for tool-specific resume hints). */
+  existingConversation?: boolean
   /** What an error said about one of these fields, until it is edited. */
   errorFor?: (field: ErrorField) => string | undefined
 }) {
@@ -46,10 +52,24 @@ export default function LaunchFields({
   const instructions = tool ? appliesIn(tool, 'instructions') : ['terminal', 'chat']
   const servers = tool ? appliesIn(tool, 'servers') : ['terminal', 'chat']
   const terminal = !tool || supportsTerminal(tool)
-  // Open when something in it is set; the user's toggling stands after that.
-  const [open] = useState(
-    () => [value.model, value.mode, value.servers, value.args].some(item => item.trim()) || value.env.length > 0,
+  const chosenProvider = (providers ?? []).find(provider => provider.id === value.provider)
+  const providerWarning = chosenProvider && tool ? providerCompatibilityWarning(chosenProvider, tool) : null
+  const modelWarning =
+    chosenProvider && tool && !providerWarning ? providerModelWarning(chosenProvider, tool, value.model) : null
+  const effectiveModel = chosenProvider ? effectiveProviderModel(chosenProvider, value.model) : null
+  const modelPlaceholder = chosenProvider?.model
+    ? `Provider default (${chosenProvider.model})`
+    : chosenProvider && tool && providerRequiresModel(chosenProvider.api, tool)
+      ? 'Required for this provider'
+      : 'Tool default'
+  // Open when technical settings are populated or a provider requires an explicit model.
+  const [open, setOpen] = useState(
+    () =>
+      [value.model, value.mode, value.servers, value.args].some(item => item.trim()) ||
+      value.env.length > 0 ||
+      Boolean(modelWarning),
   )
+  const disclosureOpen = open || Boolean(errorFor('model'))
   return (
     <>
       <label className="field" data-error-field="instructions">
@@ -70,7 +90,7 @@ export default function LaunchFields({
             : `${label} does not accept session instructions yet.`}
         </small>
       </label>
-      <details className="disclosure" open={open}>
+      <details className="disclosure" open={disclosureOpen} onToggle={event => setOpen(event.currentTarget.open)}>
         <summary>
           <ChevronRight size={14} />
           Model, MCP servers and launch
@@ -85,7 +105,7 @@ export default function LaunchFields({
                 spellCheck={false}
                 value={value.model}
                 onChange={event => set({ model: event.target.value })}
-                placeholder="Tool default"
+                placeholder={modelPlaceholder}
                 aria-invalid={invalid('model')}
               />
               <FieldMessage text={errorFor('model')} />
@@ -201,7 +221,14 @@ export default function LaunchFields({
         <select
           name="provider"
           value={value.provider}
-          onChange={event => set({ provider: event.target.value })}
+          onChange={event => {
+            const nextId = event.target.value
+            set({ provider: nextId })
+            const nextProvider = (providers ?? []).find(provider => provider.id === nextId)
+            if (nextProvider && tool && providerModelWarning(nextProvider, tool, value.model)) {
+              setOpen(true)
+            }
+          }}
           aria-invalid={invalid('provider')}
         >
           <option value="">Default · {label}’s own provider</option>
@@ -210,6 +237,7 @@ export default function LaunchFields({
             return (
               <option key={provider.id} value={provider.id} disabled={!compatible}>
                 {provider.name} · {providerApiLabels[provider.api]}
+                {provider.model ? ` · ${provider.model}` : ''}
                 {compatible ? '' : ' (incompatible)'}
               </option>
             )
@@ -220,17 +248,24 @@ export default function LaunchFields({
         </select>
         <FieldMessage text={errorFor('provider')} />
         {(() => {
-          const chosen = (providers ?? []).find(provider => provider.id === value.provider)
-          const warning = chosen && tool ? providerCompatibilityWarning(chosen, tool) : null
-          if (warning) return <small className="warning">{warning}</small>
+          if (providerWarning) return <small className="warning">{providerWarning}</small>
+          if (modelWarning) return <small className="warning">{modelWarning}</small>
           const protocolHint = tool ? `${toolProviderHint(tool)} ` : ''
+          const kimiResumeNote =
+            tool === 'kimi' && chosenProvider && existingConversation
+              ? ' Existing Kimi conversations keep their previous model until you start a new conversation or switch via /model.'
+              : ''
           return (
             <small>
               {providers && providers.length === 0
                 ? `${protocolHint}Add 3rd-party providers under Providers on the machine page.`
-                : value.provider
-                  ? `${label} uses this 3rd-party provider for this session.`
-                  : `${protocolHint}Currently using ${label}’s default provider.`}
+                : chosenProvider
+                  ? effectiveModel
+                    ? `${label} uses this 3rd-party provider with ${value.model.trim() ? 'session' : 'default'} model ${effectiveModel}.${kimiResumeNote}`
+                    : `${label} uses this 3rd-party provider (no default model set; ${label} uses its own default unless Model is set above).${kimiResumeNote}`
+                  : value.provider
+                    ? `${label} uses this 3rd-party provider for this session.`
+                    : `${protocolHint}Currently using ${label}’s default provider.`}
             </small>
           )
         })()}

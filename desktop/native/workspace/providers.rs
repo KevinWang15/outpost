@@ -59,6 +59,38 @@ pub(super) fn provider_compatibility_warning(api: &str, tool: &str, tool_name: &
     }
 }
 
+pub(super) fn provider_requires_model(_api: &str, tool: &str) -> bool {
+    tool == "kimi"
+}
+
+pub(super) fn effective_provider_model<'a>(
+    provider_model: Option<&'a str>,
+    session_model: Option<&'a str>,
+) -> Option<&'a str> {
+    session_model
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| provider_model.map(str::trim).filter(|s| !s.is_empty()))
+}
+
+pub(super) fn provider_model_warning(
+    provider_model: Option<&str>,
+    api: &str,
+    tool: &str,
+    tool_name: &str,
+    session_model: Option<&str>,
+) -> Option<String> {
+    if !provider_requires_model(api, tool) {
+        return None;
+    }
+    if effective_provider_model(provider_model, session_model).is_some() {
+        return None;
+    }
+    Some(format!(
+        "{tool_name} requires a model ID when using a 3rd-party provider. Set Model above or add a default model to this provider."
+    ))
+}
+
 /// The machine whose 3rd-party providers the page shows, and its Add/Edit form.
 pub(super) struct ProviderManager {
     pub(super) origin: String,
@@ -187,7 +219,7 @@ impl Workspace {
         {
             let choices: Vec<Value> = items(&e["providers"])
                 .iter()
-                .map(|p| json!({ "id": p["id"], "name": p["name"], "api": p["api"] }))
+                .map(|p| json!({ "id": p["id"], "name": p["name"], "api": p["api"], "model": p["model"] }))
                 .collect();
             self.form.options["providers"] = Value::Array(choices);
             self.sync_tool_select(cx);

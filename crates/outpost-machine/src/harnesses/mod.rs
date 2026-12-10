@@ -244,6 +244,12 @@ pub trait Harness: Send + Sync {
         Box::pin(async { Ok(None) })
     }
 
+    /// Whether `create()` spawns the coding tool and therefore requires the session's resolved
+    /// provider and TLS environment (not just base env/storage) before creating a conversation.
+    fn create_uses_provider_env(&self) -> bool {
+        false
+    }
+
     fn transcript(&self, _session: &StoredSession, _conversation: &str) -> Option<PathBuf> {
         None
     }

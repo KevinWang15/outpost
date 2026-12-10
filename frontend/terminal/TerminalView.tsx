@@ -1,5 +1,5 @@
 import type { ImagePasteMode } from '../../shared/terminalFiles'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Bell,
   BellOff,
@@ -36,7 +36,8 @@ import type { UploadProgress } from '../../shared/terminal/uploads'
 import type { DroppedFiles } from './clipboard'
 import { DropMenu, UploadCard } from './TerminalDrop'
 import { useTerminalSearch } from './useTerminalSearch'
-import { touchInput as touch } from '../browser'
+import { isApple, touchInput as touch } from '../browser'
+import { sessionTodoShortcut } from './shortcuts'
 import { useTerminalViewport } from './viewport'
 import type { TerminalModifiers } from './keys'
 import type { TerminalState } from '../../shared/terminal/connection'
@@ -128,6 +129,28 @@ export default function TerminalView({ token, session: shown, title, onClose }: 
   }, [focusRecovery])
   const search = useTerminalSearch(restoreTerminalFocus)
   const { attach: attachSearch, open: openSearch, bufferChanged } = search
+  const todoShortcut = useMemo(() => sessionTodoShortcut(isApple()), [])
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!todoShortcut.matches(event)) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (event.type === 'keydown' && !event.repeat) {
+        setTodoShown(shown => {
+          const next = !shown
+          if (!next && !touch()) requestAnimationFrame(restoreTerminalFocus)
+          return next
+        })
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    window.addEventListener('keyup', onKey, true)
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      window.removeEventListener('keyup', onKey, true)
+    }
+  }, [todoShortcut, restoreTerminalFocus])
 
   useLayoutEffect(() => {
     if (state.kind !== 'closed' || !document.hasFocus()) return
@@ -336,8 +359,9 @@ export default function TerminalView({ token, session: shown, title, onClose }: 
           </button>
           <button
             className="icon-button"
-            title="Session TODO"
+            title={`Session TODO (${todoShortcut.keys})`}
             aria-label="Session TODO"
+            aria-keyshortcuts={todoShortcut.ariaKeyShortcuts}
             aria-pressed={todoShown}
             onClick={() => setTodoShown(shown => !shown)}
           >
@@ -386,7 +410,7 @@ export default function TerminalView({ token, session: shown, title, onClose }: 
           controls={[
             { label: 'Terminal toolbar', shown: toolbarShown, onChange: showToolbar },
             { label: 'Message box', shown: composerShown, onChange: setComposerShown },
-            { label: 'Session TODO', shown: todoShown, onChange: setTodoShown },
+            { label: 'Session TODO', shown: todoShown, shortcut: todoShortcut.keys, onChange: setTodoShown },
             { label: 'On-screen keys', shown: keysShown, onChange: setKeysShown },
           ]}
         >

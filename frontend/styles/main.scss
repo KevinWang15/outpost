@@ -1714,6 +1714,12 @@ textarea.code,
   svg {
     color: var(--muted);
   }
+  .menu-shortcut {
+    margin-left: auto;
+    padding-left: 16px;
+    color: var(--muted);
+    font-size: 12px;
+  }
   &[data-highlighted] {
     background: var(--surface-muted);
   }

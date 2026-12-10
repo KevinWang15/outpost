@@ -89,11 +89,15 @@ test('session TODO persists across Web UI, Web Terminal, and Chat, types into te
   await page.goto(`/terminal?target=${target.id}&session=${session.id}`)
   await expect(page.locator('.xterm-rows')).toContainText('OUTPOST_FIXTURE_READY')
 
-  // Right-click context menu lists Session TODO alongside Message box.
+  // Right-click context menu lists Session TODO alongside Message box with its shortcut hint.
   await page.locator('.terminal-surface').click({ button: 'right', position: { x: 160, y: 120 } })
   const menu = page.getByRole('menu', { name: 'Terminal actions' })
   await expect(menu.getByRole('menuitemcheckbox', { name: 'Message box' })).toBeVisible()
-  await expect(menu.getByRole('menuitemcheckbox', { name: 'Session TODO' })).toBeVisible()
+  const todoMenuItem = menu.getByRole('menuitemcheckbox', { name: 'Session TODO' })
+  await expect(todoMenuItem).toBeVisible()
+  await expect(todoMenuItem.locator('.terminal-menu-shortcut')).toHaveText(
+    process.platform === 'darwin' ? '⌘⇧L' : 'Ctrl+Shift+L',
+  )
   await page.keyboard.press('Escape')
   await expect(menu).toBeHidden()
 
@@ -135,6 +139,35 @@ test('session TODO persists across Web UI, Web Terminal, and Chat, types into te
   await todoButton.click()
   await expect(drawer.locator('.session-todo-row')).toHaveCount(2)
   await drawer.getByRole('button', { name: 'Close Session TODO' }).click()
+  await expect(drawer).toBeHidden()
+
+  // Keyboard shortcut (Ctrl+Shift+L on Linux/Windows, Cmd+Shift+L on macOS) toggles the drawer
+  // from the focused terminal without leaking Ctrl+L to the PTY, and flushes pending edits on close.
+  const todoShortcut = process.platform === 'darwin' ? 'Meta+Shift+KeyL' : 'Control+Shift+KeyL'
+  const inputBeforeShortcut = await readFile(inputPath, 'latin1').catch(() => '')
+  await page.locator('.terminal-surface').click()
+  await page.keyboard.press(todoShortcut)
+  await expect(drawer).toBeVisible()
+  await expect(drawer.getByRole('textbox', { name: 'Scratch pad' })).toHaveValue(
+    /Keep webhook idempotency keys backwards compatible/,
+  )
+  await drawer.getByRole('textbox', { name: 'Scratch pad' }).fill('Updated via keyboard shortcut toggle')
+  // Immediately close via shortcut before the 500ms autosave debounce fires; unmount flushes it.
+  const flushedSave = page.waitForResponse(
+    res => res.url().endsWith('/todo') && res.request().method() === 'PUT' && res.status() === 200,
+  )
+  await page.keyboard.press(todoShortcut)
+  await expect(drawer).toBeHidden()
+  await flushedSave
+  const inputAfterShortcut = await readFile(inputPath, 'latin1').catch(() => '')
+  expect(inputAfterShortcut).toBe(inputBeforeShortcut)
+
+  // Reopen via shortcut and verify the flushed edit persisted on the server.
+  await page.keyboard.press(todoShortcut)
+  await expect(drawer).toBeVisible()
+  await expect(drawer.getByRole('textbox', { name: 'Scratch pad' })).toHaveValue('Updated via keyboard shortcut toggle')
+  await page.keyboard.press(todoShortcut)
+  await expect(drawer).toBeHidden()
 })
 
 test('session TODO in Chat types a pending prompt into the chat composer', async ({ page }) => {
@@ -153,4 +186,11 @@ test('session TODO in Chat types a pending prompt into the chat composer', async
 
   await expect(modal).toBeHidden()
   await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue('Summarize the current git diff')
+
+  // Keyboard shortcut toggles Session TODO dialog in Chat view as well.
+  const todoShortcut = process.platform === 'darwin' ? 'Meta+Shift+KeyL' : 'Control+Shift+KeyL'
+  await page.keyboard.press(todoShortcut)
+  await expect(modal).toBeVisible()
+  await page.keyboard.press(todoShortcut)
+  await expect(modal).toBeHidden()
 })

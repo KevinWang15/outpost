@@ -113,7 +113,24 @@ impl Workspace {
     }
 
     pub(super) fn shortcuts(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        let mac = cfg!(target_os = "macos");
+        let k = &e.keystroke;
+        let m = k.modifiers;
+        let key = k.key.as_str();
+        let is_todo_shortcut = key == "l"
+            && if mac {
+                m.platform && m.shift && !m.control && !m.alt
+            } else {
+                m.control && m.shift && !m.alt && !m.platform
+            };
         if self.todo.open {
+            if is_todo_shortcut {
+                if !e.is_held {
+                    self.close_session_todo(w, cx);
+                }
+                w.prevent_default();
+                cx.stop_propagation();
+            }
             return;
         }
         if matches!(
@@ -166,9 +183,6 @@ impl Workspace {
             cx.stop_propagation();
             return;
         }
-        let k = &e.keystroke;
-        let m = k.modifiers;
-        let key = k.key.as_str();
         if self.page == Page::SessionForm && self.form.any_open(cx) {
             if key == "escape" {
                 self.form.close_all(cx);
@@ -177,7 +191,6 @@ impl Workspace {
             }
             return;
         }
-        let mac = cfg!(target_os = "macos");
         let no_mod = !m.control && !m.alt && !m.platform && !m.shift;
         let shift_only = m.shift && !m.control && !m.alt && !m.platform;
         let ctrl = m.control && !m.shift && !m.alt && !m.platform;
@@ -331,6 +344,10 @@ impl Workspace {
         } else if (if mac { cmd_shift } else { ctrl_shift }) && key == "o" {
             if !e.is_held {
                 self.open_sessions(w, cx);
+            }
+        } else if is_todo_shortcut && on_terminal && !self.tabs.is_empty() {
+            if !e.is_held {
+                self.toggle_session_todo(w, cx);
             }
         } else if primary {
             match key {

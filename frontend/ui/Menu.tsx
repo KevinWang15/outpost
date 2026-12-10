@@ -5,6 +5,7 @@ import type { ReactNode } from 'react'
 export interface MenuItem {
   label: string
   icon?: ReactNode
+  shortcut?: string
   danger?: boolean
   disabled?: boolean
   onSelect: () => void
@@ -42,6 +43,11 @@ export function Menu({
               >
                 {item.icon}
                 {item.label}
+                {item.shortcut && (
+                  <span className="menu-shortcut" aria-hidden="true">
+                    {item.shortcut}
+                  </span>
+                )}
               </DropdownMenu.Item>
             ),
           )}

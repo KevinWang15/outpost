@@ -477,11 +477,10 @@ impl Workspace {
             .with_shortcut(if mac { "⌘R" } else { "Ctrl+Shift+R" }),
         ]);
         if self.is_managed(id, cx) {
-            entries.push(item(
-                "Session TODO…",
-                LucideIcon::ListTodo,
-                Self::open_session_todo,
-            ));
+            entries.push(
+                item("Session TODO…", LucideIcon::ListTodo, Self::open_session_todo)
+                    .with_shortcut(if mac { "⌘⇧L" } else { "Ctrl+Shift+L" }),
+            );
             entries.push(item(
                 "Edit session…",
                 LucideIcon::Settings2,
@@ -952,11 +951,14 @@ impl Workspace {
                     .with_shortcut(if mac { "⌘↵" } else { "Ctrl+Shift+Enter" }),
                 );
             if managed {
-                menu = menu.entry(MenuEntry::item_with_icon(
-                    "Session TODO…",
-                    LucideIcon::ListTodo,
-                    cx.listener(move |s, _, w, cx| s.open_session_todo(id, w, cx)),
-                ));
+                menu = menu.entry(
+                    MenuEntry::item_with_icon(
+                        "Session TODO…",
+                        LucideIcon::ListTodo,
+                        cx.listener(move |s, _, w, cx| s.open_session_todo(id, w, cx)),
+                    )
+                    .with_shortcut(if mac { "⌘⇧L" } else { "Ctrl+Shift+L" }),
+                );
             }
             menu = menu
                 .entry(

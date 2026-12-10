@@ -2222,11 +2222,7 @@ impl Render for Workspace {
                 }
             }))
             .on_action(cx.listener(|s, _: &crate::menu::ManageSessionTodo, w, cx| {
-                if let Some(id) = s.tabs.get(s.current).map(|t| t.active)
-                    && s.is_managed(id, cx)
-                {
-                    s.open_session_todo(id, w, cx);
-                }
+                s.toggle_session_todo(w, cx);
             }))
             .on_action(cx.listener(|s, _: &crate::menu::ClearScreen, _, cx| {
                 if s.page == Page::Terminal

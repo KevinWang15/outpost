@@ -19,6 +19,8 @@ import { activityLabel } from '../../shared/activity'
 import { sessionKey, type SessionRef } from '../../shared/chatApi'
 import { linkedFile, type ChatInfo } from '../../shared/chatHost'
 import { harnessLabel } from '../../shared/harnesses'
+import { isApple } from '../browser'
+import { sessionTodoShortcut } from '../terminal/shortcuts'
 import { FileViewer } from '../files/FileViewer'
 import { useSessionFiles } from '../files/useSessionFiles'
 import { SessionMenu } from '../workspace/SessionMenu'
@@ -106,6 +108,19 @@ export default function SessionView({ target: selected, onBack }: { target: Sess
   const [limit, setLimit] = useState(page)
   const [todoOpen, setTodoOpen] = useState(false)
   const [insertedPrompt, setInsertedPrompt] = useState<{ id: number; text: string } | null>(null)
+  const todoShortcut = useMemo(() => sessionTodoShortcut(isApple()), [])
+  const hasSession = Boolean(session)
+  useEffect(() => {
+    if (!hasSession) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!todoShortcut.matches(event)) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (!event.repeat) setTodoOpen(shown => !shown)
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [hasSession, todoShortcut])
   const { scroller, behind, onScroll, jumpToLatest, pin } = usePinnedScroll([view, info?.state])
 
   // Follow the session while this view shows it. Viewing never starts the coding
@@ -227,6 +242,7 @@ export default function SessionView({ target: selected, onBack }: { target: Sess
                     },
                 conversations: () => open({ kind: 'conversations', ...target }),
                 todo: () => setTodoOpen(true),
+                todoShortcut: todoShortcut.keys,
                 edit: () => open({ kind: 'settings', ...target }),
                 fork: () => open({ kind: 'fork', ...target }),
                 schedule: () => open({ kind: 'schedule', scheduleId: null, session: target }),

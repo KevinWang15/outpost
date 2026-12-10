@@ -208,6 +208,26 @@ impl Workspace {
         cx.notify();
     }
 
+    pub(super) fn toggle_session_todo(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.todo.open {
+            self.close_session_todo(w, cx);
+            return;
+        }
+        let Some(id) = self.tabs.get(self.current).map(|t| t.active) else {
+            return;
+        };
+        if self.is_managed(id, cx) {
+            self.open_session_todo(id, w, cx);
+        } else {
+            self.show_toast(
+                Some(id),
+                "Session TODO is only available for managed Outpost sessions.".into(),
+                false,
+                cx,
+            );
+        }
+    }
+
     pub(super) fn reload_session_todo(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.todo.pane else {
             return;
@@ -1219,6 +1239,86 @@ mod ui_test {
         assert_eq!(
             typed_str,
             "\x1b[200~Run cargo test -p billing-api and summarize any failing webhook cases\x1b[201~"
+        );
+
+        // 5. Keyboard shortcut (Cmd+Shift+L on macOS, Ctrl+Shift+L elsewhere) toggles the drawer:
+        // opens it when closed, and when open (even while editing scratchpad) flushes & closes it.
+        while commands.try_recv().is_ok() {}
+        let todo_key = if cfg!(target_os = "macos") {
+            "cmd-shift-l"
+        } else {
+            "ctrl-shift-l"
+        };
+        test.update_window(window.into(), |_, w, cx| {
+            w.dispatch_event(
+                PlatformInput::KeyDown(KeyDownEvent {
+                    keystroke: Keystroke::parse(todo_key).unwrap(),
+                    is_held: false,
+                    prefer_character_input: false,
+                }),
+                cx,
+            );
+        })?;
+        draw(&mut test)?;
+        let reopen_seq = test.update_window(window.into(), |root, _w, cx| {
+            let ws = root.downcast::<Workspace>().unwrap().read(cx);
+            assert!(ws.todo.open, "Session TODO shortcut must open the drawer");
+            ws.todo.load_seq
+        })?;
+        // Complete the load, focus & edit scratchpad, then press shortcut again to flush & close.
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.event(
+                    json!({
+                        "event": "sessionTodo",
+                        "pane": 1,
+                        "seq": reopen_seq,
+                        "scratchpad": "Before shortcut close",
+                        "prompts": [],
+                        "updatedAt": "2026-12-10T10:05:00Z"
+                    }),
+                    w,
+                    cx,
+                );
+                let focus = s.todo.scratchpad.read(cx).focus_handle(cx);
+                focus.focus(w, cx);
+                s.todo
+                    .scratchpad
+                    .update(cx, |sp, cx| sp.set_value("Saved on shortcut toggle", cx));
+            });
+        })?;
+        draw(&mut test)?;
+        while commands.try_recv().is_ok() {}
+        test.update_window(window.into(), |_, w, cx| {
+            w.dispatch_event(
+                PlatformInput::KeyDown(KeyDownEvent {
+                    keystroke: Keystroke::parse(todo_key).unwrap(),
+                    is_held: false,
+                    prefer_character_input: false,
+                }),
+                cx,
+            );
+        })?;
+        draw(&mut test)?;
+        test.update_window(window.into(), |root, w, cx| {
+            let ws = root.downcast::<Workspace>().unwrap().read(cx);
+            assert!(!ws.todo.open, "Session TODO shortcut must close the drawer");
+            assert!(
+                ws.panes[&pane_id].read(cx).focus.is_focused(w),
+                "closing Session TODO via shortcut must restore terminal focus"
+            );
+        })?;
+        let mut flushed_on_toggle = false;
+        while let Ok(cmd) = commands.try_recv() {
+            if cmd["op"] == "saveSessionTodo"
+                && cmd["input"]["scratchpad"] == "Saved on shortcut toggle"
+            {
+                flushed_on_toggle = true;
+            }
+        }
+        assert!(
+            flushed_on_toggle,
+            "closing Session TODO via shortcut must flush pending unsaved edits"
         );
         Ok(())
     }

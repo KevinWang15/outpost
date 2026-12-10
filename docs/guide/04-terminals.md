@@ -82,6 +82,7 @@ Running `claude`, `codex`, `kimi`, `agy`, `pi`, or `omp` inside that SSH session
 | Focus another pane | `Cmd+Option+Arrow` | `Ctrl+Alt+Arrow` |
 | Zoom or restore focused pane | `Cmd+Shift+Enter` | `Ctrl+Alt+Enter` |
 | Find in terminal | `Cmd+F` | `Ctrl+Shift+F` |
+| Session TODO | `Cmd+Shift+L` | `Ctrl+Shift+L` |
 | Reload / reconnect terminal | `Cmd+R` | `Ctrl+Shift+R` |
 | Close focused pane / tab | `Cmd+W` / `Cmd+Option+W` | `Ctrl+Shift+W` / `Ctrl+Alt+W` |
 
@@ -91,7 +92,7 @@ The Web terminal runs in desktop and mobile browsers (including as a standalone 
 
 ![Outpost Web terminal toolbar with search, session files, bell alerts, image upload, on-screen keys, and message composer](../images/web-terminal.png)
 
-- Supports session file browsing, image paste and upload, in-terminal search (`Ctrl+F` / `Cmd+F`), bell notifications, automatic reconnect, and **OSC 7770 auto-open** when you run `outpost new` or `outpost attach` inside a web terminal.
+- Supports session file browsing, image paste and upload, in-terminal search (`Ctrl+F` / `Cmd+F`), per-session TODO notes & pending prompts (`Ctrl+Shift+L` / `Cmd+Shift+L`), bell notifications, automatic reconnect, and **OSC 7770 auto-open** when you run `outpost new` or `outpost attach` inside a web terminal.
 
 ### Phones and tablets
 

@@ -19,7 +19,7 @@ interface Props {
     pasteImage: (mode: ImagePasteMode) => void
     focus: () => void
   }
-  controls: { label: string; shown: boolean; onChange: (shown: boolean) => void }[]
+  controls: { label: string; shown: boolean; shortcut?: string; onChange: (shown: boolean) => void }[]
 }
 
 /** Browser terminal context menu. All commands use the existing terminal
@@ -158,6 +158,11 @@ export default function TerminalContextMenu({ children, connected, actions, cont
                 </ContextMenu.ItemIndicator>
               </span>
               {control.label}
+              {control.shortcut && (
+                <span className="terminal-menu-shortcut" aria-hidden="true">
+                  {control.shortcut}
+                </span>
+              )}
             </ContextMenu.CheckboxItem>
           ))}
         </ContextMenu.Content>

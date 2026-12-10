@@ -326,6 +326,9 @@ impl Panes {
                         "server": launch.session.server,
                         "sessionKey": key,
                     });
+                    if launch.pending_prompts > 0 {
+                        opened["pendingPrompts"] = launch.pending_prompts.into();
+                    }
                     if let Some(window) = window {
                         opened["window"] = window.into();
                     }

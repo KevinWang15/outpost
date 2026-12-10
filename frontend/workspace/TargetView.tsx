@@ -57,7 +57,7 @@ export default function TargetView({
   const toast = useToast()
   const showError = useShowError()
   const [available, setAvailable] = useState(target.kind !== 'outbound')
-  const { sessions, error, refreshing, refresh } = useSessions(target.id, available)
+  const { sessions, error, refreshing, refresh, setSessionPendingPrompts } = useSessions(target.id, available)
   const proxies = useProxies(target.id, available)
   const providers = useProviders(target.id, available)
   const connectFlow = useConnect(target, refresh)
@@ -289,6 +289,7 @@ export default function TargetView({
           targetId={target.id}
           sessionId={panel.session.id}
           sessionName={`${panel.session.name} · ${target.name}`}
+          onPendingCountChange={count => setSessionPendingPrompts(panel.session.id, count)}
           onClose={close}
         />
       )}

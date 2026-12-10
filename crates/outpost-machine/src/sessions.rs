@@ -232,6 +232,7 @@ pub async fn describe_session(
         driver,
         running_revision: running.map(|r| u64::from(r.revision)),
         activity,
+        pending_prompts: 0,
     })
 }
 

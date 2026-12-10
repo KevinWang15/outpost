@@ -283,6 +283,7 @@ impl Harness {
             login_id: format!("desktop:{login:-<36}"),
             token: token.into(),
             title: "Fixture".into(),
+            pending_prompts: 0,
         }
     }
 

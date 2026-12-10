@@ -23,8 +23,16 @@ test('session TODO persists across Web UI, Web Terminal, and Chat, types into te
   const session = await sessionResponse.json()
   await writeFile(join(session.rootDir, 'capture-input'), '')
 
-  // 1. Web UI (Machines page): open Session TODO from the quiet session actions menu.
+  // Create a second session with zero Session TODO to verify nothing renders for it.
+  const cleanSessionResponse = await page.request.post(`/api/targets/${target.id}/sessions`, {
+    headers,
+    data: { name: 'Search indexer', rootDir: '~/search-project', tool: 'claude', createDirectory: true },
+  })
+  expect(cleanSessionResponse.status()).toBe(201)
+
+  // 1. Web UI (Machines page): before any Session TODO exists, no pending-prompt badges render.
   await page.goto('/')
+  await expect(page.locator('.session-todo-badge')).toHaveCount(0)
   await page.getByRole('button', { name: 'More actions for Billing API refactor' }).click()
   await page.getByRole('menuitem', { name: 'Session TODO' }).click()
 
@@ -85,9 +93,31 @@ test('session TODO persists across Web UI, Web Terminal, and Chat, types into te
   await modal.getByRole('button', { name: 'Close dialog' }).click()
   await expect(modal).toBeHidden()
 
+  // Machines table now displays a quiet pending-prompt badge ONLY on "Billing API refactor" (not "Search indexer").
+  await expect(page.locator('.session-todo-badge')).toHaveCount(1)
+  const tableBadge = page.getByRole('button', { name: '2 pending prompts in Session TODO' })
+  await expect(tableBadge).toBeVisible()
+  await tableBadge.hover()
+  await expect(page.getByRole('tooltip')).toContainText('2 pending prompts in Session TODO · Click to open')
+  if (screenshotDir) {
+    await mkdir(screenshotDir, { recursive: true })
+    await page.screenshot({ path: join(screenshotDir, 'web-ui-pending-badge.png') })
+  }
+
   // 2. Web Terminal: open Session TODO from the toolbar button next to Message.
   await page.goto(`/terminal?target=${target.id}&session=${session.id}`)
   await expect(page.locator('.xterm-rows')).toContainText('OUTPOST_FIXTURE_READY')
+
+  // Web Terminal header displays the quiet pending-prompt badge next to the session name with tooltip on hover.
+  const termBadge = page.locator('.terminal-title .session-todo-badge')
+  await expect(termBadge).toHaveText('2')
+  await termBadge.hover()
+  await expect(page.getByRole('tooltip')).toContainText('2 pending prompts in Session TODO · Click or press')
+  if (screenshotDir) {
+    await mkdir(screenshotDir, { recursive: true })
+    await page.screenshot({ path: join(screenshotDir, 'web-terminal-pending-badge.png') })
+  }
+  await page.mouse.move(0, 0)
 
   // Right-click context menu lists Session TODO alongside Message box with its shortcut hint.
   await page.locator('.terminal-surface').click({ button: 'right', position: { x: 160, y: 120 } })
@@ -102,7 +132,7 @@ test('session TODO persists across Web UI, Web Terminal, and Chat, types into te
   await expect(menu).toBeHidden()
 
   // Open Session TODO drawer via toolbar button right next to Message.
-  const todoButton = page.getByRole('button', { name: 'Session TODO' })
+  const todoButton = page.getByRole('button', { name: 'Session TODO', exact: true })
   await todoButton.click()
   const drawer = page.getByRole('dialog', { name: /Session TODO/ })
   await expect(drawer).toBeVisible()
@@ -173,7 +203,11 @@ test('session TODO persists across Web UI, Web Terminal, and Chat, types into te
 test('session TODO in Chat types a pending prompt into the chat composer', async ({ page }) => {
   await addClaudeTarget(page, 'Chat TODO box')
   await page.getByRole('navigation', { name: 'Workspace tools' }).getByRole('link', { name: 'Chat' }).click()
+  await newSession(page, 'CleanChat', '~/chat-clean-project')
   await newSession(page, 'TodoChat', '~/chat-todo-project')
+
+  // Before any pending prompts exist, neither Chat sidebar nor header shows a badge.
+  await expect(page.locator('.session-todo-badge')).toHaveCount(0)
 
   await page.getByRole('button', { name: 'Actions for TodoChat' }).click()
   await page.getByRole('menuitem', { name: 'Session TODO' }).click()
@@ -186,6 +220,18 @@ test('session TODO in Chat types a pending prompt into the chat composer', async
 
   await expect(modal).toBeHidden()
   await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue('Summarize the current git diff')
+
+  // Chat sidebar row and conversation header both show the quiet pending-prompt badge for TodoChat only.
+  const headerBadge = page.locator('.conversation-heading .session-todo-badge')
+  await expect(headerBadge).toHaveText('1')
+  await expect(page.locator('.chat-row .session-todo-badge')).toHaveCount(1)
+  await headerBadge.hover()
+  await expect(page.getByRole('tooltip')).toContainText('1 pending prompt in Session TODO · Click or press')
+  if (screenshotDir) {
+    await mkdir(screenshotDir, { recursive: true })
+    await page.screenshot({ path: join(screenshotDir, 'web-chat-pending-badge.png') })
+  }
+  await page.mouse.move(0, 0)
 
   // Keyboard shortcut toggles Session TODO dialog in Chat view as well.
   const todoShortcut = process.platform === 'darwin' ? 'Meta+Shift+KeyL' : 'Control+Shift+KeyL'

@@ -775,8 +775,19 @@ async fn list_desktop_sessions(
 ) -> Response {
     let res: ServerResult<Json<Value>> = async {
         let (owner, ctx) = app_context(&state, &headers, &target_id).await?;
-        let sessions = state.sessions.list(&ctx, None).await?;
+        let (mut sessions, counts) = tokio::try_join!(
+            state.sessions.list(&ctx, None),
+            state.deployment.db.pending_prompt_counts(
+                ctx.owner.user_id.clone(),
+                Some(ctx.target.id().to_owned()),
+            ),
+        )?;
         ensure_app_active(&state, &owner)?;
+        for session in &mut sessions {
+            if let Some(&count) = counts.get(&(ctx.target.id().to_owned(), session.id.clone())) {
+                session.pending_prompts = count;
+            }
+        }
         let views: Vec<_> = sessions
             .iter()
             .map(|s| desktop_session_view(s, &ctx.target))
@@ -945,7 +956,14 @@ async fn connect_desktop_session(
 ) -> Response {
     let res: ServerResult<Json<DesktopLaunch>> = async {
         let (owner, ctx) = app_context(&state, &headers, &target_id).await?;
-        let session = state.sessions.get(&ctx, &session_id, None).await?;
+        let (session, pending_prompts) = tokio::try_join!(
+            state.sessions.get(&ctx, &session_id, None),
+            state.deployment.db.pending_prompt_count(
+                ctx.owner.user_id.clone(),
+                ctx.target.id().to_owned(),
+                session_id.clone(),
+            ),
+        )?;
         let (launch, title) = issue_terminal_launch(
             &state.tokens,
             |o| state.is_owner_active(o),
@@ -963,6 +981,7 @@ async fn connect_desktop_session(
             login_id: ctx.owner.login_id,
             token: launch.token,
             title,
+            pending_prompts,
         }))
     }
     .await;
@@ -1013,10 +1032,16 @@ async fn put_desktop_session_todo(
             .put_session_todo(
                 ctx.owner.user_id.clone(),
                 ctx.target.id().to_owned(),
-                session_id,
+                session_id.clone(),
                 input,
             )
             .await?;
+        state.chat.update_session_todo_count(
+            &ctx.owner,
+            ctx.target.id(),
+            &session_id,
+            saved.pending_prompt_count(),
+        );
         Ok(Json(saved))
     }
     .await;

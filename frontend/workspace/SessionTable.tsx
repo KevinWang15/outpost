@@ -8,6 +8,7 @@ import { ToolIcon } from '../ui/ToolIcon'
 import ActivityBadge from './ActivityBadge'
 import { placeLabel, relativeTime } from './labels'
 import { SessionMenu, type SessionActions } from './SessionMenu'
+import { PendingPromptsBadge } from './SessionTodo'
 
 export default function SessionTable({
   sessions,
@@ -110,6 +111,7 @@ export default function SessionTable({
           </div>
           {visible.map(session => {
             const main = primary(session)
+            const actions = actionsFor(session)
             const pending = session.runningRevision !== null && session.runningRevision !== session.config.revision
             const activeConv = session.conversation
               ? session.conversations.find(c => c.id === session.conversation && c.tool === session.tool)
@@ -135,6 +137,7 @@ export default function SessionTable({
                         <span>{providerLabel}</span>
                       </span>
                     )}
+                    <PendingPromptsBadge count={session.pendingPrompts ?? 0} onClick={actions.todo} />
                   </div>
                   <code title={session.rootDir}>{session.rootDir}</code>
                   {pending && (
@@ -175,11 +178,7 @@ export default function SessionTable({
                       Connect
                     </button>
                   )}
-                  <SessionMenu
-                    session={session}
-                    label={`More actions for ${session.name}`}
-                    actions={actionsFor(session)}
-                  />
+                  <SessionMenu session={session} label={`More actions for ${session.name}`} actions={actions} />
                 </div>
               </div>
             )

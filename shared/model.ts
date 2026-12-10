@@ -55,6 +55,8 @@ export interface Session extends Omit<SessionRecord, 'conversations'> {
   /** The configuration revision the running driver started with. */
   runningRevision: number | null
   activity: SessionActivity
+  /** Number of non-empty pending prompts queued in this session's TODO list. */
+  pendingPrompts?: number
 }
 
 /** Most recent usage timestamp for sorting sessions (most recently used first). */
@@ -166,4 +168,8 @@ export interface SessionTodo {
 export interface SessionTodoInput {
   scratchpad: string
   prompts: SessionTodoPrompt[]
+}
+
+export function countPendingPrompts(prompts: readonly SessionTodoPrompt[]): number {
+  return prompts.filter(prompt => prompt.text.trim().length > 0).length
 }

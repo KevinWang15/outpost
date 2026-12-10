@@ -819,6 +819,7 @@ impl Workspace {
                 .join(" · ");
             let mark = AgentMark::get(item["tool"].as_str());
             let open = self.open_pane_for_session(item, cx).is_some();
+            let pending_prompts = self.session_pending_prompts(&id, cx);
             let when = ago(item["lastConnectedAt"].as_f64().unwrap_or(0.));
             if index > 0 {
                 list = list.child(card_divider());
@@ -879,6 +880,12 @@ impl Workspace {
                                 .text_color(rgb(STRONG))
                                 .child(name.to_owned()),
                         )
+                        .children(todo::pending_prompts_badge(
+                            ("recent-todo", index),
+                            pending_prompts,
+                            false,
+                            Some(todo::pending_prompts_tooltip(pending_prompts, false, false)),
+                        ))
                         .child(
                             div()
                                 .min_w_0()

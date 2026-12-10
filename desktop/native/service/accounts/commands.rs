@@ -328,13 +328,16 @@ impl Accounts {
             Command::SessionTodo { pane, seq } => {
                 let result = async {
                     let session = self.panes().session(pane)?;
-                    self.session_server(&session.server, &session.account_id)?
+                    let todo = self
+                        .session_server(&session.server, &session.account_id)?
                         .get_session_todo(&session.target_id, &session.session_id)
-                        .await
+                        .await?;
+                    Ok::<_, ServiceError>((session.key(), todo))
                 }
                 .await;
                 match result {
-                    Ok(todo) => {
+                    Ok((session_key, todo)) => {
+                        self.update_session_todo_count(&session_key, todo.pending_prompt_count());
                         let mut event = serde_json::to_value(todo)?;
                         merge(&mut event, json!({ "pane": pane, "seq": seq }));
                         self.outbox.emit("sessionTodo", event);
@@ -355,13 +358,16 @@ impl Accounts {
             Command::SaveSessionTodo { pane, seq, input } => {
                 let result = async {
                     let session = self.panes().session(pane)?;
-                    self.session_server(&session.server, &session.account_id)?
+                    let saved = self
+                        .session_server(&session.server, &session.account_id)?
                         .save_session_todo(&session.target_id, &session.session_id, &input)
-                        .await
+                        .await?;
+                    Ok::<_, ServiceError>((session.key(), saved))
                 }
                 .await;
                 match result {
-                    Ok(saved) => {
+                    Ok((session_key, saved)) => {
+                        self.update_session_todo_count(&session_key, saved.pending_prompt_count());
                         let mut event = serde_json::to_value(saved)?;
                         merge(&mut event, json!({ "pane": pane, "seq": seq }));
                         self.outbox.emit("sessionTodoSaved", event);

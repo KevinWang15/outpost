@@ -721,6 +721,7 @@ pub fn desktop_session_view(session: &Session, target: &Target) -> DesktopSessio
         detail,
         tool: session.tool,
         last_used_at: last_used,
+        pending_prompts: session.pending_prompts,
     }
 }
 

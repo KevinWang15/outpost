@@ -2,12 +2,68 @@ use super::*;
 use gpui::icons::{Icon, IconSize};
 use outpost_protocol::session::{
     MAX_TODO_PROMPTS, MAX_TODO_PROMPT_CHARS, MAX_TODO_SCRATCHPAD_CHARS, SessionTodo,
-    SessionTodoInput, SessionTodoPrompt,
+    SessionTodoInput, SessionTodoPrompt, count_pending_prompts,
 };
 use std::time::Duration;
 
 const AUTOSAVE_DEBOUNCE: Duration = Duration::from_millis(500);
 const AUTOSAVE_MAX_WAIT: Duration = Duration::from_millis(3_000);
+const PENDING_BADGE_TOOLTIP_DELAY: Duration = Duration::from_millis(450);
+
+pub(super) fn pending_prompts_tooltip(count: u32, with_shortcut: bool, clickable: bool) -> String {
+    let noun = if count == 1 { "prompt" } else { "prompts" };
+    let shortcut = if cfg!(target_os = "macos") {
+        "⌘⇧L"
+    } else {
+        "Ctrl+Shift+L"
+    };
+    if with_shortcut && clickable {
+        format!("{count} pending {noun} in Session TODO · Click or press {shortcut}")
+    } else if with_shortcut {
+        format!("{count} pending {noun} in Session TODO ({shortcut})")
+    } else {
+        format!("{count} pending {noun} in Session TODO")
+    }
+}
+
+/// Lowkey inline badge showing how many non-empty pending prompts a session has queued.
+pub(super) fn pending_prompts_badge(
+    id: impl Into<ElementId>,
+    count: u32,
+    active: bool,
+    tooltip: Option<String>,
+) -> Option<Stateful<Div>> {
+    if count == 0 {
+        return None;
+    }
+    let fg = if active { 0xd4d4d8 } else { 0x9a9aa2 };
+    let bg = if active { rgba(0xffffff12) } else { rgba(0xffffff0c) };
+    let border = if active { rgba(0xffffff1c) } else { rgba(0xffffff14) };
+    Some(
+        row()
+            .id(id)
+            .flex_none()
+            .h(px(17.))
+            .px(px(5.))
+            .gap(px(3.))
+            .rounded(px(4.))
+            .bg(bg)
+            .border_1()
+            .border_color(border)
+            .text_color(rgb(fg))
+            .when_some(tooltip, |el, tip| {
+                el.tooltip(move |w, cx| Tooltip::text(tip.clone(), w, cx))
+                    .tooltip_show_delay(PENDING_BADGE_TOOLTIP_DELAY)
+            })
+            .child(lucide_icon(LucideIcon::ListTodo).size(px(10.5)))
+            .child(
+                div()
+                    .text_size(px(10.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(count.to_string()),
+            ),
+    )
+}
 
 fn random_prompt_id() -> String {
     let mut raw = [0u8; 16];
@@ -52,6 +108,8 @@ pub(super) struct SessionTodoState {
     focus: FocusHandle,
     #[cfg(feature = "ui-tests")]
     delete_bounds: Arc<std::sync::Mutex<HashMap<u64, Bounds<Pixels>>>>,
+    #[cfg(feature = "ui-tests")]
+    pub(super) badge_bounds: Arc<std::sync::Mutex<HashMap<String, Bounds<Pixels>>>>,
 }
 
 impl SessionTodoState {
@@ -93,6 +151,8 @@ impl SessionTodoState {
             focus: cx.focus_handle(),
             #[cfg(feature = "ui-tests")]
             delete_bounds: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            #[cfg(feature = "ui-tests")]
+            badge_bounds: Arc::new(std::sync::Mutex::new(HashMap::new())),
         }
     }
 
@@ -295,6 +355,84 @@ impl Workspace {
         self.dispatch_session_todo_save(id, input, cx);
     }
 
+    pub(super) fn set_pane_pending_prompts(&mut self, id: Id, count: u32, cx: &mut Context<Self>) {
+        if let Some(pane) = self.panes.get(&id).cloned() {
+            let changed = pane.update(cx, |p, cx| {
+                if p.pending_prompts != count {
+                    p.pending_prompts = count;
+                    cx.notify();
+                    true
+                } else {
+                    false
+                }
+            });
+            if changed {
+                cx.notify();
+            }
+        }
+    }
+
+    pub(super) fn sync_pane_pending_prompts(&mut self, cx: &mut Context<Self>) {
+        let counts: HashMap<&str, u32> = items(&self.accounts["sessions"])
+            .iter()
+            .filter_map(|v| {
+                let id = v["id"].as_str()?;
+                let count = v["pendingPrompts"].as_u64().unwrap_or(0) as u32;
+                Some((id, count))
+            })
+            .collect();
+        if counts.is_empty() {
+            return;
+        }
+        let mut any_changed = false;
+        let panes: Vec<(Id, Entity<Pane>)> = self
+            .panes
+            .iter()
+            .map(|(&id, p)| (id, p.clone()))
+            .collect();
+        for (id, pane) in panes {
+            if self.todo.in_flight.contains_key(&id) || self.todo.pending_save.contains_key(&id) {
+                continue;
+            }
+            let next = {
+                let p = pane.read(cx);
+                p.session_key
+                    .as_deref()
+                    .and_then(|key| counts.get(key).copied())
+            };
+            if let Some(count) = next {
+                let changed = pane.update(cx, |p, cx| {
+                    if p.pending_prompts != count {
+                        p.pending_prompts = count;
+                        cx.notify();
+                        true
+                    } else {
+                        false
+                    }
+                });
+                any_changed |= changed;
+            }
+        }
+        if any_changed {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn session_pending_prompts(&self, session_key: &str, cx: &App) -> u32 {
+        if let Some((_, pane)) = self
+            .panes
+            .iter()
+            .find(|(_, p)| p.read(cx).session_key.as_deref() == Some(session_key))
+        {
+            return pane.read(cx).pending_prompts;
+        }
+        items(&self.accounts["sessions"])
+            .iter()
+            .find(|v| v["id"].as_str() == Some(session_key))
+            .and_then(|v| v["pendingPrompts"].as_u64())
+            .unwrap_or(0) as u32
+    }
+
     fn dispatch_session_todo_save(
         &mut self,
         id: Id,
@@ -309,6 +447,8 @@ impl Workspace {
             }
             return;
         };
+        let count = count_pending_prompts(&input.prompts);
+        self.set_pane_pending_prompts(id, count, cx);
         self.todo.save_seq += 1;
         let seq = self.todo.save_seq;
         if self.todo.pane == Some(id) {
@@ -413,6 +553,10 @@ impl Workspace {
     }
 
     pub(super) fn apply_session_todo(&mut self, todo: SessionTodo, cx: &mut Context<Self>) {
+        let count = todo.pending_prompt_count();
+        if let Some(id) = self.todo.pane {
+            self.set_pane_pending_prompts(id, count, cx);
+        }
         self.todo
             .scratchpad
             .update(cx, |s, cx| s.set_value_silent(todo.scratchpad, cx));
@@ -1320,6 +1464,340 @@ mod ui_test {
             flushed_on_toggle,
             "closing Session TODO via shortcut must flush pending unsaved edits"
         );
+        Ok(())
+    }
+
+    #[core::prelude::v1::test]
+    fn pending_prompts_badges_and_screenshots() -> anyhow::Result<()> {
+        let dir =
+            std::env::var_os("OUTPOST_PENDING_BADGE_SCREENSHOTS").map(std::path::PathBuf::from);
+        if let Some(ref d) = dir {
+            std::fs::create_dir_all(d)?;
+        }
+
+        let mut test = HeadlessAppContext::with_platform(
+            gpui_platform::current_platform(true).text_system(),
+            Arc::new(gpui::icons::LucideAssetSource::new()),
+            gpui_platform::current_headless_renderer,
+        );
+        test.update(|cx| {
+            cx.set_reduce_motion(true);
+            crate::init(cx);
+            cx.set_global(crate::hub::Hub {
+                bridge: None,
+                prefs: Some(Preferences {
+                    sound: false,
+                    notifications: NotificationLevel::Off,
+                    profiles: vec![ShellProfile {
+                        id: "sh".into(),
+                        name: "Local shell".into(),
+                        executable: "/bin/sh".into(),
+                        args: vec![],
+                    }],
+                    ..Default::default()
+                }),
+                accounts: Value::Null,
+                error: String::new(),
+            });
+        });
+
+        let (bridge, commands) = Bridge::recording();
+        let window = test.open_window(size(px(1240.), px(720.)), |w, cx| {
+            cx.new(|cx| {
+                let mut ws = Workspace::new(false, w, cx);
+                ws.bridge = Some(bridge);
+                ws.traffic_lights = false;
+                ws
+            })
+        })?;
+
+        let draw = |test: &mut HeadlessAppContext| -> anyhow::Result<()> {
+            test.run_until_parked();
+            test.update_window(window.into(), |_, w, cx| {
+                w.draw(cx).clear(cx);
+            })?;
+            Ok(())
+        };
+
+        let save = |test: &mut HeadlessAppContext, filename: &str| -> anyhow::Result<()> {
+            draw(test)?;
+            if let Some(ref d) = dir {
+                test.capture_screenshot(window.into())?
+                    .save(d.join(filename))?;
+            }
+            Ok(())
+        };
+
+        // Tab 1: split view — left pane has 3 pending prompts, right pane has 0 (no badge).
+        // Tab 2: single pane with 1 pending prompt.
+        // Tab 3: single pane with 0 pending prompts (completely untouched).
+        let (pane1, pane2, tab1_id, tab2_id) = test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.show(Page::Terminal, w, cx);
+                s.event(
+                    json!({
+                        "event": "opened",
+                        "pane": 1,
+                        "title": "Billing API refactor · Workstation",
+                        "server": "https://outpost.example.com",
+                        "tool": "claude",
+                        "sessionKey": "sess-billing",
+                        "pendingPrompts": 3
+                    }),
+                    w,
+                    cx,
+                );
+                s.event(
+                    json!({
+                        "event": "connection",
+                        "pane": 1,
+                        "state": { "kind": "connected" }
+                    }),
+                    w,
+                    cx,
+                );
+                let p1 = *s.remote.get(&1).expect("pane 1");
+                s.split_at = Some((p1, Axis::Across));
+                s.event(
+                    json!({
+                        "event": "opened",
+                        "pane": 2,
+                        "title": "Search indexer · Workstation",
+                        "server": "https://outpost.example.com",
+                        "tool": "codex",
+                        "sessionKey": "sess-search"
+                    }),
+                    w,
+                    cx,
+                );
+                s.event(
+                    json!({
+                        "event": "connection",
+                        "pane": 2,
+                        "state": { "kind": "connected" }
+                    }),
+                    w,
+                    cx,
+                );
+                let p2 = *s.remote.get(&2).expect("pane 2");
+                let tab1_id = s.tabs[0].id;
+
+                s.event(
+                    json!({
+                        "event": "opened",
+                        "pane": 3,
+                        "title": "Docs polish · Workstation",
+                        "server": "https://outpost.example.com",
+                        "tool": "kimi",
+                        "sessionKey": "sess-docs",
+                        "pendingPrompts": 1
+                    }),
+                    w,
+                    cx,
+                );
+                s.event(
+                    json!({
+                        "event": "connection",
+                        "pane": 3,
+                        "state": { "kind": "connected" }
+                    }),
+                    w,
+                    cx,
+                );
+                let tab2_id = s.tabs[1].id;
+
+                s.event(
+                    json!({
+                        "event": "opened",
+                        "pane": 4,
+                        "title": "Release scripts · Workstation",
+                        "server": "https://outpost.example.com",
+                        "tool": "codex",
+                        "sessionKey": "sess-release"
+                    }),
+                    w,
+                    cx,
+                );
+                s.event(
+                    json!({
+                        "event": "connection",
+                        "pane": 4,
+                        "state": { "kind": "connected" }
+                    }),
+                    w,
+                    cx,
+                );
+
+                // Populate realistic terminal content in Tab 1's split panes and focus Tab 1 / Pane 1.
+                s.panes[&p1].update(cx, |p, cx| {
+                    p.reset(74, 34);
+                    p.grid_visible = true;
+                    let out = concat!(
+                        "\x1b[?25l\r\n",
+                        "  \x1b[1;38;5;209mClaude Code\x1b[0m \x1b[90m~/projects/billing-api\x1b[0m\r\n",
+                        "  \x1b[90m──────────────────────────────────────────────\x1b[0m\r\n\r\n",
+                        "  \x1b[32m●\x1b[0m \x1b[1mEdit\x1b[0m \x1b[36msrc/billing/webhooks.rs\x1b[0m \x1b[32m+34\x1b[0m \x1b[31m-11\x1b[0m\r\n",
+                        "  \x1b[34m●\x1b[0m \x1b[1mBash\x1b[0m \x1b[90mcargo test -p billing-api\x1b[0m\r\n",
+                        "    \x1b[32m✔\x1b[0m deduplicates retried invoice.paid events\r\n\r\n",
+                        "  \x1b[1;36m❯\x1b[0m \x1b[90mType a message…\x1b[0m"
+                    );
+                    p.feed(out.as_bytes(), cx);
+                });
+                s.panes[&p2].update(cx, |p, cx| {
+                    p.reset(74, 34);
+                    p.grid_visible = true;
+                    let out = concat!(
+                        "\x1b[?25l\r\n",
+                        "  \x1b[1;37mCodex\x1b[0m \x1b[90m~/projects/search-indexer\x1b[0m\r\n",
+                        "  \x1b[90m──────────────────────────────────────────────\x1b[0m\r\n\r\n",
+                        "  \x1b[32m✔\x1b[0m Indexed 42,180 documents in 1.4s\r\n",
+                        "  \x1b[90mNo pending prompts — header stays completely unchanged.\x1b[0m\r\n\r\n",
+                        "  \x1b[1;37m›\x1b[0m \x1b[90mAsk Codex…\x1b[0m"
+                    );
+                    p.feed(out.as_bytes(), cx);
+                });
+                s.select(p1, w, cx);
+                assert_eq!(s.panes[&p1].read(cx).pending_prompts, 3);
+                assert_eq!(s.panes[&p2].read(cx).pending_prompts, 0);
+                (p1, p2, tab1_id, tab2_id)
+            })
+        })?;
+
+        draw(&mut test)?;
+        // Verify badges recorded ONLY for sessions with pending_prompts > 0.
+        let (pane1_center, tab1_center, tab2_center) =
+            test.update_window(window.into(), |root, _w, cx| {
+                let ws = root.downcast::<Workspace>().unwrap().read(cx);
+                let bounds = ws.todo.badge_bounds.lock().unwrap();
+                assert!(
+                    bounds.contains_key(&format!("pane:{pane1}")),
+                    "pane 1 with 3 pending prompts must render badge"
+                );
+                assert!(
+                    !bounds.contains_key(&format!("pane:{pane2}")),
+                    "pane 2 with 0 pending prompts must NOT render badge"
+                );
+                assert!(
+                    bounds.contains_key(&format!("tab:{tab1_id}")),
+                    "tab 1 with 3 pending prompts must render badge"
+                );
+                assert!(
+                    bounds.contains_key(&format!("tab:{tab2_id}")),
+                    "tab 2 with 1 pending prompt must render badge"
+                );
+                (
+                    bounds[&format!("pane:{pane1}")].center(),
+                    bounds[&format!("tab:{tab1_id}")].center(),
+                    bounds[&format!("tab:{tab2_id}")].center(),
+                )
+            })?;
+
+        // 1. Clean overview of tabs + split pane headers (no tooltip yet).
+        save(&mut test, "desktop-pending-badges.png")?;
+
+        // 2. Hover the pane header badge next to "Billing API refactor · Workstation" and advance virtual clock for tooltip.
+        test.update_window(window.into(), |_, w, cx| {
+            w.dispatch_event(
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position: pane1_center,
+                    pressed_button: None,
+                    modifiers: Default::default(),
+                }),
+                cx,
+            );
+        })?;
+        draw(&mut test)?;
+        test.advance_clock(Duration::from_millis(500));
+        save(&mut test, "desktop-pane-badge-tooltip.png")?;
+
+        // 3. Hover the inactive Tab 2 badge ("1") and advance virtual clock for tooltip.
+        test.update_window(window.into(), |_, w, cx| {
+            w.dispatch_event(
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position: tab2_center,
+                    pressed_button: None,
+                    modifiers: Default::default(),
+                }),
+                cx,
+            );
+        })?;
+        draw(&mut test)?;
+        test.advance_clock(Duration::from_millis(500));
+        save(&mut test, "desktop-tab-badge-tooltip.png")?;
+
+        // 4. Clicking the pane header badge directly opens Session TODO for pane 1.
+        while commands.try_recv().is_ok() {}
+        test.update_window(window.into(), |_, w, cx| {
+            w.dispatch_event(
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position: pane1_center,
+                    pressed_button: None,
+                    modifiers: Default::default(),
+                }),
+                cx,
+            );
+            w.dispatch_event(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    position: pane1_center,
+                    button: MouseButton::Left,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                cx,
+            );
+            w.dispatch_event(
+                PlatformInput::MouseUp(MouseUpEvent {
+                    position: pane1_center,
+                    button: MouseButton::Left,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                }),
+                cx,
+            );
+        })?;
+        draw(&mut test)?;
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                assert!(s.todo.open, "clicking pane header badge must open Session TODO");
+                assert_eq!(s.todo.pane, Some(pane1));
+                s.close_session_todo(w, cx);
+            });
+        })?;
+
+        // 5. Syncing catalogue update with pendingPrompts = 0 removes the badge cleanly.
+        let _ = tab1_center;
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.todo.badge_bounds.lock().unwrap().clear();
+                s.event(
+                    json!({
+                        "event": "accounts",
+                        "accounts": [],
+                        "sessions": [
+                            { "id": "sess-billing", "pendingPrompts": 0 }
+                        ],
+                        "recent": []
+                    }),
+                    w,
+                    cx,
+                );
+                assert_eq!(s.panes[&pane1].read(cx).pending_prompts, 0);
+            });
+        })?;
+        draw(&mut test)?;
+        test.update_window(window.into(), |root, _w, cx| {
+            let ws = root.downcast::<Workspace>().unwrap().read(cx);
+            let bounds = ws.todo.badge_bounds.lock().unwrap();
+            assert!(
+                !bounds.contains_key(&format!("pane:{pane1}")),
+                "clearing pending prompts to 0 must remove pane badge"
+            );
+            assert!(
+                !bounds.contains_key(&format!("tab:{tab1_id}")),
+                "clearing pending prompts to 0 must remove tab badge"
+            );
+        })?;
         Ok(())
     }
 }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   Check,
   ClipboardList,
@@ -11,7 +12,12 @@ import {
   TriangleAlert,
   X,
 } from 'lucide-react'
-import type { SessionTodo, SessionTodoInput, SessionTodoPrompt } from '../../shared/model'
+import {
+  countPendingPrompts,
+  type SessionTodo,
+  type SessionTodoInput,
+  type SessionTodoPrompt,
+} from '../../shared/model'
 import { AutosaveScheduler } from '../../shared/autosave'
 import { api } from '../api'
 import { Dialog } from '../ui/Dialog'
@@ -209,6 +215,165 @@ interface EditorState {
   error: string
 }
 
+function pendingPromptsTooltip(count: number, shortcut?: string, clickable?: boolean) {
+  const noun = count === 1 ? 'prompt' : 'prompts'
+  if (shortcut && clickable) return `${count} pending ${noun} in Session TODO · Click or press ${shortcut}`
+  if (shortcut) return `${count} pending ${noun} in Session TODO (${shortcut})`
+  if (clickable) return `${count} pending ${noun} in Session TODO · Click to open`
+  return `${count} pending ${noun} in Session TODO`
+}
+
+function PendingPromptsBadgeInner({
+  count,
+  shortcut,
+  onClick,
+  variant = 'default',
+}: {
+  count: number
+  shortcut?: string
+  onClick?: () => void
+  variant?: 'default' | 'terminal' | 'compact'
+}) {
+  const tooltipId = useId()
+  const triggerRef = useRef<HTMLElement | null>(null)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [tipPos, setTipPos] = useState<{
+    left: number
+    top: number
+    place: 'above' | 'below'
+    align: 'left' | 'center' | 'right'
+  } | null>(null)
+  const tooltipText = pendingPromptsTooltip(count, shortcut, Boolean(onClick))
+  const ariaLabel = pendingPromptsTooltip(count)
+
+  const clearTimer = useCallback(() => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current)
+      timerRef.current = null
+    }
+  }, [])
+
+  const showTooltip = useCallback(() => {
+    const el = triggerRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    const place: 'above' | 'below' = rect.top < 56 ? 'below' : 'above'
+    const align: 'left' | 'center' | 'right' =
+      rect.left < 220 ? 'left' : window.innerWidth - rect.right < 220 ? 'right' : 'center'
+    const left =
+      align === 'left'
+        ? Math.max(8, rect.left)
+        : align === 'right'
+          ? Math.min(window.innerWidth - 8, rect.right)
+          : rect.left + rect.width / 2
+    const top = place === 'below' ? rect.bottom + 7 : rect.top - 7
+    setTipPos({ left, top, place, align })
+  }, [])
+
+  const hideTooltip = useCallback(() => {
+    clearTimer()
+    setTipPos(null)
+  }, [clearTimer])
+
+  const scheduleTooltip = useCallback(() => {
+    clearTimer()
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null
+      showTooltip()
+    }, 220)
+  }, [clearTimer, showTooltip])
+
+  useEffect(() => {
+    if (!tipPos) return
+    const dismiss = () => hideTooltip()
+    window.addEventListener('scroll', dismiss, true)
+    window.addEventListener('resize', dismiss)
+    return () => {
+      window.removeEventListener('scroll', dismiss, true)
+      window.removeEventListener('resize', dismiss)
+    }
+  }, [tipPos, hideTooltip])
+
+  useEffect(() => () => clearTimer(), [clearTimer])
+
+  const className = `chip session-todo-badge${variant !== 'default' ? ` ${variant}` : ''}`
+  const iconSize = variant === 'compact' ? 10 : 11
+  const content = (
+    <>
+      <ListTodo size={iconSize} aria-hidden="true" />
+      <span>{count}</span>
+    </>
+  )
+
+  return (
+    <>
+      {onClick ? (
+        <button
+          ref={node => {
+            triggerRef.current = node
+          }}
+          type="button"
+          className={className}
+          aria-label={ariaLabel}
+          aria-describedby={tipPos ? tooltipId : undefined}
+          onMouseEnter={scheduleTooltip}
+          onMouseLeave={hideTooltip}
+          onFocus={showTooltip}
+          onBlur={hideTooltip}
+          onClick={event => {
+            event.stopPropagation()
+            hideTooltip()
+            onClick()
+          }}
+        >
+          {content}
+        </button>
+      ) : (
+        <span
+          ref={node => {
+            triggerRef.current = node
+          }}
+          className={className}
+          aria-label={ariaLabel}
+          aria-describedby={tipPos ? tooltipId : undefined}
+          onMouseEnter={scheduleTooltip}
+          onMouseLeave={hideTooltip}
+        >
+          {content}
+        </span>
+      )}
+      {tipPos &&
+        createPortal(
+          <span
+            id={tooltipId}
+            role="tooltip"
+            className={`session-todo-tooltip ${tipPos.place} align-${tipPos.align}${variant === 'terminal' ? ' terminal' : ''}`}
+            style={{ left: tipPos.left, top: tipPos.top }}
+          >
+            {tooltipText}
+          </span>,
+          document.body,
+        )}
+    </>
+  )
+}
+
+/** Lowkey indicator for sessions with queued pending prompts; renders nothing when count is 0. */
+export function PendingPromptsBadge({
+  count,
+  shortcut,
+  onClick,
+  variant = 'default',
+}: {
+  count: number
+  shortcut?: string
+  onClick?: () => void
+  variant?: 'default' | 'terminal' | 'compact'
+}) {
+  if (count <= 0) return null
+  return <PendingPromptsBadgeInner count={count} shortcut={shortcut} onClick={onClick} variant={variant} />
+}
+
 function SessionTodoEditor({
   targetId,
   sessionId,
@@ -216,6 +381,7 @@ function SessionTodoEditor({
   typeInEnabled = true,
   typeInDisabledReason = 'Open the session in Terminal or Chat to type in prompts',
   onStatusChange,
+  onPendingCountChange,
   flushRef,
 }: {
   targetId: string
@@ -224,6 +390,7 @@ function SessionTodoEditor({
   typeInEnabled?: boolean
   typeInDisabledReason?: string
   onStatusChange?: (state: EditorState) => void
+  onPendingCountChange?: (count: number) => void
   flushRef?: React.MutableRefObject<(() => void) | null>
 }) {
   const [scratchpad, setScratchpad] = useState('')
@@ -240,6 +407,10 @@ function SessionTodoEditor({
   const path = `/targets/${encodeURIComponent(targetId)}/sessions/${encodeURIComponent(sessionId)}/todo`
   const loadedRef = useRef(false)
   const schedulerRef = useRef<AutosaveScheduler<SessionTodoInput> | null>(null)
+  const onPendingCountChangeRef = useRef(onPendingCountChange)
+  useLayoutEffect(() => {
+    onPendingCountChangeRef.current = onPendingCountChange
+  })
 
   useEffect(() => {
     const status: EditorState['status'] = loading
@@ -318,6 +489,7 @@ function SessionTodoEditor({
         setLoading(false)
         setDirty(false)
         setError('')
+        onPendingCountChangeRef.current?.(countPendingPrompts(next.prompts))
       },
       problem => {
         if (!active || controller.signal.aborted) return
@@ -345,6 +517,7 @@ function SessionTodoEditor({
   const updatePrompt = (id: string, value: string) => {
     const nextPrompts = prompts.map(item => (item.id === id ? { ...item, text: value } : item))
     setPrompts(nextPrompts)
+    onPendingCountChangeRef.current?.(countPendingPrompts(nextPrompts))
     schedulerRef.current?.schedule({ scratchpad, prompts: nextPrompts })
   }
 
@@ -360,6 +533,7 @@ function SessionTodoEditor({
   const deletePrompt = (id: string) => {
     const nextPrompts = prompts.filter(item => item.id !== id)
     setPrompts(nextPrompts)
+    onPendingCountChangeRef.current?.(countPendingPrompts(nextPrompts))
     schedulerRef.current?.saveNow({ scratchpad, prompts: nextPrompts })
   }
 
@@ -519,6 +693,7 @@ export function SessionTodoDialog({
   onTypeIn,
   typeInEnabled = true,
   typeInDisabledReason,
+  onPendingCountChange,
   onClose,
 }: {
   targetId: string
@@ -527,6 +702,7 @@ export function SessionTodoDialog({
   onTypeIn?: (text: string) => void
   typeInEnabled?: boolean
   typeInDisabledReason?: string
+  onPendingCountChange?: (count: number) => void
   onClose: () => void
 }) {
   const [state, setState] = useState<EditorState>({ status: 'loading', error: '' })
@@ -557,6 +733,7 @@ export function SessionTodoDialog({
         typeInEnabled={typeInEnabled}
         typeInDisabledReason={typeInDisabledReason}
         onStatusChange={setState}
+        onPendingCountChange={onPendingCountChange}
         flushRef={flushRef}
       />
     </Dialog>
@@ -570,6 +747,7 @@ export function TerminalTodoDrawer({
   sessionName,
   connected,
   onTypeIn,
+  onPendingCountChange,
   onClose,
 }: {
   targetId: string
@@ -577,6 +755,7 @@ export function TerminalTodoDrawer({
   sessionName: string
   connected: boolean
   onTypeIn: (text: string) => void
+  onPendingCountChange?: (count: number) => void
   onClose: () => void
 }) {
   const [state, setState] = useState<EditorState>({ status: 'loading', error: '' })
@@ -636,6 +815,7 @@ export function TerminalTodoDrawer({
             typeInEnabled={connected}
             typeInDisabledReason="Connect the terminal to type in this prompt"
             onStatusChange={setState}
+            onPendingCountChange={onPendingCountChange}
             flushRef={flushRef}
           />
         </div>

@@ -216,6 +216,23 @@ impl Accounts {
             self.outbox.emit("error", json!({ "message": errors.join("\n") }));
         }
     }
+
+    pub(super) fn update_session_todo_count(&self, session_key: &str, pending_prompts: u32) {
+        let changed = {
+            let mut state = self.state();
+            if let Some(choice) = state.catalogue.iter_mut().find(|c| c.id == session_key)
+                && choice.pending_prompts != pending_prompts
+            {
+                choice.pending_prompts = pending_prompts;
+                true
+            } else {
+                false
+            }
+        };
+        if changed {
+            self.snapshot();
+        }
+    }
 }
 
 #[cfg(test)]

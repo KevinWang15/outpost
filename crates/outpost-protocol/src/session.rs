@@ -599,6 +599,10 @@ pub enum SessionStatus {
     Stopped,
 }
 
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-export", ts(export))]
@@ -620,6 +624,9 @@ pub struct Session {
     #[cfg_attr(feature = "ts-export", ts(type = "number | null"))]
     pub running_revision: Option<u64>,
     pub activity: SessionActivity,
+    /// Number of non-empty pending prompts queued in this session's TODO list.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub pending_prompts: u32,
 }
 
 impl Session {
@@ -751,7 +758,25 @@ pub fn is_valid_todo_prompt_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+pub fn count_pending_prompts(prompts: &[SessionTodoPrompt]) -> u32 {
+    prompts
+        .iter()
+        .filter(|p| !p.text.trim().is_empty())
+        .count()
+        .min(u32::MAX as usize) as u32
+}
+
+impl SessionTodo {
+    pub fn pending_prompt_count(&self) -> u32 {
+        count_pending_prompts(&self.prompts)
+    }
+}
+
 impl SessionTodoInput {
+    pub fn pending_prompt_count(&self) -> u32 {
+        count_pending_prompts(&self.prompts)
+    }
+
     pub fn validate(&self) -> Result<(), ValidationError> {
         if self.scratchpad.contains('\0') {
             return Err(ValidationError::new("Scratch pad cannot contain NUL characters."));
@@ -827,5 +852,17 @@ mod todo_tests {
 
         let nul = SessionTodoInput { scratchpad: "a\0b".into(), prompts: vec![] };
         assert!(nul.validate().is_err());
+
+        // Blank/whitespace-only prompts are not counted as pending prompts.
+        let mixed = SessionTodoInput {
+            scratchpad: "notes".into(),
+            prompts: vec![
+                SessionTodoPrompt { id: "p-1".into(), text: "Run tests".into() },
+                SessionTodoPrompt { id: "p-2".into(), text: "   \n\t ".into() },
+                SessionTodoPrompt { id: "p-3".into(), text: String::new() },
+                SessionTodoPrompt { id: "p-4".into(), text: "Deploy".into() },
+            ],
+        };
+        assert_eq!(mixed.pending_prompt_count(), 2);
     }
 }

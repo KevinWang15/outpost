@@ -24,7 +24,7 @@ import { sessionTodoShortcut } from '../terminal/shortcuts'
 import { FileViewer } from '../files/FileViewer'
 import { useSessionFiles } from '../files/useSessionFiles'
 import { SessionMenu } from '../workspace/SessionMenu'
-import { SessionTodoDialog } from '../workspace/SessionTodo'
+import { PendingPromptsBadge, SessionTodoDialog } from '../workspace/SessionTodo'
 import { MachineLink } from './Dialogs'
 import { FilesPanel } from './Files'
 import { Avatar } from './Avatar'
@@ -204,7 +204,14 @@ export default function SessionView({ target: selected, onBack }: { target: Sess
             </button>
             <Avatar id={session.id} name={session.name} tool={session.tool} session={session} size={32} />
             <div className="conversation-title">
-              <h1>{session.name}</h1>
+              <div className="conversation-heading">
+                <h1>{session.name}</h1>
+                <PendingPromptsBadge
+                  count={session.pendingPrompts ?? 0}
+                  shortcut={todoShortcut.keys}
+                  onClick={() => setTodoOpen(true)}
+                />
+              </div>
               <p>
                 <span className={`presence-label ${state}`}>{presenceLabel[state]}</span>
                 {' · '}

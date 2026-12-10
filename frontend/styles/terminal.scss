@@ -108,6 +108,18 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .session-todo-badge.terminal {
+    margin-left: -4px;
+    border-color: rgb(255 255 255 / 0.13);
+    background: rgb(255 255 255 / 0.06);
+    color: var(--term-muted);
+    &:hover,
+    &:focus-visible {
+      border-color: rgb(255 255 255 / 0.24);
+      background: rgb(255 255 255 / 0.12);
+      color: var(--term-bright);
+    }
+  }
 }
 .terminal-state {
   display: inline-flex;

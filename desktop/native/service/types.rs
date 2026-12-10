@@ -42,6 +42,8 @@ pub struct DesktopLaunch {
     pub login_id: String,
     pub token: String,
     pub title: String,
+    #[serde(default)]
+    pub pending_prompts: u32,
 }
 
 /// A session a pane connected to, for Recent sessions.

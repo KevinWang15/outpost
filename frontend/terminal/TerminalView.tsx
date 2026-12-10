@@ -20,6 +20,8 @@ import '../styles/terminal.scss'
 import { type CloseReason } from '../../shared/protocol'
 import { imageMediaTypes } from '../../shared/images'
 import { harnessLabel, type HarnessId } from '../../shared/harnesses'
+import { countPendingPrompts, type SessionTodo } from '../../shared/model'
+import { api } from '../api'
 import { ToolIcon } from '../ui/ToolIcon'
 import { openBrowserTab } from './browser'
 import { screenText } from './clipboard'
@@ -29,7 +31,7 @@ import TerminalContextMenu from './TerminalContextMenu'
 import TerminalTextDialog from './TerminalTextDialog'
 import TerminalSearch from './TerminalSearch'
 import TerminalFiles from './TerminalFiles'
-import { TerminalTodoDrawer } from '../workspace/SessionTodo'
+import { PendingPromptsBadge, TerminalTodoDrawer } from '../workspace/SessionTodo'
 import { ImageViewer, type ShownImage } from '../files/ImageViewer'
 import { useShowError } from '../ui/error-context'
 import type { UploadProgress } from '../../shared/terminal/uploads'
@@ -101,6 +103,7 @@ export default function TerminalView({ token, session: shown, title, onClose }: 
   const [keysShown, setKeysShown] = useState(touch)
   const [composerShown, setComposerShown] = useState(touch)
   const [todoShown, setTodoShown] = useState(false)
+  const [pendingPrompts, setPendingPrompts] = useState(0)
   const [draft, setDraft] = useState('')
   const [textToSelect, setTextToSelect] = useState<string | null>(null)
   const hasDraft = draft.length > 0
@@ -130,6 +133,18 @@ export default function TerminalView({ token, session: shown, title, onClose }: 
   const search = useTerminalSearch(restoreTerminalFocus)
   const { attach: attachSearch, open: openSearch, bufferChanged } = search
   const todoShortcut = useMemo(() => sessionTodoShortcut(isApple()), [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const path = `/targets/${encodeURIComponent(shown.targetId)}/sessions/${encodeURIComponent(shown.sessionId)}/todo`
+    void api<SessionTodo>(path, 'GET', undefined, controller.signal).then(
+      todo => {
+        if (!controller.signal.aborted) setPendingPrompts(countPendingPrompts(todo.prompts ?? []))
+      },
+      () => {},
+    )
+    return () => controller.abort()
+  }, [shown.targetId, shown.sessionId])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -272,6 +287,12 @@ export default function TerminalView({ token, session: shown, title, onClose }: 
             </span>
           )}
           <strong>{name}</strong>
+          <PendingPromptsBadge
+            count={pendingPrompts}
+            shortcut={todoShortcut.keys}
+            variant="terminal"
+            onClick={() => setTodoShown(shown => !shown)}
+          />
           <span className={`terminal-state ${state.kind}`} role="status" aria-label={label} title={label}>
             {state.kind === 'connecting' || state.kind === 'reconnecting' ? (
               <LoaderCircle className="spin" size={12} />
@@ -434,6 +455,7 @@ export default function TerminalView({ token, session: shown, title, onClose }: 
             sessionName={name}
             connected={connected}
             onTypeIn={typeInPrompt}
+            onPendingCountChange={setPendingPrompts}
             onClose={() => {
               setTodoShown(false)
               if (!touch()) restoreTerminalFocus()

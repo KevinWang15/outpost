@@ -705,6 +705,45 @@ impl Workspace {
                 });
             let mark = self.panes[&id].read(cx).mark;
             let has_split_count = !matches!(tab.layout, Layout::Pane(_));
+            let tab_pending_prompts: u32 = self
+                .panes
+                .iter()
+                .filter(|(pid, _)| tab.layout.contains(**pid))
+                .map(|(_, p)| p.read(cx).pending_prompts)
+                .sum();
+            let tab_todo_badge = todo::pending_prompts_badge(
+                ("tab-todo", tab.id),
+                tab_pending_prompts,
+                active,
+                floating_left
+                    .is_none()
+                    .then(|| todo::pending_prompts_tooltip(tab_pending_prompts, true, false)),
+            )
+            .map(|badge| {
+                #[cfg(feature = "ui-tests")]
+                let badge = {
+                    let bounds_map = self.todo.badge_bounds.clone();
+                    let key = format!("tab:{tab_id}");
+                    badge.relative().child(
+                        canvas(
+                            move |bounds, _, _| {
+                                bounds_map.lock().unwrap().insert(key.clone(), bounds);
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                };
+                badge.ml(px(2.)).cursor(cursor).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |s, e: &MouseDownEvent, w, cx| {
+                        w.prevent_default();
+                        s.strip_scroll_anim = None;
+                        s.arm(id, true, e.position, w, cx);
+                    }),
+                )
+            });
             // Tab chrome widths: 2px borders + 5px pr + 2px gap + 22px close + 8px handle pl = 39px.
             let mut chrome_w = 39.;
             if tab_status.is_some() {
@@ -715,6 +754,9 @@ impl Workspace {
             }
             if has_split_count {
                 chrome_w += 14. + 5.;
+            }
+            if tab_pending_prompts > 0 {
+                chrome_w += 24. + (tab_pending_prompts.to_string().len() as f32 * 6.5) + 4.;
             }
             let title_truncated = floating_left.is_none()
                 && tab_title_is_truncated(w, &title, active, (layout.tab_w - chrome_w).max(0.));
@@ -829,6 +871,7 @@ impl Workspace {
                         })
                 })
                 .child(handle)
+                .children(tab_todo_badge)
                 .child(
                     panes::header_button(
                         ("tab-close", tab.id),

@@ -116,7 +116,18 @@ async fn list_sessions(
 ) -> Response {
     let res: ServerResult<Json<Value>> = async {
         let ctx = state.context(&headers, &target_id).await?;
-        let sessions = state.sessions.list(&ctx, None).await?;
+        let (mut sessions, counts) = tokio::try_join!(
+            state.sessions.list(&ctx, None),
+            state.deployment.db.pending_prompt_counts(
+                ctx.owner.user_id.clone(),
+                Some(ctx.target.id().to_owned()),
+            ),
+        )?;
+        for session in &mut sessions {
+            if let Some(&count) = counts.get(&(ctx.target.id().to_owned(), session.id.clone())) {
+                session.pending_prompts = count;
+            }
+        }
         Ok(Json(json!({ "sessions": sessions })))
     }
     .await;
@@ -195,7 +206,16 @@ async fn get_session(
 ) -> Response {
     let res: ServerResult<Json<Session>> = async {
         let ctx = state.context(&headers, &target_id).await?;
-        Ok(Json(state.sessions.get(&ctx, &session_id, None).await?))
+        let (mut session, pending_prompts) = tokio::try_join!(
+            state.sessions.get(&ctx, &session_id, None),
+            state.deployment.db.pending_prompt_count(
+                ctx.owner.user_id.clone(),
+                ctx.target.id().to_owned(),
+                session_id.clone(),
+            ),
+        )?;
+        session.pending_prompts = pending_prompts;
+        Ok(Json(session))
     }
     .await;
     respond(&state, res)
@@ -467,10 +487,16 @@ async fn put_session_todo_route(
             .put_session_todo(
                 ctx.owner.user_id.clone(),
                 ctx.target.id().to_owned(),
-                session_id,
+                session_id.clone(),
                 input,
             )
             .await?;
+        state.chat.update_session_todo_count(
+            &ctx.owner,
+            ctx.target.id(),
+            &session_id,
+            saved.pending_prompt_count(),
+        );
         Ok(Json(saved))
     }
     .await;

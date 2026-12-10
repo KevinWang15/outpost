@@ -105,6 +105,10 @@ pub struct DesktopTarget {
     pub name: String,
 }
 
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-export", ts(export))]
@@ -118,6 +122,8 @@ pub struct DesktopSession {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(type = "number | null"))]
     pub last_used_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub pending_prompts: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,6 +138,8 @@ pub struct DesktopLaunch {
     pub login_id: String,
     pub token: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub pending_prompts: u32,
 }
 
 pub fn desktop_login_callback(state: &str, code: &str) -> String {

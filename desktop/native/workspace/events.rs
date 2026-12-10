@@ -71,6 +71,7 @@ impl Workspace {
             "accounts" => {
                 self.accounts = e;
                 self.picker.refreshing = false;
+                self.sync_pane_pending_prompts(cx);
                 if self.page == Page::SessionForm {
                     if !items(&self.accounts["accounts"]).iter().any(|a| {
                         a["origin"] == self.form.origin
@@ -123,6 +124,7 @@ impl Workspace {
                         );
                         pane.mark = AgentMark::get(e["tool"].as_str());
                         pane.session_key = e["sessionKey"].as_str().map(str::to_owned);
+                        pane.pending_prompts = e["pendingPrompts"].as_u64().unwrap_or(0) as u32;
                         pane
                     });
                     // A reopened tab kept this session's place; otherwise it is a new tab.

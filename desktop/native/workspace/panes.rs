@@ -288,6 +288,71 @@ impl Workspace {
         } else {
             "Zoom pane"
         };
+        let pane_todo_badge = todo::pending_prompts_badge(
+            ("pane-todo", id),
+            pane.pending_prompts,
+            active,
+            Some(todo::pending_prompts_tooltip(pane.pending_prompts, true, true)),
+        )
+        .map(|badge| {
+            #[cfg(feature = "ui-tests")]
+            let badge = {
+                let bounds_map = self.todo.badge_bounds.clone();
+                let key = format!("pane:{id}");
+                badge.relative().child(
+                    canvas(
+                        move |bounds, _, _| {
+                            bounds_map.lock().unwrap().insert(key.clone(), bounds);
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+            };
+            badge
+                .role(gpui::accesskit::Role::Button)
+                .aria_label(todo::pending_prompts_tooltip(pane.pending_prompts, false, false))
+                .cursor_pointer()
+                .hover(|s| {
+                    s.bg(rgba(0xffffff20))
+                        .border_color(rgba(0xffffff30))
+                        .text_color(rgb(0xf4f4f5))
+                })
+                .on_mouse_down(MouseButton::Left, |_, w, cx| {
+                    w.prevent_default();
+                    cx.stop_propagation();
+                })
+                .on_click(cx.listener(move |s, _, w, cx| s.open_session_todo(id, w, cx)))
+        });
+        let handle_spacer = pane_todo_badge.is_some().then(|| {
+            div()
+                .id(("pane-handle-spacer", id))
+                .flex_1()
+                .min_w(px(8.))
+                .h_full()
+                .cursor(if dragging {
+                    CursorStyle::ClosedHand
+                } else {
+                    CursorStyle::OpenHand
+                })
+                .tooltip(|w, cx| {
+                    Tooltip::text("Drag to move pane · Double-click to zoom or restore", w, cx)
+                })
+                .tooltip_show_delay(Duration::from_millis(800))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |s, e: &MouseDownEvent, w, cx| {
+                        w.prevent_default();
+                        if e.click_count == 2 {
+                            s.cancel_drag(cx);
+                            s.toggle_zoom(id, w, cx);
+                        } else {
+                            s.arm(id, false, e.position, w, cx);
+                        }
+                    }),
+                )
+        });
         let handle = row()
             .id(("pane-handle", id))
             .role(gpui::accesskit::Role::Button)
@@ -298,7 +363,10 @@ impl Workspace {
                     s.select(id, w, cx);
                 }
             }))
-            .flex_1()
+            .when(pane_todo_badge.is_none(), |e| e.flex_1())
+            .when(pane_todo_badge.is_some(), |e| {
+                e.flex_shrink_1().min_w_0().pr(px(4.))
+            })
             .h_full()
             .overflow_hidden()
             .gap(px(6.))
@@ -381,6 +449,8 @@ impl Workspace {
                 cx.listener(move |s, _, w, cx| s.toggle_pane_menu(id, true, w, cx)),
             )
             .child(handle)
+            .children(pane_todo_badge)
+            .children(handle_spacer)
             .child(header_button(
                 ("pane-zoom", id),
                 if zoomed {

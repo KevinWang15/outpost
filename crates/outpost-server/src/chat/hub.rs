@@ -439,6 +439,33 @@ impl ChatHub {
     // Session inventory refresh & handle assignment
     // --------------------------------------------------------------------------------------------
 
+    pub fn update_session_todo_count(
+        &self,
+        owner: &Owner,
+        target_id: &str,
+        session_id: &str,
+        pending_prompts: u32,
+    ) {
+        let Some(acct) = self.accounts.get(&owner.user_id).map(|e| e.value().clone()) else {
+            return;
+        };
+        let changed = {
+            let mut g = acct.inner.lock();
+            if let Some(list) = g.sessions.get_mut(target_id)
+                && let Some(sess) = list.iter_mut().find(|s| s.id == session_id)
+                && sess.pending_prompts != pending_prompts
+            {
+                sess.pending_prompts = pending_prompts;
+                true
+            } else {
+                false
+            }
+        };
+        if changed {
+            self.rebuild_view(&acct);
+        }
+    }
+
     pub async fn refresh_for(self: &Arc<Self>, owner: &Owner) -> ServerResult<()> {
         let acct = self.account(owner);
         self.refresh(&acct).await
@@ -529,6 +556,13 @@ impl ChatHub {
             let _ = h.await;
         }
 
+        let todo_counts = self
+            .deployment
+            .db
+            .pending_prompt_counts(owner.user_id.clone(), None)
+            .await
+            .unwrap_or_default();
+
         let (listed_ids, active_chat_refs): (HashMap<String, HashSet<String>>, Vec<SessionRef>) = {
             let mut g = acct.inner.lock();
             let valid_keys: HashSet<String> = g.machines.keys().cloned().collect();
@@ -536,6 +570,14 @@ impl ChatHub {
             g.refreshed_at_ms = now_ms();
             let mut listed = HashMap::new();
             let mut chat_refs = Vec::new();
+            for (tid, list) in &mut g.sessions {
+                for s in list.iter_mut() {
+                    s.pending_prompts = todo_counts
+                        .get(&(tid.clone(), s.id.clone()))
+                        .copied()
+                        .unwrap_or(0);
+                }
+            }
             for (tid, list) in &g.sessions {
                 if !g.errors.contains_key(tid) {
                     listed.insert(

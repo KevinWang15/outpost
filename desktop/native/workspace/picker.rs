@@ -9,6 +9,7 @@ pub(super) enum PickerItem {
         machine: Option<String>,
         server: String,
         tool: Option<&'static AgentMark>,
+        pending_prompts: u32,
     },
 }
 
@@ -114,6 +115,7 @@ fn picker_row(
     leading: AnyElement,
     status: Option<AnyElement>,
     title: String,
+    pending_prompts: u32,
     subtitle: String,
     subtitle_indent: Pixels,
     badge: Option<AnyElement>,
@@ -164,7 +166,17 @@ fn picker_row(
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(rgb(0xf0f0f0))
                                         .child(title),
-                                ),
+                                )
+                                .children(todo::pending_prompts_badge(
+                                    ("picker-todo", idx),
+                                    pending_prompts,
+                                    is_selected,
+                                    Some(todo::pending_prompts_tooltip(
+                                        pending_prompts,
+                                        false,
+                                        false,
+                                    )),
+                                )),
                         )
                         .children(badge),
                 )
@@ -280,6 +292,9 @@ impl Workspace {
                 continue;
             }
             let (name, machine) = split_session_title(&raw_title);
+            let pending_prompts = open_pane
+                .map(|pid| self.panes[&pid].read(cx).pending_prompts)
+                .unwrap_or_else(|| v["pendingPrompts"].as_u64().unwrap_or(0) as u32);
             list.push(PickerItem::RemoteSession {
                 id: strval(v, "id"),
                 open_pane,
@@ -287,6 +302,7 @@ impl Workspace {
                 machine: machine.map(str::to_owned),
                 server,
                 tool: AgentMark::get(v["tool"].as_str()),
+                pending_prompts,
             });
         }
 
@@ -544,6 +560,7 @@ impl Workspace {
                         leading,
                         status,
                         pane.title.clone(),
+                        pane.pending_prompts,
                         subtitle,
                         indent,
                         badge,
@@ -557,6 +574,7 @@ impl Workspace {
                     machine,
                     server,
                     tool,
+                    pending_prompts,
                 } => {
                     if has_both_groups && !showed_remote_heading {
                         showed_remote_heading = true;
@@ -596,6 +614,7 @@ impl Workspace {
                         leading,
                         None,
                         name.clone(),
+                        *pending_prompts,
                         subtitle,
                         px(23.),
                         badge,

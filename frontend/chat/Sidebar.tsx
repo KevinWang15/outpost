@@ -5,6 +5,7 @@ import { compareSessionsByRecency } from '../../shared/model'
 import { isMac } from '../browser'
 import { SidebarBody } from '../ui/AppSidebar'
 import { placeLabel } from '../workspace/labels'
+import { PendingPromptsBadge } from '../workspace/SessionTodo'
 import { Avatar } from './Avatar'
 import { useChat, type Selection } from './context'
 import { MachineLink } from './Dialogs'
@@ -35,6 +36,7 @@ function SessionRow({ session, active }: { session: ChatSession; active: boolean
           {detail}
         </small>
       </span>
+      <PendingPromptsBadge count={session.pendingPrompts ?? 0} variant="compact" />
       {state === 'finished' && <i className="unread-dot" aria-label="New reply" />}
     </button>
   )

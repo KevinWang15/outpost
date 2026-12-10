@@ -10,10 +10,13 @@
 use crate::error::{ServerError, ServerResult};
 use crate::signed::{now_iso, now_ms};
 use outpost_protocol::auth::AccountUser;
-use outpost_protocol::session::{SessionTodo, SessionTodoInput, SessionTodoPrompt};
+use outpost_protocol::session::{
+    count_pending_prompts, SessionTodo, SessionTodoInput, SessionTodoPrompt,
+};
 use outpost_protocol::target::{ExecutionEnvironment, Target};
 use parking_lot::Mutex;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -1280,6 +1283,79 @@ impl ServerDb {
         })
         .await
     }
+
+    pub async fn pending_prompt_counts(
+        &self,
+        user_id: String,
+        target_id: Option<String>,
+    ) -> ServerResult<HashMap<(String, String), u32>> {
+        self.read(move |c| {
+            let mut out = HashMap::new();
+            let mut collect = |tid: String, sid: String, prompts_json: String| {
+                let prompts: Vec<SessionTodoPrompt> =
+                    serde_json::from_str(&prompts_json).unwrap_or_default();
+                let count = count_pending_prompts(&prompts);
+                if count > 0 {
+                    out.insert((tid, sid), count);
+                }
+            };
+            if let Some(tid) = target_id {
+                let mut stmt = c.prepare(
+                    "SELECT target_id, session_id, prompts_json
+                     FROM session_todos
+                     WHERE user_id = ?1 AND target_id = ?2",
+                )?;
+                let rows = stmt.query_map(params![user_id, tid], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+                })?;
+                for row in rows {
+                    let (t, s, json) = row?;
+                    collect(t, s, json);
+                }
+            } else {
+                let mut stmt = c.prepare(
+                    "SELECT target_id, session_id, prompts_json
+                     FROM session_todos
+                     WHERE user_id = ?1",
+                )?;
+                let rows = stmt.query_map(params![user_id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+                })?;
+                for row in rows {
+                    let (t, s, json) = row?;
+                    collect(t, s, json);
+                }
+            }
+            Ok(out)
+        })
+        .await
+    }
+
+    pub async fn pending_prompt_count(
+        &self,
+        user_id: String,
+        target_id: String,
+        session_id: String,
+    ) -> ServerResult<u32> {
+        self.read(move |c| {
+            let prompts_json: Option<String> = c
+                .query_row(
+                    "SELECT prompts_json
+                     FROM session_todos
+                     WHERE user_id = ?1 AND target_id = ?2 AND session_id = ?3",
+                    params![user_id, target_id, session_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(prompts_json) = prompts_json else {
+                return Ok(0);
+            };
+            let prompts: Vec<SessionTodoPrompt> =
+                serde_json::from_str(&prompts_json).unwrap_or_default();
+            Ok(count_pending_prompts(&prompts))
+        })
+        .await
+    }
 }
 
 pub fn hex_lower(bytes: &[u8]) -> String {
@@ -1387,15 +1463,33 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(loaded, saved);
+        assert_eq!(
+            db.pending_prompt_count("local".into(), target_id.clone(), session_id.clone())
+                .await
+                .unwrap(),
+            2
+        );
+        let counts = db
+            .pending_prompt_counts("local".into(), Some(target_id.clone()))
+            .await
+            .unwrap();
+        assert_eq!(counts.get(&(target_id.clone(), session_id.clone())), Some(&2));
 
         // Removing the target cleans up associated session TODOs.
         db.remove_target("local".into(), target_id.clone()).await.unwrap();
         let after_remove = db
-            .get_session_todo("local".into(), target_id, session_id)
+            .get_session_todo("local".into(), target_id.clone(), session_id.clone())
             .await
             .unwrap();
         assert!(after_remove.scratchpad.is_empty());
         assert!(after_remove.prompts.is_empty());
         assert!(after_remove.updated_at.is_none());
+        assert_eq!(
+            db.pending_prompt_count("local".into(), target_id, session_id)
+                .await
+                .unwrap(),
+            0
+        );
+        assert!(db.pending_prompt_counts("local".into(), None).await.unwrap().is_empty());
     }
 }

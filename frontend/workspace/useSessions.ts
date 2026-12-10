@@ -62,5 +62,21 @@ export function useSessions(targetId: string, enabled = true) {
       request.current = null
     }
   }, [accountKey, targetId, refresh])
-  return { sessions, error, refreshing, refresh }
+  const setSessionPendingPrompts = useCallback(
+    (sessionId: string, count: number) => {
+      setSessions(current => {
+        if (!current) return current
+        let changed = false
+        const next = current.map(session => {
+          if (session.id !== sessionId || (session.pendingPrompts ?? 0) === count) return session
+          changed = true
+          return { ...session, pendingPrompts: count }
+        })
+        if (changed) setCachedSessions(accountKey, targetId, next)
+        return changed ? next : current
+      })
+    },
+    [accountKey, targetId],
+  )
+  return { sessions, error, refreshing, refresh, setSessionPendingPrompts }
 }

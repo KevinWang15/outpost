@@ -207,6 +207,8 @@ pub struct ListedSession {
     pub tool: String,
     #[serde(default, deserialize_with = "present")]
     pub last_used_at: Option<f64>,
+    #[serde(default)]
+    pub pending_prompts: u32,
 }
 
 impl ListedSession {
@@ -236,8 +238,13 @@ impl ListedSession {
             detail: self.detail,
             tool: self.tool,
             last_used_at: self.last_used_at,
+            pending_prompts: self.pending_prompts,
         }
     }
+}
+
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
 }
 
 /// A session a person can open, keyed by `SessionRef::key`.
@@ -254,6 +261,8 @@ pub struct SessionChoice {
     pub tool: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_used_at: Option<f64>,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub pending_prompts: u32,
 }
 
 #[derive(Deserialize)]
@@ -266,6 +275,8 @@ struct LaunchResponse {
     login_id: String,
     token: String,
     title: String,
+    #[serde(default)]
+    pending_prompts: u32,
 }
 
 /// A server's grant to attach a session's terminal, checked before the terminal gets
@@ -294,6 +305,7 @@ pub fn parse_launch(value: Option<Value>) -> Result<DesktopLaunch> {
         login_id: data.login_id,
         token: data.token,
         title: data.title,
+        pending_prompts: data.pending_prompts,
     })
 }
 

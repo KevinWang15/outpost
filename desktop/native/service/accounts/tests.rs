@@ -211,6 +211,7 @@ impl PaneSet for FakePanes {
                 machine: Some("Test machine".into()),
                 tool: tool.unwrap_or_else(|| "codex".into()),
                 last_connected_at: now_ms() as f64,
+                last_activity_at: None,
             });
             Ok(())
         })

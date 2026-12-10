@@ -765,6 +765,7 @@ impl Pane {
             machine: Some(hello.machine),
             tool: hello.tool,
             last_connected_at: now.as_millis() as f64,
+            last_activity_at: None,
         });
     }
 
@@ -787,6 +788,14 @@ impl Pane {
             }
             // Apply the observation only once the native pane shows this exact activity.
             Some(activity) => {
+                if let Some(ref ts) = activity.updated_at
+                    && let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(ts)
+                {
+                    let ms = parsed.timestamp_millis();
+                    if ms > 0 {
+                        self.host.note_activity(&self.key, ms as f64);
+                    }
+                }
                 let payload = json!({ "activity": activity });
                 self.rendering.barrier_event(Done::Activity(activity), "activity", payload);
             }

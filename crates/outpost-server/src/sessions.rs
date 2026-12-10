@@ -701,11 +701,13 @@ pub fn log_session_created(
 }
 
 pub fn desktop_session_view(session: &Session, target: &Target) -> DesktopSession {
-    let last_used = session
-        .last_used_at()
-        .parse::<jiff::Timestamp>()
-        .ok()
-        .map(|ts| ts.as_millisecond().max(0) as u64);
+    let parse_ms = |s: &str| {
+        s.parse::<jiff::Timestamp>()
+            .ok()
+            .map(|ts| ts.as_millisecond().max(0) as u64)
+    };
+    let last_used = parse_ms(session.last_used_at());
+    let last_activity = session.last_activity_at().and_then(parse_ms);
     let status = serde_json::to_value(session.status)
         .ok()
         .and_then(|v| v.as_str().map(str::to_owned))
@@ -721,6 +723,7 @@ pub fn desktop_session_view(session: &Session, target: &Target) -> DesktopSessio
         detail,
         tool: session.tool,
         last_used_at: last_used,
+        last_activity_at: last_activity,
         pending_prompts: session.pending_prompts,
     }
 }

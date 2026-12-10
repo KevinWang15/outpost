@@ -46,6 +46,7 @@ impl PaneHost for Host {
     fn remember_session(&self, entry: RecentEntry) {
         self.remembered.lock().unwrap().push(entry);
     }
+    fn note_activity(&self, _: &str, _: f64) {}
 }
 
 /// How the fake server treats a connection.

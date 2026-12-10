@@ -198,10 +198,18 @@ impl Accounts {
             target_id: payload.target_id,
             session_id: payload.session_id,
         };
+        let key = session.key();
+        if matches!(payload.state.as_str(), "working" | "waiting" | "finished" | "error") {
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as f64;
+            self.record_session_activity(&key, now_ms);
+        }
         self.outbox.emit(
             "sessionActivity",
             json!({
-                "key": session.key(),
+                "key": key,
                 "server": session.server,
                 "accountId": session.account_id,
                 "targetId": session.target_id,

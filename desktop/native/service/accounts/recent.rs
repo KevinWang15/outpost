@@ -33,6 +33,8 @@ struct Stored {
     machine: Option<String>,
     tool: String,
     last_connected_at: f64,
+    #[serde(default, deserialize_with = "present")]
+    last_activity_at: Option<f64>,
 }
 
 impl Stored {
@@ -42,7 +44,8 @@ impl Stored {
             && self.machine.as_deref().is_none_or(|machine| js_length(machine) <= 256)
             && is_harness_id(&self.tool)
             && self.last_connected_at.is_finite()
-            && self.last_connected_at >= 0.;
+            && self.last_connected_at >= 0.
+            && self.last_activity_at.is_none_or(|at| at.is_finite() && at >= 0.);
         if !valid {
             return None;
         }
@@ -60,6 +63,7 @@ impl Stored {
             machine: self.machine.filter(|machine| !machine.is_empty()),
             tool: self.tool,
             last_connected_at: self.last_connected_at,
+            last_activity_at: self.last_activity_at,
         })
     }
 }
@@ -108,6 +112,9 @@ impl Recent {
                     if let Some(machine) = entry.machine.as_deref().filter(|machine| !machine.is_empty()) {
                         summary["machine"] = json!(machine);
                     }
+                    if let Some(at) = entry.last_activity_at {
+                        summary["lastActivityAt"] = json!(at);
+                    }
                     summary
                 })
                 .collect()
@@ -118,14 +125,42 @@ impl Recent {
         self.store.read(|entries| entries.iter().find(|entry| entry.id == id).cloned())
     }
 
-    pub async fn remember(&self, entry: RecentEntry) -> Result<()> {
+    pub async fn remember(&self, mut entry: RecentEntry) -> Result<()> {
         self.store
             .change(|entries| {
                 let id = entry.id.clone();
+                if entry.last_activity_at.is_none()
+                    && let Some(prev) = entries.iter().find(|known| known.id == id)
+                {
+                    entry.last_activity_at = prev.last_activity_at;
+                }
                 let others = entries.iter().filter(|known| known.id != id).cloned();
                 std::iter::once(entry).chain(others).take(LIMIT).collect()
             })
             .await
+    }
+
+    pub async fn note_activity(&self, id: &str, at_ms: f64) -> Result<bool> {
+        if !at_ms.is_finite() || at_ms <= 0. {
+            return Ok(false);
+        }
+        let mut updated = false;
+        self.store
+            .change(|entries| {
+                entries
+                    .iter()
+                    .map(|entry| {
+                        if entry.id == id && entry.last_activity_at.is_none_or(|prev| at_ms > prev) {
+                            updated = true;
+                            RecentEntry { last_activity_at: Some(at_ms), ..entry.clone() }
+                        } else {
+                            entry.clone()
+                        }
+                    })
+                    .collect()
+            })
+            .await?;
+        Ok(updated)
     }
 
     pub async fn clear(&self) -> Result<()> {
@@ -172,8 +207,16 @@ mod tests {
         assert_eq!(list[1]["title"], "Session s11");
 
         let entry = recent.get(list[3]["id"].as_str().unwrap()).unwrap();
-        recent.remember(RecentEntry { last_connected_at: 200., ..entry.clone() }).await.unwrap();
+        recent.remember(RecentEntry { last_connected_at: 200., last_activity_at: Some(150.), ..entry.clone() }).await.unwrap();
         assert_eq!(recent.list(|_| true)[0]["id"], entry.id);
+        assert_eq!(recent.list(|_| true)[0]["lastActivityAt"], json!(150.));
+        // Reopening preserves last_activity_at instead of resetting it to last_connected_at.
+        recent.remember(RecentEntry { last_connected_at: 300., last_activity_at: None, ..entry.clone() }).await.unwrap();
+        assert_eq!(recent.list(|_| true)[0]["lastActivityAt"], json!(150.));
+        // Real activity advances last_activity_at monotonically.
+        assert!(recent.note_activity(&entry.id, 250.).await.unwrap());
+        assert!(!recent.note_activity(&entry.id, 180.).await.unwrap());
+        assert_eq!(recent.list(|_| true)[0]["lastActivityAt"], json!(250.));
         recent.retain(|session| session.session_id != entry.session.session_id).await.unwrap();
         assert_eq!(recent.list(|_| true).len(), 9);
         recent.clear().await.unwrap();

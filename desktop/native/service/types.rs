@@ -58,6 +58,8 @@ pub struct RecentEntry {
     pub machine: Option<String>,
     pub tool: String,
     pub last_connected_at: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_activity_at: Option<f64>,
 }
 
 /// What panes need from the server accounts.
@@ -70,6 +72,7 @@ pub trait PaneHost: Send + Sync + 'static {
     /// The coding tool last seen for a session key, before its catalogue entry arrives.
     fn known_tool(&self, session_key: &str) -> Option<String>;
     fn remember_session(&self, entry: RecentEntry);
+    fn note_activity(&self, session_key: &str, at_ms: f64);
 }
 
 #[cfg(test)]

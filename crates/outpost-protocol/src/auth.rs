@@ -122,6 +122,9 @@ pub struct DesktopSession {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(type = "number | null"))]
     pub last_used_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(type = "number | null"))]
+    pub last_activity_at: Option<u64>,
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub pending_prompts: u32,
 }

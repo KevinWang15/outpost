@@ -6,7 +6,20 @@ use crate::state::{now_iso, sha256_hex, StateDir};
 use outpost_protocol::activity::{ActivityObservation, ActivityState, BlockedKind, SessionActivity};
 use outpost_protocol::machine::MachineEvent;
 use outpost_vt::osc7501::{ProgramStatusReport, ProgramStatusState};
+use std::time::{Duration, Instant};
 use uuid::Uuid;
+
+/// Minimum interval between SQLite writes when only `updated_at` advances without a state change.
+const ACTIVITY_PERSIST_INTERVAL: Duration = Duration::from_secs(15);
+
+fn latest_ts(a: Option<&str>, b: Option<&str>) -> Option<String> {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(if x >= y { x } else { y }.to_owned()),
+        (Some(x), None) => Some(x.to_owned()),
+        (None, Some(y)) => Some(y.to_owned()),
+        (None, None) => None,
+    }
+}
 
 pub fn make_activity(
     state: ActivityState,
@@ -59,8 +72,10 @@ pub fn save_activity(state: &StateDir, session_id: &str, act: &SessionActivity, 
     }
 }
 
-/// Activity shown for a session when no driver is running: unread `finished` or `error`, else `idle`.
+/// Activity shown for a session when no driver is running: unread `finished` or `error`, else `idle`
+/// while preserving the persisted `updated_at` timestamp of the session's last real activity.
 pub fn resting_activity(state: &StateDir, session_id: &str) -> SessionActivity {
+    let mut last_updated_at = None;
     if let Ok(db) = MachineDb::open(state)
         && let Ok(Some((last, seen))) = db.read_activity(session_id)
     {
@@ -73,8 +88,9 @@ pub fn resting_activity(state: &StateDir, session_id: &str) -> SessionActivity {
         if last.state == ActivityState::Error {
             return last;
         }
+        last_updated_at = last.updated_at;
     }
-    make_activity(ActivityState::Idle, None, None, None, None, None)
+    make_activity(ActivityState::Idle, None, None, last_updated_at, None, None)
 }
 
 /// Acknowledge a completion while no driver is running.
@@ -107,7 +123,7 @@ struct CompletionRecord {
     detail: Option<String>,
 }
 
-/// Live terminal session activity tracker driven by OSC 7501 reports.
+/// Live terminal session activity tracker driven by OSC 7501 reports and user input.
 pub struct TerminalActivity {
     state: StateDir,
     session_id: String,
@@ -118,16 +134,21 @@ pub struct TerminalActivity {
     completion: Option<CompletionRecord>,
     seen: Vec<String>,
     running: bool,
+    last_activity_at: Option<String>,
+    last_persisted_instant: Option<Instant>,
+    last_persisted_ts: Option<String>,
     current: SessionActivity,
 }
 
 impl TerminalActivity {
     pub fn new(state: StateDir, session_id: String, conversation: String) -> Self {
-        let seen = MachineDb::open(&state)
+        let existing = MachineDb::open(&state)
             .ok()
-            .and_then(|db| db.read_activity(&session_id).ok().flatten())
-            .map(|(_, s)| s)
-            .unwrap_or_default();
+            .and_then(|db| db.read_activity(&session_id).ok().flatten());
+        let (last_activity_at, seen) = match existing {
+            Some((act, seen)) => (act.updated_at, seen),
+            None => (None, Vec::new()),
+        };
         Self {
             state,
             session_id,
@@ -138,7 +159,17 @@ impl TerminalActivity {
             completion: None,
             seen,
             running: true,
-            current: make_activity(ActivityState::Idle, None, None, None, None, None),
+            last_persisted_instant: None,
+            last_persisted_ts: last_activity_at.clone(),
+            current: make_activity(
+                ActivityState::Idle,
+                None,
+                None,
+                last_activity_at.clone(),
+                None,
+                None,
+            ),
+            last_activity_at,
         }
     }
 
@@ -171,6 +202,7 @@ impl TerminalActivity {
         }
 
         let at = now_iso();
+        self.last_activity_at = Some(at.clone());
         let detail = report.format_detail();
         if report.state == ProgramStatusState::Done {
             if self.root.as_ref().is_none_or(|r| r.state != ProgramStatusState::Done)
@@ -205,12 +237,17 @@ impl TerminalActivity {
     }
 
     pub fn on_user_input(&mut self) -> Option<SessionActivity> {
+        self.last_activity_at = Some(now_iso());
         if self.current.state == ActivityState::Finished
             && let Some(cid) = self.current.completion_id.clone()
         {
-            return self.acknowledge(&cid).1;
+            self.seen.push(cid);
+            if self.seen.len() > 64 {
+                let drain = self.seen.len() - 64;
+                self.seen.drain(..drain);
+            }
         }
-        None
+        self.publish()
     }
 
     pub fn acknowledge(&mut self, completion_id: &str) -> (bool, Option<SessionActivity>) {
@@ -227,12 +264,25 @@ impl TerminalActivity {
 
     pub fn exited(&mut self) -> Option<SessionActivity> {
         self.running = false;
-        self.publish()
+        let published = self.publish();
+        if self.current.updated_at != self.last_persisted_ts {
+            save_activity(&self.state, &self.session_id, &self.current, &self.seen);
+            self.last_persisted_instant = Some(Instant::now());
+            self.last_persisted_ts = self.current.updated_at.clone();
+        }
+        published
     }
 
     fn derive(&self) -> SessionActivity {
         let Some(ref root) = self.root else {
-            return make_activity(ActivityState::Idle, None, None, None, None, None);
+            return make_activity(
+                ActivityState::Idle,
+                None,
+                None,
+                self.last_activity_at.clone(),
+                None,
+                None,
+            );
         };
         let mapped = match root.state {
             ProgramStatusState::Idle | ProgramStatusState::Clear => ActivityState::Idle,
@@ -241,8 +291,9 @@ impl TerminalActivity {
             ProgramStatusState::Blocked => ActivityState::Waiting,
             ProgramStatusState::Error => ActivityState::Error,
         };
+        let latest = latest_ts(Some(&root.at), self.last_activity_at.as_deref());
         if !self.running && matches!(mapped, ActivityState::Working | ActivityState::Waiting) {
-            return make_activity(ActivityState::Idle, None, None, Some(root.at.clone()), None, None);
+            return make_activity(ActivityState::Idle, None, None, latest, None, None);
         }
         if matches!(mapped, ActivityState::Finished | ActivityState::Idle) {
             if let Some(ref c) = self.completion
@@ -261,7 +312,7 @@ impl TerminalActivity {
                 ActivityState::Idle,
                 None,
                 None,
-                Some(root.at.clone()),
+                latest,
                 None,
                 if mapped == ActivityState::Idle { root.detail.clone() } else { None },
             );
@@ -270,7 +321,7 @@ impl TerminalActivity {
             mapped,
             root.kind,
             root.progress,
-            Some(root.at.clone()),
+            latest,
             None,
             root.detail.clone(),
         )
@@ -279,10 +330,24 @@ impl TerminalActivity {
     fn publish(&mut self) -> Option<SessionActivity> {
         let next = self.derive();
         if same_activity(&next, &self.current) {
+            if next.updated_at != self.current.updated_at {
+                self.current.updated_at = next.updated_at.clone();
+                if self
+                    .last_persisted_instant
+                    .is_none_or(|t| t.elapsed() >= ACTIVITY_PERSIST_INTERVAL)
+                {
+                    save_activity(&self.state, &self.session_id, &self.current, &self.seen);
+                    self.last_persisted_instant = Some(Instant::now());
+                    self.last_persisted_ts = self.current.updated_at.clone();
+                    return Some(self.current.clone());
+                }
+            }
             return None;
         }
         self.current = next.clone();
         save_activity(&self.state, &self.session_id, &next, &self.seen);
+        self.last_persisted_instant = Some(Instant::now());
+        self.last_persisted_ts = next.updated_at.clone();
         Some(next)
     }
 }
@@ -365,10 +430,17 @@ mod tests {
         // Resting activity while unacknowledged stays Finished.
         assert_eq!(resting_activity(&state, &sid).state, ActivityState::Finished);
 
-        // User input acknowledges completion and returns to Idle.
+        // User input acknowledges completion, returns to Idle, and preserves updated_at even at rest.
         let after = act.on_user_input().unwrap();
         assert_eq!(after.state, ActivityState::Idle);
-        assert_eq!(resting_activity(&state, &sid).state, ActivityState::Idle);
+        assert!(after.updated_at.is_some());
+        let resting = resting_activity(&state, &sid);
+        assert_eq!(resting.state, ActivityState::Idle);
+        assert_eq!(resting.updated_at, after.updated_at);
         assert!(!act.acknowledge(&cid).0);
+
+        // Reopening a fresh TerminalActivity restores persisted last_activity_at instead of clearing it.
+        let reopened = TerminalActivity::new(state.clone(), sid.clone(), "conv-1".into());
+        assert_eq!(reopened.current().updated_at, after.updated_at);
     }
 }

@@ -59,17 +59,22 @@ export interface Session extends Omit<SessionRecord, 'conversations'> {
   pendingPrompts?: number
 }
 
-/** Most recent usage timestamp for sorting sessions (most recently used first). */
+/** Most recent real activity timestamp (`activity.updatedAt`), falling back to `lastConnectedAt`
+ * only for sessions that have never recorded activity yet. */
+export function sessionLastActivityAt(session: {
+  lastConnectedAt?: string | null
+  activity?: { updatedAt?: string | null } | null
+}): string | null {
+  return session.activity?.updatedAt ?? session.lastConnectedAt ?? null
+}
+
+/** Most recent usage timestamp for sorting sessions (most recently active first). */
 export function sessionLastUsedAt(session: {
   lastConnectedAt?: string | null
   createdAt?: string | null
   activity?: { updatedAt?: string | null } | null
 }): string {
-  let best = ''
-  for (const candidate of [session.lastConnectedAt, session.activity?.updatedAt, session.createdAt]) {
-    if (typeof candidate === 'string' && candidate > best) best = candidate
-  }
-  return best
+  return sessionLastActivityAt(session) ?? session.createdAt ?? ''
 }
 
 /** Sort comparator ordering sessions most-recently-used first, tie-breaking by name. */

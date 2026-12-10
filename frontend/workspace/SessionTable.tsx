@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { KeyRound, LoaderCircle, MessagesSquare, Plus, RefreshCw, Search, SquareTerminal } from 'lucide-react'
-import { compareSessionsByRecency, type Session } from '../../shared/model'
+import { compareSessionsByRecency, sessionLastActivityAt, type Session } from '../../shared/model'
 import { harnessLabel } from '../../shared/harnesses'
 import { effectiveProviderModel, type ProviderChoice } from '../../shared/providers'
 import { Link } from '../ui/Link'
@@ -106,7 +106,7 @@ export default function SessionTable({
             <span role="columnheader">Session</span>
             <span role="columnheader">Activity</span>
             <span role="columnheader">Agent interface</span>
-            <span role="columnheader">Last connected</span>
+            <span role="columnheader">Last activity</span>
             <span role="columnheader" />
           </div>
           {visible.map(session => {
@@ -164,8 +164,15 @@ export default function SessionTable({
                   <i />
                   {placeLabel(session)}
                 </span>
-                <span role="cell" className="muted">
-                  {relativeTime(session.lastConnectedAt)}
+                <span
+                  role="cell"
+                  className="muted"
+                  title={(() => {
+                    const ts = sessionLastActivityAt(session)
+                    return ts ? new Date(ts).toLocaleString() : undefined
+                  })()}
+                >
+                  {relativeTime(sessionLastActivityAt(session))}
                 </span>
                 <div className="row-actions" role="cell">
                   {main.kind === 'chat' ? (

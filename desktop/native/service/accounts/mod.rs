@@ -285,14 +285,48 @@ impl Accounts {
         let state = self.state();
         let accounts = self.summaries(&state);
         let owns = |session: &SessionRef| self.logins.owns(session);
-        let recent = self.recent.list(owns);
+        let mut recent = self.recent.list(owns);
+        let activity_by_id: HashMap<&str, f64> = state
+            .catalogue
+            .iter()
+            .filter(|choice| owns(&choice.session))
+            .filter_map(|choice| choice.last_activity_at.map(|at| (choice.id.as_str(), at)))
+            .collect();
+        for item in &mut recent {
+            if let Some(id) = item["id"].as_str()
+                && let Some(&at) = activity_by_id.get(id)
+            {
+                let best = item["lastActivityAt"].as_f64().map_or(at, |prev| prev.max(at));
+                item["lastActivityAt"] = json!(best);
+            }
+        }
+        recent.sort_by(|a, b| {
+            let ts = |v: &Value| {
+                v["lastActivityAt"]
+                    .as_f64()
+                    .or_else(|| v["lastConnectedAt"].as_f64())
+                    .unwrap_or(0.)
+            };
+            ts(b).total_cmp(&ts(a))
+        });
         let mut sessions: Vec<SessionChoice> = state
             .catalogue
             .iter()
             .filter(|choice| owns(&choice.session))
             .map(|choice| {
-                let connected = self.recent.get(&choice.id).map_or(0., |entry| entry.last_connected_at);
-                SessionChoice { last_used_at: Some(choice.last_used_at.unwrap_or(0.).max(connected)), ..choice.clone() }
+                let recent_entry = self.recent.get(&choice.id);
+                let recent_activity = recent_entry.as_ref().and_then(|e| e.last_activity_at);
+                let connected = recent_entry.map_or(0., |e| e.last_connected_at);
+                let last_activity_at = match (choice.last_activity_at, recent_activity) {
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                    (Some(a), None) => Some(a),
+                    (None, Some(b)) => Some(b),
+                    (None, None) => None,
+                };
+                let last_used_at = last_activity_at
+                    .or(choice.last_used_at)
+                    .or((connected > 0.).then_some(connected));
+                SessionChoice { last_used_at, last_activity_at, ..choice.clone() }
             })
             .collect();
         sessions.sort_by(catalogue::newest_first);
@@ -342,6 +376,39 @@ impl PaneHost for Accounts {
             match this.recent.remember(entry).await {
                 Ok(()) => this.snapshot(),
                 Err(error) => super::report(&this.outbox, json!({}), error),
+            }
+        });
+    }
+    fn note_activity(&self, session_key: &str, at_ms: f64) {
+        self.record_session_activity(session_key, at_ms);
+    }
+}
+
+impl Accounts {
+    pub(super) fn record_session_activity(&self, session_key: &str, at_ms: f64) {
+        if !at_ms.is_finite() || at_ms <= 0. {
+            return;
+        }
+        let catalogue_changed = {
+            let mut state = self.state();
+            if let Some(choice) = state.catalogue.iter_mut().find(|c| c.id == session_key)
+                && choice.last_activity_at.is_none_or(|prev| at_ms > prev)
+            {
+                choice.last_activity_at = Some(at_ms);
+                choice.last_used_at = Some(choice.last_used_at.map_or(at_ms, |prev| prev.max(at_ms)));
+                true
+            } else {
+                false
+            }
+        };
+        if catalogue_changed {
+            self.snapshot();
+        }
+        let Ok(this) = self.this() else { return };
+        let key = session_key.to_owned();
+        self.writes.spawn(async move {
+            if let Ok(true) = this.recent.note_activity(&key, at_ms).await {
+                this.snapshot();
             }
         });
     }

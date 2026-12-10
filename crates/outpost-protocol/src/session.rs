@@ -630,21 +630,18 @@ pub struct Session {
 }
 
 impl Session {
+    /// Most recent real activity timestamp (`activity.updated_at`), falling back to
+    /// `last_connected_at` only for sessions that have never recorded activity yet.
+    pub fn last_activity_at(&self) -> Option<&str> {
+        self.activity
+            .updated_at
+            .as_deref()
+            .or(self.last_connected_at.as_deref())
+    }
+
     pub fn last_used_at(&self) -> &str {
-        let mut best = "";
-        for candidate in [
-            self.last_connected_at.as_deref(),
-            self.activity.updated_at.as_deref(),
-            Some(self.created_at.as_str()),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            if candidate > best {
-                best = candidate;
-            }
-        }
-        best
+        self.last_activity_at()
+            .unwrap_or(self.created_at.as_str())
     }
 }
 
@@ -864,5 +861,46 @@ mod todo_tests {
             ],
         };
         assert_eq!(mixed.pending_prompt_count(), 2);
+    }
+
+    #[test]
+    fn last_activity_at_prefers_activity_over_merely_opening_session() {
+        let mut session = Session {
+            id: "11111111-1111-4111-8111-111111111111".into(),
+            name: "redsnap".into(),
+            tool: HarnessId::Claude,
+            root_dir: "/work".into(),
+            created_at: "2026-12-01T00:00:00Z".into(),
+            last_connected_at: Some("2026-12-10T05:09:00Z".into()),
+            storage: BTreeMap::new(),
+            delivery: DeliveryMode::Auto,
+            config: SessionConfig { revision: 1, launch: LaunchSettings::default() },
+            conversation: None,
+            conversations: vec![],
+            status: SessionStatus::Stopped,
+            driver: None,
+            running_revision: None,
+            activity: SessionActivity {
+                state: crate::activity::ActivityState::Idle,
+                blocked_kind: None,
+                progress: None,
+                updated_at: Some("2026-12-10T03:16:00Z".into()),
+                completion_id: None,
+                detail: None,
+                observation: crate::activity::ActivityObservation::Current,
+                observed_at: None,
+            },
+            pending_prompts: 0,
+        };
+        // Even though the session was opened at 05:09, last activity stays 03:16.
+        assert_eq!(session.last_activity_at(), Some("2026-12-10T03:16:00Z"));
+        assert_eq!(session.last_used_at(), "2026-12-10T03:16:00Z");
+
+        // Legacy session with no activity timestamp yet falls back to last_connected_at, then created_at.
+        session.activity.updated_at = None;
+        assert_eq!(session.last_activity_at(), Some("2026-12-10T05:09:00Z"));
+        session.last_connected_at = None;
+        assert_eq!(session.last_activity_at(), None);
+        assert_eq!(session.last_used_at(), "2026-12-01T00:00:00Z");
     }
 }

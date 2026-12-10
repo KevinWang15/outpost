@@ -207,6 +207,8 @@ pub struct ListedSession {
     pub tool: String,
     #[serde(default, deserialize_with = "present")]
     pub last_used_at: Option<f64>,
+    #[serde(default, deserialize_with = "present")]
+    pub last_activity_at: Option<f64>,
     #[serde(default)]
     pub pending_prompts: u32,
 }
@@ -220,6 +222,7 @@ impl ListedSession {
             && js_length(&self.detail) <= 4096
             && is_harness_id(&self.tool)
             && self.last_used_at.is_none_or(|at| at.is_finite() && at >= 0.)
+            && self.last_activity_at.is_none_or(|at| at.is_finite() && at >= 0.)
     }
 
     /// The session as the catalogue lists it, on the account that asked.
@@ -238,6 +241,7 @@ impl ListedSession {
             detail: self.detail,
             tool: self.tool,
             last_used_at: self.last_used_at,
+            last_activity_at: self.last_activity_at,
             pending_prompts: self.pending_prompts,
         }
     }
@@ -261,6 +265,8 @@ pub struct SessionChoice {
     pub tool: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_used_at: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_activity_at: Option<f64>,
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub pending_prompts: u32,
 }

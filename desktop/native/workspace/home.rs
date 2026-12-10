@@ -129,6 +129,25 @@ fn ago(ms: f64) -> Option<String> {
     })
 }
 
+fn activity_tooltip(ms: f64, is_activity: bool) -> Option<String> {
+    if ms <= 0. {
+        return None;
+    }
+    let dt = chrono::DateTime::from_timestamp_millis(ms as i64)?.with_timezone(&chrono::Local);
+    let label = if is_activity {
+        "Last activity"
+    } else {
+        "Last opened"
+    };
+    let same_day = dt.date_naive() == chrono::Local::now().date_naive();
+    let stamp = if same_day {
+        dt.format("%H:%M").to_string()
+    } else {
+        dt.format("%b %-d, %H:%M").to_string()
+    };
+    Some(format!("{label} · {stamp}"))
+}
+
 fn heading(label: &str) -> Div {
     div()
         .text_size(px(11.))
@@ -820,7 +839,12 @@ impl Workspace {
             let mark = AgentMark::get(item["tool"].as_str());
             let open = self.open_pane_for_session(item, cx).is_some();
             let pending_prompts = self.session_pending_prompts(&id, cx);
-            let when = ago(item["lastConnectedAt"].as_f64().unwrap_or(0.));
+            let activity_at = item["lastActivityAt"].as_f64();
+            let display_ms = activity_at
+                .or_else(|| item["lastConnectedAt"].as_f64())
+                .unwrap_or(0.);
+            let when = ago(display_ms);
+            let when_tip = activity_tooltip(display_ms, activity_at.is_some());
             if index > 0 {
                 list = list.child(card_divider());
             }
@@ -837,11 +861,16 @@ impl Workspace {
             } else {
                 // A fixed column, so the times and servers line up down the list.
                 div()
+                    .id(("recent-when", index))
                     .w(px(56.))
                     .flex()
                     .justify_end()
                     .text_size(px(12.))
                     .text_color(rgb(FAINT))
+                    .when_some(when_tip, |el, tip| {
+                        el.tooltip(move |w, cx| Tooltip::text(tip.clone(), w, cx))
+                            .tooltip_show_delay(std::time::Duration::from_millis(450))
+                    })
                     .child(when.unwrap_or_default())
                     .into_any_element()
             };

@@ -7,16 +7,18 @@ use crate::activity_bus::LogInput;
 use crate::app::{respond, AppState, ClientIp};
 use crate::auth::Owner;
 use crate::error::{ServerError, ServerResult};
+use crate::history::EmbeddingConfigInput;
 use crate::routes::sessions::create_session_with_idempotency;
 use crate::sessions::{
     build_session_form_options, describe_session_changes, desktop_session_view,
-    issue_terminal_launch, TargetContext,
+    inspect_target_software, issue_terminal_launch, TargetContext,
 };
+use crate::software::SoftwareSummary;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use outpost_protocol::activity::ActivityState;
 use outpost_protocol::auth::{is_valid_desktop_proof, DesktopLaunch, DesktopTarget};
@@ -25,6 +27,7 @@ use outpost_protocol::logs::{LogDetailValue, LogKind};
 use outpost_protocol::provider::{is_provider_id, ProviderInput};
 use outpost_protocol::proxy::{is_proxy_id, ProxyInput, ProxyType, DEFAULT_NO_PROXY};
 use outpost_protocol::session::{SessionInput, SessionUpdate};
+use outpost_protocol::target::{Installation, InstallationStatus, Target};
 use outpost_protocol::validate::{is_uuid_lower, server_origin};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -43,8 +46,20 @@ pub fn router() -> Router<AppState> {
         .route("/api/desktop/token", post(exchange_token))
         .route("/api/desktop/account", get(describe_account))
         .route("/api/desktop/events", get(desktop_events_sse))
+        .route("/api/desktop/status", get(get_desktop_status))
+        .route("/api/desktop/history/retry", post(retry_desktop_history))
+        .route("/api/desktop/history/config", put(update_desktop_history_config))
+        .route("/api/desktop/history/refresh", post(refresh_desktop_history))
         .route("/api/desktop/logout", post(logout_desktop))
         .route("/api/desktop/targets", get(list_desktop_targets))
+        .route(
+            "/api/desktop/targets/{target_id}/software",
+            get(get_desktop_target_software),
+        )
+        .route(
+            "/api/desktop/targets/{target_id}/installations",
+            delete(dismiss_desktop_installations),
+        )
         .route(
             "/api/desktop/targets/{target_id}/session-options",
             get(get_desktop_session_options),
@@ -333,6 +348,162 @@ async fn list_desktop_targets(State(state): State<AppState>, headers: HeaderMap)
     respond(&state, res)
 }
 
+fn target_kind_str(target: &Target) -> &'static str {
+    match target {
+        Target::Ssh { .. } => "ssh",
+        Target::Local { .. } => "local",
+        Target::Wsl { .. } => "wsl",
+        Target::Outbound { .. } => "outbound",
+    }
+}
+
+fn active_installations(state: &AppState, owner: &Owner, target_id: &str) -> Vec<Installation> {
+    state
+        .installations
+        .list(owner, target_id)
+        .into_iter()
+        .filter(|job| matches!(job.status, InstallationStatus::Running | InstallationStatus::Failed))
+        .collect()
+}
+
+async fn get_desktop_status(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let res: ServerResult<Json<Value>> = async {
+        let owner = state.desktop.authorize(&headers)?;
+        let (targets, history) = tokio::try_join!(
+            state.deployment.db.list_targets(owner.user_id.clone()),
+            state.history.status(&owner),
+        )?;
+        ensure_app_active(&state, &owner)?;
+        let machines: Vec<Value> = targets
+            .into_iter()
+            .map(|target| {
+                let kind = target_kind_str(&target);
+                let connected = if matches!(target, Target::Outbound { .. }) {
+                    state.machines.is_connected(&owner.user_id, target.id())
+                } else {
+                    true
+                };
+                let cached = state.software.cached_summary(&owner.user_id, target.id());
+                let (software, software_stale) = match cached {
+                    Some((summary, fresh)) => (Some(summary), connected && !fresh),
+                    None => (None, connected),
+                };
+                let installations = active_installations(&state, &owner, target.id());
+                json!({
+                    "id": target.id(),
+                    "name": target.name(),
+                    "kind": kind,
+                    "connected": connected,
+                    "software": software,
+                    "softwareStale": software_stale,
+                    "installations": installations,
+                })
+            })
+            .collect();
+        Ok(Json(json!({
+            "history": history,
+            "machines": machines,
+        })))
+    }
+    .await;
+    respond(&state, res)
+}
+
+#[derive(Deserialize)]
+struct DesktopSoftwareQuery {
+    #[serde(default)]
+    force: bool,
+}
+
+async fn get_desktop_target_software(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(target_id): Path<String>,
+    Query(query): Query<DesktopSoftwareQuery>,
+) -> Response {
+    let res: ServerResult<Json<Value>> = async {
+        let (owner, ctx) = app_context(&state, &headers, &target_id).await?;
+        let summary = if !query.force
+            && let Some((cached, true)) = state.software.cached_summary(&owner.user_id, &target_id)
+        {
+            cached
+        } else {
+            match inspect_target_software(
+                &state.software,
+                |o| state.is_owner_active(o),
+                &ctx,
+                None,
+            )
+            .await
+            {
+                Ok(report) => SoftwareSummary::from_report(&report),
+                Err(err) if err.status == StatusCode::UNAUTHORIZED => return Err(err),
+                Err(err) => SoftwareSummary::from_error(err.message),
+            }
+        };
+        ensure_app_active(&state, &owner)?;
+        let installations = active_installations(&state, &owner, &target_id);
+        Ok(Json(json!({
+            "software": summary,
+            "installations": installations,
+        })))
+    }
+    .await;
+    respond(&state, res)
+}
+
+async fn dismiss_desktop_installations(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(target_id): Path<String>,
+) -> Response {
+    let res: ServerResult<StatusCode> = async {
+        let (owner, _ctx) = app_context(&state, &headers, &target_id).await?;
+        state.installations.dismiss(&owner, &target_id, None).await?;
+        ensure_app_active(&state, &owner)?;
+        Ok(StatusCode::NO_CONTENT)
+    }
+    .await;
+    respond(&state, res)
+}
+
+async fn retry_desktop_history(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let res: ServerResult<Json<Value>> = async {
+        let owner = state.desktop.authorize(&headers)?;
+        let status = state.history.retry_embeddings(&owner).await?;
+        ensure_app_active(&state, &owner)?;
+        Ok(Json(serde_json::to_value(status)?))
+    }
+    .await;
+    respond(&state, res)
+}
+
+async fn update_desktop_history_config(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<EmbeddingConfigInput>,
+) -> Response {
+    let res: ServerResult<Json<Value>> = async {
+        let owner = state.desktop.authorize(&headers)?;
+        let status = state.history.update_embedding_config(&owner, input).await?;
+        ensure_app_active(&state, &owner)?;
+        Ok(Json(serde_json::to_value(status)?))
+    }
+    .await;
+    respond(&state, res)
+}
+
+async fn refresh_desktop_history(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let res: ServerResult<Json<Value>> = async {
+        let owner = state.desktop.authorize(&headers)?;
+        let status = state.history.refresh_status(&owner).await?;
+        ensure_app_active(&state, &owner)?;
+        Ok(Json(serde_json::to_value(status)?))
+    }
+    .await;
+    respond(&state, res)
+}
+
 async fn get_desktop_session_options(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -353,11 +524,19 @@ async fn get_desktop_session_options(
         )
         .await?;
         ensure_app_active(&state, &owner)?;
+        let broken_tools = state
+            .software
+            .cached_summary(&owner.user_id, &target_id)
+            .map(|(s, _)| s.broken_tools)
+            .unwrap_or_default();
+        let installations = active_installations(&state, &owner, &target_id);
         Ok(Json(json!({
             "tools": opts.tools,
             "missing": opts.missing.into_iter().map(|s| s.label()).collect::<Vec<_>>(),
             "proxies": opts.proxies,
             "providers": opts.providers,
+            "brokenTools": broken_tools,
+            "installations": installations,
         })))
     }
     .await;

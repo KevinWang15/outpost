@@ -993,9 +993,30 @@ impl Workspace {
                     .h(px(1.))
                     .bg(hairline),
             )
-            .child(
+            .child({
+                let health_notices = items(&self.accounts["health"]["notices"]);
+                let attention_count = self.accounts["health"]["attentionCount"]
+                    .as_u64()
+                    .unwrap_or(0) as usize;
+                let has_error = health_notices.iter().any(|n| n["severity"] == "error");
+                let home_tip = if attention_count > 0 {
+                    let preview: Vec<String> = health_notices
+                        .iter()
+                        .filter(|n| matches!(n["severity"].as_str(), Some("error" | "warning")))
+                        .take(3)
+                        .map(|n| format!("• {}", strval(n, "title")))
+                        .collect();
+                    let noun = if attention_count == 1 { "issue" } else { "issues" };
+                    Some(format!(
+                        "{attention_count} machine/index {noun} need attention — open Home\n{}",
+                        preview.join("\n")
+                    ))
+                } else {
+                    None
+                };
                 div()
                     .id("home")
+                    .relative()
                     .size(px(30.))
                     .flex_none()
                     .flex()
@@ -1005,11 +1026,28 @@ impl Workspace {
                     .cursor_pointer()
                     .hover(|s| s.bg(rgba(0xffffff16)))
                     .child(img(self.logo.clone()).size(px(20.)))
+                    .when(attention_count > 0, |el| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .top(px(3.))
+                                .right(px(3.))
+                                .size(px(8.))
+                                .rounded_full()
+                                .bg(rgb(if has_error { 0xf85149 } else { 0xd29922 }))
+                                .border_1()
+                                .border_color(rgb(0x1b1b1c)),
+                        )
+                    })
+                    .when_some(home_tip, |el, tip| {
+                        el.tooltip(move |w, cx| Tooltip::text(tip.clone(), w, cx))
+                            .tooltip_show_delay(CHROME_TOOLTIP_DELAY)
+                    })
                     .on_click(cx.listener(|s, _, w, cx| {
                         s.split_at = None;
                         s.show(Page::Home, w, cx)
-                    })),
-            )
+                    }))
+            })
             .when(!self.startup_cloak, |bar| {
                 bar.child(tab_cluster).child(tab_actions)
             })

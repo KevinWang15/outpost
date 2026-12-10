@@ -355,17 +355,24 @@ impl Workspace {
         let mut list = card().child(self.provider_server_row()).child(card_divider());
         let providers = items(&manager.list);
         if manager.list.is_null() {
-            list = list.child(
-                row().px(px(16.)).py(px(14.)).child(text(
-                    if manager.failed {
-                        "Could not load the providers."
-                    } else {
-                        "Loading providers…"
-                    },
-                    12.5,
-                    0x9a9a9a,
-                )),
-            );
+            let mut status_row = row().gap(px(8.)).px(px(16.)).py(px(14.));
+            if !manager.failed {
+                status_row = status_row.child(
+                    lucide_icon(LucideIcon::LoaderCircle)
+                        .size(px(13.))
+                        .text_color(rgb(0x9a9a9a))
+                        .spin(),
+                );
+            }
+            list = list.child(status_row.child(text(
+                if manager.failed {
+                    "Could not load the providers."
+                } else {
+                    "Loading providers…"
+                },
+                12.5,
+                0x9a9a9a,
+            )));
         } else if providers.is_empty() {
             list = list.child(
                 col().px(px(16.)).py(px(14.)).child(text(

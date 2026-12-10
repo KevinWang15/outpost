@@ -221,6 +221,7 @@ export default function LaunchFields({
         <select
           name="provider"
           value={value.provider}
+          disabled={providers === null}
           onChange={event => {
             const nextId = event.target.value
             set({ provider: nextId })
@@ -231,25 +232,34 @@ export default function LaunchFields({
           }}
           aria-invalid={invalid('provider')}
         >
-          <option value="">Default · {label}’s own provider</option>
-          {(providers ?? []).map(provider => {
-            const compatible = !tool || providerSupportsTool(provider.api, tool)
-            return (
-              <option key={provider.id} value={provider.id} disabled={!compatible}>
-                {provider.name} · {providerApiLabels[provider.api]}
-                {provider.model ? ` · ${provider.model}` : ''}
-                {compatible ? '' : ' (incompatible)'}
-              </option>
-            )
-          })}
-          {value.provider && providers && !providers.some(provider => provider.id === value.provider) && (
-            <option value={value.provider}>A removed provider</option>
+          {providers === null ? (
+            <option value={value.provider}>
+              {value.provider ? 'Loading current provider…' : 'Loading providers…'}
+            </option>
+          ) : (
+            <>
+              <option value="">Default · {label}’s own provider</option>
+              {(providers ?? []).map(provider => {
+                const compatible = !tool || providerSupportsTool(provider.api, tool)
+                return (
+                  <option key={provider.id} value={provider.id} disabled={!compatible}>
+                    {provider.name} · {providerApiLabels[provider.api]}
+                    {provider.model ? ` · ${provider.model}` : ''}
+                    {compatible ? '' : ' (incompatible)'}
+                  </option>
+                )
+              })}
+              {value.provider && providers && !providers.some(provider => provider.id === value.provider) && (
+                <option value={value.provider}>A removed provider</option>
+              )}
+            </>
           )}
         </select>
         <FieldMessage text={errorFor('provider')} />
         {(() => {
           if (providerWarning) return <small className="warning">{providerWarning}</small>
           if (modelWarning) return <small className="warning">{modelWarning}</small>
+          if (providers === null) return <small>Loading 3rd-party providers from this machine…</small>
           const protocolHint = tool ? `${toolProviderHint(tool)} ` : ''
           const kimiResumeNote =
             tool === 'kimi' && chosenProvider && existingConversation
@@ -258,7 +268,7 @@ export default function LaunchFields({
           return (
             <small>
               {providers && providers.length === 0
-                ? `${protocolHint}Add 3rd-party providers under Providers on the machine page.`
+                ? `${protocolHint}No 3rd-party providers configured on this machine yet. Add one under Providers on the machine page.`
                 : chosenProvider
                   ? effectiveModel
                     ? `${label} uses this 3rd-party provider with ${value.model.trim() ? 'session' : 'default'} model ${effectiveModel}.${kimiResumeNote}`
@@ -275,26 +285,35 @@ export default function LaunchFields({
         <select
           name="proxy"
           value={value.proxy}
+          disabled={proxies === null}
           onChange={event => set({ proxy: event.target.value })}
           aria-invalid={invalid('proxy')}
         >
-          <option value="">No proxy · connect directly</option>
-          {(proxies ?? []).map(proxy => (
-            <option key={proxy.id} value={proxy.id}>
-              {proxy.name}
-            </option>
-          ))}
-          {value.proxy && proxies && !proxies.some(proxy => proxy.id === value.proxy) && (
-            <option value={value.proxy}>A removed proxy</option>
+          {proxies === null ? (
+            <option value={value.proxy}>{value.proxy ? 'Loading current proxy…' : 'Loading proxies…'}</option>
+          ) : (
+            <>
+              <option value="">No proxy · connect directly</option>
+              {(proxies ?? []).map(proxy => (
+                <option key={proxy.id} value={proxy.id}>
+                  {proxy.name}
+                </option>
+              ))}
+              {value.proxy && proxies && !proxies.some(proxy => proxy.id === value.proxy) && (
+                <option value={value.proxy}>A removed proxy</option>
+              )}
+            </>
           )}
         </select>
         <FieldMessage text={errorFor('proxy')} />
         <small>
-          {proxies && proxies.length === 0
-            ? 'Add proxies under Proxies on the machine page.'
-            : value.proxy
-              ? `${label} reaches the network through this proxy.`
-              : `${label} connects to the network directly.`}
+          {proxies === null
+            ? 'Loading proxies from this machine…'
+            : proxies && proxies.length === 0
+              ? 'No proxies configured on this machine yet. Add one under Proxies on the machine page.'
+              : value.proxy
+                ? `${label} reaches the network through this proxy.`
+                : `${label} connects to the network directly.`}
         </small>
       </label>
     </>

@@ -129,6 +129,19 @@ enum Command {
     Providers(ProxyCommand),
     SaveProvider(ProxyCommand),
     RemoveProvider(ProxyCommand),
+    HistoryRetry {
+        origin: String,
+    },
+    HistoryUseMirror {
+        origin: String,
+    },
+    HistoryRefresh {
+        origin: String,
+    },
+    DismissInstallations {
+        origin: String,
+        target: String,
+    },
 }
 
 /// Open a session the CLI names, on whichever signed-in server has it.
@@ -365,6 +378,24 @@ impl Accounts {
                 let id = command.id.as_deref().ok_or_else(|| ServiceError::new("Choose a provider."))?;
                 server.remove_provider(&command.target, id).await?;
                 self.list_providers(&command).await?;
+            }
+            Command::HistoryRetry { origin } => {
+                let origin = server_origin(&origin)?;
+                self.run_history_action(&origin, api::Call::post("/history/retry")).await?;
+            }
+            Command::HistoryUseMirror { origin } => {
+                let origin = server_origin(&origin)?;
+                let call = api::Call::new(reqwest::Method::PUT, "/history/config")
+                    .json(json!({ "source": "hf-mirror" }));
+                self.run_history_action(&origin, call).await?;
+            }
+            Command::HistoryRefresh { origin } => {
+                let origin = server_origin(&origin)?;
+                self.run_history_action(&origin, api::Call::post("/history/refresh")).await?;
+            }
+            Command::DismissInstallations { origin, target } => {
+                let origin = server_origin(&origin)?;
+                self.dismiss_installations(&origin, &target).await?;
             }
         }
         Ok(())

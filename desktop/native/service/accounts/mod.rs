@@ -14,6 +14,7 @@ mod servers;
 mod sessions;
 mod shells;
 mod sign_in;
+mod status;
 #[cfg(test)]
 mod tests;
 mod trust;
@@ -135,6 +136,8 @@ struct State {
     background: bool,
     /// Live `/api/desktop/events` SSE streams per connected server origin.
     event_streams: HashMap<String, (String, CancellationToken)>,
+    /// Per-server history/software/machine health tracked for Desktop attention UI.
+    server_health: HashMap<String, status::ServerHealth>,
     serial: u64,
 }
 
@@ -203,6 +206,8 @@ impl Accounts {
     pub fn begin(self: Arc<Self>) {
         self.state().background = true;
         self.sync_event_streams();
+        let watcher = self.clone();
+        tokio::spawn(async move { watcher.watch_server_health().await });
         tokio::spawn(async move { self.refresh().await });
     }
 
@@ -291,6 +296,7 @@ impl Accounts {
             })
             .collect();
         sessions.sort_by(catalogue::newest_first);
+        let health = self.health_snapshot(&state);
         self.outbox.emit(
             "accounts",
             json!({
@@ -300,6 +306,7 @@ impl Accounts {
                 "localServerStarting": state.local_server_starting,
                 "recent": recent,
                 "sessions": sessions,
+                "health": health,
             }),
         );
         drop(state);

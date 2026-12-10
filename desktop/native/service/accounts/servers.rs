@@ -285,7 +285,9 @@ impl Accounts {
             api::revoke(&self.client, &login.origin, &login.token);
             self.account_removed(origin, &login.account.id).await?;
         }
-        self.state().connections.remove(origin);
+        let mut state = self.state();
+        state.connections.remove(origin);
+        state.server_health.remove(origin);
         Ok(())
     }
 

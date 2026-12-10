@@ -399,12 +399,17 @@ fn parse_provider_form(value: Value, editing: bool) -> Result<ProviderInput> {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Options {
     tools: Vec<String>,
     missing: Vec<String>,
     proxies: Vec<ProxyChoice>,
     #[serde(default)]
     providers: Vec<ProviderChoice>,
+    #[serde(default)]
+    broken_tools: Vec<Value>,
+    #[serde(default)]
+    installations: Vec<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -600,7 +605,14 @@ impl<'a> SessionServer<'a> {
                 })
             })
             .collect();
-        Ok(json!({ "tools": options.tools, "missing": options.missing, "proxies": proxies, "providers": providers }))
+        Ok(json!({
+            "tools": options.tools,
+            "missing": options.missing,
+            "proxies": proxies,
+            "providers": providers,
+            "brokenTools": options.broken_tools,
+            "installations": options.installations,
+        }))
     }
 
     /// Directories on the machine that start with `prefix`.

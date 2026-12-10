@@ -1494,19 +1494,40 @@ impl Workspace {
     fn select_target(&mut self, id: String, cx: &mut Context<Self>) {
         self.form.target = id.clone();
         self.form.options = Value::Null;
+        self.form.lookup_failed = false;
         self.form.tool.clear();
         self.message.clear();
         self.form
             .cancel_directory_lookups(self.form.target.is_empty(), cx);
         self.sync_machine_select(cx);
         self.sync_tool_select(cx);
-        self.form.lookup_failed = false;
         self.call(json!({
             "op": "options",
             "origin": self.form.origin,
             "accountId": self.form.account_id,
             "target": id,
         }));
+    }
+
+    pub(super) fn recheck_target_options(&mut self, cx: &mut Context<Self>) {
+        if self.form.target.is_empty() {
+            return;
+        }
+        let target = self.form.target.clone();
+        self.form.options = Value::Null;
+        self.form.lookup_failed = false;
+        if self.form.editing.is_none() {
+            self.form.tool.clear();
+        }
+        self.message.clear();
+        self.sync_tool_select(cx);
+        self.call(json!({
+            "op": "options",
+            "origin": self.form.origin,
+            "accountId": self.form.account_id,
+            "target": target,
+        }));
+        cx.notify();
     }
 
     /// The form can be submitted: not already busy, with a coding tool, and either the

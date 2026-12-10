@@ -1490,6 +1490,12 @@ impl Machines {
         self.connections.entry(key).or_insert(conn).clone()
     }
 
+    pub fn is_connected(&self, owner_id: &str, target_id: &str) -> bool {
+        self.connections
+            .get(&(owner_id.to_owned(), target_id.to_owned()))
+            .is_some_and(|c| c.is_connected())
+    }
+
     pub fn forget(&self, owner: &Owner, target_id: &str) {
         let key = (owner.user_id.clone(), target_id.to_owned());
         if let Some((_, conn)) = self.connections.remove(&key) {

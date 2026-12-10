@@ -142,17 +142,32 @@ impl Accounts {
                 if !self.valid(login) || signal.is_cancelled() {
                     return;
                 }
+                let target_ids: Vec<String> = targets.iter().map(|t| t.id.clone()).collect();
+                self.retain_health_targets(&login.origin, &target_ids);
                 found.lock().unwrap()[index].retain(|choice| targets.iter().any(|t| t.id == choice.session.target_id));
                 update();
-                futures_util::future::join_all(targets.into_iter().map(|target| async move {
+                let sessions_fut = futures_util::future::join_all(targets.into_iter().map(|target| async move {
                     let path = format!("/targets/{}/sessions", api::encode(&target.id));
                     let listed = self
                         .queued(queue, signal, login, path)
                         .await
                         .and_then(|value| parse_sessions(value, &target.id));
                     let listed = match listed {
-                        Ok(listed) => listed,
-                        Err(error) => return failed(login, error, Some(&target.name)),
+                        Ok(listed) => {
+                            self.record_machine_session_error(&login.origin, &target.id, &target.name, None);
+                            listed
+                        }
+                        Err(error) => {
+                            if !signal.is_cancelled() && self.valid(login) {
+                                self.record_machine_session_error(
+                                    &login.origin,
+                                    &target.id,
+                                    &target.name,
+                                    Some(error.message.clone()),
+                                );
+                            }
+                            return failed(login, error, Some(&target.name));
+                        }
                     };
                     if !self.valid(login) || signal.is_cancelled() {
                         return;
@@ -167,8 +182,9 @@ impl Accounts {
                         );
                     }
                     update();
-                }))
-                .await;
+                }));
+                let health_fut = self.load_server_health(queue, signal, login, true);
+                futures_util::future::join(sessions_fut, health_fut).await;
             }
         }))
         .await;
@@ -176,7 +192,7 @@ impl Accounts {
     }
 
     /// A request that waits for its turn in the queue, unless cancelled first.
-    async fn queued(
+    pub(super) async fn queued(
         &self,
         queue: &Semaphore,
         signal: &CancellationToken,

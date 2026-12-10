@@ -1723,3 +1723,181 @@ async fn requests_are_marked_limited_and_read_strictly() {
     let refused = api::send(&client, "http://127.0.0.1:1", None, &Call::get("/none")).await.unwrap_err();
     assert_eq!((refused.message.as_str(), refused.status), ("Could not connect to this server.", None));
 }
+
+#[tokio::test]
+async fn surfaces_server_history_and_machine_software_health_and_recovers() {
+    let dir = tempfile::tempdir().unwrap();
+    let credential = token('e');
+    let emb_fixed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let installs_dismissed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let server = Server::answering({
+        let (credential, emb_fixed, installs_dismissed) =
+            (credential.clone(), emb_fixed.clone(), installs_dismissed.clone());
+        move |_, seen| {
+            if seen.authorization != bearer(&credential) {
+                return Reply::Empty(401);
+            }
+            let fixed = emb_fixed.load(Ordering::SeqCst);
+            let dismissed = installs_dismissed.load(Ordering::SeqCst);
+            let history_json = || {
+                if fixed {
+                    json!({
+                        "canConfigure": true,
+                        "coverage": { "searchableChunks": 1000, "embeddedChunks": 1000, "pendingChunks": 0 },
+                        "embeddingRunning": false,
+                        "embeddingError": null,
+                        "embeddingEtaSeconds": null,
+                        "embedding": { "state": "ready", "config": { "source": "hf-mirror" } },
+                        "machines": []
+                    })
+                } else {
+                    json!({
+                        "canConfigure": true,
+                        "coverage": { "searchableChunks": 1000, "embeddedChunks": 0, "pendingChunks": 1000 },
+                        "embeddingRunning": false,
+                        "embeddingError": "Download config.json failed: error sending request",
+                        "embeddingEtaSeconds": null,
+                        "embedding": { "state": "error", "config": { "source": "auto" } },
+                        "machines": []
+                    })
+                }
+            };
+            let installs_json = || {
+                if dismissed {
+                    json!([])
+                } else {
+                    json!([{
+                        "id": "job-1",
+                        "software": ["antigravity"],
+                        "status": "failed",
+                        "error": "installer exited with status 1"
+                    }])
+                }
+            };
+            match (seen.method.as_str(), seen.path.as_str()) {
+                ("GET", "/api/desktop/account") => {
+                    Reply::Json(200, json!({ "account": { "id": "account", "name": "Test" } }))
+                }
+                ("GET", "/api/desktop/targets") => {
+                    Reply::Json(200, json!([{ "id": "m1", "name": "Main 114" }, { "id": "m2", "name": "jxf" }]))
+                }
+                ("GET", "/api/desktop/targets/m1/sessions") => Reply::Json(200, json!([])),
+                ("GET", "/api/desktop/targets/m2/sessions") => Reply::Json(200, json!([])),
+                ("GET", "/api/desktop/status") => Reply::Json(
+                    200,
+                    json!({
+                        "history": history_json(),
+                        "machines": [
+                            {
+                                "id": "m1",
+                                "name": "Main 114",
+                                "kind": "ssh",
+                                "connected": true,
+                                "software": null,
+                                "softwareStale": true,
+                                "installations": installs_json()
+                            },
+                            {
+                                "id": "m2",
+                                "name": "jxf",
+                                "kind": "outbound",
+                                "connected": false,
+                                "software": null,
+                                "softwareStale": false,
+                                "installations": []
+                            }
+                        ]
+                    }),
+                ),
+                ("GET", "/api/desktop/targets/m1/software") => Reply::Json(
+                    200,
+                    json!({
+                        "software": {
+                            "checkedAt": "2026-12-10T00:00:00Z",
+                            "error": null,
+                            "missingCore": ["Outpost machine service"],
+                            "brokenTools": [],
+                            "installedTools": 1,
+                            "totalTools": 7
+                        },
+                        "installations": installs_json()
+                    }),
+                ),
+                ("PUT", "/api/desktop/history/config") => {
+                    assert_eq!(seen.body["source"], "hf-mirror");
+                    emb_fixed.store(true, Ordering::SeqCst);
+                    Reply::Json(
+                        200,
+                        json!({
+                            "canConfigure": true,
+                            "coverage": { "searchableChunks": 1000, "embeddedChunks": 1000, "pendingChunks": 0 },
+                            "embeddingRunning": false,
+                            "embeddingError": null,
+                            "embeddingEtaSeconds": null,
+                            "embedding": { "state": "ready", "config": { "source": "hf-mirror" } },
+                            "machines": []
+                        }),
+                    )
+                }
+                ("DELETE", "/api/desktop/targets/m1/installations") => {
+                    installs_dismissed.store(true, Ordering::SeqCst);
+                    Reply::Empty(204)
+                }
+                _ => Reply::Empty(404),
+            }
+        }
+    })
+    .await;
+
+    let origin = server.origin.clone();
+    seed(dir.path(), &[(&origin, &credential, "account")]);
+    let mut h = Harness::start(dir.path()).await;
+
+    h.send(json!({ "op": "refresh" }));
+    let snap = h
+        .wait(|e| {
+            e["event"] == "accounts"
+                && e["health"]["notices"]
+                    .as_array()
+                    .is_some_and(|n| n.iter().any(|item| item["kind"] == "machine-software"))
+        })
+        .await;
+    let kinds: Vec<&str> = snap["health"]["notices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|n| n["kind"].as_str())
+        .collect();
+    assert!(kinds.contains(&"history-embedding"));
+    assert!(kinds.contains(&"machine-offline"));
+    assert!(kinds.contains(&"machine-install"));
+    assert!(kinds.contains(&"machine-software"));
+    assert_eq!(snap["health"]["attentionCount"], 4);
+
+    // One-click mirror recovery clears the history-embedding error notice.
+    h.drain();
+    h.send(json!({ "op": "historyUseMirror", "origin": origin }));
+    let after_mirror = h
+        .wait(|e| {
+            e["event"] == "accounts"
+                && e["health"]["notices"]
+                    .as_array()
+                    .is_some_and(|n| !n.iter().any(|item| item["kind"] == "history-embedding"))
+        })
+        .await;
+    assert_eq!(after_mirror["health"]["attentionCount"], 3);
+
+    // Dismissing failed installations clears the machine-install notice.
+    h.drain();
+    h.send(json!({ "op": "dismissInstallations", "origin": origin, "target": "m1" }));
+    let after_dismiss = h
+        .wait(|e| {
+            e["event"] == "accounts"
+                && e["health"]["notices"]
+                    .as_array()
+                    .is_some_and(|n| !n.iter().any(|item| item["kind"] == "machine-install"))
+        })
+        .await;
+    assert_eq!(after_dismiss["health"]["attentionCount"], 2);
+    h.quit().await;
+}

@@ -255,6 +255,7 @@ impl Installations {
         }
         remove_fn().await?;
         self.jobs.lock().remove(&key);
+        self.software.invalidate(&owner.user_id, target_id);
         Ok(())
     }
 
@@ -379,6 +380,7 @@ impl Installations {
                 let res = sw_client
                     .setup(&run_ctx, cb, job_bg.cancel.clone(), requested.as_deref())
                     .await;
+                sw_client.invalidate(&run_ctx.owner.user_id, &m_id);
                 let final_inst = {
                     let mut g = job_bg.state.lock();
                     match res {

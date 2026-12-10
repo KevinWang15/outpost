@@ -495,6 +495,9 @@ impl Workspace {
         }
 
         let mut view = col().gap(px(28.)).child(header).child(tiles);
+        if signed_in && !items(&self.accounts["health"]["notices"]).is_empty() {
+            view = view.child(self.health_notices_view(cx));
+        }
         if signed_in || !items(&self.accounts["recent"]).is_empty() {
             view = view.child(self.recent_view(cx));
         }
@@ -545,6 +548,226 @@ impl Workspace {
                     })),
             ),
         )
+    }
+
+    fn health_notices_view(&self, cx: &Context<Self>) -> Div {
+        let notices = items(&self.accounts["health"]["notices"]);
+        let attention_count = self.accounts["health"]["attentionCount"]
+            .as_u64()
+            .unwrap_or(0);
+        let has_error = notices.iter().any(|n| n["severity"] == "error");
+        let multi_server = items(&self.accounts["accounts"]).len() > 1;
+        let section_title = if attention_count > 0 {
+            "Needs attention"
+        } else {
+            "Machine & index status"
+        };
+        let header = row()
+            .justify_between()
+            .child(heading(section_title))
+            .child(header_link(
+                "home-health-refresh",
+                "Refresh",
+                Some(LucideIcon::RefreshCw),
+                cx,
+                |s, _, _| s.call(json!({"op":"refresh"})),
+            ));
+        let border_color = if has_error {
+            0x5c2626
+        } else if attention_count > 0 {
+            0x4d3a1a
+        } else {
+            CARD_BORDER
+        };
+        let mut list = list_card().border_color(rgb(border_color));
+        for (index, notice) in notices.iter().enumerate() {
+            if index > 0 {
+                list = list.child(card_divider());
+            }
+            let id = strval(notice, "id");
+            let origin = strval(notice, "origin");
+            let kind = strval(notice, "kind");
+            let severity = strval(notice, "severity");
+            let title = strval(notice, "title");
+            let summary = strval(notice, "summary");
+            let detail = notice["detail"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| {
+                    if s.chars().count() > 180 {
+                        format!("{}…", s.chars().take(180).collect::<String>())
+                    } else {
+                        s.to_owned()
+                    }
+                });
+            let target_id = notice["targetId"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            let can_use_mirror = notice["canUseMirror"] == true;
+            let can_dismiss_installs = notice["canDismissInstalls"] == true;
+
+            let leading: AnyElement = match severity.as_str() {
+                "error" => lucide_icon(LucideIcon::CircleExclamationPoint)
+                    .size(px(14.))
+                    .text_color(rgb(0xf85149))
+                    .flex_none()
+                    .mt(px(2.))
+                    .into_any_element(),
+                "warning" => lucide_icon(LucideIcon::CircleExclamationPoint)
+                    .size(px(14.))
+                    .text_color(rgb(0xe3b341))
+                    .flex_none()
+                    .mt(px(2.))
+                    .into_any_element(),
+                _ => lucide_icon(LucideIcon::LoaderCircle)
+                    .size(px(14.))
+                    .text_color(rgb(MUTED))
+                    .flex_none()
+                    .mt(px(2.))
+                    .spin()
+                    .into_any_element(),
+            };
+
+            let mut title_row = row()
+                .flex_wrap()
+                .gap(px(6.))
+                .child(text(title, 13., STRONG).font_weight(FontWeight::MEDIUM));
+            if multi_server {
+                title_row = title_row.child(text(
+                    format!("· {}", picker::display_server(&origin)),
+                    11.5,
+                    FAINT,
+                ));
+            }
+
+            let mut actions = row().flex_wrap().gap(px(6.)).mt(px(4.));
+            match kind.as_str() {
+                "history-embedding" => {
+                    let retry_origin = origin.clone();
+                    actions = actions.child(small_button(
+                        SharedString::from(format!("health:retry:{id}")),
+                        "Retry download",
+                        Some((LucideIcon::RefreshCw, false)),
+                        cx,
+                        move |s, _, _| {
+                            s.call(json!({"op": "historyRetry", "origin": retry_origin}));
+                        },
+                    ));
+                    if can_use_mirror {
+                        let mirror_origin = origin.clone();
+                        actions = actions.child(small_button(
+                            SharedString::from(format!("health:mirror:{id}")),
+                            "Use mirror & retry",
+                            Some((LucideIcon::Globe, false)),
+                            cx,
+                            move |s, _, _| {
+                                s.call(json!({"op": "historyUseMirror", "origin": mirror_origin}));
+                            },
+                        ));
+                    }
+                    let web_url = origin.clone();
+                    actions = actions.child(small_button(
+                        SharedString::from(format!("health:web:{id}")),
+                        "Open web settings",
+                        Some((LucideIcon::ExternalLink, true)),
+                        cx,
+                        move |_, _, cx| cx.open_url(&web_url),
+                    ));
+                }
+                "history-machine" => {
+                    let refresh_origin = origin.clone();
+                    actions = actions.child(small_button(
+                        SharedString::from(format!("health:hrefresh:{id}")),
+                        "Refresh index",
+                        Some((LucideIcon::RefreshCw, false)),
+                        cx,
+                        move |s, _, _| {
+                            s.call(json!({"op": "historyRefresh", "origin": refresh_origin}));
+                        },
+                    ));
+                    if let Some(tid) = target_id.clone() {
+                        let url = format!("{origin}/?target={tid}");
+                        actions = actions.child(small_button(
+                            SharedString::from(format!("health:machine:{id}")),
+                            "Open machine",
+                            Some((LucideIcon::ExternalLink, true)),
+                            cx,
+                            move |_, _, cx| cx.open_url(&url),
+                        ));
+                    }
+                }
+                "machine-install" if can_dismiss_installs => {
+                    if let Some(tid) = target_id.clone() {
+                        let dismiss_origin = origin.clone();
+                        let dismiss_target = tid.clone();
+                        actions = actions.child(small_button(
+                            SharedString::from(format!("health:dismiss:{id}")),
+                            "Dismiss",
+                            Some((LucideIcon::X, false)),
+                            cx,
+                            move |s, _, _| {
+                                s.call(json!({
+                                    "op": "dismissInstallations",
+                                    "origin": dismiss_origin,
+                                    "target": dismiss_target,
+                                }));
+                            },
+                        ));
+                        let url = format!("{origin}/?target={tid}");
+                        actions = actions.child(small_button(
+                            SharedString::from(format!("health:machine:{id}")),
+                            "View log on web",
+                            Some((LucideIcon::ExternalLink, true)),
+                            cx,
+                            move |_, _, cx| cx.open_url(&url),
+                        ));
+                    }
+                }
+                _ => {
+                    let (label, url) = match target_id {
+                        Some(tid) => ("Open machine", format!("{origin}/?target={tid}")),
+                        None => ("Open web", origin.clone()),
+                    };
+                    actions = actions.child(small_button(
+                        SharedString::from(format!("health:open:{id}")),
+                        label,
+                        Some((LucideIcon::ExternalLink, true)),
+                        cx,
+                        move |_, _, cx| cx.open_url(&url),
+                    ));
+                }
+            }
+
+            let mut body = col()
+                .flex_1()
+                .min_w_0()
+                .gap(px(4.))
+                .child(title_row)
+                .child(text(summary, 12., 0xb8b8b8));
+            if let Some(detail) = detail {
+                body = body.child(
+                    div()
+                        .font_family(crate::terminal::FAMILY)
+                        .text_size(px(11.))
+                        .text_color(rgb(FAINT))
+                        .child(detail),
+                );
+            }
+            body = body.child(actions);
+
+            list = list.child(
+                row()
+                    .items_start()
+                    .gap(px(10.))
+                    .px(px(14.))
+                    .py(px(12.))
+                    .child(leading)
+                    .child(body),
+            );
+        }
+        col().gap(px(10.)).child(header).child(list)
     }
 
     fn recent_view(&self, cx: &mut Context<Self>) -> Div {
@@ -786,6 +1009,10 @@ impl Workspace {
             } else {
                 status_dot(dot).into_any_element()
             };
+            let server_health = &self.accounts["health"]["byOrigin"][&origin];
+            let server_errors = server_health["errorCount"].as_u64().unwrap_or(0);
+            let server_warnings = server_health["warningCount"].as_u64().unwrap_or(0);
+            let server_issues = server_errors + server_warnings;
             list = list.child(
                 row()
                     .flex_wrap()
@@ -803,12 +1030,55 @@ impl Workspace {
                                     .min_w_0()
                                     .gap(px(2.))
                                     .child(
-                                        div()
-                                            .truncate()
-                                            .text_size(px(13.5))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(rgb(STRONG))
-                                            .child(picker::display_server(&origin).to_owned()),
+                                        row()
+                                            .gap(px(8.))
+                                            .child(
+                                                div()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .text_size(px(13.5))
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(rgb(STRONG))
+                                                    .child(
+                                                        picker::display_server(&origin).to_owned(),
+                                                    ),
+                                            )
+                                            .when(server_issues > 0 && status == "connected", |r| {
+                                                let pill_bg = if server_errors > 0 {
+                                                    0x2c1616
+                                                } else {
+                                                    0x2b2210
+                                                };
+                                                let pill_fg = if server_errors > 0 {
+                                                    0xf0a0a0
+                                                } else {
+                                                    0xe3b341
+                                                };
+                                                let noun = if server_issues == 1 {
+                                                    "issue"
+                                                } else {
+                                                    "issues"
+                                                };
+                                                r.child(
+                                                    row()
+                                                        .flex_none()
+                                                        .gap(px(4.))
+                                                        .px(px(7.))
+                                                        .py(px(1.))
+                                                        .rounded_full()
+                                                        .bg(rgb(pill_bg))
+                                                        .child(
+                                                            lucide_icon(LucideIcon::CircleExclamationPoint)
+                                                                .size(px(11.))
+                                                                .text_color(rgb(pill_fg)),
+                                                        )
+                                                        .child(text(
+                                                            format!("{server_issues} {noun}"),
+                                                            11.,
+                                                            pill_fg,
+                                                        )),
+                                                )
+                                            }),
                                     )
                                     .child(
                                         div()

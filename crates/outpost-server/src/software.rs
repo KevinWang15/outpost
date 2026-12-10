@@ -11,6 +11,7 @@ use crate::signed::now_iso;
 use crate::transport::{
     run_command, CommandResult, CommandStdin, LoginMode, OutputCallback, RunOptions,
 };
+use outpost_protocol::harness::HarnessId;
 use outpost_protocol::machine::MACHINE_PROTOCOL_VERSION;
 use outpost_protocol::software::{
     claude_agent_meta, posix_inspection_script, posix_tool_installer as protocol_tool_installer,
@@ -22,10 +23,11 @@ use outpost_protocol::target::{
 };
 use outpost_protocol::WORKSPACE_VERSION;
 use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -191,15 +193,125 @@ pub fn posix_tool_installer(id: SoftwareId) -> ServerResult<String> {
     protocol_tool_installer(id).map_err(ServerError::bad_request)
 }
 
+const SOFTWARE_CACHE_TTL: Duration = Duration::from_secs(300);
+const SOFTWARE_ERROR_CACHE_TTL: Duration = Duration::from_secs(60);
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BrokenSoftwareItem {
+    pub id: String,
+    pub label: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SoftwareSummary {
+    pub checked_at: String,
+    pub error: Option<String>,
+    pub missing_core: Vec<String>,
+    pub broken_tools: Vec<BrokenSoftwareItem>,
+    pub installed_tools: usize,
+    pub total_tools: usize,
+}
+
+impl SoftwareSummary {
+    pub fn from_report(report: &SoftwareReport) -> Self {
+        let (tools, missing) = crate::sessions::session_creation_readiness(&report.software);
+        let claude_installed = tools.contains(&HarnessId::Claude);
+        let mut broken_tools = Vec::new();
+        for item in &report.software {
+            if item.status != SoftwareState::Broken {
+                continue;
+            }
+            let is_harness = HarnessId::ALL
+                .iter()
+                .any(|&h| SoftwareId::from_harness(h) == item.id);
+            let is_claude_adapter = item.id == SoftwareId::ClaudeAgentAcp && claude_installed;
+            if is_harness || is_claude_adapter {
+                broken_tools.push(BrokenSoftwareItem {
+                    id: software_id_str(item.id).to_owned(),
+                    label: item.id.label().to_owned(),
+                    detail: item.detail.clone().unwrap_or_else(|| "Broken".to_owned()),
+                });
+            }
+        }
+        Self {
+            checked_at: report.checked_at.clone(),
+            error: None,
+            missing_core: missing.into_iter().map(|s| s.label().to_owned()).collect(),
+            broken_tools,
+            installed_tools: tools.len(),
+            total_tools: HarnessId::ALL.len(),
+        }
+    }
+
+    pub fn from_error(message: String) -> Self {
+        Self {
+            checked_at: now_iso(),
+            error: Some(message),
+            missing_core: Vec::new(),
+            broken_tools: Vec::new(),
+            installed_tools: 0,
+            total_tools: HarnessId::ALL.len(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct CachedSoftware {
+    summary: SoftwareSummary,
+    recorded_at: Instant,
+}
+
+impl CachedSoftware {
+    fn is_fresh(&self) -> bool {
+        let ttl = if self.summary.error.is_some() {
+            SOFTWARE_ERROR_CACHE_TTL
+        } else {
+            SOFTWARE_CACHE_TTL
+        };
+        self.recorded_at.elapsed() < ttl
+    }
+}
+
+fn cache_key(owner_id: &str, target_id: &str) -> String {
+    format!("{owner_id}\0{target_id}")
+}
+
 pub struct SoftwareClient {
     assets: Arc<MachineAssets>,
     env: HashMap<String, String>,
     service_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    cache: Mutex<HashMap<String, CachedSoftware>>,
 }
 
 impl SoftwareClient {
     pub fn new(assets: Arc<MachineAssets>, env: HashMap<String, String>) -> Self {
-        Self { assets, env, service_locks: Mutex::new(HashMap::new()) }
+        Self {
+            assets,
+            env,
+            service_locks: Mutex::new(HashMap::new()),
+            cache: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Return the latest cached software summary for `(owner_id, target_id)` and whether it is still fresh.
+    pub fn cached_summary(&self, owner_id: &str, target_id: &str) -> Option<(SoftwareSummary, bool)> {
+        let g = self.cache.lock();
+        g.get(&cache_key(owner_id, target_id))
+            .map(|entry| (entry.summary.clone(), entry.is_fresh()))
+    }
+
+    pub fn invalidate(&self, owner_id: &str, target_id: &str) {
+        self.cache.lock().remove(&cache_key(owner_id, target_id));
+    }
+
+    fn record_summary(&self, owner_id: &str, target_id: &str, summary: SoftwareSummary) {
+        self.cache.lock().insert(
+            cache_key(owner_id, target_id),
+            CachedSoftware { summary, recorded_at: Instant::now() },
+        );
     }
 
     async fn report(
@@ -243,7 +355,7 @@ impl SoftwareClient {
         ctx: &TargetContext,
         cancel: Option<&CancellationToken>,
     ) -> ServerResult<SoftwareReport> {
-        match self.report(ctx, cancel, false).await {
+        let result = match self.report(ctx, cancel, false).await {
             Ok(rep) => Ok(rep),
             Err(err)
                 if ctx.transport.is_some()
@@ -254,7 +366,28 @@ impl SoftwareClient {
                 self.report(ctx, cancel, true).await
             }
             Err(err) => Err(err),
+        };
+        match &result {
+            Ok(rep) => {
+                self.record_summary(
+                    &ctx.owner.user_id,
+                    ctx.target.id(),
+                    SoftwareSummary::from_report(rep),
+                );
+            }
+            Err(err)
+                if !cancel.is_some_and(CancellationToken::is_cancelled)
+                    && err.status != axum::http::StatusCode::UNAUTHORIZED =>
+            {
+                self.record_summary(
+                    &ctx.owner.user_id,
+                    ctx.target.id(),
+                    SoftwareSummary::from_error(err.message.clone()),
+                );
+            }
+            Err(_) => {}
         }
+        result
     }
 
     pub async fn setup(
@@ -461,5 +594,62 @@ impl SoftwareClient {
             output("The machine service is ready.\n");
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn status(id: SoftwareId, state: SoftwareState, detail: Option<&str>) -> SoftwareStatus {
+        SoftwareStatus {
+            id,
+            status: state,
+            version: (state == SoftwareState::Installed).then(|| "1.0.0".into()),
+            path: (state == SoftwareState::Installed).then(|| "/usr/bin/tool".into()),
+            detail: detail.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn software_summary_reports_missing_core_broken_tools_and_claude_adapter() {
+        let report = SoftwareReport {
+            checked_at: "2026-12-10T00:00:00Z".into(),
+            environment: ExecutionEnvironment {
+                home: "/root".into(),
+                username: "root".into(),
+                uid: Some(0),
+                shell: "/bin/bash".into(),
+            },
+            software: vec![
+                status(SoftwareId::OutpostTerminal, SoftwareState::Missing, None),
+                status(SoftwareId::Bash, SoftwareState::Installed, None),
+                status(SoftwareId::Claude, SoftwareState::Installed, None),
+                status(SoftwareId::ClaudeAgentAcp, SoftwareState::Broken, Some("missing binary")),
+                status(SoftwareId::Antigravity, SoftwareState::Broken, Some("glibc mismatch")),
+            ],
+            warnings: None,
+        };
+        let summary = SoftwareSummary::from_report(&report);
+        assert_eq!(summary.error, None);
+        assert_eq!(summary.missing_core, vec!["Outpost machine service"]);
+        assert_eq!(summary.installed_tools, 1);
+        assert_eq!(summary.total_tools, HarnessId::ALL.len());
+        assert_eq!(summary.broken_tools.len(), 2);
+        assert!(summary.broken_tools.iter().any(|b| b.id == "antigravity" && b.detail == "glibc mismatch"));
+        assert!(summary.broken_tools.iter().any(|b| b.id == "claude-agent-acp"));
+
+        // Cache stores and invalidates cleanly.
+        let client = SoftwareClient::new(
+            Arc::new(MachineAssets::new(std::env::temp_dir(), HashMap::new())),
+            HashMap::new(),
+        );
+        assert!(client.cached_summary("owner-1", "target-1").is_none());
+        client.record_summary("owner-1", "target-1", summary.clone());
+        let (cached, fresh) = client.cached_summary("owner-1", "target-1").unwrap();
+        assert!(fresh);
+        assert_eq!(cached, summary);
+        client.invalidate("owner-1", "target-1");
+        assert!(client.cached_summary("owner-1", "target-1").is_none());
     }
 }

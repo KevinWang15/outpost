@@ -1054,6 +1054,36 @@ fn tool_option(id: &str, label: &str, cmd: &str, available: bool) -> ComboBoxOpt
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OptionsState {
+    NoMachine,
+    Loading,
+    Failed,
+    Loaded,
+}
+
+pub(super) fn options_state(
+    target: &str,
+    options: &Value,
+    lookup_failed: bool,
+    editing_unloaded: bool,
+) -> OptionsState {
+    if editing_unloaded {
+        return OptionsState::Loading;
+    }
+    if target.is_empty() {
+        return OptionsState::NoMachine;
+    }
+    if options.is_object() {
+        return OptionsState::Loaded;
+    }
+    if lookup_failed {
+        OptionsState::Failed
+    } else {
+        OptionsState::Loading
+    }
+}
+
 impl Workspace {
     pub(super) fn handle_directory_suggestions(&mut self, e: Value) {
         let Some(req_id) = e["id"].as_u64() else {
@@ -1135,24 +1165,88 @@ impl Workspace {
         });
     }
 
-    /// The machine's proxies, from its options, for the Proxy field. A proxy the session
-    /// names but the machine no longer has stays visible, so saving does not drop it.
+    pub(super) fn form_options_state(&self) -> OptionsState {
+        let editing_unloaded = self.form.editing.as_ref().is_some_and(|e| !e.loaded)
+            || matches!(self.form.forking, Some(Fork::Loading(_)));
+        options_state(
+            &self.form.target,
+            &self.form.options,
+            self.form.lookup_failed,
+            editing_unloaded,
+        )
+    }
+
+    /// The machine's proxies, from its options, for the Proxy field. Distinguishes
+    /// loading, failed, no-machine, and empty ("none configured") states cleanly.
     pub(super) fn sync_proxy_select(&mut self, cx: &mut Context<Self>) {
-        let mut options = vec![ComboBoxOption::new(String::new(), "No proxy · connect directly")
-            .icon(LucideIcon::Globe)];
-        let listed = items(&self.form.options["proxies"]);
-        for proxy in listed {
-            options.push(
-                ComboBoxOption::new(strval(proxy, "id"), strval(proxy, "name")).icon(LucideIcon::Globe),
-            );
-        }
+        let state = self.form_options_state();
         let chosen = self.form.proxy.clone();
-        if !chosen.is_empty() && !listed.iter().any(|p| strval(p, "id") == chosen) {
-            options.push(ComboBoxOption::new(chosen.clone(), "A removed proxy").icon(LucideIcon::CircleX));
-        }
+        let (options, selected, placeholder, disabled) = match state {
+            OptionsState::NoMachine => (Vec::new(), None, "Select a machine first", true),
+            OptionsState::Loading => {
+                if chosen.is_empty() {
+                    (Vec::new(), None, "Loading proxies…", true)
+                } else {
+                    (
+                        vec![
+                            ComboBoxOption::new(chosen.clone(), "Loading current proxy…")
+                                .icon(LucideIcon::LoaderCircle),
+                        ],
+                        Some(chosen),
+                        "Loading proxies…",
+                        true,
+                    )
+                }
+            }
+            OptionsState::Failed => {
+                if chosen.is_empty() {
+                    (Vec::new(), None, "Could not load proxies", true)
+                } else {
+                    (
+                        vec![
+                            ComboBoxOption::new(chosen.clone(), "Current proxy (could not verify)")
+                                .icon(LucideIcon::CircleExclamationPoint),
+                        ],
+                        Some(chosen),
+                        "Could not load proxies",
+                        true,
+                    )
+                }
+            }
+            OptionsState::Loaded => {
+                let listed = items(&self.form.options["proxies"]);
+                let mut default_opt =
+                    ComboBoxOption::new(String::new(), "No proxy · connect directly")
+                        .icon(LucideIcon::Globe);
+                if listed.is_empty() {
+                    default_opt = default_opt.description("No proxies configured on this machine");
+                }
+                let mut options = vec![default_opt];
+                for proxy in listed {
+                    options.push(
+                        ComboBoxOption::new(strval(proxy, "id"), strval(proxy, "name"))
+                            .icon(LucideIcon::Globe),
+                    );
+                }
+                if !chosen.is_empty() && !listed.iter().any(|p| strval(p, "id") == chosen) {
+                    options.push(
+                        ComboBoxOption::new(chosen.clone(), "A removed proxy")
+                            .icon(LucideIcon::CircleX),
+                    );
+                }
+                let placeholder = if listed.is_empty() {
+                    "No proxies configured"
+                } else {
+                    "Search or select a proxy…"
+                };
+                (options, Some(chosen), placeholder, false)
+            }
+        };
         self.form.proxy_select.update(cx, |cb, cx| {
             cb.set_options(options, cx);
-            cb.set_values_silent(Some(chosen), cx);
+            cb.set_values_silent(selected, cx);
+            cb.set_placeholder(placeholder, cx);
+            cb.set_disabled(disabled, cx);
         });
     }
 
@@ -1169,41 +1263,102 @@ impl Workspace {
     }
 
     pub(super) fn sync_provider_select(&mut self, cx: &mut Context<Self>) {
-        let mut options = vec![ComboBoxOption::new(String::new(), "Default · tool’s own provider")
-            .icon(LucideIcon::Server)];
-        let listed = items(&self.form.options["providers"]);
-        let tool_name = if self.form.tool.is_empty() {
-            "the coding tool"
-        } else {
-            harness_label(&self.form.tool)
-        };
-        for provider in listed {
-            let api_id = strval(provider, "api");
-            let api = super::providers::provider_api_label(&api_id);
-            let default_model = strval(provider, "model");
-            let compatible = self.form.tool.is_empty()
-                || super::providers::provider_supports_tool(&api_id, &self.form.tool);
-            let title = if default_model.is_empty() {
-                format!("{} · {api}", strval(provider, "name"))
-            } else {
-                format!("{} · {api} · {default_model}", strval(provider, "name"))
-            };
-            let mut opt = ComboBoxOption::new(strval(provider, "id"), title)
-                .icon(if compatible { LucideIcon::Server } else { LucideIcon::CircleExclamationPoint });
-            if !compatible {
-                opt = opt
-                    .description(format!("Incompatible with {tool_name}"))
-                    .disabled(true);
-            }
-            options.push(opt);
-        }
+        let state = self.form_options_state();
         let chosen = self.form.provider.clone();
-        if !chosen.is_empty() && !listed.iter().any(|p| strval(p, "id") == chosen) {
-            options.push(ComboBoxOption::new(chosen.clone(), "A removed provider").icon(LucideIcon::CircleX));
-        }
+        let (options, selected, placeholder, disabled) = match state {
+            OptionsState::NoMachine => (Vec::new(), None, "Select a machine first", true),
+            OptionsState::Loading => {
+                if chosen.is_empty() {
+                    (Vec::new(), None, "Loading providers…", true)
+                } else {
+                    (
+                        vec![
+                            ComboBoxOption::new(chosen.clone(), "Loading current provider…")
+                                .icon(LucideIcon::LoaderCircle),
+                        ],
+                        Some(chosen),
+                        "Loading providers…",
+                        true,
+                    )
+                }
+            }
+            OptionsState::Failed => {
+                if chosen.is_empty() {
+                    (Vec::new(), None, "Could not load providers", true)
+                } else {
+                    (
+                        vec![
+                            ComboBoxOption::new(
+                                chosen.clone(),
+                                "Current provider (could not verify)",
+                            )
+                            .icon(LucideIcon::CircleExclamationPoint),
+                        ],
+                        Some(chosen),
+                        "Could not load providers",
+                        true,
+                    )
+                }
+            }
+            OptionsState::Loaded => {
+                let listed = items(&self.form.options["providers"]);
+                let tool_name = if self.form.tool.is_empty() {
+                    "the coding tool"
+                } else {
+                    harness_label(&self.form.tool)
+                };
+                let mut default_opt =
+                    ComboBoxOption::new(String::new(), "Default · tool’s own provider")
+                        .icon(LucideIcon::Server);
+                if listed.is_empty() {
+                    default_opt = default_opt
+                        .description("No 3rd-party providers configured on this machine");
+                }
+                let mut options = vec![default_opt];
+                for provider in listed {
+                    let api_id = strval(provider, "api");
+                    let api = super::providers::provider_api_label(&api_id);
+                    let default_model = strval(provider, "model");
+                    let compatible = self.form.tool.is_empty()
+                        || super::providers::provider_supports_tool(&api_id, &self.form.tool);
+                    let title = if default_model.is_empty() {
+                        format!("{} · {api}", strval(provider, "name"))
+                    } else {
+                        format!("{} · {api} · {default_model}", strval(provider, "name"))
+                    };
+                    let mut opt = ComboBoxOption::new(strval(provider, "id"), title).icon(
+                        if compatible {
+                            LucideIcon::Server
+                        } else {
+                            LucideIcon::CircleExclamationPoint
+                        },
+                    );
+                    if !compatible {
+                        opt = opt
+                            .description(format!("Incompatible with {tool_name}"))
+                            .disabled(true);
+                    }
+                    options.push(opt);
+                }
+                if !chosen.is_empty() && !listed.iter().any(|p| strval(p, "id") == chosen) {
+                    options.push(
+                        ComboBoxOption::new(chosen.clone(), "A removed provider")
+                            .icon(LucideIcon::CircleX),
+                    );
+                }
+                let placeholder = if listed.is_empty() {
+                    "No 3rd-party providers configured"
+                } else {
+                    "Search or select a provider…"
+                };
+                (options, Some(chosen), placeholder, false)
+            }
+        };
         self.form.provider_select.update(cx, |cb, cx| {
             cb.set_options(options, cx);
-            cb.set_values_silent(Some(chosen), cx);
+            cb.set_values_silent(selected, cx);
+            cb.set_placeholder(placeholder, cx);
+            cb.set_disabled(disabled, cx);
         });
     }
 
@@ -1288,13 +1443,13 @@ impl Workspace {
         self.form.tool.clear();
         self.form.targets = Value::Null;
         self.form.options = Value::Null;
+        self.form.lookup_failed = false;
         self.form.busy = false;
         self.message.clear();
         self.form.cancel_directory_lookups(true, cx);
         self.sync_server_select(cx);
         self.sync_machine_select(cx);
         self.sync_tool_select(cx);
-        self.form.lookup_failed = false;
         self.call(json!({
             "op": "targets",
             "origin": self.form.origin,
@@ -1390,6 +1545,7 @@ impl Workspace {
         self.form.forking = Some(Fork::Loading(id));
         self.form.targets = Value::Null;
         self.form.options = Value::Null;
+        self.form.lookup_failed = false;
         self.form.tool.clear();
         self.split_at = None;
         self.show(Page::SessionForm, w, cx);
@@ -1420,16 +1576,15 @@ impl Workspace {
         self.form.forking = Some(Fork::Of { remote, name, root });
         self.message.clear();
         self.form.cancel_directory_lookups(false, cx);
+        self.form.lookup_failed = false;
         self.sync_server_select(cx);
         self.sync_tool_select(cx);
         // The machine list and its coding tools, as New session checks them.
-        self.form.lookup_failed = false;
         self.call(json!({
             "op": "targets",
             "origin": self.form.origin,
             "accountId": self.form.account_id,
         }));
-        self.form.lookup_failed = false;
         self.call(json!({
             "op": "options",
             "origin": self.form.origin,
@@ -1473,6 +1628,7 @@ impl Workspace {
         self.form.busy = false;
         self.form.targets = Value::Null;
         self.form.options = Value::Null;
+        self.form.lookup_failed = false;
         self.form.editing = Some(Editing {
             pane: id,
             loaded: false,
@@ -1507,10 +1663,10 @@ impl Workspace {
         self.form.load(e, cx);
         self.message.clear();
         self.form.cancel_directory_lookups(false, cx);
+        self.form.lookup_failed = false;
         self.sync_tool_select(cx);
         self.request_start_command(cx);
         // The same check New session makes, so uninstalled tools show as such.
-        self.form.lookup_failed = false;
         self.call(json!({
             "op": "options",
             "origin": self.form.origin,
@@ -1807,7 +1963,6 @@ impl Workspace {
                 .justify_between()
                 .child(field_label("Coding tool"));
             if !self.form.target.is_empty() {
-                let target_id = self.form.target.clone();
                 let url = format!("{}/?target={}", self.form.origin, self.form.target);
                 label_row = label_row.child(
                     row()
@@ -1818,10 +1973,7 @@ impl Workspace {
                             "Recheck",
                             false,
                             cx,
-                            move |s, _, cx| {
-                                s.select_target(target_id.clone(), cx);
-                                cx.notify();
-                            },
+                            |s, _, cx| s.recheck_target_options(cx),
                         ))
                         .child(subtle_action(
                             "manage-tools-link",
@@ -1849,7 +2001,16 @@ impl Workspace {
                 ));
             }
 
-            if !creating {
+            let opts_state = self.form_options_state();
+            if opts_state == OptionsState::Failed && !self.form.target.is_empty() {
+                let url = format!("{}/?target={}", self.form.origin, self.form.target);
+                body = body.child(warning_banner(
+                    "open-machine-check-failed",
+                    "Could not inspect software on this machine. Recheck or open the machine page.",
+                    url,
+                    cx,
+                ));
+            } else if !creating {
                 // The session exists: only the tools matter, not whether a new one could start.
             } else if !missing.is_empty() {
                 let url = format!("{}/?target={}", self.form.origin, self.form.target);
@@ -1880,6 +2041,34 @@ impl Workspace {
                     11.5,
                     0x7e7e7e,
                 ));
+            }
+            if self.form.options.is_object() && !self.form.target.is_empty() {
+                let broken = items(&self.form.options["brokenTools"]);
+                let failed_installs: Vec<&Value> = items(&self.form.options["installations"])
+                    .iter()
+                    .filter(|j| j["status"] == "failed")
+                    .collect();
+                let mut sw_issues: Vec<String> = broken
+                    .iter()
+                    .map(|b| format!("{} is broken: {}", strval(b, "label"), strval(b, "detail")))
+                    .collect();
+                for job in failed_installs {
+                    let err = strval(job, "error");
+                    sw_issues.push(if err.is_empty() {
+                        "A recent software installation failed on this machine.".to_owned()
+                    } else {
+                        format!("Software setup failed: {err}")
+                    });
+                }
+                if !sw_issues.is_empty() {
+                    let url = format!("{}/?target={}", self.form.origin, self.form.target);
+                    body = body.child(warning_banner(
+                        "open-machine-software-issues",
+                        sw_issues.join(" · "),
+                        url,
+                        cx,
+                    ));
+                }
             }
             body
         };
@@ -1951,6 +2140,7 @@ impl Workspace {
                     }),
             );
         }
+        let opts_state = self.form_options_state();
         let provider_problem = self.form.field_problem("provider", cx);
         let provider_warning = self.incompatible_provider_warning();
         let chosen_provider = items(&self.form.options["providers"])
@@ -1980,51 +2170,85 @@ impl Workspace {
             (warning, 0xe3b341)
         } else if let Some(warning) = model_warning {
             (warning, 0xe3b341)
-        } else if items(&self.form.options["providers"]).is_empty() && !self.form.options.is_null() {
-            (
-                match tool_protocol_hint {
-                    Some(h) => format!("{h} Add 3rd-party providers with Manage providers."),
-                    None => "This machine has no 3rd-party providers yet. Add one with Manage providers.".to_owned(),
-                },
-                0x7e7e7e,
-            )
-        } else if self.form.provider.is_empty() {
-            (
-                match tool_protocol_hint {
-                    Some(h) => format!("{h} Currently using {tool_name}’s default provider."),
-                    None => format!("{tool_name} uses its own default provider and credentials."),
-                },
-                0x7e7e7e,
-            )
-        } else if let Some(model) = super::providers::effective_provider_model(
-            provider_model.as_deref(),
-            Some(session_model.as_str()),
-        ) {
-            let source = if !session_model.trim().is_empty() {
-                "session"
-            } else {
-                "default"
-            };
-            let kimi_note = if self.form.tool == "kimi"
-                && editing.is_some()
-                && !self.form.conversation.read(cx).value().trim().is_empty()
-            {
-                " Existing Kimi conversations keep their previous model until you start a new conversation or switch via /model."
-            } else {
-                ""
-            };
-            (
-                format!("{tool_name} uses this 3rd-party provider with {source} model {model}.{kimi_note}"),
-                0x7e7e7e,
-            )
         } else {
-            (
-                format!("{tool_name} uses this 3rd-party provider (no default model set; {tool_name} uses its own default unless Model is set above)."),
-                0x7e7e7e,
-            )
+            match opts_state {
+                OptionsState::NoMachine => (
+                    "Select a machine to see its 3rd-party providers.".to_owned(),
+                    0x7e7e7e,
+                ),
+                OptionsState::Loading => (
+                    "Loading 3rd-party providers from this machine…".to_owned(),
+                    0x8a8a8a,
+                ),
+                OptionsState::Failed => (
+                    "Could not load providers from this machine. Retry or recheck the machine."
+                        .to_owned(),
+                    0xe3b341,
+                ),
+                OptionsState::Loaded if items(&self.form.options["providers"]).is_empty() => (
+                    match tool_protocol_hint {
+                        Some(h) => format!(
+                            "{h} No 3rd-party providers configured on this machine yet. Use Manage providers to add one."
+                        ),
+                        None => "No 3rd-party providers configured on this machine yet. Use Manage providers to add one.".to_owned(),
+                    },
+                    0x7e7e7e,
+                ),
+                OptionsState::Loaded if self.form.provider.is_empty() => (
+                    match tool_protocol_hint {
+                        Some(h) => format!("{h} Currently using {tool_name}’s default provider."),
+                        None => {
+                            format!("{tool_name} uses its own default provider and credentials.")
+                        }
+                    },
+                    0x7e7e7e,
+                ),
+                OptionsState::Loaded => {
+                    if let Some(model) = super::providers::effective_provider_model(
+                        provider_model.as_deref(),
+                        Some(session_model.as_str()),
+                    ) {
+                        let source = if !session_model.trim().is_empty() {
+                            "session"
+                        } else {
+                            "default"
+                        };
+                        let kimi_note = if self.form.tool == "kimi"
+                            && editing.is_some()
+                            && !self.form.conversation.read(cx).value().trim().is_empty()
+                        {
+                            " Existing Kimi conversations keep their previous model until you start a new conversation or switch via /model."
+                        } else {
+                            ""
+                        };
+                        (
+                            format!(
+                                "{tool_name} uses this 3rd-party provider with {source} model {model}.{kimi_note}"
+                            ),
+                            0x7e7e7e,
+                        )
+                    } else {
+                        (
+                            format!(
+                                "{tool_name} uses this 3rd-party provider (no default model set; {tool_name} uses its own default unless Model is set above)."
+                            ),
+                            0x7e7e7e,
+                        )
+                    }
+                }
+            }
         };
         let mut provider_label = row().w_full().justify_between().child(field_label("Provider"));
-        if !self.form.target.is_empty() && (self.form.options.is_object() || editing.is_some_and(|e| e.loaded)) {
+        if opts_state == OptionsState::Failed && !self.form.target.is_empty() {
+            provider_label = provider_label.child(subtle_action(
+                "retry-providers-options",
+                LucideIcon::RefreshCw,
+                "Retry",
+                false,
+                cx,
+                |s, _, cx| s.recheck_target_options(cx),
+            ));
+        } else if opts_state == OptionsState::Loaded && !self.form.target.is_empty() {
             provider_label = provider_label.child(subtle_action(
                 "manage-providers",
                 LucideIcon::SlidersHorizontal,
@@ -2034,6 +2258,20 @@ impl Workspace {
                 |s, w, cx| s.open_providers(w, cx),
             ));
         }
+        let provider_hint_el: AnyElement = if opts_state == OptionsState::Loading {
+            row()
+                .gap(px(6.))
+                .child(
+                    lucide_icon(LucideIcon::LoaderCircle)
+                        .size(px(12.))
+                        .text_color(rgb(0x8a8a8a))
+                        .spin(),
+                )
+                .child(text(provider_hint, 11.5, provider_hint_color))
+                .into_any_element()
+        } else {
+            text(provider_hint, 11.5, provider_hint_color).into_any_element()
+        };
         details_card = details_card.child(card_divider()).child(
             col()
                 .gap(px(7.))
@@ -2041,18 +2279,40 @@ impl Workspace {
                 .child(provider_label)
                 .child(marked(styled_select(&self.form.provider_select), &provider_problem))
                 .children(provider_problem.map(|m| field_problem_note(m, &self.form.reveal)))
-                .child(text(provider_hint, 11.5, provider_hint_color)),
+                .child(provider_hint_el),
         );
         let proxy_problem = self.form.field_problem("proxy", cx);
-        let proxy_hint = if items(&self.form.options["proxies"]).is_empty() && !self.form.options.is_null() {
-            "This machine has no proxies yet. Add one with Manage proxies.".to_owned()
-        } else if self.form.proxy.is_empty() {
-            format!("{tool_name} connects to the network directly.")
-        } else {
-            format!("{tool_name} reaches the network through this proxy.")
+        let (proxy_hint, proxy_hint_color) = match opts_state {
+            OptionsState::NoMachine => ("Select a machine to see its proxies.".to_owned(), 0x7e7e7e),
+            OptionsState::Loading => ("Loading proxies from this machine…".to_owned(), 0x8a8a8a),
+            OptionsState::Failed => (
+                "Could not load proxies from this machine. Retry or recheck the machine."
+                    .to_owned(),
+                0xe3b341,
+            ),
+            OptionsState::Loaded if items(&self.form.options["proxies"]).is_empty() => (
+                "No proxies configured on this machine yet. Use Manage proxies to add one."
+                    .to_owned(),
+                0x7e7e7e,
+            ),
+            OptionsState::Loaded if self.form.proxy.is_empty() => {
+                (format!("{tool_name} connects to the network directly."), 0x7e7e7e)
+            }
+            OptionsState::Loaded => {
+                (format!("{tool_name} reaches the network through this proxy."), 0x7e7e7e)
+            }
         };
         let mut proxy_label = row().w_full().justify_between().child(field_label("Proxy"));
-        if !self.form.target.is_empty() && (self.form.options.is_object() || editing.is_some_and(|e| e.loaded)) {
+        if opts_state == OptionsState::Failed && !self.form.target.is_empty() {
+            proxy_label = proxy_label.child(subtle_action(
+                "retry-proxies-options",
+                LucideIcon::RefreshCw,
+                "Retry",
+                false,
+                cx,
+                |s, _, cx| s.recheck_target_options(cx),
+            ));
+        } else if opts_state == OptionsState::Loaded && !self.form.target.is_empty() {
             proxy_label = proxy_label.child(subtle_action(
                 "manage-proxies",
                 LucideIcon::SlidersHorizontal,
@@ -2062,6 +2322,20 @@ impl Workspace {
                 |s, w, cx| s.open_proxies(w, cx),
             ));
         }
+        let proxy_hint_el: AnyElement = if opts_state == OptionsState::Loading {
+            row()
+                .gap(px(6.))
+                .child(
+                    lucide_icon(LucideIcon::LoaderCircle)
+                        .size(px(12.))
+                        .text_color(rgb(0x8a8a8a))
+                        .spin(),
+                )
+                .child(text(proxy_hint, 11.5, proxy_hint_color))
+                .into_any_element()
+        } else {
+            text(proxy_hint, 11.5, proxy_hint_color).into_any_element()
+        };
         details_card = details_card.child(card_divider()).child(
             col()
                 .gap(px(7.))
@@ -2069,7 +2343,7 @@ impl Workspace {
                 .child(proxy_label)
                 .child(marked(styled_select(&self.form.proxy_select), &proxy_problem))
                 .children(proxy_problem.map(|m| field_problem_note(m, &self.form.reveal)))
-                .child(text(proxy_hint, 11.5, 0x7e7e7e)),
+                .child(proxy_hint_el),
         );
         if !creating {
             let conversation_problem = self.form.field_problem("conversation", cx);
@@ -2546,7 +2820,8 @@ impl Workspace {
 
 #[cfg(test)]
 mod fork_tests {
-    use super::{fork_name, worktree_path};
+    use super::{OptionsState, fork_name, options_state, worktree_path};
+    use serde_json::{Value, json};
 
     // The same cases as tests/unit/fork-settings.test.ts, so both apps suggest alike.
     #[test]
@@ -2569,5 +2844,17 @@ mod fork_tests {
         assert_eq!(worktree_path("/", "main"), "/-main");
         assert_eq!(worktree_path("~/app", "  "), "");
         assert_eq!(worktree_path("~/app", "Ünïcode/Zweig"), "~/app-ünïcode-zweig");
+    }
+
+    #[test]
+    fn options_state_distinguishes_no_machine_loading_failed_and_loaded() {
+        assert_eq!(options_state("", &Value::Null, false, false), OptionsState::NoMachine);
+        assert_eq!(options_state("", &Value::Null, false, true), OptionsState::Loading);
+        assert_eq!(options_state("m1", &Value::Null, false, false), OptionsState::Loading);
+        assert_eq!(options_state("m1", &Value::Null, true, false), OptionsState::Failed);
+        assert_eq!(
+            options_state("m1", &json!({ "proxies": [], "providers": [] }), false, false),
+            OptionsState::Loaded
+        );
     }
 }

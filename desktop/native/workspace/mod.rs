@@ -1457,6 +1457,7 @@ impl Workspace {
             self.todo.open = false;
             self.todo.pane = None;
         }
+        self.todo.forget_pane(id);
         if self.toast.as_ref().is_some_and(|t| t.pane == Some(id)) {
             self.toast = None;
         }

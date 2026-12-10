@@ -12,13 +12,28 @@ import {
   X,
 } from 'lucide-react'
 import type { SessionTodo, SessionTodoInput, SessionTodoPrompt } from '../../shared/model'
+import { AutosaveScheduler } from '../../shared/autosave'
 import { api } from '../api'
 import { Dialog } from '../ui/Dialog'
 
 const MAX_SCRATCHPAD_CHARS = 64_000
 const MAX_PROMPTS = 100
 const MAX_PROMPT_CHARS = 16_000
-const AUTOSAVE_MS = 500
+const AUTOSAVE_DEBOUNCE_MS = 500
+const AUTOSAVE_MAX_WAIT_MS = 3_000
+
+function keepaliveSave(path: string, payload: SessionTodoInput) {
+  const body = JSON.stringify(payload)
+  // Browser fetch keepalive enforces a 64 KiB body ceiling; fall back to normal fetch for larger payloads.
+  const keepalive = body.length < 60_000
+  void fetch(`/api${path}`, {
+    method: 'PUT',
+    credentials: 'same-origin',
+    keepalive,
+    headers: { 'x-outpost-request': '1', 'content-type': 'application/json' },
+    body,
+  }).catch(() => {})
+}
 
 function newPromptId() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -223,11 +238,8 @@ function SessionTodoEditor({
   const [reloadTick, setReloadTick] = useState(0)
 
   const path = `/targets/${encodeURIComponent(targetId)}/sessions/${encodeURIComponent(sessionId)}/todo`
-  const latestRef = useRef<SessionTodoInput>({ scratchpad: '', prompts: [] })
-  const dirtyRef = useRef(false)
   const loadedRef = useRef(false)
-  const saveSeqRef = useRef(0)
-  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const schedulerRef = useRef<AutosaveScheduler<SessionTodoInput> | null>(null)
 
   useEffect(() => {
     const status: EditorState['status'] = loading
@@ -242,39 +254,10 @@ function SessionTodoEditor({
     onStatusChange?.({ status, error })
   }, [loading, saving, dirty, savedOnce, error, onStatusChange])
 
-  const sendSave = useCallback(
-    (payload: SessionTodoInput) => {
-      clearTimeout(timerRef.current)
-      dirtyRef.current = false
-      setDirty(false)
-      setSaving(true)
-      setError('')
-      const seq = ++saveSeqRef.current
-      void api<SessionTodo>(path, 'PUT', payload).then(
-        () => {
-          if (saveSeqRef.current === seq) {
-            setSaving(false)
-            setSavedOnce(true)
-          }
-        },
-        problem => {
-          if (saveSeqRef.current === seq) {
-            setSaving(false)
-            dirtyRef.current = true
-            setDirty(true)
-            setError((problem as Error).message || 'Could not save session TODO.')
-          }
-        },
-      )
-    },
-    [path],
-  )
-
   const flushNow = useCallback(() => {
-    clearTimeout(timerRef.current)
-    if (!loadedRef.current || !dirtyRef.current) return
-    sendSave(latestRef.current)
-  }, [sendSave])
+    if (!loadedRef.current) return
+    schedulerRef.current?.flush()
+  }, [])
 
   useEffect(() => {
     if (!flushRef) return
@@ -287,6 +270,40 @@ function SessionTodoEditor({
   useEffect(() => {
     const controller = new AbortController()
     let active = true
+    const scheduler = new AutosaveScheduler<SessionTodoInput>({
+      debounceMs: AUTOSAVE_DEBOUNCE_MS,
+      maxWaitMs: AUTOSAVE_MAX_WAIT_MS,
+      save: async payload => {
+        await api<SessionTodo>(path, 'PUT', payload)
+      },
+      onState: next => {
+        if (!active) return
+        setDirty(next.dirty)
+        setSaving(next.saving)
+        if (next.savedOnce) setSavedOnce(true)
+        if (next.error) {
+          setError((next.error as Error).message || 'Could not save session TODO.')
+        } else {
+          setError('')
+        }
+      },
+    })
+    schedulerRef.current = scheduler
+
+    const onPageHide = () => {
+      if (!loadedRef.current || !scheduler.hasPending || scheduler.currentValue === undefined) return
+      const pending = scheduler.currentValue
+      scheduler.dispose()
+      keepaliveSave(path, pending)
+    }
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden' && loadedRef.current) {
+        scheduler.flush()
+      }
+    }
+    window.addEventListener('pagehide', onPageHide)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+
     void api<SessionTodo>(path, 'GET', undefined, controller.signal).then(
       todo => {
         if (!active) return
@@ -294,9 +311,7 @@ function SessionTodoEditor({
           scratchpad: todo.scratchpad ?? '',
           prompts: Array.isArray(todo.prompts) ? todo.prompts : [],
         }
-        latestRef.current = next
         loadedRef.current = true
-        dirtyRef.current = false
         setScratchpad(next.scratchpad)
         setPrompts(next.prompts)
         setLoaded(true)
@@ -313,56 +328,39 @@ function SessionTodoEditor({
     return () => {
       active = false
       controller.abort()
-      clearTimeout(timerRef.current)
-      if (loadedRef.current && dirtyRef.current) {
-        dirtyRef.current = false
-        void api<SessionTodo>(path, 'PUT', latestRef.current).catch(() => {})
-      }
+      window.removeEventListener('pagehide', onPageHide)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      const pending = loadedRef.current && scheduler.hasPending ? scheduler.currentValue : undefined
+      scheduler.dispose()
+      if (schedulerRef.current === scheduler) schedulerRef.current = null
+      if (pending !== undefined) keepaliveSave(path, pending)
     }
   }, [path, reloadTick])
 
-  const scheduleSave = useCallback(
-    (next: SessionTodoInput) => {
-      latestRef.current = next
-      dirtyRef.current = true
-      setDirty(true)
-      setError('')
-      clearTimeout(timerRef.current)
-      timerRef.current = setTimeout(() => {
-        if (loadedRef.current && dirtyRef.current) sendSave(latestRef.current)
-      }, AUTOSAVE_MS)
-    },
-    [sendSave],
-  )
-
   const updateScratchpad = (value: string) => {
     setScratchpad(value)
-    scheduleSave({ scratchpad: value, prompts })
+    schedulerRef.current?.schedule({ scratchpad: value, prompts })
   }
 
   const updatePrompt = (id: string, value: string) => {
     const nextPrompts = prompts.map(item => (item.id === id ? { ...item, text: value } : item))
     setPrompts(nextPrompts)
-    scheduleSave({ scratchpad, prompts: nextPrompts })
+    schedulerRef.current?.schedule({ scratchpad, prompts: nextPrompts })
   }
 
   const addPrompt = () => {
     if (!loaded || prompts.length >= MAX_PROMPTS) return
     const id = newPromptId()
     const nextPrompts = [...prompts, { id, text: '' }]
-    const next = { scratchpad, prompts: nextPrompts }
-    latestRef.current = next
     setPrompts(nextPrompts)
     setFocusId(id)
-    sendSave(next)
+    schedulerRef.current?.saveNow({ scratchpad, prompts: nextPrompts })
   }
 
   const deletePrompt = (id: string) => {
     const nextPrompts = prompts.filter(item => item.id !== id)
-    const next = { scratchpad, prompts: nextPrompts }
-    latestRef.current = next
     setPrompts(nextPrompts)
-    sendSave(next)
+    schedulerRef.current?.saveNow({ scratchpad, prompts: nextPrompts })
   }
 
   const handleTypeIn = (text: string) => {
@@ -389,7 +387,7 @@ function SessionTodoEditor({
             type="button"
             className="button small"
             onClick={() => {
-              if (loaded) sendSave(latestRef.current)
+              if (loaded) schedulerRef.current?.flush()
               else {
                 setLoading(true)
                 setError('')

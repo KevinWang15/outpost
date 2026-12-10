@@ -7,6 +7,7 @@ use outpost_protocol::session::{
 use std::time::Duration;
 
 const AUTOSAVE_DEBOUNCE: Duration = Duration::from_millis(500);
+const AUTOSAVE_MAX_WAIT: Duration = Duration::from_millis(3_000);
 
 fn random_prompt_id() -> String {
     let mut raw = [0u8; 16];
@@ -43,6 +44,9 @@ pub(super) struct SessionTodoState {
     pub(super) load_seq: u64,
     pub(super) save_seq: u64,
     debounce_gen: u64,
+    max_wait_gen: Option<u64>,
+    in_flight: HashMap<Id, u64>,
+    pending_save: HashMap<Id, SessionTodoInput>,
     next_uid: u64,
     scroll: ScrollHandle,
     focus: FocusHandle,
@@ -81,12 +85,20 @@ impl SessionTodoState {
             load_seq: 0,
             save_seq: 0,
             debounce_gen: 0,
+            max_wait_gen: None,
+            in_flight: HashMap::new(),
+            pending_save: HashMap::new(),
             next_uid: 1,
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
             #[cfg(feature = "ui-tests")]
             delete_bounds: Arc::new(std::sync::Mutex::new(HashMap::new())),
         }
+    }
+
+    pub(super) fn forget_pane(&mut self, id: Id) {
+        self.in_flight.remove(&id);
+        self.pending_save.remove(&id);
     }
 
     fn alloc_uid(&mut self) -> u64 {
@@ -169,8 +181,10 @@ impl Workspace {
         self.todo.loading = true;
         self.todo.loaded = false;
         self.todo.dirty = false;
-        self.todo.saving = false;
+        self.todo.saving = self.todo.in_flight.contains_key(&id);
         self.todo.saved_once = false;
+        self.todo.debounce_gen += 1;
+        self.todo.max_wait_gen = None;
         self.todo.error.clear();
         self.todo.prompts.clear();
         self.todo
@@ -213,35 +227,76 @@ impl Workspace {
         self.todo.dirty = true;
         self.todo.error.clear();
         self.todo.debounce_gen += 1;
-        let generation = self.todo.debounce_gen;
+        let debounce_gen = self.todo.debounce_gen;
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(AUTOSAVE_DEBOUNCE).await;
             let _ = this.update(cx, |s, cx| {
-                if s.todo.debounce_gen == generation && s.todo.dirty && s.todo.loaded {
+                if s.todo.debounce_gen == debounce_gen && s.todo.dirty && s.todo.loaded {
                     s.flush_session_todo(cx);
                 }
             });
         })
         .detach();
+
+        // Max-wait activation: even during continuous typing, persist at least once every 3s.
+        if self.todo.max_wait_gen.is_none() {
+            let max_gen = debounce_gen;
+            self.todo.max_wait_gen = Some(max_gen);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(AUTOSAVE_MAX_WAIT).await;
+                let _ = this.update(cx, |s, cx| {
+                    if s.todo.max_wait_gen == Some(max_gen) && s.todo.dirty && s.todo.loaded {
+                        s.flush_session_todo(cx);
+                    }
+                });
+            })
+            .detach();
+        }
         cx.notify();
     }
 
     pub(super) fn flush_session_todo(&mut self, cx: &mut Context<Self>) {
+        self.todo.debounce_gen += 1;
+        self.todo.max_wait_gen = None;
         if !self.todo.dirty || !self.todo.loaded {
             return;
         }
         let Some(id) = self.todo.pane else {
             return;
         };
+        let input = self.todo.snapshot(cx);
+        // Single-flight serialization per session: never overlap two PUTs for the same session.
+        if self.todo.in_flight.contains_key(&id) {
+            self.todo.pending_save.insert(id, input);
+            self.todo.saving = true;
+            cx.notify();
+            return;
+        }
+        self.dispatch_session_todo_save(id, input, cx);
+    }
+
+    fn dispatch_session_todo_save(
+        &mut self,
+        id: Id,
+        input: SessionTodoInput,
+        cx: &mut Context<Self>,
+    ) {
         let Some(pane) = self.panes.get(&id).cloned() else {
+            self.todo.in_flight.remove(&id);
+            self.todo.pending_save.remove(&id);
+            if self.todo.pane == Some(id) {
+                self.todo.saving = false;
+            }
             return;
         };
-        let input = self.todo.snapshot(cx);
-        self.todo.dirty = false;
-        self.todo.saving = true;
-        self.todo.error.clear();
         self.todo.save_seq += 1;
         let seq = self.todo.save_seq;
+        if self.todo.pane == Some(id) {
+            self.todo.dirty = false;
+            self.todo.saving = true;
+            self.todo.error.clear();
+        }
+        self.todo.in_flight.insert(id, seq);
         pane.read(cx)
             .command("saveSessionTodo", json!({ "seq": seq, "input": input }));
         cx.notify();
@@ -349,43 +404,64 @@ impl Workspace {
         self.todo.loading = false;
         self.todo.loaded = true;
         self.todo.dirty = false;
-        self.todo.saving = false;
+        self.todo.saving = self
+            .todo
+            .pane
+            .is_some_and(|id| self.todo.in_flight.contains_key(&id));
+        self.todo.debounce_gen += 1;
+        self.todo.max_wait_gen = None;
         self.todo.error.clear();
         cx.notify();
     }
 
     pub(super) fn handle_session_todo_saved(&mut self, id: Id, e: &Value, cx: &mut Context<Self>) {
-        if self.todo.pane != Some(id) {
+        let Some(seq) = e["seq"].as_u64() else {
+            return;
+        };
+        if self.todo.in_flight.get(&id) != Some(&seq) {
             return;
         }
-        if e["seq"].as_u64() == Some(self.todo.save_seq) {
+        self.todo.in_flight.remove(&id);
+        if let Some(pending_input) = self.todo.pending_save.remove(&id) {
+            self.dispatch_session_todo_save(id, pending_input, cx);
+            return;
+        }
+        if self.todo.pane == Some(id) {
             self.todo.saving = false;
-            self.todo.saved_once = true;
+            if !self.todo.dirty {
+                self.todo.saved_once = true;
+            }
             self.todo.error.clear();
             cx.notify();
         }
     }
 
     pub(super) fn handle_session_todo_error(&mut self, id: Id, e: &Value, cx: &mut Context<Self>) {
-        if !self.todo.open || self.todo.pane != Some(id) {
-            return;
-        }
         let kind = e["kind"].as_str().unwrap_or("");
         let seq = e["seq"].as_u64();
         let message = strval(e, "message");
+        if kind == "save" && seq.is_some_and(|s| self.todo.in_flight.get(&id) == Some(&s)) {
+            self.todo.in_flight.remove(&id);
+            self.todo.pending_save.remove(&id);
+            if self.todo.pane == Some(id) {
+                self.todo.saving = false;
+                self.todo.dirty = true;
+                self.todo.error = if message.is_empty() {
+                    "Could not save session TODO.".into()
+                } else {
+                    message
+                };
+                cx.notify();
+            }
+            return;
+        }
+        if !self.todo.open || self.todo.pane != Some(id) {
+            return;
+        }
         if kind == "load" && seq == Some(self.todo.load_seq) {
             self.todo.loading = false;
             self.todo.error = if message.is_empty() {
                 "Could not load session TODO.".into()
-            } else {
-                message
-            };
-            cx.notify();
-        } else if kind == "save" && seq == Some(self.todo.save_seq) {
-            self.todo.saving = false;
-            self.todo.dirty = true;
-            self.todo.error = if message.is_empty() {
-                "Could not save session TODO.".into()
             } else {
                 message
             };
@@ -1055,12 +1131,73 @@ mod ui_test {
             assert_eq!(ws.todo.prompts.len(), 2, "confirming Delete must remove the prompt");
         })?;
         let mut saw_save = false;
+        let mut first_save_seq = None;
         while let Ok(cmd) = commands.try_recv() {
             if cmd["op"] == "saveSessionTodo" && cmd["input"]["prompts"].as_array().unwrap().len() == 2 {
                 saw_save = true;
+                first_save_seq = cmd["seq"].as_u64();
             }
         }
         assert!(saw_save, "deleting a prompt must save updated TODO to server");
+        let first_save_seq = first_save_seq.expect("save seq");
+
+        // Single-flight serialization: editing & flushing while first save is in flight must queue,
+        // not emit a concurrent second saveSessionTodo until sessionTodoSaved acknowledges the first.
+        test.update_window(window.into(), |root, _w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.todo
+                    .scratchpad
+                    .update(cx, |sp, cx| sp.set_value("Updated while saving", cx));
+            });
+        })?;
+        test.run_until_parked();
+        test.update_window(window.into(), |root, _w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                assert!(s.todo.max_wait_gen.is_some(), "edit must arm max-wait timer");
+                s.flush_session_todo(cx);
+                assert!(s.todo.pending_save.contains_key(&pane_id));
+            });
+        })?;
+        while let Ok(cmd) = commands.try_recv() {
+            assert_ne!(
+                cmd["op"], "saveSessionTodo",
+                "must not overlap two saveSessionTodo commands for the same pane"
+            );
+        }
+        // Completing the first in-flight save immediately flushes the queued latest snapshot.
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.event(
+                    json!({
+                        "event": "sessionTodoSaved",
+                        "pane": 1,
+                        "seq": first_save_seq,
+                    }),
+                    w,
+                    cx,
+                );
+            });
+        })?;
+        let mut flushed_queued = false;
+        let mut second_save_seq = None;
+        while let Ok(cmd) = commands.try_recv() {
+            if cmd["op"] == "saveSessionTodo"
+                && cmd["input"]["scratchpad"] == "Updated while saving"
+            {
+                flushed_queued = true;
+                second_save_seq = cmd["seq"].as_u64();
+            }
+        }
+        assert!(flushed_queued, "queued save must flush once in-flight save settles");
+        if let Some(seq) = second_save_seq {
+            test.update_window(window.into(), |root, w, cx| {
+                root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                    s.event(json!({ "event": "sessionTodoSaved", "pane": 1, "seq": seq }), w, cx);
+                    assert!(!s.todo.saving);
+                    assert!(s.todo.saved_once);
+                });
+            })?;
+        }
 
         // 4. "Type In" writes prompt 1 via bracketed paste (without auto-Enter) and closes drawer.
         test.update_window(window.into(), |root, w, cx| {

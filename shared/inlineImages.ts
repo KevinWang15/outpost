@@ -12,47 +12,67 @@ export const inlineImageOsc = 7502
 /** Cell size (in pixels) assumed when sizing images, and reported to programs that ask. */
 export const referenceCell = { width: 9, height: 18 } as const
 
+export interface InlineImageCrop {
+  y: number
+  h: number
+}
+
 export interface InlinePlacement {
   id: string
   cols: number
   rows: number
   fixed?: true
+  crop?: InlineImageCrop
 }
 
-export type InlineImageCommand = { kind: 'place'; placement: InlinePlacement } | { kind: 'remove'; id?: string }
+export type InlineImageRemove = { scope: 'visible' } | { scope: 'id'; id: string }
+
+export type InlineImageCommand =
+  { kind: 'place'; placement: InlinePlacement } | { kind: 'remove'; remove: InlineImageRemove }
 
 export const inlineImageId = (id: unknown): id is string => typeof id === 'string' && /^[0-9a-f]{32}$/.test(id)
 
+function parseCrop(yText: string | undefined, hText: string | undefined): InlineImageCrop | null {
+  if (!/^\d{1,7}$/.test(yText ?? '') || !/^\d{1,7}$/.test(hText ?? '')) return null
+  const y = Number(yText),
+    h = Number(hText)
+  if (!Number.isSafeInteger(y) || !Number.isSafeInteger(h) || h < 1) return null
+  return { y, h }
+}
+
 export function parsePlacement(data: string): InlinePlacement | null {
-  const [id, cols, rows, mode, ...rest] = data.split(';')
+  const parts = data.split(';')
+  const [id, cols, rows, mode, yPart, hPart] = parts
   const columns = Number(cols),
     lines = Number(rows)
-  if (
-    rest.length ||
-    (mode !== undefined && mode !== 'fixed') ||
-    !inlineImageId(id) ||
-    !/^\d{1,3}$/.test(cols ?? '') ||
-    !/^\d{1,3}$/.test(rows ?? '')
-  )
+  if (!inlineImageId(id) || !/^\d{1,3}$/.test(cols ?? '') || !/^\d{1,3}$/.test(rows ?? '') || columns < 1 || lines < 1)
     return null
-  if (columns < 1 || lines < 1) return null
-  return { id, cols: columns, rows: lines, ...(mode === 'fixed' ? { fixed: true } : {}) }
+  if (parts.length === 3) return { id, cols: columns, rows: lines }
+  if (parts.length === 4 && mode === 'fixed') return { id, cols: columns, rows: lines, fixed: true }
+  if (parts.length === 6 && mode === 'fixed' && yPart?.startsWith('y=') && hPart?.startsWith('h=')) {
+    const crop = parseCrop(yPart.slice(2), hPart.slice(2))
+    return crop ? { id, cols: columns, rows: lines, fixed: true, crop } : null
+  }
+  return null
 }
 
 export function parseImageCommand(data: string): InlineImageCommand | null {
-  if (data === 'remove') return { kind: 'remove' }
+  if (data === 'remove') return { kind: 'remove', remove: { scope: 'visible' } }
   if (data.startsWith('remove;')) {
     const id = data.slice('remove;'.length)
-    return inlineImageId(id) ? { kind: 'remove', id } : null
+    return inlineImageId(id) ? { kind: 'remove', remove: { scope: 'id', id } } : null
   }
   const placement = parsePlacement(data)
   return placement ? { kind: 'place', placement } : null
 }
 
-export const placementSequence = ({ id, cols, rows, fixed }: InlinePlacement) =>
-  `\x1b]${inlineImageOsc};${id};${cols};${rows}${fixed ? ';fixed' : ''}\x07`
+export const placementSequence = ({ id, cols, rows, fixed, crop }: InlinePlacement) =>
+  fixed && crop
+    ? `\x1b]${inlineImageOsc};${id};${cols};${rows};fixed;y=${crop.y};h=${crop.h}\x07`
+    : `\x1b]${inlineImageOsc};${id};${cols};${rows}${fixed ? ';fixed' : ''}\x07`
 
-export const removeImageSequence = (id?: string) => `\x1b]${inlineImageOsc};remove${id ? `;${id}` : ''}\x07`
+export const removeImageSequence = (remove: InlineImageRemove = { scope: 'visible' }) =>
+  remove.scope === 'id' ? `\x1b]${inlineImageOsc};remove;${remove.id}\x07` : `\x1b]${inlineImageOsc};remove\x07`
 
 /** One row of a placed image, as the link its cells carry. */
 export interface ImageTile {
@@ -64,22 +84,31 @@ export interface ImageTile {
   cols: number
   rows: number
   fixed?: true
+  crop?: InlineImageCrop
 }
 
 export const tileUri = (tile: ImageTile) =>
-  `outpost-image:${tile.id}/${tile.row}/${tile.left}/${tile.cols}/${tile.rows}${tile.fixed ? '/fixed' : ''}`
+  tile.fixed && tile.crop
+    ? `outpost-image:${tile.id}/${tile.row}/${tile.left}/${tile.cols}/${tile.rows}/fixed/${tile.crop.y}/${tile.crop.h}`
+    : `outpost-image:${tile.id}/${tile.row}/${tile.left}/${tile.cols}/${tile.rows}${tile.fixed ? '/fixed' : ''}`
 
 export function parseTileUri(uri: string): ImageTile | null {
-  const match = /^outpost-image:([0-9a-f]{32})\/(\d{1,3})\/(\d{1,3})\/(\d{1,3})\/(\d{1,3})(\/fixed)?$/.exec(uri)
+  const match =
+    /^outpost-image:([0-9a-f]{32})\/(\d{1,3})\/(\d{1,3})\/(\d{1,3})\/(\d{1,3})(\/fixed(?:\/(\d{1,7})\/(\d{1,7}))?)?$/.exec(
+      uri,
+    )
   if (!match) return null
-  const [, id, row, left, cols, rows, fixed] = match
+  const [, id, row, left, cols, rows, fixedPart, yText, hText] = match
+  const crop = yText !== undefined || hText !== undefined ? parseCrop(yText, hText) : null
+  if ((yText !== undefined || hText !== undefined) && !crop) return null
   const tile: ImageTile = {
-    id,
+    id: id!,
     row: Number(row),
     left: Number(left),
     cols: Number(cols),
     rows: Number(rows),
-    ...(fixed ? { fixed: true } : {}),
+    ...(fixedPart ? { fixed: true } : {}),
+    ...(crop ? { crop } : {}),
   }
   return tile.row < tile.rows && tile.cols > 0 ? tile : null
 }

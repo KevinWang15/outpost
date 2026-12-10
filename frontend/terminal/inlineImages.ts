@@ -1,6 +1,6 @@
 import type { Terminal } from '@xterm/xterm'
 import { fitImage, inlineImageOsc, parseImageCommand } from '../../shared/inlineImages'
-import { imageLinks, placeImage, removeImages, rowImageTiles, terminalCellSize } from './xtermHelpers'
+import { imageLinks, placeImage, removeImages, terminalCellSize, viewportImageRuns } from './xtermHelpers'
 import type { ViewedImage } from '../files/ImageViewer'
 
 const maxAutoRetries = 3
@@ -95,26 +95,46 @@ export function attachInlineImages(
     for (const tile of links.values()) used.add(tile.id)
     for (const [id, image] of images) if (!used.has(id)) forget(id, image)
     let loads = [...images.values()].filter(image => image.state === 'loading').length
-    for (let row = 0; row < terminal.rows; row++) {
-      for (const { tile, start, end } of rowImageTiles(terminal, row, links)) {
-        const image = images.get(tile.id)
-        if (!image || (image.state === 'retry' && !image.waiting)) {
-          if (loads < 2) {
-            loads++
-            load(tile.id, image?.state === 'retry' ? image.attempts : 0)
-          }
+    for (const { row, tile, start, end } of viewportImageRuns(terminal, links)) {
+      const image = images.get(tile.id)
+      if (!image || (image.state === 'retry' && !image.waiting)) {
+        if (loads < 2) {
+          loads++
+          load(tile.id, image?.state === 'retry' ? image.attempts : 0)
+        }
+        continue
+      }
+      if (image.state !== 'ready') continue
+      const { bitmap } = image
+      const anchorY = (row - tile.row) * cell.height
+      context.save()
+      context.beginPath()
+      if (tile.crop && tile.crop.h > 0 && tile.crop.y < bitmap.height) {
+        const srcY = tile.crop.y
+        const srcH = Math.min(tile.crop.h, bitmap.height - srcY)
+        const fit = fitImage(
+          { width: bitmap.width, height: srcH },
+          { width: tile.cols * cell.width, height: tile.rows * cell.height },
+        )
+        const scale = fit.height / srcH
+        const fullHeight = bitmap.height * scale
+        const rowTop = row * cell.height
+        const clipTop = Math.max(rowTop, anchorY)
+        const clipBottom = Math.min(rowTop + cell.height, anchorY + fit.height)
+        if (clipBottom <= clipTop) {
+          context.restore()
           continue
         }
-        if (image.state !== 'ready') continue
-        const { bitmap } = image
+        context.rect(start * cell.width, clipTop, (end - start) * cell.width, clipBottom - clipTop)
+        context.clip()
+        context.drawImage(bitmap, tile.left * cell.width, anchorY - srcY * scale, fit.width, fullHeight)
+      } else {
         const fit = fitImage(bitmap, { width: tile.cols * cell.width, height: tile.rows * cell.height })
-        context.save()
-        context.beginPath()
         context.rect(start * cell.width, row * cell.height, (end - start) * cell.width, cell.height)
         context.clip()
-        context.drawImage(bitmap, tile.left * cell.width, (row - tile.row) * cell.height, fit.width, fit.height)
-        context.restore()
+        context.drawImage(bitmap, tile.left * cell.width, anchorY, fit.width, fit.height)
       }
+      context.restore()
     }
   }
   const forget = (id: string, image: Loaded) => {
@@ -130,7 +150,7 @@ export function attachInlineImages(
   const osc = terminal.parser.registerOscHandler(inlineImageOsc, data => {
     const command = parseImageCommand(data)
     if (command?.kind === 'place') placeImage(terminal, command.placement)
-    if (command?.kind === 'remove') removeImages(terminal, command.id)
+    if (command?.kind === 'remove') removeImages(terminal, command.remove)
     schedule()
     return true
   })
@@ -144,7 +164,9 @@ export function attachInlineImages(
     const col = Math.floor((event.clientX - bounds.left) / cell.width)
     const row = Math.floor((event.clientY - bounds.top) / cell.height)
     if (row < 0 || row >= terminal.rows || col < 0 || col >= terminal.cols) return null
-    const run = rowImageTiles(terminal, row, imageLinks(terminal)).find(run => run.start <= col && col < run.end)
+    const run = viewportImageRuns(terminal, imageLinks(terminal)).find(
+      item => item.row === row && item.start <= col && col < item.end,
+    )
     const image = run && images.get(run.tile.id)
     return image?.state === 'ready' ? image : null
   }

@@ -10,7 +10,7 @@ use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{CursorShape, CursorStyle, Processor, Rgb};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use outpost_protocol::osc::{placement_sequence, InlineImagePlacement};
+use outpost_protocol::osc::{placement_sequence, InlineImageCrop, InlineImagePlacement};
 use outpost_protocol::terminal::{Checkpoint, Scrollback, MAX_CHECKPOINT_CHUNK_BYTES};
 use outpost_vt::{
     capture_checkpoint, restore_checkpoint, scrollback_to_lines, HeadlessTerm, DEFAULT_HISTORY,
@@ -319,6 +319,7 @@ fn all_15_golden_restore_fixtures_round_trip_through_checkpoint_v1() {
 fn extended_attributes_title_stack_cursor_style_and_inline_images_round_trip() {
     let mut ht = HeadlessTerm::new(40, 10, None);
     let img_id = "0123456789abcdef0123456789abcdef";
+    let crop_id = "fedcba9876543210fedcba9876543210";
     let seq = format!(
         concat!(
             "\x1b]2;Outer Title\x07\x1b[22;2t\x1b]2;Inner Title\x07",
@@ -326,6 +327,7 @@ fn extended_attributes_title_stack_cursor_style_and_inline_images_round_trip() {
             "\x1b[4:2;58:5:196mdouble\x1b[0m ",
             "\x1b[4:4mdotted\x1b[4:5mdashed\x1b[0m\r\n",
             "{}",
+            "\r\n{}",
             "\r\n\x1b[6 q\x1b[?2004h\x1b[?1004h"
         ),
         placement_sequence(&InlineImagePlacement {
@@ -333,6 +335,14 @@ fn extended_attributes_title_stack_cursor_style_and_inline_images_round_trip() {
             cols: 8,
             rows: 3,
             fixed: false,
+            crop: None,
+        }),
+        placement_sequence(&InlineImagePlacement {
+            id: crop_id.into(),
+            cols: 6,
+            rows: 2,
+            fixed: true,
+            crop: Some(InlineImageCrop { y: 36, h: 72 }),
         })
     );
     ht.feed_raw(seq.as_bytes());
@@ -364,7 +374,14 @@ fn extended_attributes_title_stack_cursor_style_and_inline_images_round_trip() {
         restored_term.grid()[Line(0)][Column(0)].underline_color(),
         Some(alacritty_terminal::vte::ansi::Color::Spec(Rgb { r: 255, g: 128, b: 64 }))
     );
-    assert!(outpost_vt::inline_image::referenced_image_ids(&restored_term).contains(img_id));
+    let restored_refs = outpost_vt::inline_image::referenced_image_ids(&restored_term);
+    assert!(restored_refs.contains(img_id));
+    assert!(restored_refs.contains(crop_id));
+    let cropped_run = outpost_vt::inline_image::visible_image_runs(&restored_term)
+        .into_iter()
+        .find(|run| run.tile.id == crop_id)
+        .expect("cropped fixed Kitty placement should survive checkpoint restore");
+    assert_eq!(cropped_run.tile.crop, Some(InlineImageCrop { y: 36, h: 72 }));
 
     // Popping title stack restores "Outer Title".
     parser.advance(&mut restored_term, b"\x1b[23;2t");

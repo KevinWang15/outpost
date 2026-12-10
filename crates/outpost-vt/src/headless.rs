@@ -247,13 +247,13 @@ impl HeadlessTerm {
                     place_image_on_term(&mut self.term, &placement);
                     out.viewer_bytes.extend_from_slice(placement_sequence(&placement).as_bytes());
                 }
-                PlacementSegment::Remove(id) => {
+                PlacementSegment::Remove(remove) => {
                     if self.parser.sync_bytes_count() > 0 {
                         self.parser.stop_sync(&mut self.term);
                     }
-                    remove_images_from_term(&mut self.term, id.as_deref());
+                    remove_images_from_term(&mut self.term, &remove);
                     out.viewer_bytes
-                        .extend_from_slice(remove_image_sequence(id.as_deref()).as_bytes());
+                        .extend_from_slice(remove_image_sequence(&remove).as_bytes());
                 }
                 PlacementSegment::Kitty(frame) => {
                     // Preserve any un-rewritten Kitty frame verbatim for viewers.

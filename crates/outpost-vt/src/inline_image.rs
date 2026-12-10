@@ -4,20 +4,21 @@
 use alacritty_terminal::event::EventListener;
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line};
-use alacritty_terminal::term::cell::Hyperlink;
+use alacritty_terminal::term::cell::{Cell, Flags, Hyperlink};
 use alacritty_terminal::term::Term;
-use alacritty_terminal::vte::ansi::Handler;
+use alacritty_terminal::vte::ansi::{Color, Handler, NamedColor};
 use outpost_protocol::files::ImageMediaType;
 use outpost_protocol::osc::{
-    parse_inline_image_command, parse_tile_uri, tile_uri, InlineImageCommand,
-    InlineImagePlacement, InlineImageTile, INLINE_IMAGE_TILE_PREFIX,
+    parse_inline_image_command, parse_tile_uri, tile_uri, InlineImageCommand, InlineImageCrop,
+    InlineImagePlacement, InlineImageRemove, InlineImageTile, INLINE_IMAGE_TILE_PREFIX,
+    MAX_INLINE_IMAGE_ROWS,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 const PREFIX: &[u8] = b"\x1b]7502;";
 const KITTY_PREFIX: &[u8] = b"\x1b_G";
-const MAX_SEQUENCE: usize = 96;
+const MAX_SEQUENCE: usize = 128;
 const MAX_KITTY_FRAME: usize = 8192;
 
 /// Cell size (in pixels) assumed when sizing inline images and reported to CSI 14t / 16t queries.
@@ -38,7 +39,7 @@ pub fn retry_delay(failed_attempts: u8) -> Duration {
 pub enum PlacementSegment {
     Bytes(Vec<u8>),
     Place(InlineImagePlacement),
-    Remove(Option<String>),
+    Remove(InlineImageRemove),
     Kitty(Vec<u8>),
 }
 
@@ -112,8 +113,8 @@ impl PlacementScanner {
                     {
                         match cmd {
                             InlineImageCommand::Place(p) => out.push(PlacementSegment::Place(p)),
-                            InlineImageCommand::Remove { id } => {
-                                out.push(PlacementSegment::Remove(id))
+                            InlineImageCommand::Remove(remove) => {
+                                out.push(PlacementSegment::Remove(remove))
                             }
                         }
                     }
@@ -137,9 +138,18 @@ impl PlacementScanner {
 }
 
 pub fn is_preview_tile_uri(uri: &str, id: Option<&str>) -> bool {
-    uri.strip_prefix(INLINE_IMAGE_TILE_PREFIX).is_some_and(|rest| {
-        rest.ends_with("/fixed") && id.is_none_or(|id| rest.split('/').next() == Some(id))
-    })
+    uri.starts_with(INLINE_IMAGE_TILE_PREFIX)
+        && parse_tile_uri(uri)
+            .is_some_and(|tile| tile.fixed && id.is_none_or(|want| tile.id == want))
+}
+
+/// A contiguous horizontal span of one image tile on a visible viewport row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImageTileRun {
+    pub row: usize,
+    pub tile: InlineImageTile,
+    pub start: usize,
+    pub end: usize,
 }
 
 /// Apply an OSC 7502 placement to an `alacritty_terminal::Term`.
@@ -172,13 +182,16 @@ pub fn place_image_on_term<E: EventListener>(
             cols: placement.cols,
             rows: placement.rows,
             fixed: placement.fixed,
+            crop: placement.crop,
         };
         let uri = tile_uri(&tile);
         // Colon-free hyperlink ID so OSC 8 `id=...` round-trips identically through vte & xterm.js.
-        let link_id = if placement.fixed {
-            format!("outpost-image-{}-{row}-{left}-fixed", placement.id)
-        } else {
-            format!("outpost-image-{}-{row}-{left}", placement.id)
+        let link_id = match (placement.fixed, placement.crop) {
+            (true, Some(crop)) => {
+                format!("outpost-image-{}-{row}-{left}-fixed-{}-{}", placement.id, crop.y, crop.h)
+            }
+            (true, None) => format!("outpost-image-{}-{row}-{left}-fixed", placement.id),
+            (false, _) => format!("outpost-image-{}-{row}-{left}", placement.id),
         };
         let link = Hyperlink::new(Some(link_id), uri);
         for x in left..left + width {
@@ -195,18 +208,258 @@ pub fn place_image_on_term<E: EventListener>(
     }
 }
 
-/// Remove fixed (Kitty) preview tiles from the active screen, preserving underlying text & styling.
-pub fn remove_images_from_term<E: EventListener>(term: &mut Term<E>, id: Option<&str>) {
+/// Remove fixed (Kitty) preview tiles according to Kitty deletion scope:
+/// - `Visible` (`d=a`/`d=A`): active screen plus any scrollback anchor extending onto the active
+///   screen, leaving older scrollback history intact.
+/// - `Id(id)` (`d=i`/`d=I`): matching fixed placements across active screen and full scrollback.
+pub fn remove_images_from_term<E: EventListener>(term: &mut Term<E>, remove: &InlineImageRemove) {
     let columns = term.columns();
-    for row in 0..term.screen_lines() {
-        let line = &mut term.grid_mut()[Line(row as i32)];
+    let screen_lines = term.screen_lines() as i32;
+    let history = term.grid().history_size() as i32;
+    let start_line = match remove {
+        InlineImageRemove::Visible => -(history.min(i32::from(MAX_INLINE_IMAGE_ROWS - 1))),
+        InlineImageRemove::Id(_) => -history,
+    };
+    let target_id = match remove {
+        InlineImageRemove::Id(id) => Some(id.as_str()),
+        InlineImageRemove::Visible => None,
+    };
+    for line_idx in start_line..screen_lines {
+        let line = &mut term.grid_mut()[Line(line_idx)];
         for col in 0..columns {
             let cell = &mut line[Column(col)];
-            if cell.hyperlink().is_some_and(|link| is_preview_tile_uri(link.uri(), id)) {
+            let clear = cell
+                .hyperlink()
+                .filter(|link| link.uri().starts_with(INLINE_IMAGE_TILE_PREFIX))
+                .and_then(|link| parse_tile_uri(link.uri()))
+                .is_some_and(|tile| {
+                    if !tile.fixed || target_id.is_some_and(|want| tile.id != want) {
+                        return false;
+                    }
+                    if line_idx >= 0 || !matches!(remove, InlineImageRemove::Visible) {
+                        return true;
+                    }
+                    let bottom_excl = line_idx + i32::from(tile.rows) - i32::from(tile.row);
+                    bottom_excl > 0
+                });
+            if clear {
                 cell.set_hyperlink(None);
             }
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct FixedPlacementKey {
+    id: String,
+    anchor_line: i32,
+    left: u16,
+    cols: u16,
+    rows: u16,
+    crop: Option<InlineImageCrop>,
+}
+
+#[derive(Clone, Debug)]
+struct FixedProjection {
+    key: FixedPlacementKey,
+    min_tile_row: u16,
+}
+
+fn cell_blank_for_projection(cell: &Cell) -> bool {
+    (cell.c == ' ' || cell.c == '\t' || cell.c == '\0')
+        && cell.bg == Color::Named(NamedColor::Background)
+        && !cell.flags.intersects(
+            Flags::INVERSE
+                | Flags::WIDE_CHAR_SPACER
+                | Flags::LEADING_WIDE_CHAR_SPACER
+                | Flags::ALL_UNDERLINES
+                | Flags::STRIKEOUT,
+        )
+        && cell.extra.as_ref().is_none_or(|_| {
+            cell.zerowidth().is_none_or(<[char]>::is_empty) && cell.hyperlink().is_none()
+        })
+}
+
+fn collect_fixed_projections<E>(
+    term: &Term<E>,
+    scan_start: i32,
+    scan_end_excl: i32,
+    min_bottom_excl: i32,
+) -> Vec<FixedProjection> {
+    let grid = term.grid();
+    let columns = term.columns();
+    let mut map: HashMap<FixedPlacementKey, u16> = HashMap::new();
+    for line_idx in scan_start..scan_end_excl {
+        let line = &grid[Line(line_idx)];
+        let mut last: Option<(String, Option<InlineImageTile>)> = None;
+        for col in 0..columns {
+            let cell = &line[Column(col)];
+            if cell.extra.is_none() {
+                continue;
+            }
+            let Some(link) = cell.hyperlink() else {
+                continue;
+            };
+            if !link.uri().starts_with(INLINE_IMAGE_TILE_PREFIX) {
+                continue;
+            }
+            if last.as_ref().is_none_or(|(uri, _)| uri != link.uri()) {
+                last = Some((link.uri().to_owned(), parse_tile_uri(link.uri())));
+            }
+            let Some(tile) = last.as_ref().and_then(|(_, parsed)| parsed.as_ref()) else {
+                continue;
+            };
+            if !tile.fixed {
+                continue;
+            }
+            let anchor_line = line_idx - i32::from(tile.row);
+            if anchor_line + i32::from(tile.rows) <= min_bottom_excl {
+                continue;
+            }
+            let key = FixedPlacementKey {
+                id: tile.id.clone(),
+                anchor_line,
+                left: tile.left,
+                cols: tile.cols,
+                rows: tile.rows,
+                crop: tile.crop,
+            };
+            map.entry(key)
+                .and_modify(|min_row| *min_row = (*min_row).min(tile.row))
+                .or_insert(tile.row);
+        }
+    }
+    let mut projections: Vec<FixedProjection> = map
+        .into_iter()
+        .map(|(key, min_tile_row)| FixedProjection { key, min_tile_row })
+        .collect();
+    // Prefer the lowest (most recent) anchor if two fixed placements ever overlap on blank cells.
+    projections.sort_by(|a, b| {
+        b.key
+            .anchor_line
+            .cmp(&a.key.anchor_line)
+            .then_with(|| b.key.left.cmp(&a.key.left))
+    });
+    projections
+}
+
+/// Collect visible inline image tile runs for the current viewport (including scrollback).
+/// Fixed (Kitty) placements extend downward from their topmost surviving tile row across blank
+/// default cells so line-clear (`EL 2K`) redraws and bottom-edge placements scrolled into view
+/// keep rendering intact without ever covering non-blank text or colored overlays.
+pub fn visible_image_runs<E>(term: &Term<E>) -> Vec<ImageTileRun> {
+    let grid = term.grid();
+    let columns = term.columns();
+    let screen_lines = term.screen_lines();
+    if columns == 0 || screen_lines == 0 {
+        return Vec::new();
+    }
+    let offset = grid.display_offset() as i32;
+    let history = grid.history_size() as i32;
+    let view_top = -offset;
+    let view_bottom_excl = screen_lines as i32 - offset;
+    let scan_start = (view_top - i32::from(MAX_INLINE_IMAGE_ROWS - 1)).max(-history);
+    let projections = collect_fixed_projections(term, scan_start, view_bottom_excl, view_top);
+
+    let mut runs: Vec<ImageTileRun> = Vec::new();
+    for row in 0..screen_lines {
+        let line_idx = row as i32 - offset;
+        let line = &grid[Line(line_idx)];
+        let row_projs: Vec<&FixedProjection> = projections
+            .iter()
+            .filter(|proj| {
+                let first_line = proj.key.anchor_line + i32::from(proj.min_tile_row);
+                let end_line = proj.key.anchor_line + i32::from(proj.key.rows);
+                line_idx >= first_line && line_idx < end_line
+            })
+            .collect();
+        let mut last: Option<(String, Option<InlineImageTile>)> = None;
+        for col in 0..columns {
+            let cell = &line[Column(col)];
+            let explicit = if cell.extra.is_some() {
+                cell.hyperlink()
+                    .filter(|link| link.uri().starts_with(INLINE_IMAGE_TILE_PREFIX))
+                    .and_then(|link| {
+                        if last.as_ref().is_none_or(|(uri, _)| uri != link.uri()) {
+                            last = Some((link.uri().to_owned(), parse_tile_uri(link.uri())));
+                        }
+                        last.as_ref().and_then(|(_, tile)| tile.clone())
+                    })
+            } else {
+                None
+            };
+            let tile = explicit.or_else(|| {
+                if row_projs.is_empty() || !cell_blank_for_projection(cell) {
+                    return None;
+                }
+                let col_u16 = col as u16;
+                row_projs.iter().find_map(|proj| {
+                    let left = proj.key.left;
+                    let right = left.saturating_add(proj.key.cols);
+                    (col_u16 >= left && col_u16 < right).then(|| InlineImageTile {
+                        id: proj.key.id.clone(),
+                        row: (line_idx - proj.key.anchor_line) as u16,
+                        left,
+                        cols: proj.key.cols,
+                        rows: proj.key.rows,
+                        fixed: true,
+                        crop: proj.key.crop,
+                    })
+                })
+            });
+            let Some(tile) = tile else { continue };
+            match runs.last_mut() {
+                Some(prev) if prev.row == row && prev.tile == tile && prev.end == col => {
+                    prev.end = col + 1;
+                }
+                _ => runs.push(ImageTileRun { row, tile, start: col, end: col + 1 }),
+            }
+        }
+    }
+    runs
+}
+
+/// Resolve the inline image tile displayed at grid position `(line, col)` (including projected
+/// fixed Kitty rows and scrollback).
+pub fn image_tile_at<E>(term: &Term<E>, line: Line, col: usize) -> Option<InlineImageTile> {
+    let grid = term.grid();
+    let columns = term.columns();
+    let history = grid.history_size() as i32;
+    let screen_lines = term.screen_lines() as i32;
+    if col >= columns || line.0 < -history || line.0 >= screen_lines {
+        return None;
+    }
+    let cell = &grid[line][Column(col)];
+    if let Some(tile) = cell
+        .hyperlink()
+        .filter(|link| link.uri().starts_with(INLINE_IMAGE_TILE_PREFIX))
+        .and_then(|link| parse_tile_uri(link.uri()))
+    {
+        return Some(tile);
+    }
+    if !cell_blank_for_projection(cell) {
+        return None;
+    }
+    let scan_start = (line.0 - i32::from(MAX_INLINE_IMAGE_ROWS - 1)).max(-history);
+    let projections = collect_fixed_projections(term, scan_start, line.0 + 1, line.0);
+    let col_u16 = col as u16;
+    projections.into_iter().find_map(|proj| {
+        let first_line = proj.key.anchor_line + i32::from(proj.min_tile_row);
+        let end_line = proj.key.anchor_line + i32::from(proj.key.rows);
+        let left = proj.key.left;
+        let right = left.saturating_add(proj.key.cols);
+        (line.0 >= first_line && line.0 < end_line && col_u16 >= left && col_u16 < right).then(
+            || InlineImageTile {
+                id: proj.key.id,
+                row: (line.0 - proj.key.anchor_line) as u16,
+                left,
+                cols: proj.key.cols,
+                rows: proj.key.rows,
+                fixed: true,
+                crop: proj.key.crop,
+            },
+        )
+    })
 }
 
 /// Scan both active and inactive grids (including scrollback) for every `outpost-image:` ID
@@ -430,10 +683,11 @@ mod tests {
                     id: id.clone(),
                     cols: 6,
                     rows: 3,
-                    fixed: false
+                    fixed: false,
+                    crop: None,
                 }),
                 PlacementSegment::Bytes(b"mid".to_vec()),
-                PlacementSegment::Remove(Some(id)),
+                PlacementSegment::Remove(InlineImageRemove::Id(id)),
                 PlacementSegment::Kitty(b"a=d,d=A".to_vec()),
                 PlacementSegment::Bytes(b"end".to_vec()),
             ]
@@ -447,14 +701,14 @@ mod tests {
         let id2 = "b".repeat(32);
         place_image_on_term(
             &mut term,
-            &InlineImagePlacement { id: id1.clone(), cols: 4, rows: 2, fixed: false },
+            &InlineImagePlacement { id: id1.clone(), cols: 4, rows: 2, fixed: false, crop: None },
         );
         assert_eq!(term.grid().cursor.point.line, Line(1));
         assert_eq!(term.grid().cursor.point.column, Column(0));
 
         place_image_on_term(
             &mut term,
-            &InlineImagePlacement { id: id2.clone(), cols: 3, rows: 2, fixed: true },
+            &InlineImagePlacement { id: id2.clone(), cols: 3, rows: 2, fixed: true, crop: None },
         );
         // Fixed placement preserves cursor.
         assert_eq!(term.grid().cursor.point.line, Line(1));
@@ -464,7 +718,7 @@ mod tests {
         assert!(refs.contains(&id1));
         assert!(refs.contains(&id2));
 
-        remove_images_from_term(&mut term, Some(&id2));
+        remove_images_from_term(&mut term, &InlineImageRemove::Id(id2.clone()));
         let refs_after = referenced_image_ids(&term);
         assert!(refs_after.contains(&id1));
         assert!(!refs_after.contains(&id2));
@@ -481,5 +735,163 @@ mod tests {
         assert_eq!(hdr, ImageHeader { mime: ImageMediaType::Png, width: 180, height: 90 });
         assert_eq!(image_box(None, None, None, 180, 90, 80, 24), Some((20, 5)));
         assert_eq!(image_box(Some("10"), Some("auto"), None, 180, 90, 80, 24), Some((10, 3)));
+    }
+
+    #[test]
+    fn kimi_bottom_edge_scroll_and_el2k_projects_full_fixed_image() {
+        use alacritty_terminal::vte::ansi::Processor;
+
+        let mut term = Term::new(Config::default(), &Size(24, 8), VoidListener);
+        let mut parser: Processor = Processor::new();
+        let id = "1".repeat(32);
+
+        // Move to row 6 (0-based), col 2 — only 2 rows fit before screen bottom,
+        // matching Kimi TuiMainScreen when getKittyImageReservedRows() returns 1.
+        parser.advance(&mut term, b"\x1b[7;3H");
+        place_image_on_term(
+            &mut term,
+            &InlineImagePlacement { id: id.clone(), cols: 10, rows: 6, fixed: true, crop: None },
+        );
+        // Subsequent lines scroll the bottom 4 rows into view and run EL 2K + indented spaces.
+        for _ in 0..5 {
+            parser.advance(&mut term, b"\r\n\x1b[2K  \x1b[0m");
+        }
+
+        let runs = visible_image_runs(&term);
+        assert_eq!(runs.len(), 6, "all 6 rows must render without black bottom half: {runs:?}");
+        for (i, run) in runs.iter().enumerate() {
+            assert_eq!(run.tile.id, id);
+            assert_eq!(run.tile.row, i as u16);
+            assert_eq!(run.tile.left, 2);
+            assert_eq!(run.tile.cols, 10);
+            assert_eq!(run.tile.rows, 6);
+            assert_eq!(run.start, 2);
+            assert_eq!(run.end, 12);
+            assert_eq!(image_tile_at(&term, Line(run.row as i32), 5), Some(run.tile.clone()));
+        }
+    }
+
+    #[test]
+    fn fixed_image_stays_visible_in_scrollback_and_uses_top_lookback() {
+        use alacritty_terminal::grid::Scroll;
+        use alacritty_terminal::vte::ansi::Processor;
+
+        let mut term = Term::new(Config::default(), &Size(24, 8), VoidListener);
+        let mut parser: Processor = Processor::new();
+        let id = "2".repeat(32);
+
+        parser.advance(&mut term, b"\x1b[1;1H");
+        place_image_on_term(
+            &mut term,
+            &InlineImagePlacement { id: id.clone(), cols: 8, rows: 5, fixed: true, crop: None },
+        );
+        // Clear lower rows with EL 2K, then push the entire placement into scrollback.
+        for _ in 0..4 {
+            parser.advance(&mut term, b"\r\n\x1b[2K");
+        }
+        for _ in 0..10 {
+            parser.advance(&mut term, b"\r\nline");
+        }
+
+        // Scroll up so the full image is in scrollback viewport.
+        term.scroll_display(Scroll::Delta(7));
+        let full_runs = visible_image_runs(&term);
+        assert_eq!(full_runs.len(), 5, "all 5 rows should show in scrollback: {full_runs:?}");
+
+        // Scroll down 2 lines so rows 0..2 are above the viewport top; rows 2..5 must still project.
+        term.scroll_display(Scroll::Delta(-2));
+        let partial_runs = visible_image_runs(&term);
+        let tile_rows: Vec<u16> = partial_runs.iter().map(|r| r.tile.row).collect();
+        assert_eq!(tile_rows, vec![2, 3, 4], "lookback must project visible bottom slice");
+    }
+
+    #[test]
+    fn projection_never_covers_text_or_colored_overlays() {
+        use alacritty_terminal::vte::ansi::Processor;
+
+        let mut term = Term::new(Config::default(), &Size(24, 8), VoidListener);
+        let mut parser: Processor = Processor::new();
+        let id = "3".repeat(32);
+
+        parser.advance(&mut term, b"\x1b[1;1H");
+        place_image_on_term(
+            &mut term,
+            &InlineImagePlacement { id: id.clone(), cols: 10, rows: 4, fixed: true, crop: None },
+        );
+        // Clear rows 1..3 with EL 2K, write text at row 1 cols 2..6, and a blue overlay at row 2 cols 4..7.
+        parser.advance(&mut term, b"\x1b[2;1H\x1b[2K  TEXT");
+        parser.advance(&mut term, b"\x1b[3;1H\x1b[2K    \x1b[44m   \x1b[0m");
+        parser.advance(&mut term, b"\x1b[4;1H\x1b[2K");
+
+        let runs = visible_image_runs(&term);
+        let row1: Vec<(usize, usize)> =
+            runs.iter().filter(|r| r.row == 1).map(|r| (r.start, r.end)).collect();
+        assert_eq!(row1, vec![(0, 2), (6, 10)], "text cells must remain uncovered");
+        assert_eq!(image_tile_at(&term, Line(1), 3), None);
+
+        let row2: Vec<(usize, usize)> =
+            runs.iter().filter(|r| r.row == 2).map(|r| (r.start, r.end)).collect();
+        assert_eq!(row2, vec![(0, 4), (7, 10)], "non-default bg overlay must remain uncovered");
+        assert_eq!(image_tile_at(&term, Line(2), 5), None);
+
+        let row3: Vec<(usize, usize)> =
+            runs.iter().filter(|r| r.row == 3).map(|r| (r.start, r.end)).collect();
+        assert_eq!(row3, vec![(0, 10)]);
+    }
+
+    #[test]
+    fn remove_visible_and_remove_id_match_kitty_scrollback_scopes() {
+        use alacritty_terminal::vte::ansi::Processor;
+
+        let mut term = Term::new(Config::default(), &Size(24, 6), VoidListener);
+        let mut parser: Processor = Processor::new();
+        let old_id = "a".repeat(32);
+        let overlap_id = "b".repeat(32);
+
+        // Place old_id and scroll it completely into scrollback.
+        parser.advance(&mut term, b"\x1b[1;1H");
+        place_image_on_term(
+            &mut term,
+            &InlineImagePlacement {
+                id: old_id.clone(),
+                cols: 6,
+                rows: 2,
+                fixed: true,
+                crop: None,
+            },
+        );
+        for _ in 0..8 {
+            parser.advance(&mut term, b"\r\n");
+        }
+
+        // Place overlap_id near top of active screen, clear lower rows, and scroll 1 line so row 0
+        // sits at Line(-1) while its 4 rows extend onto active screen Lines(0..3).
+        parser.advance(&mut term, b"\x1b[1;1H");
+        place_image_on_term(
+            &mut term,
+            &InlineImagePlacement {
+                id: overlap_id.clone(),
+                cols: 6,
+                rows: 4,
+                fixed: true,
+                crop: None,
+            },
+        );
+        for r in 2..=4 {
+            parser.advance(&mut term, format!("\x1b[{r};1H\x1b[2K").as_bytes());
+        }
+        parser.advance(&mut term, b"\x1b[6;1H\r\n");
+        assert!(!visible_image_runs(&term).is_empty(), "overlapping scrollback anchor projects");
+
+        // d=a / d=A removes visible & overlapping placements while preserving deeper scrollback.
+        remove_images_from_term(&mut term, &InlineImageRemove::Visible);
+        assert!(visible_image_runs(&term).is_empty());
+        let refs = referenced_image_ids(&term);
+        assert!(!refs.contains(&overlap_id));
+        assert!(refs.contains(&old_id), "older scrollback image must survive Visible removal");
+
+        // d=i / d=I removes matching placements in scrollback too.
+        remove_images_from_term(&mut term, &InlineImageRemove::Id(old_id.clone()));
+        assert!(!referenced_image_ids(&term).contains(&old_id));
     }
 }

@@ -618,11 +618,11 @@ impl Pane {
                     self.place_image(&placement);
                 }
                 inline_image::Segment::Place(_) => {}
-                inline_image::Segment::Remove(id) if !local => {
+                inline_image::Segment::Remove(remove) if !local => {
                     if self.parser.sync_bytes_count() > 0 {
                         self.parser.stop_sync(&mut self.term);
                     }
-                    self.remove_images(id.as_deref());
+                    self.remove_images(&remove);
                 }
                 inline_image::Segment::Remove(_) => {}
                 inline_image::Segment::Kitty(frame) => self.kitty_image(&frame, cx),
@@ -1151,11 +1151,11 @@ impl Pane {
         self.inline_images.seen = true;
     }
 
-    fn remove_images(&mut self, id: Option<&str>) {
+    fn remove_images(&mut self, remove: &inline_image::Remove) {
         if !self.inline_images.seen {
             return;
         }
-        inline_image::remove_images_from_term(&mut self.term, id);
+        inline_image::remove_images_from_term(&mut self.term, remove);
     }
 
     fn kitty_image(&mut self, frame: &[u8], cx: &mut Context<Self>) {
@@ -1317,11 +1317,10 @@ impl Pane {
 
     /// The loaded inline image under a cell, as the viewer opens it.
     fn inline_image_at(&self, point: CellPoint) -> Option<inline_image::OpenInlineImage> {
-        let link = self.term.grid()[point].hyperlink()?;
-        let tile = inline_image::parse_tile(link.uri())?;
-        if tile.fixed && self.term.grid().display_offset() != 0 {
+        if !self.inline_images.seen {
             return None;
         }
+        let tile = inline_image::image_tile_at(&self.term, point.line, point.column.0)?;
         match self.inline_images.images.get(&tile.id)? {
             inline_image::Loaded::Ready {
                 original,

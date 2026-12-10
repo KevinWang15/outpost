@@ -6,11 +6,12 @@ use std::{collections::HashMap, sync::Arc};
 
 pub use outpost_protocol::osc::{
     INLINE_IMAGE_TILE_PREFIX as TILE_SCHEME, InlineImagePlacement as Placement,
-    InlineImageTile as Tile, parse_tile_uri as parse_tile,
+    InlineImageRemove as Remove,
 };
 pub use outpost_vt::inline_image::{
-    MAX_AUTO_RETRIES, MAX_CONCURRENT_LOADS, PlacementScanner, PlacementSegment as Segment,
-    place_image_on_term, remove_images_from_term, retry_delay,
+    ImageTileRun, MAX_AUTO_RETRIES, MAX_CONCURRENT_LOADS, PlacementScanner,
+    PlacementSegment as Segment, image_tile_at, place_image_on_term, remove_images_from_term,
+    retry_delay, visible_image_runs,
 };
 
 const MAX_PIXELS: u64 = 64 * 1024 * 1024;

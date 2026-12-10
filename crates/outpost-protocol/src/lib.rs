@@ -45,9 +45,9 @@ mod tests {
     use crate::mentions::{assign_handles, parse_mentions, HandleSubject};
     use crate::osc::{
         encode_open_session_osc, encode_ssh_bridge_input, parse_inline_image_command,
-        parse_open_session_osc_data, parse_tile_uri, placement_sequence, tile_uri,
-        InlineImageCommand, InlineImagePlacement, InlineImageTile, OpenSessionRequest,
-        SshBridgeInputScanner, SshDesktopMessage,
+        parse_open_session_osc_data, parse_tile_uri, placement_sequence, remove_image_sequence,
+        tile_uri, InlineImageCommand, InlineImageCrop, InlineImagePlacement, InlineImageRemove,
+        InlineImageTile, OpenSessionRequest, SshBridgeInputScanner, SshDesktopMessage,
     };
     use crate::pages::is_spa_page_path;
     use crate::provider::{
@@ -353,13 +353,59 @@ mod tests {
         assert_eq!(msgs, vec![desktop_msg]);
 
         let id = "0123456789abcdef0123456789abcdef";
-        let place = InlineImagePlacement { id: id.into(), cols: 20, rows: 10, fixed: true };
+        let place = InlineImagePlacement { id: id.into(), cols: 20, rows: 10, fixed: true, crop: None };
         let seq = placement_sequence(&place);
         let cmd = parse_inline_image_command(seq.strip_prefix("\x1b]7502;").unwrap().strip_suffix('\x07').unwrap());
         assert_eq!(cmd, Some(InlineImageCommand::Place(place)));
 
-        let tile = InlineImageTile { id: id.into(), row: 2, left: 4, cols: 20, rows: 10, fixed: false };
+        let cropped_place = InlineImagePlacement {
+            id: id.into(),
+            cols: 12,
+            rows: 4,
+            fixed: true,
+            crop: Some(InlineImageCrop { y: 36, h: 72 }),
+        };
+        let cropped_seq = placement_sequence(&cropped_place);
+        assert_eq!(
+            parse_inline_image_command(
+                cropped_seq.strip_prefix("\x1b]7502;").unwrap().strip_suffix('\x07').unwrap()
+            ),
+            Some(InlineImageCommand::Place(cropped_place))
+        );
+        assert_eq!(
+            parse_inline_image_command(
+                remove_image_sequence(&InlineImageRemove::Visible)
+                    .strip_prefix("\x1b]7502;")
+                    .unwrap()
+                    .strip_suffix('\x07')
+                    .unwrap()
+            ),
+            Some(InlineImageCommand::Remove(InlineImageRemove::Visible))
+        );
+        assert_eq!(
+            parse_inline_image_command(
+                remove_image_sequence(&InlineImageRemove::Id(id.into()))
+                    .strip_prefix("\x1b]7502;")
+                    .unwrap()
+                    .strip_suffix('\x07')
+                    .unwrap()
+            ),
+            Some(InlineImageCommand::Remove(InlineImageRemove::Id(id.into())))
+        );
+        assert_eq!(parse_inline_image_command(&format!("{id};12;4;fixed;y=10;h=0")), None);
+
+        let tile = InlineImageTile { id: id.into(), row: 2, left: 4, cols: 20, rows: 10, fixed: false, crop: None };
         assert_eq!(parse_tile_uri(&tile_uri(&tile)), Some(tile));
+        let cropped_tile = InlineImageTile {
+            id: id.into(),
+            row: 1,
+            left: 2,
+            cols: 12,
+            rows: 4,
+            fixed: true,
+            crop: Some(InlineImageCrop { y: 36, h: 72 }),
+        };
+        assert_eq!(parse_tile_uri(&tile_uri(&cropped_tile)), Some(cropped_tile));
 
         assert_eq!(sniff_media_type(b"\x89PNG\r\n\x1a\nrest"), StoredMediaType::Png);
         assert_eq!(preview_kind("README.md", StoredMediaType::OctetStream), Some(PreviewKind::Markdown));

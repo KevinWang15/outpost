@@ -391,6 +391,9 @@ impl Pane {
         if cell
             .hyperlink()
             .is_some_and(|link| link.uri().starts_with(super::inline_image::TILE_SCHEME))
+            || (self.inline_images.seen
+                && super::inline_image::image_tile_at(&self.term, point.line, point.column.0)
+                    .is_some())
         {
             return None;
         }

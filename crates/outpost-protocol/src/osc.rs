@@ -432,18 +432,35 @@ pub const INLINE_IMAGE_TILE_PREFIX: &str = "outpost-image:";
 pub const MAX_INLINE_IMAGE_COLS: u16 = 400;
 pub const MAX_INLINE_IMAGE_ROWS: u16 = 200;
 
+/// Optional vertical source-pixel crop slice (`y` offset and `h` height in source pixels),
+/// matching Kitty graphics `y=` / `h=` vertical clipping.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct InlineImageCrop {
+    pub y: u32,
+    pub h: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InlineImagePlacement {
     pub id: String,
     pub cols: u16,
     pub rows: u16,
     pub fixed: bool,
+    pub crop: Option<InlineImageCrop>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InlineImageRemove {
+    /// Remove visible fixed placements overlapping the active screen (`a=d,d=a` / `d=A`).
+    Visible,
+    /// Remove fixed placements matching one image ID across screen and scrollback (`a=d,d=i`/`I`).
+    Id(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InlineImageCommand {
     Place(InlineImagePlacement),
-    Remove { id: Option<String> },
+    Remove(InlineImageRemove),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -454,37 +471,54 @@ pub struct InlineImageTile {
     pub cols: u16,
     pub rows: u16,
     pub fixed: bool,
+    pub crop: Option<InlineImageCrop>,
 }
 
 pub fn placement_sequence(p: &InlineImagePlacement) -> String {
-    if p.fixed {
-        format!("\x1b]{INLINE_IMAGE_OSC};{};{};{};fixed\x07", p.id, p.cols, p.rows)
-    } else {
-        format!("\x1b]{INLINE_IMAGE_OSC};{};{};{}\x07", p.id, p.cols, p.rows)
+    match (p.fixed, p.crop) {
+        (true, Some(crop)) => format!(
+            "\x1b]{INLINE_IMAGE_OSC};{};{};{};fixed;y={};h={}\x07",
+            p.id, p.cols, p.rows, crop.y, crop.h
+        ),
+        (true, None) => {
+            format!("\x1b]{INLINE_IMAGE_OSC};{};{};{};fixed\x07", p.id, p.cols, p.rows)
+        }
+        (false, _) => format!("\x1b]{INLINE_IMAGE_OSC};{};{};{}\x07", p.id, p.cols, p.rows),
     }
 }
 
-pub fn remove_image_sequence(id: Option<&str>) -> String {
-    match id {
-        Some(id) => format!("\x1b]{INLINE_IMAGE_OSC};remove;{id}\x07"),
-        None => format!("\x1b]{INLINE_IMAGE_OSC};remove\x07"),
+pub fn remove_image_sequence(remove: &InlineImageRemove) -> String {
+    match remove {
+        InlineImageRemove::Visible => format!("\x1b]{INLINE_IMAGE_OSC};remove\x07"),
+        InlineImageRemove::Id(id) => format!("\x1b]{INLINE_IMAGE_OSC};remove;{id}\x07"),
     }
+}
+
+fn parse_crop(y_str: &str, h_str: &str) -> Option<InlineImageCrop> {
+    let y: u32 = y_str.parse().ok()?;
+    let h: u32 = h_str.parse().ok()?;
+    (h > 0 && y.checked_add(h).is_some()).then_some(InlineImageCrop { y, h })
 }
 
 pub fn parse_inline_image_command(data: &str) -> Option<InlineImageCommand> {
     let parts: Vec<&str> = data.split(';').collect();
     if parts.first() == Some(&"remove") {
         return match parts.as_slice() {
-            ["remove"] => Some(InlineImageCommand::Remove { id: None }),
+            ["remove"] => Some(InlineImageCommand::Remove(InlineImageRemove::Visible)),
             ["remove", id] if is_hex_lower(id, 32) => {
-                Some(InlineImageCommand::Remove { id: Some((*id).to_string()) })
+                Some(InlineImageCommand::Remove(InlineImageRemove::Id((*id).to_string())))
             }
             _ => None,
         };
     }
-    let (id, cols_s, rows_s, fixed) = match parts.as_slice() {
-        [id, c, r] => (*id, *c, *r, false),
-        [id, c, r, "fixed"] => (*id, *c, *r, true),
+    let (id, cols_s, rows_s, fixed, crop) = match parts.as_slice() {
+        [id, c, r] => (*id, *c, *r, false, None),
+        [id, c, r, "fixed"] => (*id, *c, *r, true, None),
+        [id, c, r, "fixed", y_part, h_part] => {
+            let y_s = y_part.strip_prefix("y=")?;
+            let h_s = h_part.strip_prefix("h=")?;
+            (*id, *c, *r, true, Some(parse_crop(y_s, h_s)?))
+        }
         _ => return None,
     };
     if !is_hex_lower(id, 32) {
@@ -500,29 +534,36 @@ pub fn parse_inline_image_command(data: &str) -> Option<InlineImageCommand> {
         cols,
         rows,
         fixed,
+        crop,
     }))
 }
 
 pub fn tile_uri(tile: &InlineImageTile) -> String {
-    if tile.fixed {
-        format!(
+    match (tile.fixed, tile.crop) {
+        (true, Some(crop)) => format!(
+            "{INLINE_IMAGE_TILE_PREFIX}{}/{}/{}/{}/{}/fixed/{}/{}",
+            tile.id, tile.row, tile.left, tile.cols, tile.rows, crop.y, crop.h
+        ),
+        (true, None) => format!(
             "{INLINE_IMAGE_TILE_PREFIX}{}/{}/{}/{}/{}/fixed",
             tile.id, tile.row, tile.left, tile.cols, tile.rows
-        )
-    } else {
-        format!(
+        ),
+        (false, _) => format!(
             "{INLINE_IMAGE_TILE_PREFIX}{}/{}/{}/{}/{}",
             tile.id, tile.row, tile.left, tile.cols, tile.rows
-        )
+        ),
     }
 }
 
 pub fn parse_tile_uri(uri: &str) -> Option<InlineImageTile> {
     let rest = uri.strip_prefix(INLINE_IMAGE_TILE_PREFIX)?;
     let parts: Vec<&str> = rest.split('/').collect();
-    let (id, row_s, left_s, cols_s, rows_s, fixed) = match parts.as_slice() {
-        [id, row, left, cols, rows] => (*id, *row, *left, *cols, *rows, false),
-        [id, row, left, cols, rows, "fixed"] => (*id, *row, *left, *cols, *rows, true),
+    let (id, row_s, left_s, cols_s, rows_s, fixed, crop) = match parts.as_slice() {
+        [id, row, left, cols, rows] => (*id, *row, *left, *cols, *rows, false, None),
+        [id, row, left, cols, rows, "fixed"] => (*id, *row, *left, *cols, *rows, true, None),
+        [id, row, left, cols, rows, "fixed", y_s, h_s] => {
+            (*id, *row, *left, *cols, *rows, true, Some(parse_crop(y_s, h_s)?))
+        }
         _ => return None,
     };
     if !is_hex_lower(id, 32) {
@@ -540,7 +581,7 @@ pub fn parse_tile_uri(uri: &str) -> Option<InlineImageTile> {
     {
         return None;
     }
-    Some(InlineImageTile { id: id.to_string(), row, left, cols, rows, fixed })
+    Some(InlineImageTile { id: id.to_string(), row, left, cols, rows, fixed, crop })
 }
 
 /// Fit an image of pixel size `(img_w, img_h)` into cell box `(box_w, box_h)` preserving aspect ratio.

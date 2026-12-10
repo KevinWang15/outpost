@@ -292,6 +292,88 @@ test('a managed Kimi terminal selects Kitty and its preview survives reconnectin
   await expect.poll(pixels).toBe(false)
 })
 
+test('Kimi main-screen Kitty images render full height after EL 2K scroll-in and stay visible in scrollback', async ({
+  page,
+}) => {
+  const session = await openSession(page, 'kimi')
+  await writeFile(join(session.rootDir, 'inline.png'), readFileSync('public/outpost-256.png'))
+  const enter = async (command: string) => {
+    await page.locator('.xterm-helper-textarea').focus()
+    await page.keyboard.type(command)
+    await page.keyboard.press('Enter')
+  }
+  const overlay = page.locator('.terminal-inline-images')
+  const bandHasPixels = (yStartFrac: number, yEndFrac: number) =>
+    overlay.evaluate(
+      (canvas, { yStartFrac, yEndFrac }) => {
+        const el = canvas as HTMLCanvasElement
+        if (!el.width || !el.height) return false
+        const y0 = Math.max(0, Math.floor(el.height * yStartFrac))
+        const y1 = Math.min(el.height, Math.ceil(el.height * yEndFrac))
+        if (y1 <= y0) return false
+        const data = el.getContext('2d')!.getImageData(0, y0, el.width, y1 - y0).data
+        for (let i = 3; i < data.length; i += 4) if (data[i]! > 0) return true
+        return false
+      },
+      { yStartFrac, yEndFrac },
+    )
+
+  await enter('show-kitty-main')
+  await expect(page.locator('.xterm-rows')).toContainText('AFTER-KIMI-MAIN')
+
+  const rowCount = await page.locator('.xterm-rows > div').count()
+  const afterRow = await page
+    .locator('.xterm-rows > div')
+    .evaluateAll(rows => rows.findIndex(row => row.textContent?.includes('AFTER-KIMI-MAIN')))
+  expect(afterRow).toBeGreaterThanOrEqual(6)
+
+  // Both top half (rows 0..2) and bottom half (rows 3..5) must render pixels without resizing.
+  await expect.poll(() => bandHasPixels((afterRow - 6) / rowCount, (afterRow - 3) / rowCount)).toBe(true)
+  await expect.poll(() => bandHasPixels((afterRow - 3) / rowCount, afterRow / rowCount)).toBe(true)
+
+  // Clicking the projected bottom half opens the full image viewer.
+  const screen = (await page.locator('.xterm-screen').boundingBox())!
+  const cellHeight = screen.height / rowCount
+  const cellWidth = screen.width / 80
+  await page.mouse.click(screen.x + 4 * cellWidth, screen.y + (afterRow - 1.5) * cellHeight)
+  const viewer = page.getByRole('dialog', { name: 'Image viewer' })
+  await expect(viewer).toContainText('256 × 256')
+  await page.keyboard.press('Escape')
+  await expect(viewer).toBeHidden()
+
+  // Push the image completely into scrollback and emit d=A (visible-only clear);
+  // scrolling up must keep showing the full image in scrollback.
+  await enter('scroll-kitty-main')
+  await expect(page.locator('.xterm-rows')).toContainText('SCROLLED-OFF-SCREEN')
+  await expect(page.locator('.xterm-rows')).not.toContainText('AFTER-KIMI-MAIN')
+  await expect.poll(() => bandHasPixels(0, 1)).toBe(false)
+
+  // Scroll up with the mouse wheel until AFTER-KIMI-MAIN and the 6-row image above it are in view.
+  await page.mouse.move(screen.x + screen.width / 2, screen.y + screen.height / 2)
+  for (let i = 0; i < 30; i++) {
+    await page.mouse.wheel(0, -600)
+    const idx = await page
+      .locator('.xterm-rows > div')
+      .evaluateAll(rows => rows.findIndex(row => row.textContent?.includes('AFTER-KIMI-MAIN')))
+    if (idx >= 10) break
+  }
+  await expect(page.locator('.xterm-rows')).toContainText('AFTER-KIMI-MAIN')
+  await expect.poll(() => bandHasPixels(0, 1)).toBe(true)
+
+  // Also verify the image in scrollback stays interactive (opens viewer on click).
+  const scrolledAfterRow = await page
+    .locator('.xterm-rows > div')
+    .evaluateAll(rows => rows.findIndex(row => row.textContent?.includes('AFTER-KIMI-MAIN')))
+  expect(scrolledAfterRow).toBeGreaterThanOrEqual(6)
+  await expect
+    .poll(() => bandHasPixels((scrolledAfterRow - 6) / rowCount, (scrolledAfterRow - 3) / rowCount))
+    .toBe(true)
+  await expect.poll(() => bandHasPixels((scrolledAfterRow - 3) / rowCount, scrolledAfterRow / rowCount)).toBe(true)
+  await page.mouse.click(screen.x + 4 * cellWidth, screen.y + (scrolledAfterRow - 1.5) * cellHeight)
+  await expect(viewer).toContainText('256 × 256')
+  await page.keyboard.press('Escape')
+})
+
 test('an uploaded page and Markdown file preview in the session file viewer', async ({ page }) => {
   await openSession(page)
   const upload = async (name: string, type: string, text: string) => {

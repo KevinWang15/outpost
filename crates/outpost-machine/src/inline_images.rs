@@ -10,7 +10,10 @@ use outpost_protocol::files::{
     image_problem, sniff_media_type, ImageMediaType, SessionFile, SessionFileSource,
     StoredMediaType, MAX_IMAGE_BYTES, TERMINAL_FILE_CHUNK,
 };
-use outpost_protocol::osc::{placement_sequence, remove_image_sequence, InlineImagePlacement};
+use outpost_protocol::osc::{
+    placement_sequence, remove_image_sequence, InlineImageCrop, InlineImagePlacement,
+    InlineImageRemove,
+};
 use outpost_vt::inline_image::{image_box, image_header};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -103,14 +106,24 @@ struct KittyUpload {
     id: String,
     cols: u16,
     rows: u16,
+    crop_y: Option<u32>,
+    crop_h: Option<u32>,
     chunks: Vec<String>,
     size: usize,
+}
+
+#[derive(Clone)]
+struct KittyStoredImage {
+    stored_id: String,
+    cols: u16,
+    rows: u16,
+    height_px: u32,
 }
 
 #[derive(Default)]
 struct KittyRewriter {
     upload: Option<KittyUpload>,
-    images: HashMap<String, (String, u16, u16)>,
+    images: HashMap<String, KittyStoredImage>,
     order: VecDeque<String>,
 }
 
@@ -122,6 +135,29 @@ impl KittyRewriter {
         }
         let n: u16 = s.parse().ok()?;
         (n > 0).then_some(n)
+    }
+
+    fn parse_px(val: Option<&str>) -> Option<u32> {
+        let s = val?;
+        if s.is_empty() || s.len() > 7 || !s.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        s.parse().ok()
+    }
+
+    fn resolve_crop(y: Option<u32>, h: Option<u32>, img_h: u32) -> Option<InlineImageCrop> {
+        if y.is_none() && h.is_none() {
+            return None;
+        }
+        let y = y.unwrap_or(0);
+        if y >= img_h {
+            return None;
+        }
+        let h = h.unwrap_or(img_h - y).min(img_h - y);
+        if h == 0 || (y == 0 && h == img_h) {
+            return None;
+        }
+        Some(InlineImageCrop { y, h })
     }
 
     fn rewrite(
@@ -150,7 +186,10 @@ impl KittyRewriter {
                         self.order.clear();
                         self.upload = None;
                     }
-                    return remove_image_sequence(None);
+                    // Per Kitty graphics protocol, both `d=a` and `d=A` delete placements visible
+                    // on the active screen; uppercase `A` additionally frees the stored Kitty IDs
+                    // while leaving images already in scrollback intact (still backed by LRU store).
+                    return remove_image_sequence(&InlineImageRemove::Visible);
                 }
                 if del == "i" || del == "I" {
                     let existing = self.images.get(id).cloned();
@@ -162,28 +201,34 @@ impl KittyRewriter {
                         }
                     }
                     return existing
-                        .map(|(stored_id, _, _)| remove_image_sequence(Some(&stored_id)))
+                        .map(|entry| remove_image_sequence(&InlineImageRemove::Id(entry.stored_id)))
                         .unwrap_or_default();
                 }
                 return String::new();
             }
             Some("p") => {
-                let Some((stored_id, prev_c, prev_r)) = self.images.get(id).cloned() else {
+                let Some(entry) = self.images.get(id).cloned() else {
                     return String::new();
                 };
                 if fields.get("C").copied() != Some("1") {
                     return String::new();
                 }
-                let cols = Self::parse_cells(fields.get("c").copied()).unwrap_or(prev_c);
-                let rows = Self::parse_cells(fields.get("r").copied()).unwrap_or(prev_r);
+                let cols = Self::parse_cells(fields.get("c").copied()).unwrap_or(entry.cols);
+                let rows = Self::parse_cells(fields.get("r").copied()).unwrap_or(entry.rows);
+                let crop = Self::resolve_crop(
+                    Self::parse_px(fields.get("y").copied()),
+                    Self::parse_px(fields.get("h").copied()),
+                    entry.height_px,
+                );
                 return format!(
                     "{}{}",
-                    remove_image_sequence(Some(&stored_id)),
+                    remove_image_sequence(&InlineImageRemove::Id(entry.stored_id.clone())),
                     placement_sequence(&InlineImagePlacement {
-                        id: stored_id,
+                        id: entry.stored_id,
                         cols,
                         rows,
                         fixed: true,
+                        crop,
                     })
                 );
             }
@@ -212,6 +257,8 @@ impl KittyRewriter {
                     id: id.to_owned(),
                     cols,
                     rows,
+                    crop_y: Self::parse_px(fields.get("y").copied()),
+                    crop_h: Self::parse_px(fields.get("h").copied()),
                     chunks: Vec::new(),
                     size: 0,
                 });
@@ -253,24 +300,32 @@ impl KittyRewriter {
         let Some(hdr) = image_header(&bytes) else {
             return String::new();
         };
-        if hdr.mime != ImageMediaType::Png || u64::from(hdr.width) * u64::from(hdr.height) > MAX_KITTY_PIXELS {
+        if hdr.mime != ImageMediaType::Png
+            || u64::from(hdr.width) * u64::from(hdr.height) > MAX_KITTY_PIXELS
+        {
             return String::new();
         }
 
+        let crop = Self::resolve_crop(finished.crop_y, finished.crop_h, hdr.height);
         let stored_id = store.add(bytes, hdr.mime, Some(&finished.id), shown_ids);
         let mut out = String::new();
-        if let Some((prev_id, _, _)) = self.images.remove(&finished.id) {
-            out.push_str(&remove_image_sequence(Some(&prev_id)));
+        if let Some(prev) = self.images.remove(&finished.id) {
+            out.push_str(&remove_image_sequence(&InlineImageRemove::Id(prev.stored_id)));
             self.order.retain(|k| k != &finished.id);
         }
-        self.images
-            .insert(finished.id.clone(), (stored_id.clone(), finished.cols, finished.rows));
+        self.images.insert(
+            finished.id.clone(),
+            KittyStoredImage {
+                stored_id: stored_id.clone(),
+                cols: finished.cols,
+                rows: finished.rows,
+                height_px: hdr.height,
+            },
+        );
         self.order.push_back(finished.id);
         while self.images.len() > MAX_KITTY_IMAGES {
-            if let Some(oldest) = self.order.pop_front()
-                && let Some((old_id, _, _)) = self.images.remove(&oldest)
-            {
-                out.push_str(&remove_image_sequence(Some(&old_id)));
+            if let Some(oldest) = self.order.pop_front() {
+                self.images.remove(&oldest);
             }
         }
         out.push_str(&placement_sequence(&InlineImagePlacement {
@@ -278,6 +333,7 @@ impl KittyRewriter {
             cols: finished.cols,
             rows: finished.rows,
             fixed: true,
+            crop,
         }));
         out
     }
@@ -455,7 +511,7 @@ fn rewrite_iterm_image(
     }
 
     let id = store.add(bytes, hdr.mime, None, shown_ids);
-    Some(InlineImagePlacement { id, cols, rows, fixed: false })
+    Some(InlineImagePlacement { id, cols, rows, fixed: false, crop: None })
 }
 
 // ============================================================================================
@@ -737,5 +793,152 @@ impl TerminalUploads {
 impl Drop for TerminalUploads {
     fn drop(&mut self) {
         self.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use outpost_protocol::osc::{parse_inline_image_command, InlineImageCommand};
+
+    fn fake_png_b64(w: u32, h: u32) -> String {
+        let mut png = vec![0u8; 24];
+        png[0..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+        png[12..16].copy_from_slice(b"IHDR");
+        png[16..20].copy_from_slice(&w.to_be_bytes());
+        png[20..24].copy_from_slice(&h.to_be_bytes());
+        STANDARD.encode(png)
+    }
+
+    fn parse_osc_commands(out: &str) -> Vec<InlineImageCommand> {
+        out.split("\x1b]7502;")
+            .skip(1)
+            .filter_map(|part| part.split('\x07').next())
+            .filter_map(parse_inline_image_command)
+            .collect()
+    }
+
+    #[test]
+    fn kitty_rewriter_preserves_crop_and_kitty_delete_scopes() {
+        let mut rewriter = InlineImageRewriter::default();
+        let mut store = InlineImageStore::default();
+        let b64 = fake_png_b64(180, 144);
+
+        // Transmit with vertical crop y=36,h=72.
+        let out = rewriter.rewrite(
+            &format!("\x1b_Ga=T,f=100,q=2,C=1,c=10,r=4,y=36,h=72,i=7;{b64}\x1b\\"),
+            80,
+            24,
+            &mut store,
+            HashSet::new,
+        );
+        let cmds = parse_osc_commands(&out);
+        let stored_id = match cmds.as_slice() {
+            [InlineImageCommand::Place(p)] => {
+                assert_eq!(p.cols, 10);
+                assert_eq!(p.rows, 4);
+                assert!(p.fixed);
+                assert_eq!(p.crop, Some(InlineImageCrop { y: 36, h: 72 }));
+                p.id.clone()
+            }
+            other => panic!("unexpected commands: {other:?}"),
+        };
+
+        // d=a emits Visible removal and retains Kitty ID for a=p with updated crop.
+        let del_a = rewriter.rewrite("\x1b_Ga=d,d=a,q=2\x1b\\", 80, 24, &mut store, HashSet::new);
+        assert_eq!(
+            parse_osc_commands(&del_a),
+            vec![InlineImageCommand::Remove(InlineImageRemove::Visible)]
+        );
+        let re_place = rewriter.rewrite(
+            "\x1b_Ga=p,q=2,C=1,i=7,c=10,r=2,y=72,h=72\x1b\\",
+            80,
+            24,
+            &mut store,
+            HashSet::new,
+        );
+        assert_eq!(
+            parse_osc_commands(&re_place),
+            vec![
+                InlineImageCommand::Remove(InlineImageRemove::Id(stored_id.clone())),
+                InlineImageCommand::Place(InlineImagePlacement {
+                    id: stored_id.clone(),
+                    cols: 10,
+                    rows: 2,
+                    fixed: true,
+                    crop: Some(InlineImageCrop { y: 72, h: 72 }),
+                }),
+            ]
+        );
+
+        // Full-height crop y=0,h=144 normalizes to None.
+        let full = rewriter.rewrite(
+            "\x1b_Ga=p,q=2,C=1,i=7,c=10,r=4,y=0,h=144\x1b\\",
+            80,
+            24,
+            &mut store,
+            HashSet::new,
+        );
+        assert_eq!(
+            parse_osc_commands(&full),
+            vec![
+                InlineImageCommand::Remove(InlineImageRemove::Id(stored_id.clone())),
+                InlineImageCommand::Place(InlineImagePlacement {
+                    id: stored_id.clone(),
+                    cols: 10,
+                    rows: 4,
+                    fixed: true,
+                    crop: None,
+                }),
+            ]
+        );
+
+        // d=A emits Visible removal (preserving scrollback) and forgets Kitty ID so a=p is a no-op.
+        let del_big_a =
+            rewriter.rewrite("\x1b_Ga=d,d=A,q=2\x1b\\", 80, 24, &mut store, HashSet::new);
+        assert_eq!(
+            parse_osc_commands(&del_big_a),
+            vec![InlineImageCommand::Remove(InlineImageRemove::Visible)]
+        );
+        let after_big_a = rewriter.rewrite(
+            "\x1b_Ga=p,q=2,C=1,i=7,c=10,r=4\x1b\\",
+            80,
+            24,
+            &mut store,
+            HashSet::new,
+        );
+        assert!(parse_osc_commands(&after_big_a).is_empty());
+
+        // d=i removes by ID while retaining Kitty ID; d=I removes by ID and forgets Kitty ID.
+        let out2 = rewriter.rewrite(
+            &format!("\x1b_Ga=T,f=100,q=2,C=1,c=8,r=3,i=9;{b64}\x1b\\"),
+            80,
+            24,
+            &mut store,
+            HashSet::new,
+        );
+        let stored_id2 = match parse_osc_commands(&out2).as_slice() {
+            [InlineImageCommand::Place(p)] => p.id.clone(),
+            other => panic!("unexpected commands: {other:?}"),
+        };
+        let del_i =
+            rewriter.rewrite("\x1b_Ga=d,d=i,i=9,q=2\x1b\\", 80, 24, &mut store, HashSet::new);
+        assert_eq!(
+            parse_osc_commands(&del_i),
+            vec![InlineImageCommand::Remove(InlineImageRemove::Id(stored_id2.clone()))]
+        );
+        let still_there =
+            rewriter.rewrite("\x1b_Ga=p,q=2,C=1,i=9,c=8,r=3\x1b\\", 80, 24, &mut store, HashSet::new);
+        assert_eq!(parse_osc_commands(&still_there).len(), 2);
+
+        let del_big_i =
+            rewriter.rewrite("\x1b_Ga=d,d=I,i=9,q=2\x1b\\", 80, 24, &mut store, HashSet::new);
+        assert_eq!(
+            parse_osc_commands(&del_big_i),
+            vec![InlineImageCommand::Remove(InlineImageRemove::Id(stored_id2))]
+        );
+        let gone =
+            rewriter.rewrite("\x1b_Ga=p,q=2,C=1,i=9,c=8,r=3\x1b\\", 80, 24, &mut store, HashSet::new);
+        assert!(parse_osc_commands(&gone).is_empty());
     }
 }

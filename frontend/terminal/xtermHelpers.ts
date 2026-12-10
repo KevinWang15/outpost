@@ -1,5 +1,11 @@
 import type { Terminal } from '@xterm/xterm'
-import { parseTileUri, tileUri, type ImageTile, type InlinePlacement } from '../../shared/inlineImages'
+import {
+  parseTileUri,
+  tileUri,
+  type ImageTile,
+  type InlineImageRemove,
+  type InlinePlacement,
+} from '../../shared/inlineImages'
 
 interface XtermExtendedAttr {
   _ext: number
@@ -159,7 +165,8 @@ export function placeImage(terminal: Terminal, placement: InlinePlacement) {
     const line = buffer.lines.get(buffer.ybase + y)
     const tile: ImageTile = { ...placement, row, left }
     const uri = tileUri(tile)
-    const id = `outpost-image-${placement.id}-${row}-${left}${placement.fixed ? '-fixed' : ''}`
+    const cropSuffix = placement.fixed && placement.crop ? `-${placement.crop.y}-${placement.crop.h}` : ''
+    const id = `outpost-image-${placement.id}-${row}-${left}${placement.fixed ? '-fixed' : ''}${cropSuffix}`
     const link = c._oscLinkService.registerLink({ id, uri })
     if (y !== buffer.y) c._oscLinkService.addLineToLink(link, buffer.ybase + y)
     for (let x = left; x < left + cols; x++) {
@@ -176,16 +183,30 @@ export function placeImage(terminal: Terminal, placement: InlinePlacement) {
   if (!placement.fixed) buffer.x = left
 }
 
-/** Remove fixed (Kitty) preview tiles from the active screen, preserving underlying text & styling. */
-export function removeImages(terminal: Terminal, id?: string) {
+/** Remove fixed (Kitty) preview tiles according to Kitty deletion scope, preserving underlying text & styling. */
+export function removeImages(terminal: Terminal, remove: InlineImageRemove) {
   const c = core(terminal)
   const buffer = c._bufferService.buffers.active
-  const links = c._oscLinkService._dataByLinkId
-  for (let row = 0; row < terminal.rows; row++) {
-    const line = buffer.lines.get(buffer.ybase + row)
+  const links = imageLinks(terminal)
+  if (!links.size) return
+  let maxFixedRows = 1
+  for (const tile of links.values()) {
+    if (tile.fixed && tile.rows > maxFixedRows) maxFixedRows = tile.rows
+  }
+  const startLine = remove.scope === 'visible' ? Math.max(0, buffer.ybase - (maxFixedRows - 1)) : 0
+  const endLineExcl =
+    remove.scope === 'visible' ? Math.min(buffer.lines.length, buffer.ybase + terminal.rows) : buffer.lines.length
+  for (let lineIdx = startLine; lineIdx < endLineExcl; lineIdx++) {
+    const line = buffer.lines.get(lineIdx)
+    if (!line) continue
     for (const [key, attr] of Object.entries(line._extendedAttrs)) {
-      const uri = links.get(attr?.urlId)?.data.uri
-      if (!uri?.startsWith(`outpost-image:${id ? `${id}/` : ''}`) || !uri.endsWith('/fixed')) continue
+      const tile = attr ? links.get(attr.urlId) : undefined
+      if (!tile?.fixed) continue
+      if (remove.scope === 'id' && tile.id !== remove.id) continue
+      if (remove.scope === 'visible' && lineIdx < buffer.ybase) {
+        const bottomExcl = lineIdx + (tile.rows - tile.row)
+        if (bottomExcl <= buffer.ybase) continue
+      }
       const x = Number(key)
       const replacement = attr.clone()
       replacement.urlId = 0
@@ -194,7 +215,9 @@ export function removeImages(terminal: Terminal, id?: string) {
         delete line._extendedAttrs[x]
         line._data[x * 3 + 2] &= ~hasExtended
       }
-      c._inputHandler._dirtyRowTracker.markDirty(row)
+      if (lineIdx >= buffer.ybase && lineIdx < buffer.ybase + terminal.rows) {
+        c._inputHandler._dirtyRowTracker.markDirty(lineIdx - buffer.ybase)
+      }
     }
   }
 }
@@ -209,20 +232,140 @@ export function imageLinks(terminal: Terminal) {
   return tiles
 }
 
-/** Adjacent runs of image tiles on a single viewport row. */
-export function rowImageTiles(terminal: Terminal, row: number, links: Map<number, ImageTile>) {
+export interface ViewportImageRun {
+  row: number
+  tile: ImageTile
+  start: number
+  end: number
+}
+
+interface FixedProjection {
+  id: string
+  anchorLine: number
+  left: number
+  cols: number
+  rows: number
+  crop?: ImageTile['crop']
+  minTileRow: number
+}
+
+function sameTile(a: ImageTile, b: ImageTile): boolean {
+  return (
+    a.id === b.id &&
+    a.row === b.row &&
+    a.left === b.left &&
+    a.cols === b.cols &&
+    a.rows === b.rows &&
+    Boolean(a.fixed) === Boolean(b.fixed) &&
+    a.crop?.y === b.crop?.y &&
+    a.crop?.h === b.crop?.h
+  )
+}
+
+/** Visible inline image tile runs across the current viewport (including scrollback).
+ * Fixed (Kitty) placements extend downward from their topmost surviving tile row onto blank
+ * default cells so EL 2K redraws and bottom-edge scroll-ins render completely without covering
+ * non-blank text or colored overlays. */
+export function viewportImageRuns(terminal: Terminal, links: Map<number, ImageTile>): ViewportImageRun[] {
+  if (!links.size) return []
   const buffer = core(terminal)._bufferService.buffers.active
-  const line = buffer.lines.get(buffer.ydisp + row)
-  const runs: { tile: ImageTile; start: number; end: number }[] = []
-  if (!line) return runs
-  for (const [key, attr] of Object.entries(line._extendedAttrs)) {
-    const x = Number(key)
-    if (x >= terminal.cols || !(line._data[x * 3 + 2] & hasExtended)) continue
-    const tile = attr && links.get(attr.urlId)
-    if (!tile || (tile.fixed && buffer.ybase !== buffer.ydisp)) continue
-    const last = runs.at(-1)
-    if (last && last.tile === tile && last.end === x) last.end = x + 1
-    else runs.push({ tile, start: x, end: x + 1 })
+  const publicBuffer = terminal.buffer.active
+  const scratchCell = publicBuffer.getNullCell()
+  const viewTop = buffer.ydisp
+  const viewEndExcl = Math.min(buffer.lines.length, viewTop + terminal.rows)
+
+  let maxFixedRows = 0
+  for (const tile of links.values()) {
+    if (tile.fixed && tile.rows > maxFixedRows) maxFixedRows = tile.rows
+  }
+  const projections: FixedProjection[] = []
+  if (maxFixedRows > 0) {
+    const scanStart = Math.max(0, viewTop - (maxFixedRows - 1))
+    const byKey = new Map<string, FixedProjection>()
+    for (let lineIdx = scanStart; lineIdx < viewEndExcl; lineIdx++) {
+      const line = buffer.lines.get(lineIdx)
+      if (!line) continue
+      for (const [key, attr] of Object.entries(line._extendedAttrs)) {
+        const x = Number(key)
+        if (x >= terminal.cols || !(line._data[x * 3 + 2] & hasExtended)) continue
+        const tile = attr && links.get(attr.urlId)
+        if (!tile?.fixed) continue
+        const anchorLine = lineIdx - tile.row
+        if (anchorLine + tile.rows <= viewTop) continue
+        const mapKey = `${tile.id}/${anchorLine}/${tile.left}/${tile.cols}/${tile.rows}/${tile.crop?.y ?? ''}/${tile.crop?.h ?? ''}`
+        const existing = byKey.get(mapKey)
+        if (existing) {
+          if (tile.row < existing.minTileRow) existing.minTileRow = tile.row
+        } else {
+          byKey.set(mapKey, {
+            id: tile.id,
+            anchorLine,
+            left: tile.left,
+            cols: tile.cols,
+            rows: tile.rows,
+            crop: tile.crop,
+            minTileRow: tile.row,
+          })
+        }
+      }
+    }
+    projections.push(...byKey.values())
+    projections.sort((a, b) => b.anchorLine - a.anchorLine || b.left - a.left)
+  }
+
+  const runs: ViewportImageRun[] = []
+  for (let row = 0; row < terminal.rows; row++) {
+    const lineIdx = viewTop + row
+    const line = buffer.lines.get(lineIdx)
+    if (!line) continue
+    const rowProjs = projections.filter(
+      proj => lineIdx >= proj.anchorLine + proj.minTileRow && lineIdx < proj.anchorLine + proj.rows,
+    )
+    const explicitByCol = new Map<number, ImageTile>()
+    for (const [key, attr] of Object.entries(line._extendedAttrs)) {
+      const x = Number(key)
+      if (x >= terminal.cols || !(line._data[x * 3 + 2] & hasExtended)) continue
+      const tile = attr && links.get(attr.urlId)
+      if (tile) explicitByCol.set(x, tile)
+    }
+    if (!explicitByCol.size && !rowProjs.length) continue
+    const publicLine = rowProjs.length ? publicBuffer.getLine(lineIdx) : undefined
+    for (let x = 0; x < terminal.cols; x++) {
+      let tile = explicitByCol.get(x)
+      if (!tile && rowProjs.length) {
+        const hasLink = Boolean(line._data[x * 3 + 2] & hasExtended && line._extendedAttrs[x]?.urlId)
+        if (!hasLink) {
+          const cell = publicLine?.getCell(x, scratchCell)
+          const ch = cell ? cell.getChars() : ''
+          const blank =
+            !cell ||
+            ((ch === '' || ch === ' ' || ch === '\t') &&
+              cell.getWidth() !== 0 &&
+              cell.isBgDefault() &&
+              !cell.isInverse() &&
+              !cell.isUnderline() &&
+              !cell.isStrikethrough())
+          if (blank) {
+            const match = rowProjs.find(proj => x >= proj.left && x < proj.left + proj.cols)
+            if (match) {
+              tile = {
+                id: match.id,
+                row: lineIdx - match.anchorLine,
+                left: match.left,
+                cols: match.cols,
+                rows: match.rows,
+                fixed: true,
+                ...(match.crop ? { crop: match.crop } : {}),
+              }
+            }
+          }
+        }
+      }
+      if (!tile) continue
+      const last = runs.at(-1)
+      if (last && last.row === row && last.end === x && sameTile(last.tile, tile)) last.end = x + 1
+      else runs.push({ row, tile, start: x, end: x + 1 })
+    }
   }
   return runs
 }

@@ -394,6 +394,18 @@ while True:
             print('\x1b[?1049h\x1b[2;1H' + ''.join(frames) + '\x1b[6;1H[Image #1]', end='', flush=True)
         if received(b'hide-kitty\r') or received(b'hide-kitty\n'):
             print('\x1b_Ga=d,d=I,i=19,q=2\x1b\\\x1b[6;1H\x1b[2KREMOVED', end='', flush=True)
+        if received(b'show-kitty-main\r') or received(b'show-kitty-main\n'):
+            # Reproduces Kimi TuiMainScreen: C=1 Kitty placement near bottom of main screen where
+            # only 2 of 6 rows fit initially, followed by EL 2K + indented placeholder rows.
+            data = base64.b64encode(Path('inline.png').read_bytes()).decode()
+            chunks = [data[i : i + 4096] for i in range(0, len(data), 4096)]
+            frames = [f'\x1b_Gm={int(i < len(chunks) - 1)},q=2;{chunk}\x1b\\' for i, chunk in enumerate(chunks)]
+            frames[0] = frames[0].replace('m=', 'a=T,f=100,c=12,r=6,i=29,C=1,m=', 1)
+            tail = ''.join('\r\n\x1b[2K  \x1b[0m' for _ in range(5))
+            print('\x1b[200;1H\x1b[1A  ' + ''.join(frames) + tail + '\r\nAFTER-KIMI-MAIN', end='', flush=True)
+        if received(b'scroll-kitty-main\r') or received(b'scroll-kitty-main\n'):
+            filler = ''.join(f'\r\nSCROLL-LINE-{i:02d}' for i in range(1, 81))
+            print(filler + '\x1b_Ga=d,d=A,q=2\x1b\\\r\nSCROLLED-OFF-SCREEN', end='', flush=True)
         if received(b'ring-bell\r') or received(b'ring-bell\n'):
             print('\x07', end='', flush=True)
         if received(b'OUTPOST_KEYS_END'):

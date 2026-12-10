@@ -2,6 +2,7 @@ import {
   CalendarClock,
   GitFork,
   History,
+  ListTodo,
   MessageSquarePlus,
   MessagesSquare,
   Pencil,
@@ -21,6 +22,7 @@ export interface SessionActions {
   /** Chat only: a fresh conversation in the running chat. */
   newConversation?: { onSelect: () => void; disabled: boolean }
   conversations: () => void
+  todo?: () => void
   edit: () => void
   fork: () => void
   schedule?: () => void
@@ -46,6 +48,7 @@ export function SessionMenu({ session, label, actions }: { session: Session; lab
     items.push({ label: 'New conversation', icon: <MessageSquarePlus size={14} />, ...actions.newConversation })
   items.push(
     { label: 'Conversations', icon: <History size={14} />, onSelect: actions.conversations },
+    ...(actions.todo ? [{ label: 'Session TODO', icon: <ListTodo size={14} />, onSelect: actions.todo }] : []),
     { label: 'Edit session', icon: <Pencil size={14} />, onSelect: actions.edit },
     { label: 'Fork', icon: <GitFork size={14} />, onSelect: actions.fork },
     ...(actions.schedule

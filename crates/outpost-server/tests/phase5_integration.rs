@@ -855,3 +855,177 @@ async fn live_rust_server_and_machine_outbound_terminal_streaming_files_and_prev
     state.close().await;
     let _ = server_handle.await;
 }
+
+#[tokio::test]
+async fn session_todo_web_and_desktop_routes_work() {
+    let tmp = tempfile::tempdir().unwrap();
+    let deployment = Arc::new(
+        Deployment::open_local(tmp.path().join("data"), None, true, Some("todo-box")).unwrap(),
+    );
+    let state = AppState::new(AppOptions {
+        deployment,
+        env: std::env::vars().collect(),
+        trust_proxy: TrustProxy::default(),
+        multiplex: false,
+        client_dir: None,
+        start_initial_local_setup: false,
+    })
+    .await
+    .unwrap();
+    let (addr, server_handle) = spawn_server(state.clone()).await;
+    let base = format!("http://{addr}");
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+
+    // Local deployment seeds a target; fetch its ID.
+    let targets: Value = http
+        .get(format!("{base}/api/targets"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let target_id = targets[0]["id"].as_str().unwrap().to_owned();
+    let session_id = "22222222-2222-4222-8222-222222222222";
+
+    // Invalid session ID is rejected cleanly.
+    let bad = http
+        .get(format!("{base}/api/targets/{target_id}/sessions/not-a-uuid/todo"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+
+    // Initial GET returns empty scratchpad & prompts.
+    let initial: Value = http
+        .get(format!("{base}/api/targets/{target_id}/sessions/{session_id}/todo"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(initial["scratchpad"], "");
+    assert_eq!(initial["prompts"], json!([]));
+
+    // PUT via Web route validates & persists.
+    let dup_err = http
+        .put(format!("{base}/api/targets/{target_id}/sessions/{session_id}/todo"))
+        .header("x-outpost-request", "1")
+        .json(&json!({
+            "scratchpad": "",
+            "prompts": [
+                { "id": "dup", "text": "one" },
+                { "id": "dup", "text": "two" }
+            ]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(dup_err.status(), StatusCode::BAD_REQUEST);
+
+    let saved: Value = http
+        .put(format!("{base}/api/targets/{target_id}/sessions/{session_id}/todo"))
+        .header("x-outpost-request", "1")
+        .json(&json!({
+            "scratchpad": "Keep migrations idempotent",
+            "prompts": [
+                { "id": "p-1", "text": "Run tests" },
+                { "id": "p-2", "text": "Check diff\nSummarize" }
+            ]
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(saved["scratchpad"], "Keep migrations idempotent");
+    assert_eq!(saved["prompts"].as_array().unwrap().len(), 2);
+    assert!(saved["updatedAt"].as_str().is_some());
+
+    // Exchange Desktop PKCE token and read/write the same session TODO via /api/desktop/*.
+    let verifier = random_token_b64url();
+    let challenge = sha256_b64url(verifier.as_bytes());
+    let auth_state = random_token_b64url();
+    let started: Value = http
+        .post(format!("{base}/api/desktop/authorizations"))
+        .header("x-outpost-request", "1")
+        .json(&json!({ "challenge": challenge, "state": auth_state }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let req_id = started["requestId"].as_str().unwrap();
+    let approved: Value = http
+        .post(format!("{base}/api/desktop/authorizations/{req_id}"))
+        .header("x-outpost-request", "1")
+        .json(&json!({ "allow": true, "accountId": "local" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let callback = approved["callback"].as_str().unwrap();
+    let code = callback
+        .strip_prefix(&format!("outpost://login/{auth_state}/"))
+        .unwrap();
+    let token_resp: Value = http
+        .post(format!("{base}/api/desktop/token"))
+        .header("x-outpost-request", "1")
+        .json(&json!({ "code": code, "verifier": verifier }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let bearer = token_resp["token"].as_str().unwrap();
+
+    let desktop_get: Value = http
+        .get(format!("{base}/api/desktop/targets/{target_id}/sessions/{session_id}/todo"))
+        .bearer_auth(bearer)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(desktop_get["scratchpad"], "Keep migrations idempotent");
+    assert_eq!(desktop_get["prompts"][1]["text"], "Check diff\nSummarize");
+
+    let desktop_put: Value = http
+        .put(format!("{base}/api/desktop/targets/{target_id}/sessions/{session_id}/todo"))
+        .bearer_auth(bearer)
+        .header("x-outpost-request", "1")
+        .json(&json!({
+            "scratchpad": "Updated from Desktop",
+            "prompts": [{ "id": "p-2", "text": "Check diff\nSummarize" }]
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(desktop_put["scratchpad"], "Updated from Desktop");
+    assert_eq!(desktop_put["prompts"].as_array().unwrap().len(), 1);
+
+    // Web sees the Desktop update immediately.
+    let web_after: Value = http
+        .get(format!("{base}/api/targets/{target_id}/sessions/{session_id}/todo"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(web_after["scratchpad"], "Updated from Desktop");
+    assert_eq!(web_after["prompts"].as_array().unwrap().len(), 1);
+
+    state.close().await;
+    let _ = server_handle.await;
+}

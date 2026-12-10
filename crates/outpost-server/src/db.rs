@@ -10,6 +10,7 @@
 use crate::error::{ServerError, ServerResult};
 use crate::signed::{now_iso, now_ms};
 use outpost_protocol::auth::AccountUser;
+use outpost_protocol::session::{SessionTodo, SessionTodoInput, SessionTodoPrompt};
 use outpost_protocol::target::{ExecutionEnvironment, Target};
 use parking_lot::Mutex;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
@@ -227,6 +228,17 @@ CREATE TABLE IF NOT EXISTS webhooks (
     updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_webhooks_user ON webhooks(user_id);
+
+CREATE TABLE IF NOT EXISTS session_todos (
+    user_id TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    scratchpad TEXT NOT NULL DEFAULT '',
+    prompts_json TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, target_id, session_id)
+);
+CREATE INDEX IF NOT EXISTS idx_session_todos_target ON session_todos(user_id, target_id);
 "#;
 
 #[derive(Debug, Clone)]
@@ -1063,6 +1075,10 @@ impl ServerDb {
                 )?;
             }
             tx.execute(
+                "DELETE FROM session_todos WHERE user_id = ?1 AND target_id = ?2",
+                params![user_id, target_id],
+            )?;
+            tx.execute(
                 "DELETE FROM targets WHERE user_id = ?1 AND id = ?2",
                 params![user_id, target_id],
             )?;
@@ -1178,6 +1194,92 @@ impl ServerDb {
         })
         .await
     }
+
+    // -------------------------------------------------------------------------
+    // Session TODO (per-session scratch pad + pending prompts)
+    // -------------------------------------------------------------------------
+
+    pub async fn get_session_todo(
+        &self,
+        user_id: String,
+        target_id: String,
+        session_id: String,
+    ) -> ServerResult<SessionTodo> {
+        self.read(move |c| {
+            let row: Option<(String, String, String)> = c
+                .query_row(
+                    "SELECT scratchpad, prompts_json, updated_at
+                     FROM session_todos
+                     WHERE user_id = ?1 AND target_id = ?2 AND session_id = ?3",
+                    params![user_id, target_id, session_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            let Some((scratchpad, prompts_json, updated_at)) = row else {
+                return Ok(SessionTodo::default());
+            };
+            let prompts: Vec<SessionTodoPrompt> =
+                serde_json::from_str(&prompts_json).unwrap_or_default();
+            Ok(SessionTodo {
+                scratchpad,
+                prompts,
+                updated_at: Some(updated_at),
+            })
+        })
+        .await
+    }
+
+    pub async fn put_session_todo(
+        &self,
+        user_id: String,
+        target_id: String,
+        session_id: String,
+        input: SessionTodoInput,
+    ) -> ServerResult<SessionTodo> {
+        input.validate().map_err(ServerError::from)?;
+        self.write(move |c| {
+            if input.scratchpad.is_empty() && input.prompts.is_empty() {
+                c.execute(
+                    "DELETE FROM session_todos WHERE user_id = ?1 AND target_id = ?2 AND session_id = ?3",
+                    params![user_id, target_id, session_id],
+                )?;
+                return Ok(SessionTodo::default());
+            }
+            let prompts_json = serde_json::to_string(&input.prompts)?;
+            let updated_at = now_iso();
+            c.execute(
+                "INSERT INTO session_todos (user_id, target_id, session_id, scratchpad, prompts_json, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(user_id, target_id, session_id) DO UPDATE SET
+                    scratchpad = excluded.scratchpad,
+                    prompts_json = excluded.prompts_json,
+                    updated_at = excluded.updated_at",
+                params![user_id, target_id, session_id, input.scratchpad, prompts_json, updated_at],
+            )?;
+            Ok(SessionTodo {
+                scratchpad: input.scratchpad,
+                prompts: input.prompts,
+                updated_at: Some(updated_at),
+            })
+        })
+        .await
+    }
+
+    pub async fn delete_session_todo(
+        &self,
+        user_id: String,
+        target_id: String,
+        session_id: String,
+    ) -> ServerResult<()> {
+        self.write(move |c| {
+            c.execute(
+                "DELETE FROM session_todos WHERE user_id = ?1 AND target_id = ?2 AND session_id = ?3",
+                params![user_id, target_id, session_id],
+            )?;
+            Ok(())
+        })
+        .await
+    }
 }
 
 pub fn hex_lower(bytes: &[u8]) -> String {
@@ -1237,5 +1339,63 @@ mod tests {
         let new_id = new_local.id().to_owned();
         db.add_target("local".into(), new_local).await.unwrap();
         assert_eq!(db.local_node_id("local".into(), new_id).await.unwrap(), original_id);
+    }
+
+    #[tokio::test]
+    async fn session_todo_crud_and_target_cleanup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = ServerDb::open(tmp.path()).unwrap();
+        let target = Target::Local {
+            id: Uuid::new_v4().to_string(),
+            name: "Dev box".into(),
+            created_at: now_iso(),
+            environment: None,
+        };
+        let target_id = target.id().to_owned();
+        let session_id = Uuid::new_v4().to_string();
+        db.add_target("local".into(), target).await.unwrap();
+
+        let empty = db
+            .get_session_todo("local".into(), target_id.clone(), session_id.clone())
+            .await
+            .unwrap();
+        assert!(empty.scratchpad.is_empty());
+        assert!(empty.prompts.is_empty());
+        assert!(empty.updated_at.is_none());
+
+        let saved = db
+            .put_session_todo(
+                "local".into(),
+                target_id.clone(),
+                session_id.clone(),
+                SessionTodoInput {
+                    scratchpad: "Remember to update docs".into(),
+                    prompts: vec![
+                        SessionTodoPrompt { id: "p1".into(), text: "Write unit tests".into() },
+                        SessionTodoPrompt { id: "p2".into(), text: "Run clippy\nFix warnings".into() },
+                    ],
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(saved.scratchpad, "Remember to update docs");
+        assert_eq!(saved.prompts.len(), 2);
+        assert!(saved.updated_at.is_some());
+
+        let loaded = db
+            .get_session_todo("local".into(), target_id.clone(), session_id.clone())
+            .await
+            .unwrap();
+        assert_eq!(loaded, saved);
+
+        // Removing the target cleans up associated session TODOs.
+        db.remove_target("local".into(), target_id.clone()).await.unwrap();
+        let after_remove = db
+            .get_session_todo("local".into(), target_id, session_id)
+            .await
+            .unwrap();
+        assert!(after_remove.scratchpad.is_empty());
+        assert!(after_remove.prompts.is_empty());
+        assert!(after_remove.updated_at.is_none());
     }
 }

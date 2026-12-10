@@ -14,6 +14,7 @@ mod providers;
 mod session_form;
 mod settings;
 mod shortcuts;
+mod todo;
 mod ui;
 mod uploads;
 #[cfg(feature = "ui-tests")]
@@ -232,6 +233,7 @@ pub struct Workspace {
     form: SessionForm,
     proxies: proxies::ProxyManager,
     providers: providers::ProviderManager,
+    todo: todo::SessionTodoState,
     picker: PickerState,
     files: FilesState,
     /// How far each pane's session files button was dragged from its corner, for
@@ -405,6 +407,7 @@ impl Workspace {
         let form = SessionForm::new(w, cx);
         let proxies = proxies::ProxyManager::new(cx);
         let providers = providers::ProviderManager::new(cx);
+        let todo = todo::SessionTodoState::new(cx);
         Self {
             watches: HashMap::new(),
             drag: DragState::default(),
@@ -459,6 +462,7 @@ impl Workspace {
             form,
             proxies,
             providers,
+            todo,
             picker: PickerState {
                 index: 0,
                 scroll: ScrollHandle::new(),
@@ -523,6 +527,11 @@ impl Workspace {
         }
         self.message.clear();
         self.overlay = None;
+        if self.page != Page::Terminal && self.todo.open {
+            self.flush_session_todo(cx);
+            self.todo.open = false;
+            self.todo.pane = None;
+        }
         self.files.preview_id = None;
         self.set_preview(None);
         self.form.close_all(cx);
@@ -1105,6 +1114,9 @@ impl Workspace {
     }
 
     fn request_window_close(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.todo.open {
+            self.flush_session_todo(cx);
+        }
         if self.panes.is_empty() {
             return true;
         }
@@ -1440,6 +1452,10 @@ impl Workspace {
         }
         if self.find.pane == Some(id) {
             self.find.pane = None;
+        }
+        if self.todo.pane == Some(id) {
+            self.todo.open = false;
+            self.todo.pane = None;
         }
         if self.toast.as_ref().is_some_and(|t| t.pane == Some(id)) {
             self.toast = None;
@@ -2083,7 +2099,8 @@ impl Render for Workspace {
                     .overflow_hidden()
                     .bg(rgb(BG))
                     .child(body)
-                    .children(self.picker_overlay(cx)),
+                    .children(self.picker_overlay(cx))
+                    .children(self.session_todo_overlay(cx)),
             )
             .child(self.context_menu_overlay(cx))
             .child(self.tab_context_menu_overlay(cx))
@@ -2201,6 +2218,13 @@ impl Render for Workspace {
             .on_action(cx.listener(|s, _: &crate::menu::ComposeMessage, w, cx| {
                 if s.active().is_some() {
                     s.show(Page::Compose, w, cx);
+                }
+            }))
+            .on_action(cx.listener(|s, _: &crate::menu::ManageSessionTodo, w, cx| {
+                if let Some(id) = s.tabs.get(s.current).map(|t| t.active)
+                    && s.is_managed(id, cx)
+                {
+                    s.open_session_todo(id, w, cx);
                 }
             }))
             .on_action(cx.listener(|s, _: &crate::menu::ClearScreen, _, cx| {

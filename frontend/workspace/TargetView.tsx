@@ -28,6 +28,7 @@ import { useProviders } from './useProviders'
 import SessionDialog from './SessionDialog'
 import { DeleteConfirm, StopConfirm } from './SessionMenu'
 import SessionSettingsDialog from './SessionSettingsDialog'
+import { SessionTodoDialog } from './SessionTodo'
 import SessionTable from './SessionTable'
 import SoftwarePanel from './SoftwarePanel'
 import MachineInstall from './MachineInstall'
@@ -40,7 +41,7 @@ import { sessionCreationOptions } from '../../shared/sessionCreation'
 
 type Panel =
   | { kind: 'session' }
-  | { kind: 'fork' | 'settings' | 'conversations' | 'stop' | 'delete'; session: Session }
+  | { kind: 'fork' | 'settings' | 'conversations' | 'todo' | 'stop' | 'delete'; session: Session }
   | { kind: 'edit' }
   | { kind: 'remove' }
 
@@ -194,6 +195,7 @@ export default function TargetView({
             actionsFor={session => ({
               ...(opensInChat(session) ? { terminal: () => connect(session) } : { chat: () => inChat(session) }),
               conversations: () => setPanel({ kind: 'conversations', session }),
+              todo: () => setPanel({ kind: 'todo', session }),
               edit: () => setPanel({ kind: 'settings', session }),
               fork: () => setPanel({ kind: 'fork', session }),
               schedule: () => inChat(session, { schedule: true }),
@@ -280,6 +282,14 @@ export default function TargetView({
             await api<Session>(`${sessionPath(panel.session)}/conversations`, 'POST', {})
             await refresh()
           }}
+        />
+      )}
+      {panel?.kind === 'todo' && (
+        <SessionTodoDialog
+          targetId={target.id}
+          sessionId={panel.session.id}
+          sessionName={`${panel.session.name} · ${target.name}`}
+          onClose={close}
         />
       )}
       {connectFlow.connection && (

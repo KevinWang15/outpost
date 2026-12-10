@@ -26,7 +26,7 @@ use outpost_protocol::harness::preview_start_command;
 use outpost_protocol::logs::{LogDetailValue, LogKind};
 use outpost_protocol::provider::{is_provider_id, ProviderInput};
 use outpost_protocol::proxy::{is_proxy_id, ProxyInput, ProxyType, DEFAULT_NO_PROXY};
-use outpost_protocol::session::{SessionInput, SessionUpdate};
+use outpost_protocol::session::{SessionInput, SessionTodo, SessionTodoInput, SessionUpdate};
 use outpost_protocol::target::{Installation, InstallationStatus, Target};
 use outpost_protocol::validate::{is_uuid_lower, server_origin};
 use serde::Deserialize;
@@ -103,6 +103,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/desktop/targets/{target_id}/sessions/{session_id}/connect",
             post(connect_desktop_session),
+        )
+        .route(
+            "/api/desktop/targets/{target_id}/sessions/{session_id}/todo",
+            get(get_desktop_session_todo).put(put_desktop_session_todo),
         )
 }
 
@@ -960,6 +964,60 @@ async fn connect_desktop_session(
             token: launch.token,
             title,
         }))
+    }
+    .await;
+    respond(&state, res)
+}
+
+async fn get_desktop_session_todo(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((target_id, session_id)): Path<(String, String)>,
+) -> Response {
+    let res: ServerResult<Json<SessionTodo>> = async {
+        if !is_uuid_lower(&session_id) {
+            return Err(ServerError::bad_request("Invalid session ID."));
+        }
+        let (owner, ctx) = app_context(&state, &headers, &target_id).await?;
+        let todo = state
+            .deployment
+            .db
+            .get_session_todo(
+                ctx.owner.user_id.clone(),
+                ctx.target.id().to_owned(),
+                session_id,
+            )
+            .await?;
+        ensure_app_active(&state, &owner)?;
+        Ok(Json(todo))
+    }
+    .await;
+    respond(&state, res)
+}
+
+async fn put_desktop_session_todo(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((target_id, session_id)): Path<(String, String)>,
+    Json(input): Json<SessionTodoInput>,
+) -> Response {
+    let res: ServerResult<Json<SessionTodo>> = async {
+        if !is_uuid_lower(&session_id) {
+            return Err(ServerError::bad_request("Invalid session ID."));
+        }
+        let (owner, ctx) = app_context(&state, &headers, &target_id).await?;
+        ensure_app_active(&state, &owner)?;
+        let saved = state
+            .deployment
+            .db
+            .put_session_todo(
+                ctx.owner.user_id.clone(),
+                ctx.target.id().to_owned(),
+                session_id,
+                input,
+            )
+            .await?;
+        Ok(Json(saved))
     }
     .await;
     respond(&state, res)

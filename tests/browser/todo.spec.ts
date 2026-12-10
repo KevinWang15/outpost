@@ -1,0 +1,156 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { expect, test } from './fixtures'
+import { addClaudeTarget, newSession } from './chat-fixture'
+
+const screenshotDir = process.env.OUTPOST_TODO_SCREENSHOTS || ''
+
+test('session TODO persists across Web UI, Web Terminal, and Chat, types into terminal, and confirms deletes', async ({
+  page,
+}) => {
+  const headers = { 'x-outpost-request': '1' }
+  const targetResponse = await page.request.post('/api/targets', {
+    headers,
+    data: { kind: 'local', name: 'Workstation' },
+  })
+  expect(targetResponse.status()).toBe(201)
+  const target = await targetResponse.json()
+  const sessionResponse = await page.request.post(`/api/targets/${target.id}/sessions`, {
+    headers,
+    data: { name: 'Billing API refactor', rootDir: '~/todo-project', tool: 'claude', createDirectory: true },
+  })
+  expect(sessionResponse.status()).toBe(201)
+  const session = await sessionResponse.json()
+  await writeFile(join(session.rootDir, 'capture-input'), '')
+
+  // 1. Web UI (Machines page): open Session TODO from the quiet session actions menu.
+  await page.goto('/')
+  await page.getByRole('button', { name: 'More actions for Billing API refactor' }).click()
+  await page.getByRole('menuitem', { name: 'Session TODO' }).click()
+
+  const modal = page.getByRole('dialog', { name: /Session TODO/ })
+  await expect(modal).toBeVisible()
+  const scratchpad = modal.getByRole('textbox', { name: 'Scratch pad' })
+  await scratchpad.fill(
+    'Notes for Billing API refactor:\n- Keep webhook idempotency keys backwards compatible\n- Verify Stripe retry backoff in staging',
+  )
+
+  await modal.getByRole('button', { name: 'Add prompt' }).click()
+  const prompt1 = modal.getByRole('textbox', { name: 'Pending prompt 1' })
+  await expect(prompt1).toBeFocused()
+  await prompt1.fill('Run cargo test -p billing-api and summarize any failing webhook cases')
+
+  await modal.getByRole('button', { name: 'Add prompt' }).click()
+  const prompt2 = modal.getByRole('textbox', { name: 'Pending prompt 2' })
+  const multiLinePrompt =
+    'Audit the invoice retry handler:\n1. Check idempotency key collision handling\n2. Ensure 429 responses honor Retry-After\n3. Add a regression test for duplicate callbacks'
+  await prompt2.fill(multiLinePrompt)
+
+  // Verify the multi-line prompt auto-grew taller than a single-line prompt.
+  const h1 = (await prompt1.boundingBox())!.height
+  const h2 = (await prompt2.boundingBox())!.height
+  expect(h2).toBeGreaterThan(h1 + 20)
+
+  // Add a third prompt we will delete via Popconfirm.
+  await modal.getByRole('button', { name: 'Add prompt' }).click()
+  const prompt3 = modal.getByRole('textbox', { name: 'Pending prompt 3' })
+  await prompt3.fill('Temporary scratch prompt to delete')
+
+  // On Machines page (no live terminal attached), Type In is shown disabled.
+  await expect(modal.getByRole('button', { name: 'Type In' }).first()).toBeDisabled()
+
+  // Wait for debounced auto-save to settle.
+  await expect(modal.locator('.session-todo-status.saved')).toBeVisible()
+
+  if (screenshotDir) {
+    await mkdir(screenshotDir, { recursive: true })
+    await page.screenshot({ path: join(screenshotDir, 'web-ui-todo.png') })
+  }
+
+  // Test Delete Popconfirm: Cancel keeps prompt 3; Delete removes it.
+  await modal.getByRole('button', { name: 'Delete' }).nth(2).click()
+  const confirm = page.getByRole('alertdialog', { name: 'Delete this prompt?' })
+  await expect(confirm).toBeVisible()
+  await confirm.getByRole('button', { name: 'Cancel' }).click()
+  await expect(confirm).toBeHidden()
+  await expect(modal.locator('.session-todo-row')).toHaveCount(3)
+
+  await modal.getByRole('button', { name: 'Delete' }).nth(2).click()
+  await expect(confirm).toBeVisible()
+  await confirm.getByRole('button', { name: 'Delete' }).click()
+  await expect(confirm).toBeHidden()
+  await expect(modal.locator('.session-todo-row')).toHaveCount(2)
+  await expect(modal.locator('.session-todo-status.saved')).toBeVisible()
+
+  await modal.getByRole('button', { name: 'Close dialog' }).click()
+  await expect(modal).toBeHidden()
+
+  // 2. Web Terminal: open Session TODO from the toolbar button next to Message.
+  await page.goto(`/terminal?target=${target.id}&session=${session.id}`)
+  await expect(page.locator('.xterm-rows')).toContainText('OUTPOST_FIXTURE_READY')
+
+  // Right-click context menu lists Session TODO alongside Message box.
+  await page.locator('.terminal-surface').click({ button: 'right', position: { x: 160, y: 120 } })
+  const menu = page.getByRole('menu', { name: 'Terminal actions' })
+  await expect(menu.getByRole('menuitemcheckbox', { name: 'Message box' })).toBeVisible()
+  await expect(menu.getByRole('menuitemcheckbox', { name: 'Session TODO' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeHidden()
+
+  // Open Session TODO drawer via toolbar button right next to Message.
+  const todoButton = page.getByRole('button', { name: 'Session TODO' })
+  await todoButton.click()
+  const drawer = page.getByRole('dialog', { name: /Session TODO/ })
+  await expect(drawer).toBeVisible()
+
+  // Persisted content loaded from server.
+  await expect(drawer.getByRole('textbox', { name: 'Scratch pad' })).toHaveValue(
+    /Keep webhook idempotency keys backwards compatible/,
+  )
+  await expect(drawer.getByRole('textbox', { name: 'Pending prompt 1' })).toHaveValue(
+    'Run cargo test -p billing-api and summarize any failing webhook cases',
+  )
+  await expect(drawer.getByRole('textbox', { name: 'Pending prompt 2' })).toHaveValue(multiLinePrompt)
+
+  if (screenshotDir) {
+    // Capture Web Terminal TODO drawer cleanly, then capture with Delete Popconfirm open.
+    await page.screenshot({ path: join(screenshotDir, 'web-terminal-todo.png') })
+    await drawer.getByRole('button', { name: 'Delete' }).nth(1).click()
+    await expect(page.getByRole('alertdialog', { name: 'Delete this prompt?' })).toBeVisible()
+    await page.screenshot({ path: join(screenshotDir, 'web-terminal-todo-popconfirm.png') })
+    await page.getByRole('alertdialog', { name: 'Delete this prompt?' }).getByRole('button', { name: 'Cancel' }).click()
+  }
+
+  // Click "Type In" on prompt 1 -> types into live PTY without pressing Enter, and closes drawer.
+  const inputPath = join(session.rootDir, 'input.bin')
+  const marker = 'Run cargo test -p billing-api and summarize any failing webhook cases'
+  await drawer.getByRole('button', { name: 'Type In' }).first().click()
+  await expect(drawer).toBeHidden()
+  await expect(page.locator('.terminal-notice')).toContainText('Typed prompt into terminal')
+  await expect.poll(async () => (await readFile(inputPath, 'latin1').catch(() => '')).includes(marker)).toBe(true)
+  const raw = await readFile(inputPath, 'latin1')
+  expect(raw.endsWith('\r')).toBe(false)
+
+  // Prompt stays in the list until explicitly deleted.
+  await todoButton.click()
+  await expect(drawer.locator('.session-todo-row')).toHaveCount(2)
+  await drawer.getByRole('button', { name: 'Close Session TODO' }).click()
+})
+
+test('session TODO in Chat types a pending prompt into the chat composer', async ({ page }) => {
+  await addClaudeTarget(page, 'Chat TODO box')
+  await page.getByRole('navigation', { name: 'Workspace tools' }).getByRole('link', { name: 'Chat' }).click()
+  await newSession(page, 'TodoChat', '~/chat-todo-project')
+
+  await page.getByRole('button', { name: 'Actions for TodoChat' }).click()
+  await page.getByRole('menuitem', { name: 'Session TODO' }).click()
+
+  const modal = page.getByRole('dialog', { name: /Session TODO/ })
+  await expect(modal).toBeVisible()
+  await modal.getByRole('button', { name: 'Add prompt' }).click()
+  await modal.getByRole('textbox', { name: 'Pending prompt 1' }).fill('Summarize the current git diff')
+  await modal.getByRole('button', { name: 'Type In' }).first().click()
+
+  await expect(modal).toBeHidden()
+  await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue('Summarize the current git diff')
+})

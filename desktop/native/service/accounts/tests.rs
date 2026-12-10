@@ -1901,3 +1901,95 @@ async fn surfaces_server_history_and_machine_software_health_and_recovers() {
     assert_eq!(after_dismiss["health"]["attentionCount"], 2);
     h.quit().await;
 }
+
+#[tokio::test]
+async fn manage_session_todo_for_open_pane() {
+    let dir = tempfile::tempdir().unwrap();
+    let credential = token('t');
+    let session_id = "11111111-1111-4111-8111-111111111111";
+    let stored = Arc::new(Mutex::new(json!({ "scratchpad": "", "prompts": [] })));
+    let server = Server::answering({
+        let (credential, stored) = (credential.clone(), stored.clone());
+        move |origin, seen| {
+            if seen.authorization != bearer(&credential) {
+                return Reply::Empty(401);
+            }
+            let todo_path = format!("/api/desktop/targets/machine-1/sessions/{session_id}/todo");
+            let connect_path = format!("/api/desktop/targets/machine-1/sessions/{session_id}/connect");
+            match (seen.method.as_str(), seen.path.as_str()) {
+                ("GET", "/api/desktop/account") => Reply::Json(200, login("account")),
+                ("GET", "/api/desktop/targets") => {
+                    Reply::Json(200, json!([{ "id": "machine-1", "name": "Devbox" }]))
+                }
+                ("GET", "/api/desktop/targets/machine-1/sessions") => Reply::Json(
+                    200,
+                    json!([listed("machine-1", session_id, "Billing · Devbox", "claude")]),
+                ),
+                ("POST", p) if p == connect_path => {
+                    Reply::Json(
+                        200,
+                        launch(origin, "account", "machine-1", session_id, "Billing · Devbox", "fixture.grant"),
+                    )
+                }
+                ("GET", p) if p == todo_path => Reply::Json(200, stored.lock().unwrap().clone()),
+                ("PUT", p) if p == todo_path => {
+                    let mut next = seen.body.clone();
+                    next["updatedAt"] = json!("2026-12-10T10:00:00Z");
+                    *stored.lock().unwrap() = next.clone();
+                    Reply::Json(200, next)
+                }
+                _ => Reply::Empty(404),
+            }
+        }
+    })
+    .await;
+    let origin = server.origin.clone();
+    seed(dir.path(), &[(&origin, &credential, "account")]);
+    let mut h = Harness::start(dir.path()).await;
+    h.accounts.clone().begin();
+    h.wait(|e| e["event"] == "accounts" && count(&e["sessions"]) == 1).await;
+    h.send(json!({
+        "op": "openSession",
+        "window": 1,
+        "sessionId": session_id,
+        "origin": origin,
+        "targetId": "machine-1"
+    }));
+    let pane = h.wait(|e| e["event"] == "opened").await["pane"].as_u64().unwrap();
+
+    h.send(json!({ "op": "sessionTodo", "pane": pane, "seq": 1 }));
+    let initial = h.wait(|e| e["event"] == "sessionTodo").await;
+    assert_eq!(initial["pane"], pane);
+    assert_eq!(initial["seq"], 1);
+    assert_eq!(initial["scratchpad"], "");
+    assert_eq!(initial["prompts"], json!([]));
+
+    h.send(json!({
+        "op": "saveSessionTodo",
+        "pane": pane,
+        "seq": 2,
+        "input": {
+            "scratchpad": "Check webhook retries",
+            "prompts": [
+                { "id": "p-1", "text": "Run cargo test" },
+                { "id": "p-2", "text": "Update README" }
+            ]
+        }
+    }));
+    let saved = h.wait(|e| e["event"] == "sessionTodoSaved").await;
+    assert_eq!(saved["seq"], 2);
+    assert_eq!(saved["scratchpad"], "Check webhook retries");
+    assert_eq!(saved["prompts"].as_array().unwrap().len(), 2);
+
+    h.send(json!({ "op": "sessionTodo", "pane": pane, "seq": 3 }));
+    let reloaded = h.wait(|e| e["event"] == "sessionTodo" && e["seq"] == 3).await;
+    assert_eq!(reloaded["scratchpad"], "Check webhook retries");
+    assert_eq!(reloaded["prompts"][1]["text"], "Update README");
+
+    // Unknown pane reports sessionTodoError without popping an app-level error dialog.
+    h.send(json!({ "op": "sessionTodo", "pane": 999, "seq": 4 }));
+    let err = h.wait(|e| e["event"] == "sessionTodoError").await;
+    assert_eq!(err["kind"], "load");
+    assert_eq!(err["seq"], 4);
+    h.quit().await;
+}

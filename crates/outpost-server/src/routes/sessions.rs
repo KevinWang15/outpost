@@ -22,7 +22,9 @@ use outpost_protocol::files::{
 use outpost_protocol::logs::{LogDetailValue, LogKind};
 use outpost_protocol::provider::{is_provider_id, ProviderInput, ProviderView};
 use outpost_protocol::proxy::{is_proxy_id, ProxyInput, ProxyTestResult, ProxyView};
-use outpost_protocol::session::{DirectorySuggestions, Session, SessionInput, SessionUpdate};
+use outpost_protocol::session::{
+    DirectorySuggestions, Session, SessionInput, SessionTodo, SessionTodoInput, SessionUpdate,
+};
 use outpost_protocol::validate::is_uuid_lower;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -59,6 +61,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/targets/{target_id}/sessions/{session_id}/connect",
             post(connect_session_route),
+        )
+        .route(
+            "/api/targets/{target_id}/sessions/{session_id}/todo",
+            get(get_session_todo_route).put(put_session_todo_route),
         )
         .route("/api/targets/{target_id}/directories", get(list_directories))
         // Streaming session files (zero-buffering 256 MiB upload & download!) + preview views
@@ -307,6 +313,15 @@ async fn delete_session_route(
         let ctx = state.context(&headers, &target_id).await?;
         let existing = state.sessions.get(&ctx, &session_id, None).await.ok();
         state.sessions.remove(&ctx, &session_id).await?;
+        let _ = state
+            .deployment
+            .db
+            .delete_session_todo(
+                ctx.owner.user_id.clone(),
+                ctx.target.id().to_owned(),
+                session_id.clone(),
+            )
+            .await;
         state
             .broker
             .close_target(&ctx.owner, ctx.target.id(), Some(&session_id));
@@ -405,6 +420,58 @@ async fn connect_session_route(
             &session,
         )?;
         Ok(Json(serde_json::to_value(launch)?))
+    }
+    .await;
+    respond(&state, res)
+}
+
+async fn get_session_todo_route(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((target_id, session_id)): Path<(String, String)>,
+) -> Response {
+    let res: ServerResult<Json<SessionTodo>> = async {
+        if !is_uuid_lower(&session_id) {
+            return Err(ServerError::bad_request("Invalid session ID."));
+        }
+        let ctx = state.context(&headers, &target_id).await?;
+        let todo = state
+            .deployment
+            .db
+            .get_session_todo(
+                ctx.owner.user_id.clone(),
+                ctx.target.id().to_owned(),
+                session_id,
+            )
+            .await?;
+        Ok(Json(todo))
+    }
+    .await;
+    respond(&state, res)
+}
+
+async fn put_session_todo_route(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((target_id, session_id)): Path<(String, String)>,
+    Json(input): Json<SessionTodoInput>,
+) -> Response {
+    let res: ServerResult<Json<SessionTodo>> = async {
+        if !is_uuid_lower(&session_id) {
+            return Err(ServerError::bad_request("Invalid session ID."));
+        }
+        let ctx = state.context(&headers, &target_id).await?;
+        let saved = state
+            .deployment
+            .db
+            .put_session_todo(
+                ctx.owner.user_id.clone(),
+                ctx.target.id().to_owned(),
+                session_id,
+                input,
+            )
+            .await?;
+        Ok(Json(saved))
     }
     .await;
     respond(&state, res)

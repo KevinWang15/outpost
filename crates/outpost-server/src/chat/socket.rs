@@ -588,6 +588,15 @@ async fn handle_client_rpc(
                 .await?;
                 let old = state.sessions.get(&ctx, &session_id, None).await.ok();
                 state.sessions.remove(&ctx, &session_id).await?;
+                let _ = state
+                    .deployment
+                    .db
+                    .delete_session_todo(
+                        owner.user_id.clone(),
+                        target_id.clone(),
+                        session_id.clone(),
+                    )
+                    .await;
                 state.broker.close_target(&owner, &target_id, Some(&session_id));
                 hub.session_deleted(
                     &owner,

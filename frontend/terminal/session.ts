@@ -254,6 +254,15 @@ export class TerminalSession {
     return this.connection.submit(data + '\r')
   }
 
+  /** Type a prompt into the terminal input without pressing Enter. */
+  typeIn(text: string) {
+    if (this.disposed || !this.connection.connected || !text) return false
+    const sanitized = text.replaceAll('\x1b', '').replace(/\r?\n/g, '\r')
+    const data = this.terminal.modes.bracketedPasteMode ? `\x1b[200~${sanitized}\x1b[201~` : sanitized
+    this.connection.input(data)
+    return true
+  }
+
   clearScreen() {
     if (this.disposed || !this.connection.connected || this.clearing) return
     this.clearing = true

@@ -1,0 +1,1088 @@
+use super::*;
+use gpui::icons::{Icon, IconSize};
+use outpost_protocol::session::{
+    MAX_TODO_PROMPTS, MAX_TODO_PROMPT_CHARS, MAX_TODO_SCRATCHPAD_CHARS, SessionTodo,
+    SessionTodoInput, SessionTodoPrompt,
+};
+use std::time::Duration;
+
+const AUTOSAVE_DEBOUNCE: Duration = Duration::from_millis(500);
+
+fn random_prompt_id() -> String {
+    let mut raw = [0u8; 16];
+    let _ = getrandom::fill(&mut raw);
+    let mut out = String::with_capacity(34);
+    out.push_str("p-");
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    for b in raw {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+pub(super) struct PromptRow {
+    pub(super) uid: u64,
+    pub(super) id: String,
+    pub(super) input: Entity<AutoGrowInputState>,
+    _sub: Subscription,
+}
+
+pub(super) struct SessionTodoState {
+    pub(super) open: bool,
+    pub(super) pane: Option<Id>,
+    pub(super) title: String,
+    pub(super) scratchpad: Entity<AutoGrowInputState>,
+    pub(super) prompts: Vec<PromptRow>,
+    pub(super) loading: bool,
+    pub(super) loaded: bool,
+    pub(super) dirty: bool,
+    pub(super) saving: bool,
+    pub(super) saved_once: bool,
+    pub(super) error: String,
+    pub(super) load_seq: u64,
+    pub(super) save_seq: u64,
+    debounce_gen: u64,
+    next_uid: u64,
+    scroll: ScrollHandle,
+    focus: FocusHandle,
+    #[cfg(feature = "ui-tests")]
+    delete_bounds: Arc<std::sync::Mutex<HashMap<u64, Bounds<Pixels>>>>,
+}
+
+impl SessionTodoState {
+    pub(super) fn new(cx: &mut Context<Workspace>) -> Self {
+        let scratchpad = cx.new(|cx| {
+            AutoGrowInputState::new(cx)
+                .min_rows(4)
+                .max_rows(12)
+                .size(ComponentSize::Sm)
+                .max_length(MAX_TODO_SCRATCHPAD_CHARS)
+                .placeholder("Notes, links, checklists, or context for this session…")
+        });
+        cx.subscribe(&scratchpad, |s: &mut Workspace, _, e: &TextBoxEvent, cx| {
+            if matches!(e, TextBoxEvent::Change(_)) && s.todo.open && s.todo.loaded {
+                s.schedule_session_todo_save(cx);
+            }
+        })
+        .detach();
+        Self {
+            open: false,
+            pane: None,
+            title: String::new(),
+            scratchpad,
+            prompts: Vec::new(),
+            loading: false,
+            loaded: false,
+            dirty: false,
+            saving: false,
+            saved_once: false,
+            error: String::new(),
+            load_seq: 0,
+            save_seq: 0,
+            debounce_gen: 0,
+            next_uid: 1,
+            scroll: ScrollHandle::new(),
+            focus: cx.focus_handle(),
+            #[cfg(feature = "ui-tests")]
+            delete_bounds: Arc::new(std::sync::Mutex::new(HashMap::new())),
+        }
+    }
+
+    fn alloc_uid(&mut self) -> u64 {
+        let uid = self.next_uid;
+        self.next_uid += 1;
+        uid
+    }
+
+    fn make_prompt_row(
+        &mut self,
+        id: String,
+        text: String,
+        cx: &mut Context<Workspace>,
+    ) -> PromptRow {
+        let uid = self.alloc_uid();
+        let input = cx.new(|cx| {
+            AutoGrowInputState::new(cx)
+                .min_rows(1)
+                .max_rows(8)
+                .size(ComponentSize::Sm)
+                .max_length(MAX_TODO_PROMPT_CHARS)
+                .placeholder("Write a prompt to type into this session later…")
+                .default_value(text)
+        });
+        let sub = cx.subscribe(&input, |s: &mut Workspace, _, e: &TextBoxEvent, cx| {
+            if matches!(e, TextBoxEvent::Change(_)) && s.todo.open && s.todo.loaded {
+                s.schedule_session_todo_save(cx);
+            }
+        });
+        PromptRow {
+            uid,
+            id,
+            input,
+            _sub: sub,
+        }
+    }
+
+    fn snapshot(&self, cx: &App) -> SessionTodoInput {
+        SessionTodoInput {
+            scratchpad: self.scratchpad.read(cx).value().to_owned(),
+            prompts: self
+                .prompts
+                .iter()
+                .map(|row| SessionTodoPrompt {
+                    id: row.id.clone(),
+                    text: row.input.read(cx).value().to_owned(),
+                })
+                .collect(),
+        }
+    }
+}
+
+impl Workspace {
+    pub(super) fn open_session_todo(
+        &mut self,
+        id: Id,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.is_managed(id, cx) {
+            return;
+        }
+        // Flush any unsaved edits on a previously open session TODO before switching.
+        if self.todo.open && self.todo.pane != Some(id) {
+            self.flush_session_todo(cx);
+        }
+        self.select(id, w, cx);
+        let Some(pane) = self.panes.get(&id).cloned() else {
+            return;
+        };
+        let title = picker::split_session_title(&pane.read(cx).title).0.to_owned();
+        self.overlay = None;
+        self.todo.open = true;
+        self.todo.pane = Some(id);
+        self.todo.title = if title.is_empty() {
+            pane.read(cx).title.clone()
+        } else {
+            title
+        };
+        self.todo.loading = true;
+        self.todo.loaded = false;
+        self.todo.dirty = false;
+        self.todo.saving = false;
+        self.todo.saved_once = false;
+        self.todo.error.clear();
+        self.todo.prompts.clear();
+        self.todo
+            .scratchpad
+            .update(cx, |s, cx| s.set_value_silent("", cx));
+        self.todo.load_seq += 1;
+        let seq = self.todo.load_seq;
+        pane.read(cx).command("sessionTodo", json!({ "seq": seq }));
+        self.todo.focus.focus(w, cx);
+        cx.notify();
+    }
+
+    pub(super) fn close_session_todo(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.todo.open {
+            return;
+        }
+        self.flush_session_todo(cx);
+        self.todo.open = false;
+        self.todo.pane = None;
+        self.restore_focus(w, cx);
+        cx.notify();
+    }
+
+    pub(super) fn reload_session_todo(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.todo.pane else {
+            return;
+        };
+        let Some(pane) = self.panes.get(&id).cloned() else {
+            return;
+        };
+        self.todo.loading = true;
+        self.todo.error.clear();
+        self.todo.load_seq += 1;
+        let seq = self.todo.load_seq;
+        pane.read(cx).command("sessionTodo", json!({ "seq": seq }));
+        cx.notify();
+    }
+
+    pub(super) fn schedule_session_todo_save(&mut self, cx: &mut Context<Self>) {
+        self.todo.dirty = true;
+        self.todo.error.clear();
+        self.todo.debounce_gen += 1;
+        let generation = self.todo.debounce_gen;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(AUTOSAVE_DEBOUNCE).await;
+            let _ = this.update(cx, |s, cx| {
+                if s.todo.debounce_gen == generation && s.todo.dirty && s.todo.loaded {
+                    s.flush_session_todo(cx);
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn flush_session_todo(&mut self, cx: &mut Context<Self>) {
+        if !self.todo.dirty || !self.todo.loaded {
+            return;
+        }
+        let Some(id) = self.todo.pane else {
+            return;
+        };
+        let Some(pane) = self.panes.get(&id).cloned() else {
+            return;
+        };
+        let input = self.todo.snapshot(cx);
+        self.todo.dirty = false;
+        self.todo.saving = true;
+        self.todo.error.clear();
+        self.todo.save_seq += 1;
+        let seq = self.todo.save_seq;
+        pane.read(cx)
+            .command("saveSessionTodo", json!({ "seq": seq, "input": input }));
+        cx.notify();
+    }
+
+    pub(super) fn add_todo_prompt(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.todo.loaded || self.todo.prompts.len() >= MAX_TODO_PROMPTS {
+            return;
+        }
+        let id = random_prompt_id();
+        let row = self.todo.make_prompt_row(id, String::new(), cx);
+        let focus_handle = row.input.read(cx).focus_handle(cx);
+        self.todo.prompts.push(row);
+        self.todo.dirty = true;
+        self.todo.debounce_gen += 1;
+        self.flush_session_todo(cx);
+        focus_handle.focus(w, cx);
+        cx.notify();
+    }
+
+    pub(super) fn delete_todo_prompt(&mut self, uid: u64, cx: &mut Context<Self>) {
+        let before = self.todo.prompts.len();
+        self.todo.prompts.retain(|row| row.uid != uid);
+        if self.todo.prompts.len() != before {
+            self.todo.dirty = true;
+            self.todo.debounce_gen += 1;
+            self.flush_session_todo(cx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn type_in_todo_prompt(
+        &mut self,
+        uid: u64,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self.todo.pane else {
+            return;
+        };
+        let Some(text) = self
+            .todo
+            .prompts
+            .iter()
+            .find(|row| row.uid == uid)
+            .map(|row| row.input.read(cx).value().to_owned())
+        else {
+            return;
+        };
+        if text.is_empty() {
+            return;
+        }
+        let Some(pane) = self.panes.get(&id).cloned() else {
+            return;
+        };
+        if pane.read(cx).connection != ConnectionState::Connected {
+            self.show_toast(
+                Some(id),
+                "Connect the terminal before typing in a prompt.".into(),
+                false,
+                cx,
+            );
+            return;
+        }
+        self.flush_session_todo(cx);
+        self.todo.open = false;
+        self.todo.pane = None;
+        self.select(id, w, cx);
+        pane.update(cx, |p, cx| p.paste(text, cx));
+        self.show_toast(Some(id), "Typed prompt into terminal".into(), false, cx);
+        cx.notify();
+    }
+
+    pub(super) fn handle_session_todo(&mut self, id: Id, e: &Value, cx: &mut Context<Self>) {
+        if !self.todo.open || self.todo.pane != Some(id) {
+            return;
+        }
+        if e["seq"].as_u64() != Some(self.todo.load_seq) {
+            return;
+        }
+        let todo = SessionTodo {
+            scratchpad: strval(e, "scratchpad"),
+            prompts: items(&e["prompts"])
+                .iter()
+                .filter_map(|item| {
+                    let pid = item["id"].as_str()?.to_owned();
+                    let text = item["text"].as_str().unwrap_or("").to_owned();
+                    Some(SessionTodoPrompt { id: pid, text })
+                })
+                .collect(),
+            updated_at: e["updatedAt"].as_str().map(str::to_owned),
+        };
+        self.apply_session_todo(todo, cx);
+    }
+
+    pub(super) fn apply_session_todo(&mut self, todo: SessionTodo, cx: &mut Context<Self>) {
+        self.todo
+            .scratchpad
+            .update(cx, |s, cx| s.set_value_silent(todo.scratchpad, cx));
+        self.todo.prompts = todo
+            .prompts
+            .into_iter()
+            .map(|item| self.todo.make_prompt_row(item.id, item.text, cx))
+            .collect();
+        self.todo.loading = false;
+        self.todo.loaded = true;
+        self.todo.dirty = false;
+        self.todo.saving = false;
+        self.todo.error.clear();
+        cx.notify();
+    }
+
+    pub(super) fn handle_session_todo_saved(&mut self, id: Id, e: &Value, cx: &mut Context<Self>) {
+        if self.todo.pane != Some(id) {
+            return;
+        }
+        if e["seq"].as_u64() == Some(self.todo.save_seq) {
+            self.todo.saving = false;
+            self.todo.saved_once = true;
+            self.todo.error.clear();
+            cx.notify();
+        }
+    }
+
+    pub(super) fn handle_session_todo_error(&mut self, id: Id, e: &Value, cx: &mut Context<Self>) {
+        if !self.todo.open || self.todo.pane != Some(id) {
+            return;
+        }
+        let kind = e["kind"].as_str().unwrap_or("");
+        let seq = e["seq"].as_u64();
+        let message = strval(e, "message");
+        if kind == "load" && seq == Some(self.todo.load_seq) {
+            self.todo.loading = false;
+            self.todo.error = if message.is_empty() {
+                "Could not load session TODO.".into()
+            } else {
+                message
+            };
+            cx.notify();
+        } else if kind == "save" && seq == Some(self.todo.save_seq) {
+            self.todo.saving = false;
+            self.todo.dirty = true;
+            self.todo.error = if message.is_empty() {
+                "Could not save session TODO.".into()
+            } else {
+                message
+            };
+            cx.notify();
+        }
+    }
+
+    pub(super) fn session_todo_overlay(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        if !self.todo.open {
+            return None;
+        }
+        let pane_id = self.todo.pane?;
+        let connected = self
+            .panes
+            .get(&pane_id)
+            .is_some_and(|p| p.read(cx).connection == ConnectionState::Connected);
+        let prompt_count = self.todo.prompts.len();
+        let at_limit = prompt_count >= MAX_TODO_PROMPTS;
+
+        let status_badge: Option<AnyElement> = if self.todo.loading {
+            Some(
+                row()
+                    .gap(px(5.))
+                    .child(
+                        Icon::new(LucideIcon::LoaderCircle)
+                            .size(IconSize::Xs)
+                            .color(rgb(MUTED))
+                            .spin(),
+                    )
+                    .child(text("Loading…", 12., MUTED))
+                    .into_any_element(),
+            )
+        } else if self.todo.saving {
+            Some(
+                row()
+                    .gap(px(5.))
+                    .child(
+                        Icon::new(LucideIcon::LoaderCircle)
+                            .size(IconSize::Xs)
+                            .color(rgb(MUTED))
+                            .spin(),
+                    )
+                    .child(text("Saving…", 12., MUTED))
+                    .into_any_element(),
+            )
+        } else if self.todo.dirty {
+            Some(text("Unsaved", 12., MUTED).into_any_element())
+        } else if self.todo.saved_once {
+            Some(
+                row()
+                    .gap(px(4.))
+                    .child(
+                        lucide_icon(LucideIcon::Check)
+                            .size(px(12.))
+                            .text_color(rgb(0x4ade80)),
+                    )
+                    .child(text("Saved", 12., 0x86efac))
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
+
+        let header = row()
+            .px(px(16.))
+            .py(px(12.))
+            .gap(px(10.))
+            .border_b_1()
+            .border_color(rgb(0x252525))
+            .child(
+                div()
+                    .size(px(28.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(7.))
+                    .bg(rgb(0x1e1e1e))
+                    .border_1()
+                    .border_color(rgb(0x2d2d2d))
+                    .child(
+                        lucide_icon(LucideIcon::ListTodo)
+                            .size(px(15.))
+                            .text_color(rgb(TEXT)),
+                    ),
+            )
+            .child(
+                col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(1.))
+                    .child(
+                        text("Session TODO", 14., TEXT)
+                            .font_weight(FontWeight::SEMIBOLD),
+                    )
+                    .when(!self.todo.title.is_empty(), |el| {
+                        el.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(12.))
+                                .text_color(rgb(MUTED))
+                                .child(self.todo.title.clone()),
+                        )
+                    }),
+            )
+            .children(status_badge)
+            .child(icon("close-session-todo", LucideIcon::X, cx, |s, w, cx| {
+                s.close_session_todo(w, cx);
+            }));
+
+        let error_banner = (!self.todo.error.is_empty()).then(|| {
+            let loaded = self.todo.loaded;
+            row()
+                .mx(px(16.))
+                .mt(px(12.))
+                .px(px(12.))
+                .py(px(9.))
+                .gap(px(8.))
+                .rounded(px(8.))
+                .bg(rgb(0x2a1414))
+                .border_1()
+                .border_color(rgb(0x5c2626))
+                .child(
+                    lucide_icon(LucideIcon::CircleExclamationPoint)
+                        .size(px(15.))
+                        .text_color(rgb(0xf87171)),
+                )
+                .child(text(self.todo.error.clone(), 12.5, 0xfecaca).flex_1())
+                .child(
+                    Button::new("todo-retry")
+                        .secondary()
+                        .size(ComponentSize::Xs)
+                        .label("Retry")
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            if loaded {
+                                s.flush_session_todo(cx);
+                            } else {
+                                s.reload_session_todo(cx);
+                            }
+                        })),
+                )
+        });
+
+        let scratchpad_section = col()
+            .gap(px(8.))
+            .child(
+                row()
+                    .gap(px(6.))
+                    .child(
+                        lucide_icon(LucideIcon::NotebookPen)
+                            .size(px(14.))
+                            .text_color(rgb(MUTED)),
+                    )
+                    .child(
+                        text("Scratch pad", 13., TEXT)
+                            .font_weight(FontWeight::MEDIUM),
+                    ),
+            )
+            .child(
+                auto_grow_input(&self.todo.scratchpad)
+                    .w_full()
+                    .bg(rgb(0x0b0b0b))
+                    .border_color(rgb(0x2c2c2c)),
+            );
+
+        let prompt_rows: Vec<AnyElement> = self
+            .todo
+            .prompts
+            .iter()
+            .map(|prompt| {
+                let uid = prompt.uid;
+                let has_text = !prompt.input.read(cx).value().is_empty();
+                let can_type = connected && has_text;
+                let type_in_btn = Button::new(("todo-type-in", uid))
+                    .secondary()
+                    .size(ComponentSize::Sm)
+                    .leading_icon(LucideIcon::CornerDownLeft)
+                    .label("Type In")
+                    .disabled(!can_type)
+                    .tooltip_text(if !connected {
+                        "Connect the terminal to type in this prompt"
+                    } else if !has_text {
+                        "Write a prompt first"
+                    } else {
+                        "Type this prompt into the terminal"
+                    })
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        s.type_in_todo_prompt(uid, w, cx);
+                    }));
+                let delete_trigger = Button::new(("todo-delete-btn", uid))
+                    .outline()
+                    .size(ComponentSize::Sm)
+                    .leading_icon(LucideIcon::Trash)
+                    .label("Delete")
+                    .text_color(rgb(0xf87171));
+                let delete_confirm = popconfirm(
+                    ("todo-delete-confirm", uid),
+                    "Delete this prompt?",
+                    delete_trigger,
+                )
+                .description("This pending prompt will be removed from this session.")
+                .destructive(true)
+                .confirm_label("Delete")
+                .cancel_label("Cancel")
+                .anchor(Anchor::TopRight)
+                .on_confirm(cx.listener(move |s, _, _, cx| {
+                    s.delete_todo_prompt(uid, cx);
+                }));
+
+                #[cfg(feature = "ui-tests")]
+                let delete_bounds = self.todo.delete_bounds.clone();
+                let delete_wrap = {
+                    let wrap = div().relative().child(delete_confirm);
+                    #[cfg(feature = "ui-tests")]
+                    let wrap = wrap.child(
+                        canvas(
+                            move |bounds, _, _| {
+                                delete_bounds.lock().unwrap().insert(uid, bounds);
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    );
+                    wrap
+                };
+
+                div()
+                    .id(("todo-prompt-row", uid))
+                    .flex()
+                    .flex_row()
+                    .items_start()
+                    .gap(px(8.))
+                    .w_full()
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            auto_grow_input(&prompt.input)
+                                .w_full()
+                                .bg(rgb(0x0b0b0b))
+                                .border_color(rgb(0x2c2c2c)),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .flex_none()
+                            .gap(px(6.))
+                            .child(type_in_btn)
+                            .child(delete_wrap),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+
+        let prompts_section = col()
+            .gap(px(10.))
+            .child(
+                row()
+                    .gap(px(6.))
+                    .child(
+                        lucide_icon(LucideIcon::ClipboardList)
+                            .size(px(14.))
+                            .text_color(rgb(MUTED)),
+                    )
+                    .child(
+                        text("Pending prompts", 13., TEXT)
+                            .font_weight(FontWeight::MEDIUM),
+                    )
+                    .when(prompt_count > 0, |el| {
+                        el.child(
+                            div()
+                                .px(px(6.))
+                                .py(px(1.))
+                                .rounded(px(999.))
+                                .bg(rgb(0x1f1f1f))
+                                .border_1()
+                                .border_color(rgb(0x2e2e2e))
+                                .text_size(px(11.))
+                                .text_color(rgb(MUTED))
+                                .child(prompt_count.to_string()),
+                        )
+                    })
+                    .child(div().flex_1())
+                    .child(
+                        Button::new("todo-add-prompt")
+                            .secondary()
+                            .size(ComponentSize::Xs)
+                            .leading_icon(LucideIcon::Plus)
+                            .label("Add prompt")
+                            .disabled(!self.todo.loaded || at_limit)
+                            .on_click(cx.listener(|s, _, w, cx| s.add_todo_prompt(w, cx))),
+                    ),
+            )
+            .when(prompt_rows.is_empty(), |el| {
+                el.child(
+                    div()
+                        .w_full()
+                        .px(px(14.))
+                        .py(px(16.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(rgb(0x242424))
+                        .bg(rgb(0x0f0f0f))
+                        .text_size(px(12.5))
+                        .text_color(rgb(MUTED))
+                        .child("No pending prompts yet. Click “Add prompt” to queue follow-ups you can type into the terminal later."),
+                )
+            })
+            .when(!prompt_rows.is_empty(), |el| {
+                el.child(col().w_full().gap(px(8.)).children(prompt_rows))
+            });
+
+        let body = if self.todo.loading && !self.todo.loaded {
+            col()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .gap(px(8.))
+                .child(
+                    Icon::new(LucideIcon::LoaderCircle)
+                        .size(IconSize::Md)
+                        .color(rgb(MUTED))
+                        .spin(),
+                )
+                .child(text("Loading session TODO…", 13., MUTED))
+                .into_any_element()
+        } else {
+            div()
+                .id("session-todo-scroll")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&self.todo.scroll)
+                .px(px(16.))
+                .py(px(14.))
+                .child(
+                    col()
+                        .w_full()
+                        .gap(px(20.))
+                        .child(scratchpad_section)
+                        .child(prompts_section),
+                )
+                .into_any_element()
+        };
+
+        Some(
+            div()
+                .id("session-todo-backdrop")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(rgba(0x0000005c))
+                .flex()
+                .flex_row()
+                .justify_end()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|s, _, w, cx| s.close_session_todo(w, cx)),
+                )
+                .child(
+                    col()
+                        .id("session-todo-drawer")
+                        .track_focus(&self.todo.focus)
+                        .w(px(680.))
+                        .max_w(relative(0.92))
+                        .h_full()
+                        .bg(rgb(0x131313))
+                        .border_l_1()
+                        .border_color(rgb(0x282828))
+                        .shadow_lg()
+                        .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+                        .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
+                            if e.keystroke.key == "escape" && !e.keystroke.modifiers.modified() {
+                                s.close_session_todo(w, cx);
+                                w.prevent_default();
+                                cx.stop_propagation();
+                            }
+                        }))
+                        .child(header)
+                        .children(error_banner)
+                        .child(body),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+#[cfg(all(test, feature = "ui-tests"))]
+mod ui_test {
+    use super::*;
+    use crate::prefs::{Preferences, ShellProfile};
+
+    #[core::prelude::v1::test]
+    fn session_todo_ui_and_screenshots() -> anyhow::Result<()> {
+        let dir = std::env::var_os("OUTPOST_TODO_SCREENSHOTS").map(std::path::PathBuf::from);
+        if let Some(ref d) = dir {
+            std::fs::create_dir_all(d)?;
+        }
+
+        let mut test = HeadlessAppContext::with_platform(
+            gpui_platform::current_platform(true).text_system(),
+            Arc::new(gpui::icons::LucideAssetSource::new()),
+            gpui_platform::current_headless_renderer,
+        );
+        test.update(|cx| {
+            cx.set_reduce_motion(true);
+            crate::init(cx);
+            cx.set_global(crate::hub::Hub {
+                bridge: None,
+                prefs: Some(Preferences {
+                    sound: false,
+                    notifications: NotificationLevel::Off,
+                    profiles: vec![ShellProfile {
+                        id: "sh".into(),
+                        name: "Local shell".into(),
+                        executable: "/bin/sh".into(),
+                        args: vec![],
+                    }],
+                    ..Default::default()
+                }),
+                accounts: Value::Null,
+                error: String::new(),
+            });
+        });
+
+        let (bridge, commands) = Bridge::recording();
+        let window = test.open_window(size(px(1200.), px(760.)), |w, cx| {
+            cx.new(|cx| {
+                let mut ws = Workspace::new(false, w, cx);
+                ws.bridge = Some(bridge);
+                ws.traffic_lights = false;
+                ws
+            })
+        })?;
+
+        let draw = |test: &mut HeadlessAppContext| -> anyhow::Result<()> {
+            test.run_until_parked();
+            test.update_window(window.into(), |_, w, cx| {
+                w.draw(cx).clear(cx);
+            })?;
+            Ok(())
+        };
+
+        let save = |test: &mut HeadlessAppContext, filename: &str| -> anyhow::Result<()> {
+            draw(test)?;
+            if let Some(ref d) = dir {
+                test.capture_screenshot(window.into())?
+                    .save(d.join(filename))?;
+            }
+            Ok(())
+        };
+
+        // Open a managed Claude Code session pane with realistic ANSI output.
+        let pane_id = test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.show(Page::Terminal, w, cx);
+                s.event(
+                    json!({
+                        "event": "opened",
+                        "pane": 1,
+                        "title": "Billing API refactor · Workstation",
+                        "server": "https://outpost.example.com",
+                        "tool": "claude",
+                        "sessionKey": "sess-billing"
+                    }),
+                    w,
+                    cx,
+                );
+                s.event(
+                    json!({
+                        "event": "connection",
+                        "pane": 1,
+                        "state": { "kind": "connected" }
+                    }),
+                    w,
+                    cx,
+                );
+                let id = *s.remote.get(&1).expect("pane 1");
+                s.panes[&id].update(cx, |p, cx| {
+                    p.reset(110, 36);
+                    p.grid_visible = true;
+                    let output = concat!(
+                        "\x1b[?2004h\x1b[?25l\r\n",
+                        "  \x1b[1;38;5;209mClaude Code\x1b[0m \x1b[90mv2.1 · ~/projects/billing-api\x1b[0m\r\n",
+                        "  \x1b[90m──────────────────────────────────────────────────────────\x1b[0m\r\n\r\n",
+                        "  \x1b[1;37m> Refactor webhook retries to use idempotency keys\x1b[0m\r\n\r\n",
+                        "  \x1b[32m●\x1b[0m \x1b[1mRead\x1b[0m \x1b[36msrc/billing/webhooks.rs\x1b[0m \x1b[90m(142 lines)\x1b[0m\r\n",
+                        "  \x1b[32m●\x1b[0m \x1b[1mEdit\x1b[0m \x1b[36msrc/billing/webhooks.rs\x1b[0m \x1b[32m+34\x1b[0m \x1b[31m-11\x1b[0m\r\n",
+                        "    \x1b[90m48\x1b[0m \x1b[32m+ let key = event.idempotency_key.as_deref().unwrap_or(&event.id);\x1b[0m\r\n",
+                        "    \x1b[90m49\x1b[0m \x1b[32m+ if store.seen(key).await? { return Ok(Skipped); }\x1b[0m\r\n\r\n",
+                        "  \x1b[34m●\x1b[0m \x1b[1mBash\x1b[0m \x1b[90mcargo test -p billing-api\x1b[0m\r\n",
+                        "    \x1b[32m✔\x1b[0m deduplicates retried invoice.paid events \x1b[90m(18ms)\x1b[0m\r\n",
+                        "    \x1b[32m✔\x1b[0m preserves delivery order on burst retries \x1b[90m(24ms)\x1b[0m\r\n\r\n",
+                        "  \x1b[1;36m❯\x1b[0m \x1b[90mType a message…\x1b[0m"
+                    );
+                    p.feed(output.as_bytes(), cx);
+                });
+                id
+            })
+        })?;
+
+        // 1. Capture right-click context menu showing "Session TODO…" right below "Write a message…".
+        test.update_window(window.into(), |root, _w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.open_context_menu(pane_id, point(px(280.), px(210.)), cx);
+            });
+        })?;
+        save(&mut test, "desktop-context-menu-todo.png")?;
+
+        // Drain setup commands before opening Session TODO.
+        while commands.try_recv().is_ok() {}
+
+        // 2. Open Session TODO drawer and populate from server response.
+        let load_seq = test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.open_session_todo(pane_id, w, cx);
+                s.todo.load_seq
+            })
+        })?;
+        let mut requested_todo = false;
+        while let Ok(cmd) = commands.try_recv() {
+            if cmd["op"] == "sessionTodo" && cmd["pane"] == 1 && cmd["seq"] == load_seq {
+                requested_todo = true;
+            }
+        }
+        assert!(requested_todo, "opening Session TODO must dispatch sessionTodo");
+
+        let (prompt1_uid, prompt2_uid) = test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.event(
+                    json!({
+                        "event": "sessionTodo",
+                        "pane": 1,
+                        "seq": load_seq,
+                        "scratchpad": "Notes for Billing API refactor:\n- Keep webhook idempotency keys backwards compatible\n- Verify Stripe retry backoff in staging before rollout",
+                        "prompts": [
+                            {
+                                "id": "p-1",
+                                "text": "Run cargo test -p billing-api and summarize any failing webhook cases"
+                            },
+                            {
+                                "id": "p-2",
+                                "text": "Audit the invoice retry handler:\n1. Check idempotency key collision handling\n2. Ensure 429 responses honor Retry-After\n3. Add a regression test for duplicate callbacks"
+                            },
+                            {
+                                "id": "p-3",
+                                "text": "Draft release notes for v1.4 webhook changes"
+                            }
+                        ],
+                        "updatedAt": "2026-12-10T10:00:00Z"
+                    }),
+                    w,
+                    cx,
+                );
+                assert!(s.todo.open);
+                assert!(s.todo.loaded);
+                assert_eq!(s.todo.prompts.len(), 3);
+                // Multi-line prompt auto-grows taller than single-line prompt.
+                assert_eq!(s.todo.prompts[0].input.read(cx).effective_rows(), 1);
+                assert!(s.todo.prompts[1].input.read(cx).effective_rows() >= 4);
+                (s.todo.prompts[0].uid, s.todo.prompts[1].uid)
+            })
+        })?;
+
+        save(&mut test, "desktop-todo-drawer.png")?;
+
+        // 3. Click the real "Delete" button on prompt 2 to open GPUI's native Popconfirm.
+        let delete_center = test.update_window(window.into(), |root, _w, cx| {
+            let ws = root.downcast::<Workspace>().unwrap().read(cx);
+            ws.todo
+                .delete_bounds
+                .lock()
+                .unwrap()
+                .get(&prompt2_uid)
+                .copied()
+                .expect("prompt 2 delete bounds")
+                .center()
+        })?;
+        test.update_window(window.into(), |_, w, cx| {
+            w.dispatch_event(
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position: delete_center,
+                    pressed_button: None,
+                    modifiers: Default::default(),
+                }),
+                cx,
+            );
+            w.dispatch_event(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    position: delete_center,
+                    button: MouseButton::Left,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                cx,
+            );
+            w.dispatch_event(
+                PlatformInput::MouseUp(MouseUpEvent {
+                    position: delete_center,
+                    button: MouseButton::Left,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                }),
+                cx,
+            );
+        })?;
+        save(&mut test, "desktop-todo-popconfirm.png")?;
+
+        // Pressing Escape while Popconfirm is open dismisses ONLY the Popconfirm, keeping the drawer open.
+        test.update_window(window.into(), |_, w, cx| {
+            w.dispatch_event(
+                PlatformInput::KeyDown(KeyDownEvent {
+                    keystroke: Keystroke::parse("escape").unwrap(),
+                    is_held: false,
+                    prefer_character_input: false,
+                }),
+                cx,
+            );
+        })?;
+        draw(&mut test)?;
+        test.update_window(window.into(), |root, _w, cx| {
+            let ws = root.downcast::<Workspace>().unwrap().read(cx);
+            assert!(ws.todo.open, "Escape on Popconfirm must not close the Session TODO drawer");
+            assert_eq!(ws.todo.prompts.len(), 3);
+        })?;
+
+        // Re-open Popconfirm and press Enter to confirm deletion.
+        test.update_window(window.into(), |_, w, cx| {
+            w.dispatch_event(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    position: delete_center,
+                    button: MouseButton::Left,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                cx,
+            );
+            w.dispatch_event(
+                PlatformInput::MouseUp(MouseUpEvent {
+                    position: delete_center,
+                    button: MouseButton::Left,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                }),
+                cx,
+            );
+        })?;
+        draw(&mut test)?;
+        test.update_window(window.into(), |_, w, cx| {
+            w.dispatch_event(
+                PlatformInput::KeyDown(KeyDownEvent {
+                    keystroke: Keystroke::parse("enter").unwrap(),
+                    is_held: false,
+                    prefer_character_input: false,
+                }),
+                cx,
+            );
+        })?;
+        draw(&mut test)?;
+        test.update_window(window.into(), |root, _w, cx| {
+            let ws = root.downcast::<Workspace>().unwrap().read(cx);
+            assert_eq!(ws.todo.prompts.len(), 2, "confirming Delete must remove the prompt");
+        })?;
+        let mut saw_save = false;
+        while let Ok(cmd) = commands.try_recv() {
+            if cmd["op"] == "saveSessionTodo" && cmd["input"]["prompts"].as_array().unwrap().len() == 2 {
+                saw_save = true;
+            }
+        }
+        assert!(saw_save, "deleting a prompt must save updated TODO to server");
+
+        // 4. "Type In" writes prompt 1 via bracketed paste (without auto-Enter) and closes drawer.
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.type_in_todo_prompt(prompt1_uid, w, cx);
+                assert!(!s.todo.open, "Type In must close the Session TODO drawer");
+            });
+        })?;
+        let mut typed = Vec::new();
+        while let Ok(cmd) = commands.try_recv() {
+            if cmd["op"] == "input"
+                && let Some(b64) = cmd["data"].as_str()
+                && let Ok(bytes) = STANDARD.decode(b64)
+            {
+                typed.extend_from_slice(&bytes);
+            }
+        }
+        let typed_str = String::from_utf8_lossy(&typed);
+        assert_eq!(
+            typed_str,
+            "\x1b[200~Run cargo test -p billing-api and summarize any failing webhook cases\x1b[201~"
+        );
+        Ok(())
+    }
+}

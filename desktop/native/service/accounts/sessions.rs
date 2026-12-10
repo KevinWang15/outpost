@@ -21,6 +21,7 @@ use outpost_protocol::{
     proxy::{MAX_PROXIES, ProxyInput, ProxyType, is_proxy_id},
     session::{
         DeliveryMode, ForkInput, LaunchSettings, McpServer, Session, SessionInput, SessionSettings,
+        SessionTodo, SessionTodoInput,
     },
     validate::Patch,
 };
@@ -739,6 +740,35 @@ impl<'a> SessionServer<'a> {
     pub(super) async fn terminate(&self, target_id: &str, session_id: &str) -> Result<()> {
         let path = format!("{}/terminate", session_path(target_id, session_id)?);
         self.call(Call::post(path), None).await.map(drop)
+    }
+
+    pub(super) async fn get_session_todo(
+        &self,
+        target_id: &str,
+        session_id: &str,
+    ) -> Result<SessionTodo> {
+        let path = format!("{}/todo", session_path(target_id, session_id)?);
+        let todo: SessionTodo = parse(
+            self.call(Call::get(path), None).await?,
+            "Invalid session TODO response.",
+        )?;
+        Ok(todo)
+    }
+
+    pub(super) async fn save_session_todo(
+        &self,
+        target_id: &str,
+        session_id: &str,
+        input: &SessionTodoInput,
+    ) -> Result<SessionTodo> {
+        input.validate()?;
+        let path = format!("{}/todo", session_path(target_id, session_id)?);
+        let call = Call::new(Method::PUT, path).json(serde_json::to_value(input)?);
+        let saved: SessionTodo = parse(
+            self.call(call, None).await?,
+            "Invalid session TODO response.",
+        )?;
+        Ok(saved)
     }
 
     /// The machine's proxies, each with its summary, and a new proxy's defaults.

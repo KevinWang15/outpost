@@ -104,6 +104,15 @@ enum Command {
     StopSession {
         pane: u64,
     },
+    SessionTodo {
+        pane: u64,
+        seq: u64,
+    },
+    SaveSessionTodo {
+        pane: u64,
+        seq: u64,
+        input: outpost_protocol::session::SessionTodoInput,
+    },
     /// Answered as `startCommand` with the same `seq`, so a slower answer never
     /// replaces a newer one.
     #[serde(rename = "startCommand")]
@@ -315,6 +324,60 @@ impl Accounts {
                 self.session_server(&session.server, &session.account_id)?
                     .terminate(&session.target_id, &session.session_id)
                     .await?;
+            }
+            Command::SessionTodo { pane, seq } => {
+                let result = async {
+                    let session = self.panes().session(pane)?;
+                    self.session_server(&session.server, &session.account_id)?
+                        .get_session_todo(&session.target_id, &session.session_id)
+                        .await
+                }
+                .await;
+                match result {
+                    Ok(todo) => {
+                        let mut event = serde_json::to_value(todo)?;
+                        merge(&mut event, json!({ "pane": pane, "seq": seq }));
+                        self.outbox.emit("sessionTodo", event);
+                    }
+                    Err(error) => {
+                        self.outbox.emit(
+                            "sessionTodoError",
+                            json!({
+                                "pane": pane,
+                                "seq": seq,
+                                "kind": "load",
+                                "message": error.message,
+                            }),
+                        );
+                    }
+                }
+            }
+            Command::SaveSessionTodo { pane, seq, input } => {
+                let result = async {
+                    let session = self.panes().session(pane)?;
+                    self.session_server(&session.server, &session.account_id)?
+                        .save_session_todo(&session.target_id, &session.session_id, &input)
+                        .await
+                }
+                .await;
+                match result {
+                    Ok(saved) => {
+                        let mut event = serde_json::to_value(saved)?;
+                        merge(&mut event, json!({ "pane": pane, "seq": seq }));
+                        self.outbox.emit("sessionTodoSaved", event);
+                    }
+                    Err(error) => {
+                        self.outbox.emit(
+                            "sessionTodoError",
+                            json!({
+                                "pane": pane,
+                                "seq": seq,
+                                "kind": "save",
+                                "message": error.message,
+                            }),
+                        );
+                    }
+                }
             }
             Command::PreviewStart { pane, seq, tool, conversation, draft } => {
                 let Some(harness) = HarnessId::from_str_id(&tool) else {

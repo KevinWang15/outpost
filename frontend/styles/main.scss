@@ -2304,3 +2304,200 @@ textarea.code,
   gap: 12px;
   margin-top: 24px;
 }
+
+/* Session TODO (shared between Machines/Chat modal dialog and Web Terminal drawer). */
+.session-todo-dialog-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.session-todo-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  &.saved {
+    color: var(--success);
+  }
+}
+.session-todo-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 36px 16px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.session-todo-content {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.session-todo-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 13px;
+}
+.session-todo-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.session-todo-section-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+  > svg {
+    color: var(--muted);
+  }
+  h3 {
+    font-size: 13.5px;
+    font-weight: 600;
+  }
+}
+.session-todo-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.session-todo-add-btn {
+  margin-left: auto;
+}
+.session-todo-textarea {
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.45;
+  resize: none;
+  &:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--focus-shadow);
+  }
+  &::placeholder {
+    color: var(--muted);
+  }
+  &.session-todo-scratchpad {
+    min-height: 92px;
+    padding: 8px 10px;
+  }
+}
+.session-todo-empty {
+  padding: 14px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface-muted);
+  color: var(--muted);
+  font-size: 13px;
+}
+.session-todo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.session-todo-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  .session-todo-textarea {
+    flex: 1;
+    min-width: 0;
+  }
+}
+.session-todo-row-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px;
+}
+.session-todo-delete-btn {
+  color: var(--danger);
+  border-color: var(--border-strong);
+  &:hover:not(:disabled) {
+    background: var(--danger-soft);
+    border-color: #fca5a5;
+    color: var(--danger);
+  }
+}
+.popconfirm-anchor {
+  position: relative;
+  display: inline-flex;
+}
+.popconfirm-card {
+  position: fixed;
+  z-index: 90;
+  width: 280px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-raised);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  &.above {
+    transform: translateY(-100%);
+  }
+}
+.popconfirm-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  .popconfirm-icon {
+    margin-top: 2px;
+    color: #d97706;
+  }
+  strong {
+    display: block;
+    font-size: 13.5px;
+    font-weight: 600;
+  }
+  p {
+    margin-top: 2px;
+    font-size: 12.5px;
+    color: var(--muted);
+    line-height: 1.4;
+  }
+}
+.popconfirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+@media (max-width: 560px) {
+  .session-todo-row {
+    flex-direction: column;
+    .session-todo-row-actions {
+      align-self: flex-end;
+    }
+  }
+}

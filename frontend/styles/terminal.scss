@@ -748,3 +748,125 @@
     }
   }
 }
+
+/* Session TODO overlay drawer inside the dark Web Terminal. */
+.terminal-todo-backdrop {
+  position: absolute;
+  z-index: 6;
+  inset: 0;
+  display: flex;
+  justify-content: flex-end;
+  background: #02061780;
+  color-scheme: dark;
+}
+.terminal-todo-drawer {
+  --ink: var(--term-bright);
+  --text: var(--term-ink);
+  --muted: var(--term-muted);
+  --surface: var(--term-bg);
+  --surface-muted: var(--term-panel);
+  --border: var(--term-border);
+  --border-strong: var(--term-border-strong);
+  --accent: var(--term-focus);
+  --focus-shadow: #60a5fa33;
+  --hover: var(--term-active);
+  --hover-border: #64748b;
+  --success: #4ade80;
+  --danger: #f87171;
+  --danger-soft: #450a0a99;
+  --shadow-raised: 0 16px 40px #000a;
+  width: min(620px, 94%);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--term-panel);
+  color: var(--term-ink);
+  border-left: 1px solid var(--term-border-strong);
+  box-shadow: -12px 0 36px #0008;
+  outline: none;
+  .button {
+    background: var(--term-raised);
+    border-color: var(--term-border-strong);
+    color: var(--term-bright);
+    &:hover:not(:disabled) {
+      background: var(--term-active);
+      border-color: #64748b;
+    }
+    &.danger {
+      background: #dc2626;
+      border-color: #dc2626;
+      color: #fff;
+      &:hover:not(:disabled) {
+        background: #b91c1c;
+        border-color: #b91c1c;
+      }
+    }
+  }
+  .session-todo-delete-btn {
+    color: #f87171;
+    border-color: var(--term-border-strong);
+    background: transparent;
+    &:hover:not(:disabled) {
+      background: #450a0a99;
+      border-color: #f8717188;
+      color: #fca5a5;
+    }
+  }
+  .session-todo-error {
+    border-color: #7f1d1d;
+    background: #450a0a;
+    color: #fecaca;
+  }
+  .popconfirm-card {
+    background: var(--term-raised);
+    border-color: var(--term-border-strong);
+    .popconfirm-icon {
+      color: #fbbf24;
+    }
+  }
+}
+.terminal-todo-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 12px 12px 16px;
+  border-bottom: 1px solid var(--term-border);
+  flex-shrink: 0;
+}
+.terminal-todo-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: 7px;
+  background: var(--term-raised);
+  border: 1px solid var(--term-border-strong);
+  color: var(--term-bright);
+}
+.terminal-todo-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  strong {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--term-bright);
+  }
+  span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    color: var(--term-muted);
+  }
+}
+.terminal-todo-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 16px;
+}

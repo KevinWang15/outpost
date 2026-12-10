@@ -151,3 +151,19 @@ export interface SoftwareReport {
 }
 export type InstallationEvent =
   { type: 'output'; text: string } | { type: 'status' | 'complete'; installation: Installation }
+
+export interface SessionTodoPrompt {
+  id: string
+  text: string
+}
+
+export interface SessionTodo {
+  scratchpad: string
+  prompts: SessionTodoPrompt[]
+  updatedAt?: string
+}
+
+export interface SessionTodoInput {
+  scratchpad: string
+  prompts: SessionTodoPrompt[]
+}

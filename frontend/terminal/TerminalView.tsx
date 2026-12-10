@@ -6,6 +6,7 @@ import {
   BellRing,
   ImagePlus,
   Keyboard,
+  ListTodo,
   LoaderCircle,
   MessageSquareText,
   PanelTopClose,
@@ -28,6 +29,7 @@ import TerminalContextMenu from './TerminalContextMenu'
 import TerminalTextDialog from './TerminalTextDialog'
 import TerminalSearch from './TerminalSearch'
 import TerminalFiles from './TerminalFiles'
+import { TerminalTodoDrawer } from '../workspace/SessionTodo'
 import { ImageViewer, type ShownImage } from '../files/ImageViewer'
 import { useShowError } from '../ui/error-context'
 import type { UploadProgress } from '../../shared/terminal/uploads'
@@ -97,6 +99,7 @@ export default function TerminalView({ token, session: shown, title, onClose }: 
   )
   const [keysShown, setKeysShown] = useState(touch)
   const [composerShown, setComposerShown] = useState(touch)
+  const [todoShown, setTodoShown] = useState(false)
   const [draft, setDraft] = useState('')
   const [textToSelect, setTextToSelect] = useState<string | null>(null)
   const hasDraft = draft.length > 0
@@ -219,6 +222,14 @@ export default function TerminalView({ token, session: shown, title, onClose }: 
     if (!session.current) throw new Error('The terminal is not available. Your draft is kept.')
     await session.current.submit(text)
   }
+  const typeInPrompt = (text: string) => {
+    if (!session.current?.typeIn(text)) {
+      notify('Connect the terminal before typing in a prompt.')
+      return
+    }
+    notify('Typed prompt into terminal')
+    if (!touch()) session.current?.terminal.focus()
+  }
   const label =
     state.kind === 'connected'
       ? 'Connected'
@@ -325,6 +336,16 @@ export default function TerminalView({ token, session: shown, title, onClose }: 
           </button>
           <button
             className="icon-button"
+            title="Session TODO"
+            aria-label="Session TODO"
+            aria-pressed={todoShown}
+            onClick={() => setTodoShown(shown => !shown)}
+          >
+            <ListTodo size={17} />
+            <span className="terminal-action-label">TODO</span>
+          </button>
+          <button
+            className="icon-button"
             title="Close terminal (the session keeps running)"
             aria-label="Close terminal"
             onClick={onClose}
@@ -365,6 +386,7 @@ export default function TerminalView({ token, session: shown, title, onClose }: 
           controls={[
             { label: 'Terminal toolbar', shown: toolbarShown, onChange: showToolbar },
             { label: 'Message box', shown: composerShown, onChange: setComposerShown },
+            { label: 'Session TODO', shown: todoShown, onChange: setTodoShown },
             { label: 'On-screen keys', shown: keysShown, onChange: setKeysShown },
           ]}
         >
@@ -381,6 +403,19 @@ export default function TerminalView({ token, session: shown, title, onClose }: 
           />
         )}
         {search.visible && state.kind !== 'closed' && <TerminalSearch search={search} />}
+        {todoShown && (
+          <TerminalTodoDrawer
+            targetId={shown.targetId}
+            sessionId={shown.sessionId}
+            sessionName={name}
+            connected={connected}
+            onTypeIn={typeInPrompt}
+            onClose={() => {
+              setTodoShown(false)
+              if (!touch()) restoreTerminalFocus()
+            }}
+          />
+        )}
         {viewedImage && (
           <ImageViewer
             image={viewedImage}

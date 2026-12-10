@@ -16,6 +16,7 @@ actions!(
         SelectAll,
         FindInTerminal,
         ComposeMessage,
+        ManageSessionTodo,
         ClearScreen,
         SplitColumns,
         SplitRows,
@@ -104,6 +105,7 @@ pub fn init(cx: &mut App) {
             MenuItem::separator(),
             MenuItem::action("Find in terminal…", FindInTerminal),
             MenuItem::action("Write a message…", ComposeMessage),
+            MenuItem::action("Session TODO…", ManageSessionTodo),
             MenuItem::action("Clear screen", ClearScreen),
         ]),
         Menu::new("View").items([

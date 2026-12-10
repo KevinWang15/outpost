@@ -702,3 +702,130 @@ impl SessionFormOptions {
         Self { tools, missing, proxies, providers }
     }
 }
+
+pub const MAX_TODO_SCRATCHPAD_CHARS: usize = 64_000;
+pub const MAX_TODO_PROMPTS: usize = 100;
+pub const MAX_TODO_PROMPT_CHARS: usize = 16_000;
+
+/// One pending prompt saved in a session's TODO list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SessionTodoPrompt {
+    pub id: String,
+    pub text: String,
+}
+
+/// Per-session scratch pad and pending prompt queue persisted on the server.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SessionTodo {
+    #[serde(default)]
+    pub scratchpad: String,
+    #[serde(default)]
+    pub prompts: Vec<SessionTodoPrompt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+}
+
+/// Payload for updating a session's TODO state.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SessionTodoInput {
+    #[serde(default)]
+    pub scratchpad: String,
+    #[serde(default)]
+    pub prompts: Vec<SessionTodoPrompt>,
+}
+
+pub fn is_valid_todo_prompt_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+impl SessionTodoInput {
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        if self.scratchpad.contains('\0') {
+            return Err(ValidationError::new("Scratch pad cannot contain NUL characters."));
+        }
+        if self.scratchpad.chars().count() > MAX_TODO_SCRATCHPAD_CHARS {
+            return Err(ValidationError::new(format!(
+                "Scratch pad is too long (maximum {MAX_TODO_SCRATCHPAD_CHARS} characters)."
+            )));
+        }
+        if self.prompts.len() > MAX_TODO_PROMPTS {
+            return Err(ValidationError::new(format!(
+                "At most {MAX_TODO_PROMPTS} pending prompts are allowed."
+            )));
+        }
+        let mut seen = std::collections::HashSet::with_capacity(self.prompts.len());
+        for prompt in &self.prompts {
+            if !is_valid_todo_prompt_id(&prompt.id) {
+                return Err(ValidationError::new("Invalid pending prompt ID."));
+            }
+            if !seen.insert(prompt.id.as_str()) {
+                return Err(ValidationError::new("Pending prompt IDs must be unique."));
+            }
+            if prompt.text.contains('\0') {
+                return Err(ValidationError::new("Pending prompts cannot contain NUL characters."));
+            }
+            if prompt.text.chars().count() > MAX_TODO_PROMPT_CHARS {
+                return Err(ValidationError::new(format!(
+                    "A pending prompt is too long (maximum {MAX_TODO_PROMPT_CHARS} characters)."
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod todo_tests {
+    use super::*;
+
+    #[test]
+    fn validates_session_todo_input() {
+        let valid = SessionTodoInput {
+            scratchpad: "Keep an eye on migrations".into(),
+            prompts: vec![
+                SessionTodoPrompt { id: "p-1".into(), text: "Run cargo test".into() },
+                SessionTodoPrompt { id: "p_2".into(), text: "Check logs\nline 2".into() },
+            ],
+        };
+        assert!(valid.validate().is_ok());
+
+        let dup = SessionTodoInput {
+            scratchpad: String::new(),
+            prompts: vec![
+                SessionTodoPrompt { id: "same".into(), text: "a".into() },
+                SessionTodoPrompt { id: "same".into(), text: "b".into() },
+            ],
+        };
+        assert!(dup.validate().is_err());
+
+        let bad_id = SessionTodoInput {
+            scratchpad: String::new(),
+            prompts: vec![SessionTodoPrompt { id: "bad/id".into(), text: "a".into() }],
+        };
+        assert!(bad_id.validate().is_err());
+
+        let too_many = SessionTodoInput {
+            scratchpad: String::new(),
+            prompts: (0..=MAX_TODO_PROMPTS)
+                .map(|i| SessionTodoPrompt { id: format!("p-{i}"), text: String::new() })
+                .collect(),
+        };
+        assert!(too_many.validate().is_err());
+
+        let nul = SessionTodoInput { scratchpad: "a\0b".into(), prompts: vec![] };
+        assert!(nul.validate().is_err());
+    }
+}

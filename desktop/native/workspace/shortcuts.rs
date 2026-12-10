@@ -113,6 +113,9 @@ impl Workspace {
     }
 
     pub(super) fn shortcuts(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if self.todo.open {
+            return;
+        }
         if matches!(
             self.overlay,
             Some(OverlayMenu::Tab(..) | OverlayMenu::Split(..))

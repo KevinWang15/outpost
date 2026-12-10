@@ -22,6 +22,7 @@ import { harnessLabel } from '../../shared/harnesses'
 import { FileViewer } from '../files/FileViewer'
 import { useSessionFiles } from '../files/useSessionFiles'
 import { SessionMenu } from '../workspace/SessionMenu'
+import { SessionTodoDialog } from '../workspace/SessionTodo'
 import { MachineLink } from './Dialogs'
 import { FilesPanel } from './Files'
 import { Avatar } from './Avatar'
@@ -103,6 +104,8 @@ export default function SessionView({ target: selected, onBack }: { target: Sess
   const view = journal ? transcriptOf(journal) : null
   const terminal = info ? !!info.nativeTerminal : session?.driver === 'terminal'
   const [limit, setLimit] = useState(page)
+  const [todoOpen, setTodoOpen] = useState(false)
+  const [insertedPrompt, setInsertedPrompt] = useState<{ id: number; text: string } | null>(null)
   const { scroller, behind, onScroll, jumpToLatest, pin } = usePinnedScroll([view, info?.state])
 
   // Follow the session while this view shows it. Viewing never starts the coding
@@ -223,6 +226,7 @@ export default function SessionView({ target: selected, onBack }: { target: Sess
                       },
                     },
                 conversations: () => open({ kind: 'conversations', ...target }),
+                todo: () => setTodoOpen(true),
                 edit: () => open({ kind: 'settings', ...target }),
                 fork: () => open({ kind: 'fork', ...target }),
                 schedule: () => open({ kind: 'schedule', scheduleId: null, session: target }),
@@ -392,6 +396,7 @@ export default function SessionView({ target: selected, onBack }: { target: Sess
               commands={(info?.commands ?? []).map(command => ({ value: command.name, label: command.description }))}
               running={running}
               disabled={link === 'unavailable' ? 'This chat is unavailable.' : null}
+              inserted={insertedPrompt}
               onSend={async (text, files, key) => {
                 pin()
                 await client.prompt(target, text, files, key)
@@ -419,6 +424,20 @@ export default function SessionView({ target: selected, onBack }: { target: Sess
         )}
         {panel && <FilesPanel access={access} state={files} onOpen={setViewing} onClose={() => setPanel(false)} />}
         {viewing && <FileViewer selected={viewing} access={access} state={files} close={() => setViewing(null)} />}
+        {todoOpen && (
+          <SessionTodoDialog
+            targetId={target.targetId}
+            sessionId={target.sessionId}
+            sessionName={`${session.name} · ${session.target}`}
+            typeInEnabled={link !== 'unavailable'}
+            typeInDisabledReason="This chat is unavailable"
+            onTypeIn={text => {
+              setInsertedPrompt(prev => ({ id: (prev?.id ?? 0) + 1, text }))
+              setTodoOpen(false)
+            }}
+            onClose={() => setTodoOpen(false)}
+          />
+        )}
       </FilesContext.Provider>
     </ConversationContext.Provider>
   )

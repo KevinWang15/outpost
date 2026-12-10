@@ -34,6 +34,7 @@ export default function Composer({
   running = false,
   disabled = null,
   hint,
+  inserted = null,
   onSend,
   onStop,
 }: {
@@ -50,6 +51,8 @@ export default function Composer({
   hint?: (text: string) => string | null
   /** `key` stays the same when an unchanged draft is sent again, so the
    * server can tell a resend from a new message. `files` are uploaded IDs. */
+  /** Optional external prompt text to insert into the composer. */
+  inserted?: { id: number; text: string } | null
   onSend: (text: string, files: string[], key: string) => Promise<void>
   onStop?: () => void
 }) {
@@ -88,6 +91,18 @@ export default function Composer({
     if (text) drafts.set(draftKey, text)
     else drafts.delete(draftKey)
   }, [draftKey, text])
+  const lastInsertedId = useRef<number | null>(null)
+  useEffect(() => {
+    if (!inserted || inserted.id === lastInsertedId.current) return
+    lastInsertedId.current = inserted.id
+    setText(current => {
+      const next = current ? `${current}\n${inserted.text}` : inserted.text
+      caretAfter.current = next.length
+      setCaret(next.length)
+      return next
+    })
+    input.current?.focus()
+  }, [inserted])
   useLayoutEffect(() => {
     const element = input.current
     if (!element) return

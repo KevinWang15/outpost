@@ -228,7 +228,7 @@ impl Workspace {
     }
 
     /// The pane shows a managed Outpost session, not a local shell.
-    fn is_managed(&self, id: Id, cx: &App) -> bool {
+    pub(super) fn is_managed(&self, id: Id, cx: &App) -> bool {
         self.panes
             .get(&id)
             .is_some_and(|p| p.read(cx).server.is_some())
@@ -477,6 +477,11 @@ impl Workspace {
             .with_shortcut(if mac { "⌘R" } else { "Ctrl+Shift+R" }),
         ]);
         if self.is_managed(id, cx) {
+            entries.push(item(
+                "Session TODO…",
+                LucideIcon::ListTodo,
+                Self::open_session_todo,
+            ));
             entries.push(item(
                 "Edit session…",
                 LucideIcon::Settings2,
@@ -945,7 +950,15 @@ impl Workspace {
                         }),
                     )
                     .with_shortcut(if mac { "⌘↵" } else { "Ctrl+Shift+Enter" }),
-                )
+                );
+            if managed {
+                menu = menu.entry(MenuEntry::item_with_icon(
+                    "Session TODO…",
+                    LucideIcon::ListTodo,
+                    cx.listener(move |s, _, w, cx| s.open_session_todo(id, w, cx)),
+                ));
+            }
+            menu = menu
                 .entry(
                     MenuEntry::item_with_icon(
                         "Clear screen",

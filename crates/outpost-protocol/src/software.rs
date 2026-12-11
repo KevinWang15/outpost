@@ -11,10 +11,11 @@ use serde::Deserialize;
 
 pub const CHAT_AGENTS_JSON: &str = include_str!("../../../shared-data/chatAgents.json");
 
-/// Standard user-local bin directories prepended to PATH in every POSIX login shell
-/// so tools installed to `~/.local/bin`, `~/.cargo/bin`, `/opt/homebrew/bin`, etc.
-/// are discovered consistently during inspection, installation, and session launch.
-pub const SUPPORTING_PATH: &str = r#"PATH="$HOME/.outpost/bin:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; export PATH"#;
+/// Standard user-local bin directories prepended to PATH and system fallback directories
+/// appended after PATH in every POSIX login shell so user-installed tools (`~/.local/bin`,
+/// `~/.cargo/bin`) are discovered without allowing `/opt/homebrew/bin` or `/usr/local/bin`
+/// to shadow version managers (`nvm`, `fnm`, `volta`, `mise`, `pyenv`) loaded by the profile.
+pub const SUPPORTING_PATH: &str = r#"PATH="$HOME/.outpost/bin:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/bin:$PATH:/opt/homebrew/bin:/usr/local/bin"; export PATH"#;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct ClaudeAgentMeta {
@@ -345,6 +346,12 @@ mod tests {
         assert!(batch.contains(SUPPORTING_PATH));
         assert!(batch.contains("-lc"));
         assert!(batch.contains("echo hi"));
+
+        // System fallback directories must come AFTER `$PATH` so they never shadow
+        // version managers (`nvm`, `fnm`, `mise`, `pyenv`) configured by the login profile.
+        let path_pos = SUPPORTING_PATH.find("$PATH").expect("$PATH in SUPPORTING_PATH");
+        assert!(SUPPORTING_PATH.find("/usr/local/bin").unwrap() > path_pos);
+        assert!(SUPPORTING_PATH.find("/opt/homebrew/bin").unwrap() > path_pos);
     }
 
     #[test]

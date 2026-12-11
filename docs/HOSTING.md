@@ -14,7 +14,7 @@ Open **http://127.0.0.1:3000**. Local mode uses the current user’s OpenSSH con
 
 ## Hosted mode
 
-Use a separate data directory for the hosted instance. Each verified account has its own workspace and SSH key. For machines behind NAT, choose **Run setup on the machine** to connect out to the hosted server. [Machine setup](guide/02-machines.md)
+Use a separate data directory for the hosted instance. Each verified account has its own workspace and SSH key. For machines the server can't reach over SSH, choose **Run setup on the machine**. [Machine setup](guide/02-machines.md)
 
 ```dotenv
 OUTPOST_MODE=hosted
@@ -73,4 +73,4 @@ Hosted accounts confirm their email address, and a forgotten password is reset b
 
 When a delivery fails, the person sees a short message and can resend the link, and the server log records the provider's own error.
 
-For a container deployment, use the published image as described in [Get Outpost](GET-OUTPOST.md#host-a-server-for-machines-anywhere), or build it with `docker build -t outpost .`. It serves on port 3000 as user 1000. Mount a writable persistent volume at `/state`, run one instance per data directory, and back up the whole directory, including accounts, workspace data, SSH keys, and the server secret. [Configuration example](../.env.example) · [Security](../SECURITY.md)
+For a container deployment, use the published image as described in [Get Outpost](GET-OUTPOST.md#host-a-server-for-your-team), or build it with `docker build -t outpost .`. It serves on port 3000 as user 1000. Mount a writable persistent volume at `/state`, run one instance per data directory, and back up the whole directory, including accounts, workspace data, SSH keys, and the server secret. [Configuration example](../.env.example) · [Security](../SECURITY.md)

@@ -65,7 +65,7 @@ Press `Ctrl+Shift+F` (`Cmd+F` on macOS) in Outpost Desktop, or `Ctrl+F` (`Cmd+F`
 
 When you run interactive `ssh` from an **Outpost Desktop local shell** (PowerShell, Command Prompt, WSL, zsh, or bash) to a Linux machine that has the Outpost machine service installed, Outpost transparently upgrades that SSH session (connections to hosts without Outpost pass through unchanged).
 
-Running `claude`, `codex`, `kimi`, `agy`, `pi`, or `omp` inside that SSH session automatically gains Outpost Desktop conveniences without creating a managed session first:
+Running `claude`, `codex`, `kimi`, `agy`, `pi`, `omp` or `nex` inside that SSH session automatically gains Outpost Desktop conveniences without creating a managed session first:
 
 - **Image paste over SSH**: Paste screenshots with `Ctrl+V` / `Cmd+V` (or **Paste image as file path** from the right-click menu) directly into the remote agent.
 - **Live status badges**: Tab and pane headers display live working, waiting, and turn-finished indicators via OSC 7501.
@@ -92,16 +92,9 @@ Running `claude`, `codex`, `kimi`, `agy`, `pi`, or `omp` inside that SSH session
 
 ## Web terminal
 
-The Web terminal runs in desktop and mobile browsers (including as a standalone PWA):
+The Web terminal runs in any current browser:
 
 ![Outpost Web terminal toolbar with search, session files, bell alerts, image upload, on-screen keys, and message composer](../images/web-terminal.png)
 
 - Supports session file browsing, image paste and upload, in-terminal search (`Ctrl+F` / `Cmd+F`), per-session TODO notes & pending prompts (`Ctrl+Shift+L` / `Cmd+Shift+L`), bell notifications, automatic reconnect, and **OSC 7770 auto-open** when you run `outpost new` or `outpost attach` inside a web terminal.
 
-### Phones and tablets
-
-Open your Outpost server from a phone or tablet browser (or add it to your Home Screen as a PWA) to check session status and jump into any terminal on the go:
-
-![Outpost Machines view on a phone](../images/phone.png)
-
-- Includes a swipeable mobile **KeyBar** (`Esc`, `Tab`, `Ctrl`, `Alt`, arrows, `⇧↩`, `^C`), a multiline message composer that stays above the on-screen keyboard, and a **Select text** mode for native copy handles.

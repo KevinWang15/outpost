@@ -41,7 +41,7 @@ const WORK = {
     ['• Comparing flush strategies', C.mint],
   ],
 }
-const TITLES = { 'Claude Code': 'Payments migration', Codex: 'Open-source docs', 'Kimi Code': 'Search indexer' }
+const TITLES = { 'Claude Code': 'Payments migration', Codex: 'Developer docs', 'Kimi Code': 'Search indexer' }
 // Which coding tools run on which machine.
 const LAYOUT = [
   ['Codex', 'Claude Code'],
@@ -49,9 +49,9 @@ const LAYOUT = [
   ['Kimi Code', 'Claude Code'],
 ]
 const HOSTS = [
-  ['Home workstation', 'workstation'],
+  ['dev-03', 'workstation'],
   ['gpu-02', 'GPU box'],
-  ['build-01', 'cloud server'],
+  ['build-01', 'build server'],
 ]
 const hostChip = i => `<div class="host" data-r="host${i}"><b>${HOSTS[i][0]}</b> · ${HOSTS[i][1]}</div>`
 
@@ -243,7 +243,7 @@ function hook(scene) {
       showMachines(w, t, { from: cue.machine - 0.2, stagger: 0.25 })
       w.machines.forEach((m, i) => {
         if (!m.group.visible) return
-        const at = [cue.workstation, cue.gpu, cue.cloud][i]
+        const at = [cue.workstation, cue.gpu, cue.build][i]
         pin(r[`host${i}`], w.project(m.group.position.clone().add(V(0, -0.45, 1.2))), { o: easeOut(prog(t, at, 0.4)) })
         for (let j = 1; j < LAYOUT[i].length; j++) {
           const start = cue.more + (i * 2 + j) * 0.14
@@ -514,7 +514,7 @@ function how(scene) {
       ${[0, 1, 2].map(i => chip(`svc${i}`, 'Outpost service', 'square-terminal', 'cyan')).join('')}
       ${chip('srv', 'Outpost server', 'network', 'blue', 'local or hosted')}
       ${chip('lap', 'Outpost Desktop', 'laptop', 'blue')}
-      ${chip('ph', 'Web terminal', 'smartphone', 'blue')}
+      ${chip('web', 'Any browser', 'globe', 'blue')}
       ${chip('keeps', 'Sessions run on the machine', 'loader-circle', 'cyan')}
       ${[0, 1, 2].map(hostChip).join('')}`,
     update(t, w, r) {
@@ -563,24 +563,34 @@ function how(scene) {
           opacity: prog(t, start, 0.2) * 0.9,
         })
       })
-      // The laptop and the phone connect through the server.
-      const { laptop, phone } = w.devices
+      // The laptop and a browser connect through the server.
+      const { laptop, monitor } = w.devices
       const lp = V(-5.4, 0, 9.5)
-      const pp = V(5.4, 1.4, 9.5)
+      const mp = V(5.6, 0, 9.2)
       const li = easeOutBack(prog(t, cue.desktop - 0.3, 0.7), 1.2)
-      const pi = easeOutBack(prog(t, cue.phone - 0.3, 0.7), 1.2)
+      const mi = easeOutBack(prog(t, cue.browser - 0.3, 0.7), 1.2)
       laptop.group.visible = li > 0
       laptop.group.position.set(lp.x, (1 - li) * -2, lp.z)
       laptop.group.rotation.y = 0.45
       laptop.group.scale.setScalar(Math.max(0.001, li))
       laptop.screen.update({ mode: 'desktop', phase: t })
-      phone.group.visible = pi > 0
-      phone.group.position.set(pp.x, pp.y + (1 - pi) * -2 + Math.sin(t * 1.3) * 0.05, pp.z)
-      phone.group.rotation.set(-0.15, -0.4, 0)
-      phone.group.scale.setScalar(Math.max(0.001, pi * 1.2))
-      phone.screen.update({})
+      monitor.group.visible = mi > 0
+      monitor.group.position.set(mp.x, (1 - mi) * -2, mp.z)
+      monitor.group.rotation.y = -0.45
+      monitor.group.scale.setScalar(Math.max(0.001, mi * 0.95))
+      monitor.screen.update({
+        mode: 'browser',
+        title: 'Payments migration',
+        lines: [
+          ['Claude Code ~/src/payments', '#f6a26b'],
+          ['› Move ledger writes to the new schema', '#ffffff'],
+          ['● Edit src/ledger/writer.ts +51 -19', '#4ade80'],
+          ['● Bash make test-migrations', '#6aa7ff'],
+          ['  ✔ 14 migration tests pass', '#c9d4ee'],
+        ],
+      })
       pin(r.lap, w.project(lp.clone().add(V(-2.2, 0.3, 0.8))), { o: easeOut(prog(t, cue.desktop, 0.4)) })
-      pin(r.ph, w.project(pp.clone().add(V(1.5, -1.3, 0.4))), { o: easeOut(prog(t, cue.phone, 0.4)) })
+      pin(r.web, w.project(mp.clone().add(V(2.0, -0.2, 0.6))), { o: easeOut(prog(t, cue.browser, 0.4)) })
       w.beams[3].show({
         a: hubPos.clone().add(V(-0.6, 0.3, 0.4)),
         b: lp.clone().add(V(0, 1.9, -1.1)),
@@ -591,11 +601,11 @@ function how(scene) {
       })
       w.beams[4].show({
         a: hubPos.clone().add(V(0.6, 0.3, 0.4)),
-        b: pp.clone().add(V(0, 0.5, 0)),
+        b: mp.clone().add(V(0, 2.1, 0.2)),
         lift: 1.4,
-        draw: easeInOut(prog(t, cue.phone, 0.8)),
+        draw: easeInOut(prog(t, cue.browser, 0.8)),
         pulse: t * 0.5 + 0.5,
-        opacity: prog(t, cue.phone, 0.2),
+        opacity: prog(t, cue.browser, 0.2),
         color: '#7cc4ff',
       })
     },
@@ -612,7 +622,6 @@ const FEATURES = [
   ['globe', 'A web app for setup'],
   ['messages-square', 'Agents that team up'],
   ['layers', 'Many servers'],
-  ['shield-check', 'Proxies'],
   ['activity', 'Activity and webhooks'],
 ]
 function tour(scene) {
@@ -626,17 +635,17 @@ function tour(scene) {
       backdrop(w, t, { orbit: -0.3, exposure: 0.5 })
       reveal(r.title, t, 0.05, { until: scene.duration - 0.1, length: 0.5 })
       FEATURES.forEach((_, i) => {
-        const col = i % 3,
-          row = Math.floor(i / 3)
+        const col = i % 4,
+          row = Math.floor(i / 4)
         const at = 0.15 + i * 0.09
         const p = easeOutBack(prog(t, at, 0.5), 1.4)
-        const rush = easeIn(prog(t, scene.duration - 0.55 + (8 - i) * 0.02, 0.5))
-        const x = 280 + col * 480
-        const y = 300 + row * 185
+        const rush = easeIn(prog(t, scene.duration - 0.55 + (7 - i) * 0.02, 0.5))
+        const x = 110 + col * 430
+        const y = 380 + row * 200
         style(r[`t${i}`], {
           o: clamp(p * 1.5) * (1 - rush),
-          x: x + (col - 1) * rush * 300,
-          y: y + (1 - p) * 60 + (row - 1) * rush * 260,
+          x: x + (col - 1.5) * rush * 260,
+          y: y + (1 - p) * 60 + (row - 0.5) * rush * 260,
           s: (0.85 + 0.15 * p) * (1 + rush * 0.9),
           ry: (1 - p) * -20,
         })
@@ -706,15 +715,15 @@ function resume(scene) {
   return {
     chapter: '02 · Always on',
     markup: `
-      ${heading({ x: 104, y: 84, eyebrow: 'Always on', title: 'Close the laptop.\n<em>Pick it up anywhere.</em>', width: 760, small: true })}
+      ${heading({ x: 104, y: 84, eyebrow: 'Always on', title: 'Close the laptop.\n<em>Pick it up in a browser.</em>', width: 760, small: true })}
       ${chip('running', 'Still running', 'loader-circle', 'mint', 'on build-01')}
       ${chip('lapchip', 'Outpost Desktop', 'laptop', 'blue')}
       ${chip('offline', 'Laptop closed', 'wifi-off', 'dim')}`,
     build(el) {
-      this.views = frames(scene, el, 330)
+      this.views = frames(scene, el, 1040)
     },
     update(t, w, r) {
-      const phoneIn = easeInOut(prog(t, scene.clips[0].start - 0.2, 0.8))
+      const clipIn = easeInOut(prog(t, scene.clips[0].start - 0.2, 0.8))
       w.setCamera(
         track(
           [
@@ -727,7 +736,7 @@ function resume(scene) {
         [6.4, 2.2, 0.8],
         34,
       )
-      w.renderer.toneMappingExposure = lerp(1.0, 0.6, phoneIn)
+      w.renderer.toneMappingExposure = lerp(1.0, 0.55, clipIn)
       reveal(r.head, t, 0.1, { until: scene.duration - 0.05, length: 0.5, x: -30, y: 0 })
 
       // The agent's machine keeps going.
@@ -781,11 +790,11 @@ function resume(scene) {
       })
       const above = w.project(lp.clone().add(V(-0.9, lerp(3.1, 1.3, shut), 0.2)))
       pin(r.lapchip, above, { o: easeOut(prog(t, 0.2, 0.4)) * (1 - shut) })
-      pin(r.offline, above, { o: pop(t, cue.close + 1.1) * (1 - phoneIn) })
+      pin(r.offline, above, { o: pop(t, cue.close + 1.1) * (1 - clipIn) })
 
-      // Then the same kind of session, answered from a phone.
+      // Then the same kind of session, answered in a browser.
       this.views.forEach(view =>
-        placeClip(view, t, { ...centered(view, 1600, 560), ry: -6, from: { y: 160, s: 0.85 } }),
+        placeClip(view, t, { ...centered(view, 1250, 590), ry: -5, from: { x: 120, ry: -16, s: 0.9 } }),
       )
     },
   }
@@ -913,24 +922,6 @@ function web(scene) {
   })
 }
 
-function proxy(scene) {
-  return feature(scene, {
-    chapter: '08 · Proxies',
-    heading: {
-      x: 104,
-      y: 820,
-      eyebrow: 'Behind a proxy?',
-      title: 'Set it once. <em>Use it anywhere.</em>',
-      width: 1400,
-      small: true,
-    },
-    headFrom: 0,
-    width: 1200,
-    backdrop: { orbit: 1.4 },
-    place: (view, t) => placeClip(view, t, { x: 600, y: 62, rx: 4, from: { y: -80, rx: -12 } }),
-  })
-}
-
 function chat(scene) {
   const cue = scene.cues
   return feature(scene, {
@@ -968,22 +959,22 @@ function servers(scene) {
       x: 104,
       y: 84,
       eyebrow: 'Many servers',
-      title: 'Work and personal,\n<em>never mixed.</em>',
+      title: 'More than one server,\n<em>one window.</em>',
       width: 900,
       small: true,
     },
     markup: `
-      <div class="place" data-r="work"><span class="ico">${icon('building-2', 30)}</span><b>Company network</b><small>A local server reaches build hosts on your VPN.</small></div>
-      <div class="place" data-r="home"><span class="ico">${icon('cloud', 30)}</span><b>In the cloud</b><small>A hosted server reaches your home machine.</small></div>`,
+      <div class="place" data-r="own"><span class="ico">${icon('laptop', 30)}</span><b>Your own server</b><small>Comes with the app, on your computer.</small></div>
+      <div class="place" data-r="team"><span class="ico">${icon('building-2', 30)}</span><b>Your team's server</b><small>Everyone signs in with their own account.</small></div>`,
     width: 1060,
     backdrop: { orbit: 2.1 },
     place: (view, t) => placeClip(view, t, { ...centered(view, 960, 620), from: { y: 80, s: 0.92 } }),
     extra(t, w, r) {
-      const a = easeOutBack(prog(t, cue.company - 0.2, 0.6), 1.3)
-      const b = easeOutBack(prog(t, cue.cloud - 0.2, 0.6), 1.3)
+      const a = easeOutBack(prog(t, cue.own - 0.2, 0.6), 1.3)
+      const b = easeOutBack(prog(t, cue.team - 0.2, 0.6), 1.3)
       const out = 1 - prog(t, scene.duration - 0.4, 0.3)
-      style(r.work, { o: clamp(a * 1.4) * out, x: 60 + (1 - a) * -80, y: 420 })
-      style(r.home, { o: clamp(b * 1.4) * out, x: 1530 + (1 - b) * 80, y: 420 })
+      style(r.own, { o: clamp(a * 1.4) * out, x: 60 + (1 - a) * -80, y: 420 })
+      style(r.team, { o: clamp(b * 1.4) * out, x: 1530 + (1 - b) * 80, y: 420 })
     },
   })
 }
@@ -997,7 +988,7 @@ function activity(scene) {
     ['webhook', 'Sent to your webhook', 'webhook'],
   ]
   return feature(scene, {
-    chapter: '09 · Activity',
+    chapter: '08 · Activity',
     heading: {
       x: 1300,
       y: 84,
@@ -1095,7 +1086,6 @@ export const factories = {
   web,
   chat,
   servers,
-  proxy,
   activity,
   outro,
 }
@@ -1112,7 +1102,6 @@ export const shaded = {
   history: 0.4,
   files: 0.6,
   web: 0.4,
-  proxy: 0.4,
   chat: 0.6,
   servers: 0.4,
   activity: 0.4,

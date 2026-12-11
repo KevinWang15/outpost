@@ -47,6 +47,7 @@ pub fn software_id_str(id: SoftwareId) -> &'static str {
         SoftwareId::Antigravity => "antigravity",
         SoftwareId::Pi => "pi",
         SoftwareId::Omp => "omp",
+        SoftwareId::Nex => "nex",
         SoftwareId::ClaudeAgentAcp => "claude-agent-acp",
     }
 }

@@ -356,7 +356,7 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
     })?;
     save(&mut test, "desktop-session-picker.png")?;
 
-    // 6. One app, every server: a local server for work and a hosted one for home.
+    // 6. One app, every server: the local server and a hosted one for a team.
     let local = "http://127.0.0.1:6620";
     let session = |id: &str, name: &str, machine: &str, origin: &str, tool: &str, dir: &str| {
         json!({
@@ -401,9 +401,9 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
                 ],
                 "recent": [
                     recent("w-payments", "Payments migration", "build-01", local, "claude", 3., 2),
-                    recent("h-docs", "Open-source docs", "Home workstation", server, "codex", 21., 0),
+                    recent("t-docs", "Developer docs", "dev-03", server, "codex", 21., 0),
                     recent("w-indexer", "Search indexer", "gpu-02", local, "kimi", 130., 1),
-                    recent("h-router", "Router cleanup", "Home workstation", server, "antigravity", 1500., 0)
+                    recent("t-api", "API cleanup", "dev-03", server, "antigravity", 1500., 0)
                 ],
                 "sessions": [
                     json!({
@@ -416,8 +416,8 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
                     }),
                     session("w-indexer", "Search indexer", "gpu-02", local, "kimi", "~/src/search"),
                     session("w-release", "Release checklist", "build-01", local, "codex", "~/src/release"),
-                    session("h-docs", "Open-source docs", "Home workstation", server, "codex", "~/oss/docs"),
-                    session("h-router", "Router cleanup", "Home workstation", server, "antigravity", "~/oss/router")
+                    session("t-docs", "Developer docs", "dev-03", server, "codex", "~/src/docs"),
+                    session("t-api", "API cleanup", "dev-03", server, "antigravity", "~/src/api")
                 ],
                 "signIns": []
             });
@@ -440,7 +440,7 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
                 p.update(cx, |p, _| p.pending_prompts = 2);
             }
             s.split_at = Some((work, Axis::Across));
-            let home = open(s, 12, "Open-source docs · Home workstation", server, "codex", "h-docs", w, cx);
+            let team = open(s, 12, "Developer docs · dev-03", server, "codex", "t-docs", w, cx);
             s.event(
                 json!({"event": "activity", "pane": 11, "activity": { "state": "working", "detail": "Running the migration tests" }}),
                 w,
@@ -462,10 +462,10 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
                     ),
                 ),
                 (
-                    home,
+                    team,
                     concat!(
                         "\r\n",
-                        "  \x1b[1;38;5;75mOpenAI Codex\x1b[0m \x1b[90m· ~/oss/docs\x1b[0m\r\n",
+                        "  \x1b[1;38;5;75mOpenAI Codex\x1b[0m \x1b[90m· ~/src/docs\x1b[0m\r\n",
                         "  \x1b[90m──────────────────────────────────────────────────\x1b[0m\r\n\r\n",
                         "  \x1b[1;37m> Rewrite the getting started guide\x1b[0m\r\n\r\n",
                         "  \x1b[32m✓\x1b[0m Updated \x1b[36mdocs/getting-started.md\x1b[0m\r\n",
@@ -562,7 +562,7 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
             root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
                 s.close_find(w, cx);
                 s.event(
-                    json!({"event":"opened","pane":13,"title":"Session table on phones · gpu-02",
+                    json!({"event":"opened","pane":13,"title":"Session table spacing · gpu-02",
                     "server":local,"tool":"kimi","sessionKey":"w-indexer"}),
                     w,
                     cx,
@@ -580,7 +580,7 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
                             "\x1b[?25l\r\n",
                             "  \x1b[1;38;5;141mKimi Code\x1b[0m \x1b[90m· ~/src/web-app\x1b[0m\r\n",
                             "  \x1b[90m──────────────────────────────────────────────────\x1b[0m\r\n\r\n",
-                            "  \x1b[1;37m> Make the session table fit on a phone. This is how it looks now:\x1b[0m\r\n\r\n  ",
+                            "  \x1b[1;37m> Tighten the session table's spacing. This is how it looks now:\x1b[0m\r\n\r\n  ",
                         )
                         .as_bytes(),
                         cx,
@@ -682,7 +682,7 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
                 };
                 let payments = open(s, 21, "Payments migration · build-01", local, "claude", "w-payments", "Running the migration tests", w, cx);
                 s.split_at = Some((payments, Axis::Across));
-                let docs = open(s, 22, "Open-source docs · Home workstation", server, "codex", "h-docs", "Checking links", w, cx);
+                let docs = open(s, 22, "Developer docs · dev-03", server, "codex", "t-docs", "Checking links", w, cx);
                 let indexer = open(s, 23, "Search indexer · gpu-02", local, "kimi", "w-indexer", "Benchmarking", w, cx);
                 for (id, cols, output) in [
                     (
@@ -705,7 +705,7 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
                         64,
                         concat!(
                             "\x1b[?25l\r\n",
-                            "  \x1b[1;38;5;75mOpenAI Codex\x1b[0m \x1b[90m· ~/oss/docs\x1b[0m\r\n",
+                            "  \x1b[1;38;5;75mOpenAI Codex\x1b[0m \x1b[90m· ~/src/docs\x1b[0m\r\n",
                             "  \x1b[90m──────────────────────────────────────────────────\x1b[0m\r\n\r\n",
                             "  \x1b[1;37m> Rewrite the getting started guide\x1b[0m\r\n\r\n",
                             "  \x1b[32m✓\x1b[0m Updated \x1b[36mdocs/getting-started.md\x1b[0m\r\n",
@@ -905,44 +905,44 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
 
         // An agent sends screenshots and a proposal from its machine. Its session
         // files arrive as the session service lists them, with their bytes.
-        let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/images");
+        let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
         let shots = [
             (
                 "1d8e6b0c4f2a4e7bb1f0c9d2a3e4f5a6",
-                "machines-phone.png",
-                std::fs::read(docs.join("phone.png"))?,
+                "new-session.png",
+                std::fs::read(docs.join("onboarding/web-new-session.png"))?,
             ),
             (
                 "7c1f2e3d4b5a49688f7e6d5c4b3a2918",
-                "machines-desktop.png",
-                std::fs::read(docs.join("workspace.png"))?,
+                "machines.png",
+                std::fs::read(docs.join("images/workspace.png"))?,
             ),
         ];
         const PROPOSAL_ID: &str = "e2b4c6d8f0a1430597b8c9dae0f1a2b3";
         const PROPOSAL: &str = concat!(
-            "# Machines page on phones\n\n",
+            "# New session dialog\n\n",
             "## Problem\n\n",
-            "The session table needs 900 px. On a phone it scrolls sideways and hides **Connect**.\n\n",
+            "The dialog asks for every launch setting at once, and most sessions change only three.\n\n",
             "## Proposal\n\n",
-            "- Show each session as a card with its name, coding tool and status.\n",
-            "- Keep **Connect** on the card, within reach of a thumb.\n",
-            "- Move **Software** and **Proxies** below the sessions.\n\n",
+            "- Ask for the name, coding tool and project directory first.\n",
+            "- Move instructions, model and environment under **More settings**.\n",
+            "- Remember the last coding tool used on each machine.\n\n",
             "## Checked\n\n",
-            "- Phone widths from 360 px to 430 px\n",
-            "- No change above 760 px\n",
+            "- Every setting still saves and loads\n",
+            "- The keyboard order follows the new layout\n",
         );
         solo(
             &mut test,
             32,
-            "Machines page on phones · build-01",
+            "New session dialog · build-01",
             concat!(
                 "\x1b[?25l\r\n",
                 "  \x1b[1;38;5;209mClaude Code\x1b[0m \x1b[90mv2.1 · ~/src/web-app\x1b[0m\r\n",
                 "  \x1b[90m──────────────────────────────────────────────────\x1b[0m\r\n\r\n",
-                "  \x1b[1;37m> Make the Machines page work on phones. Send me screenshots and a short\x1b[0m\r\n",
+                "  \x1b[1;37m> Simplify the New session dialog. Send me screenshots and a short\x1b[0m\r\n",
                 "  \x1b[1;37m  proposal before you commit.\x1b[0m\r\n\r\n",
-                "  \x1b[32m●\x1b[0m \x1b[1mEdit\x1b[0m \x1b[36mfrontend/workspace/Sessions.tsx\x1b[0m \x1b[32m+86\x1b[0m \x1b[31m-41\x1b[0m\r\n",
-                "  \x1b[32m●\x1b[0m \x1b[1mBash\x1b[0m \x1b[90mnpm run screenshots -- machines\x1b[0m\r\n",
+                "  \x1b[32m●\x1b[0m \x1b[1mEdit\x1b[0m \x1b[36mfrontend/workspace/NewSession.tsx\x1b[0m \x1b[32m+86\x1b[0m \x1b[31m-41\x1b[0m\r\n",
+                "  \x1b[32m●\x1b[0m \x1b[1mBash\x1b[0m \x1b[90mnpm run screenshots -- new-session\x1b[0m\r\n",
                 "  \x1b[32m●\x1b[0m \x1b[1mWrite\x1b[0m \x1b[36mPROPOSAL.md\x1b[0m\r\n",
                 "  \x1b[36m⠋\x1b[0m Sending files…"
             ),
@@ -952,8 +952,8 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
             &mut test,
             32,
             concat!(
-                "\r\x1b[2K  \x1b[32m●\x1b[0m \x1b[1moutpost - publish_file\x1b[0m \x1b[90m(MCP)\x1b[0m(path: \"/home/dev/src/web-app/shots/machines-phone.png\")\r\n",
-                "  \x1b[32m●\x1b[0m \x1b[1moutpost - publish_file\x1b[0m \x1b[90m(MCP)\x1b[0m(path: \"/home/dev/src/web-app/shots/machines-desktop.png\")\r\n",
+                "\r\x1b[2K  \x1b[32m●\x1b[0m \x1b[1moutpost - publish_file\x1b[0m \x1b[90m(MCP)\x1b[0m(path: \"/home/dev/src/web-app/shots/new-session.png\")\r\n",
+                "  \x1b[32m●\x1b[0m \x1b[1moutpost - publish_file\x1b[0m \x1b[90m(MCP)\x1b[0m(path: \"/home/dev/src/web-app/shots/machines.png\")\r\n",
                 "  \x1b[32m●\x1b[0m \x1b[1moutpost - publish_file\x1b[0m \x1b[90m(MCP)\x1b[0m(path: \"/home/dev/src/web-app/PROPOSAL.md\")\r\n\r\n",
                 "  \x1b[37m●\x1b[0m I sent two screenshots and PROPOSAL.md to your session files. I'll commit\r\n",
                 "    once you're happy with them.\r\n\r\n",
@@ -1174,12 +1174,12 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
         solo(
             &mut test,
             34,
-            "Checkout on phones · build-01",
+            "Checkout layout · build-01",
             concat!(
                 "\x1b[?25l\r\n",
                 "  \x1b[1;38;5;209mClaude Code\x1b[0m \x1b[90mv2.1 · ~/src/shop\x1b[0m\r\n",
                 "  \x1b[90m──────────────────────────────────────────────────\x1b[0m\r\n\r\n",
-                "  \x1b[38;5;209m>\x1b[0m On phones, the Pay button covers the order total. Here's how it looks: \x1b[?25h"
+                "  \x1b[38;5;209m>\x1b[0m The Pay button covers the order total. Here's how it looks: \x1b[?25h"
             ),
         )?;
         activity(&mut test, 34, "idle")?;
@@ -1192,11 +1192,11 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
             34,
             concat!(
                 "\r\n\r\n",
-                "  \x1b[37m●\x1b[0m I can see it: below 400 px the sticky \x1b[1mPay\x1b[0m bar sits on top of the order total.\r\n",
-                "    I'll give the total its own row above the bar on small screens.\r\n\r\n",
+                "  \x1b[37m●\x1b[0m I can see it: the sticky \x1b[1mPay\x1b[0m bar sits on top of the order total.\r\n",
+                "    I'll give the total its own row above the bar.\r\n\r\n",
                 "  \x1b[32m●\x1b[0m \x1b[1mEdit\x1b[0m \x1b[36msrc/checkout/PayBar.tsx\x1b[0m \x1b[32m+9\x1b[0m \x1b[31m-3\x1b[0m\r\n",
                 "  \x1b[32m●\x1b[0m \x1b[1mBash\x1b[0m \x1b[90mnpm run screenshots -- checkout\x1b[0m\r\n\r\n",
-                "  \x1b[37m●\x1b[0m The total now shows above the Pay bar at every width from 320 px up.\r\n\r\n",
+                "  \x1b[37m●\x1b[0m The total now shows above the Pay bar, with the cart open or closed.\r\n\r\n",
                 "  \x1b[38;5;209m>\x1b[0m \x1b[?25h"
             ),
         )?;

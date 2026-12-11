@@ -270,7 +270,9 @@ function AddMachine({ machines, onDone }: { machines: Target[] | null; onDone: (
             <Cable size={17} aria-hidden="true" />
           </span>
           <h3>{machineSetupLabels.outbound}</h3>
-          <p>Use this when the machine sits behind NAT or a firewall but can reach the Outpost server.</p>
+          <p>
+            Use this when the Outpost server can&apos;t open SSH to the machine, but the machine can reach the server.
+          </p>
           <p className="onboarding-option-how">
             You paste a one-time <code>curl</code> command into a shell on the machine. It then keeps a connection open
             to Outpost.
@@ -421,30 +423,28 @@ function EveryServer() {
         <OnboardingServers />
         <dl className="onboarding-definitions">
           <div>
-            <dt>At work</dt>
+            <dt>On your computer</dt>
             <dd>
-              Run an Outpost server in local mode on your work computer. It reaches every machine your computer can,
-              internal hosts behind the firewall or the VPN included, through your own SSH setup. Nothing is opened to
-              the internet.
+              The Outpost server in local mode, on your own computer. It reaches every machine your computer can,
+              through your own SSH setup. Nothing is opened to the network.
             </dd>
           </div>
           <div>
-            <dt>Everywhere else</dt>
+            <dt>For your team</dt>
             <dd>
-              A hosted Outpost server has a public address. A machine behind any router joins it by dialing out, with{' '}
-              <strong>Run setup on the machine</strong>, and you reach it from anywhere, even from behind another
-              router. From your desk at work, you can have your home workstation work on an open-source project.
+              A hosted Outpost server that your team runs. Everyone signs in with their own account and adds their own
+              machines, over SSH or with <strong>Run setup on the machine</strong>.
             </dd>
           </div>
         </dl>
       </section>
       <section className="onboarding-section" aria-labelledby="onboarding-data-heading">
-        <h2 id="onboarding-data-heading">Work stays at work</h2>
+        <h2 id="onboarding-data-heading">Each server keeps its own data</h2>
         <p>
           Each server knows only its own machines, and servers never talk to each other. Outpost Desktop connects to
-          each one directly and keeps them apart, so your work sessions run through the local server alone. No data from
-          them goes to the public Outpost server. The Outpost tools your agents use stay within their server too:
-          history search and messages to other sessions only see that server&apos;s machines.
+          each one directly and keeps them apart, so a session&apos;s traffic goes through its own server alone. The
+          Outpost tools your agents use stay within their server too: history search and messages to other sessions only
+          see that server&apos;s machines.
         </p>
       </section>
       <section className="onboarding-section" aria-labelledby="onboarding-add-server-heading">
@@ -453,7 +453,7 @@ function EveryServer() {
           <li>
             <h3>Have its address</h3>
             <p>
-              Use the hosted server&apos;s public URL. The server bundled with Outpost runs at{' '}
+              Use the hosted server&apos;s address. The server bundled with Outpost runs at{' '}
               <code>http://127.0.0.1:6620</code>.
             </p>
           </li>

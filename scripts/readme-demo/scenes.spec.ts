@@ -1,6 +1,6 @@
 import { createServer, type Server } from 'node:net'
 import { userInfo } from 'node:os'
-import { devices, type Page, type WebSocketRoute } from '@playwright/test'
+import { type Page, type WebSocketRoute } from '@playwright/test'
 import { test, expect } from '../../tests/browser/fixtures'
 import { restoreEmptyTerminal } from '../../tests/browser/terminal-fixture'
 import { record } from './record'
@@ -271,89 +271,80 @@ test('providers', async ({ page }, info) => {
   })
 })
 
-// The web terminal on a phone, attached to a running Claude Code session. Its
-// output is scripted; the page, the key bar and the composer are the app's own.
-test.describe(() => {
-  const { defaultBrowserType: _, ...phone } = devices['Pixel 7']
-  test.use({ ...phone, viewport: { width: 393, height: 740 }, deviceScaleFactor: 2 })
-  test('phone', async ({ page }, info) => {
-    let socket: WebSocketRoute | undefined
-    const output = (text: string) => socket!.send(Buffer.from(text))
-    const sent: string[] = []
-    await page.route('**/api/targets/build-01/sessions/payments/connect', route =>
-      route.fulfill({ json: { token: 'demo-ticket' } }),
-    )
-    await page.routeWebSocket(/\/api\/terminal\?/, ws => {
-      socket = ws
-      ws.onMessage(data => {
-        if (Buffer.isBuffer(data)) return
-        const message = JSON.parse(data)
-        if (message.type === 'resize')
-          ws.send(JSON.stringify({ type: 'geometry', cols: message.cols, rows: message.rows }))
-        if (message.type === 'ping' || message.type === 'send')
-          ws.send(JSON.stringify({ type: 'result', id: message.id, ok: true }))
-        if (message.type === 'send') sent.push(message.data)
-      })
-      ws.send(
-        JSON.stringify({
-          type: 'hello',
-          resume: 'demo-resume',
-          session: { id: 'payments', name: 'Payments migration', tool: 'claude' },
-          target: { id: 'build-01', name: 'build-01' },
-        }),
-      )
-      restoreEmptyTerminal(ws)
+// The web terminal in a browser, attached to a running Claude Code session. Its
+// output is scripted; the page and its message box are the app's own.
+test('web-terminal', async ({ page }, info) => {
+  let socket: WebSocketRoute | undefined
+  const output = (text: string) => socket!.send(Buffer.from(text))
+  const sent: string[] = []
+  await page.route('**/api/targets/build-01/sessions/payments/connect', route =>
+    route.fulfill({ json: { token: 'demo-ticket' } }),
+  )
+  await page.routeWebSocket(/\/api\/terminal\?/, ws => {
+    socket = ws
+    ws.onMessage(data => {
+      if (Buffer.isBuffer(data)) return
+      const message = JSON.parse(data)
+      if (message.type === 'resize')
+        ws.send(JSON.stringify({ type: 'geometry', cols: message.cols, rows: message.rows }))
+      if (message.type === 'ping' || message.type === 'send')
+        ws.send(JSON.stringify({ type: 'result', id: message.id, ok: true }))
+      if (message.type === 'send') sent.push(message.data)
     })
-    await page.goto('/terminal?target=build-01&session=payments')
-    await expect(page.getByRole('status', { name: 'Connected', exact: true })).toBeVisible()
+    ws.send(
+      JSON.stringify({
+        type: 'hello',
+        resume: 'demo-resume',
+        session: { id: 'payments', name: 'Payments migration', tool: 'claude' },
+        target: { id: 'build-01', name: 'build-01' },
+      }),
+    )
+    restoreEmptyTerminal(ws)
+  })
+  await page.goto('/terminal?target=build-01&session=payments')
+  await expect(page.getByRole('status', { name: 'Connected', exact: true })).toBeVisible()
+  output(
+    [
+      '\x1b[?2004h\x1b[?25l',
+      '  \x1b[1;38;5;209mClaude Code\x1b[0m \x1b[90mv2.1 · ~/src/payments\x1b[0m',
+      '',
+      '  \x1b[1m> Move ledger writes to the new payments schema\x1b[0m',
+      '',
+      '  \x1b[32m●\x1b[0m \x1b[1mEdit\x1b[0m \x1b[36msrc/ledger/writer.ts\x1b[0m \x1b[32m+51\x1b[0m \x1b[31m-19\x1b[0m',
+      '  \x1b[32m●\x1b[0m \x1b[1mBash\x1b[0m \x1b[90mmake test-migrations\x1b[0m',
+      '    \x1b[32m✔\x1b[0m 14 migration tests pass',
+      '',
+      '  \x1b[37m●\x1b[0m Ledger writes now go to \x1b[36mpayments.ledger_entries\x1b[0m.',
+      '    Shall I push the branch and open a pull request?',
+      '',
+      '  \x1b[38;5;209m>\x1b[0m \x1b[?25h',
+    ].join('\r\n'),
+  )
+  const composer = page.getByRole('textbox', { name: 'Message to the session' })
+  await record(page, info, async click => {
+    await click(page.getByRole('button', { name: 'Message box', exact: true }))
+    await expect(composer).toBeVisible()
+    await click(composer)
+    await composer.pressSequentially('Yes, push it and open the PR', { delay: 55 })
+    await click(page.getByRole('button', { name: 'Send', exact: true }))
+    await expect.poll(() => sent.length).toBe(1)
     output(
       [
-        '\x1b[?2004h\x1b[?25l',
-        ' \x1b[1;38;5;209mClaude Code\x1b[0m \x1b[90m~/src/payments\x1b[0m',
+        'Yes, push it and open the PR',
         '',
-        ' \x1b[1m> Move ledger writes to the new\x1b[0m',
-        ' \x1b[1m  payments schema\x1b[0m',
+        '  \x1b[32m●\x1b[0m \x1b[1mBash\x1b[0m \x1b[90mgit push -u origin ledger-schema\x1b[0m',
+      ].join('\r\n') + '\r\n',
+    )
+    await page.waitForTimeout(900)
+    output(
+      [
+        '  \x1b[32m●\x1b[0m \x1b[1mBash\x1b[0m \x1b[90mgh pr create --fill\x1b[0m',
         '',
-        ' \x1b[32m●\x1b[0m \x1b[1mEdit\x1b[0m \x1b[36msrc/ledger/writer.ts\x1b[0m',
-        ' \x1b[32m●\x1b[0m \x1b[1mBash\x1b[0m \x1b[90mmake test-migrations\x1b[0m',
-        '   \x1b[32m✔\x1b[0m 14 migration tests pass',
+        '  \x1b[37m●\x1b[0m Opened pull request \x1b[1m#482\x1b[0m: \x1b[36mMove ledger writes to the payments schema\x1b[0m',
         '',
-        ' \x1b[37m●\x1b[0m Ledger writes now go to',
-        '   \x1b[36mpayments.ledger_entries\x1b[0m.',
-        '   Shall I push the branch and',
-        '   open a pull request?',
-        '',
-        ' \x1b[38;5;209m>\x1b[0m \x1b[?25h',
+        '  \x1b[38;5;209m>\x1b[0m ',
       ].join('\r\n'),
     )
-    const composer = page.getByRole('textbox', { name: 'Message to the session' })
-    await expect(composer).toBeVisible()
-    await record(page, info, async click => {
-      await click(composer)
-      await composer.pressSequentially('Yes, push it and open the PR', { delay: 55 })
-      await click(page.getByRole('button', { name: 'Send', exact: true }))
-      await expect.poll(() => sent.length).toBe(1)
-      output(
-        [
-          'Yes, push it and open the PR',
-          '',
-          ' \x1b[32m●\x1b[0m \x1b[1mBash\x1b[0m \x1b[90mgit push -u origin\x1b[0m',
-          '   \x1b[90mledger-schema\x1b[0m',
-        ].join('\r\n') + '\r\n',
-      )
-      await page.waitForTimeout(900)
-      output(
-        [
-          ' \x1b[32m●\x1b[0m \x1b[1mBash\x1b[0m \x1b[90mgh pr create --fill\x1b[0m',
-          '',
-          ' \x1b[37m●\x1b[0m Opened pull request \x1b[1m#482\x1b[0m:',
-          '   \x1b[36mMove ledger writes to the\x1b[0m',
-          '   \x1b[36mpayments schema\x1b[0m',
-          '',
-          ' \x1b[38;5;209m>\x1b[0m ',
-        ].join('\r\n'),
-      )
-      await page.waitForTimeout(1200)
-    })
+    await page.waitForTimeout(1200)
   })
 })

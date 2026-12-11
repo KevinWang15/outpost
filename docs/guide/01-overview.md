@@ -20,9 +20,9 @@ An Outpost session runs a coding tool in a project directory on a machine you ch
 
 Outpost Desktop can sign in to several servers. Each one manages its own machines, sessions, and history. Desktop connects to each server directly and lets you put their terminals side by side.
 
-![Searching across a local and hosted server and returning to a split workspace in Outpost Desktop](../images/desktop-servers.gif)
+![Searching across a local and a team server and returning to a split workspace in Outpost Desktop](../images/desktop-servers.gif)
 
-For example, a local server on your work computer can use your OpenSSH configuration to reach a build host over the company VPN. Your home workstation can connect out to a hosted server. You can open sessions from both in one Desktop window. Each server handles its own traffic, including requests from agents to search history or message another session.
+For example, the local server on your computer can use your OpenSSH configuration to reach a build host, and your team can run a hosted server where each of you signs in and adds your own machines. You can open sessions from both in one Desktop window. Each server handles its own traffic, including requests from agents to search history or message another session.
 
 To connect another server, click the Outpost logo, enter its address under **Add a server**, and choose **Sign in with browser**. The bundled local server uses port 6620. The default for a server run from a source checkout is port 3000. [Running a server](https://github.com/KevinWang15/outpost/blob/main/docs/HOSTING.md)
 
@@ -30,6 +30,6 @@ To connect another server, click the Outpost logo, enter its address under **Add
 
 - [Machines & Setup](02-machines.md) covers local machines, SSH, outbound connections, and coding tool installation.
 - [Sessions & Conversations](03-sessions.md) covers launch settings, conversation history, and forks into Git worktrees.
-- [Desktop & Web Terminals](04-terminals.md) covers split panes, search, clipboard, files, and phone controls.
+- [Desktop & Web Terminals](04-terminals.md) covers split panes, search, clipboard, and files.
 - [Machine CLI](05-machine-cli.md) shows how to create and open sessions from a shell.
 - [Chat, Schedules & Logs](06-chat-and-logs.md) covers channels, scheduled prompts, history search, and webhooks.

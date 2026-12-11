@@ -10,7 +10,7 @@ The table shows the time until a terminal viewer automatically reattached after 
 | --- | ---: | ---: | --- |
 | Direct SSH | 56.5 s | 52.5 s | The target could accept SSH. New target-initiated TCP connections were blocked. |
 | SSH through a bastion | 54.1 s | 51.2 s | The target was reachable only through the jump host. New target-initiated TCP connections were blocked. |
-| Run setup on the machine | 53.0 s | 51.2 s | The target initiated the connection from behind NAT. The local workspace used a reachable machine-only TLS endpoint. In hosted mode the viewer and target were behind separate NAT routers. |
+| Run setup on the machine | 53.0 s | 51.2 s | The target initiated the connection to the server. The local workspace used a reachable machine-only TLS endpoint. In hosted mode the viewer and target were on separate networks. |
 
 ## What survived interruption
 

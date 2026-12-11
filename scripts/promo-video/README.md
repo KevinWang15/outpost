@@ -27,13 +27,13 @@ To check one moment, render stills, such as `node scripts/promo-video/render.mjs
 
 ## Update the video in the README
 
-The project README plays a copy under GitHub's 10 MB attachment limit: 720p, with a light denoise that takes out the film grain, in two passes. Set the video bitrate so the file comes to about 9.5 MB, in kbit/s 76000 ÷ the video's length in seconds, less 86 for the sound. For a 184-second video that's 327:
+The project README plays a copy under GitHub's 10 MB attachment limit: 720p, with a light denoise that takes out the film grain, in two passes. Set the video bitrate so the file comes to about 9.5 MB, in kbit/s 76000 ÷ the video's length in seconds, less 86 for the sound. For a 174-second video that's 350:
 
 ```sh
 cd test-results/promo-video
 filters='hqdn3d=1.5:1.5:6:6,scale=1280:720:flags=lanczos'
-ffmpeg -i outpost.mp4 -vf "$filters" -c:v libx264 -preset veryslow -tune animation -b:v 327k -pass 1 -an -f null /dev/null
-ffmpeg -i outpost.mp4 -vf "$filters" -c:v libx264 -preset veryslow -tune animation -b:v 327k -pass 2 \
+ffmpeg -i outpost.mp4 -vf "$filters" -c:v libx264 -preset veryslow -tune animation -b:v 350k -pass 1 -an -f null /dev/null
+ffmpeg -i outpost.mp4 -vf "$filters" -c:v libx264 -preset veryslow -tune animation -b:v 350k -pass 2 \
   -c:a aac -b:a 80k -pix_fmt yuv420p -movflags +faststart outpost-readme.mp4
 ```
 

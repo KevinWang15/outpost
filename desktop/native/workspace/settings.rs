@@ -820,7 +820,7 @@ impl Workspace {
                 .child(build_shortcut_col("TABS, SPLITS & WORKSPACE", right_shortcuts)),
         );
 
-        // Footer: About & Updates
+        // Footer: About
         let footer = row()
             .w_full()
             .justify_between()
@@ -852,15 +852,7 @@ impl Workspace {
                             .text_color(rgb(0x888888))
                             .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
                     ),
-            )
-            .child(control_with_icon(
-                "Check for updates",
-                LucideIcon::ExternalLink,
-                true,
-                false,
-                cx,
-                |_, _, cx| cx.open_url("https://github.com/KevinWang15/outpost/releases"),
-            ));
+            );
 
         col()
             .w_full()

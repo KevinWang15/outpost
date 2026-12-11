@@ -17,7 +17,7 @@ Open [Machines](/) and choose **Add a machine**.
 | --- | --- | --- |
 | **Add local machine** | The computer running your local Outpost server. | Outpost starts the machine service under your current account. This option appears when the local machine is missing. |
 | **Connect over SSH** | The Outpost server can reach the remote account over SSH (directly or via a bastion/jump host). | Outpost installs `~/.outpost/bin/outpost-terminal` over SSH and opens SSH connections only when managing or attaching to sessions. |
-| **Run setup on the machine** (Outbound) | The machine is behind NAT or a firewall and cannot accept inbound SSH, but can make outbound HTTPS requests to Outpost. | Run the one-time command shown for your platform. The machine opens an authenticated connection back to Outpost. |
+| **Run setup on the machine** (Outbound) | The Outpost server can't open SSH to the machine, and the machine can make HTTPS requests to Outpost. | Run the one-time command shown for your platform. The machine opens an authenticated connection back to Outpost. |
 
 In local mode, Outpost adds **This computer** on first launch. If you need to add it yourself, setup runs automatically when you click **Add local machine**.
 
@@ -29,8 +29,8 @@ In local mode, Outpost adds **This computer** on first launch. If you need to ad
 
 Select a machine to view its **Software** panel:
 
-- Outpost inspects the machine's login `PATH` and marks each supported coding tool (**Claude Code**, **Codex**, **Kimi Code**, **Antigravity CLI**, **DeepSeek Harness**, **Pi**, **omp**) as available or missing.
-- Click **Set up** next to any missing tool to install it using its official installer (or offline archives if `OUTPOST_TOOL_ASSET_DIR` is configured on the server).
+- Outpost inspects the machine's login `PATH` and marks each supported coding tool (**Claude Code**, **Codex**, **Kimi Code**, **Antigravity CLI**, **DeepSeek Harness**, **Pi**, **omp**, **Nex**) as available or missing.
+- Click **Set up** next to any missing tool to install it using its official installer (or offline archives if `OUTPOST_TOOL_ASSET_DIR` is configured on the server). Nex has no installer Outpost runs: install it on the machine first, and **Set up** says so.
 - Open **View setup log** to inspect installation output and diagnostics.
 
 ## Proxies

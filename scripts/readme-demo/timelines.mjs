@@ -48,6 +48,20 @@ export const timelines = {
     ['image-viewer', 3],
   ],
   'desktop-find': [['selected', 1.6], ['find', 1.3], ...typing('find-', 6), ['next-match', 2.6]],
+  'desktop-todo': [
+    ['todo-start', 2.0],
+    ['todo-drawer', 2.8],
+    ['todo-added', 2.2],
+    ['todo-typed', 2.2],
+    ['todo-answer', 3.8],
+  ],
+  'desktop-delegate': [
+    ['delegate-ask', 2.2],
+    ['delegate-sent', 2.4],
+    ['delegate-working', 1.6],
+    ['delegate-replied', 2.4],
+    ['delegate-done', 4.0],
+  ],
   // Only the promo video shows a pasted screenshot's placeholder; no GIF does.
   'desktop-paste': [
     ['paste-start', 1.4],

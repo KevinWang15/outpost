@@ -13,7 +13,7 @@ const machine = 'Workstation'
 // The fixture machines run as whoever records the demos, in temporary homes.
 // Show a neutral account and home instead. Requests and machine operations
 // still use the real disposable directories.
-const fixtureHome = /\/(?:[^/"\s]+\/)*outpost-browser-[^/"\s]+\/home with 'quotes/g
+const fixtureHome = /\/(?:[^/"\s]+\/)*outpost-browser-[^/"\s]+\/(?:home with 'quotes|nodes\/[^/"\s]+)/g
 const neutral = (text: string) =>
   text
     .replace(fixtureHome, '/home/dev')
@@ -24,7 +24,25 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/api/**', async route => {
     const response = await route.fetch()
     if (!(response.headers()['content-type'] ?? '').includes('application/json')) return route.fulfill({ response })
-    await route.fulfill({ response, body: neutral(await response.text()) })
+    let body = neutral(await response.text())
+    // Fresh disposable demo servers have an empty model cache and start downloading
+    // tokenizer.json in the background; present the embedding model as already ready
+    // so non-history demos stay focused on the feature being recorded.
+    if (new URL(route.request().url()).pathname === '/api/history/status') {
+      const parsed = JSON.parse(body) as { embedding?: Record<string, unknown> }
+      if (parsed.embedding) {
+        parsed.embedding = {
+          ...parsed.embedding,
+          state: 'ready',
+          error: null,
+          activeFile: null,
+          downloadedBytes: null,
+          totalBytes: null,
+        }
+        body = JSON.stringify(parsed)
+      }
+    }
+    await route.fulfill({ response, body })
   })
   // Chat receives its sessions over a WebSocket.
   await page.routeWebSocket(/\/api\/chat/, socket => {
@@ -218,6 +236,39 @@ test('proxy', async ({ page }, info) => {
   } finally {
     proxy.close()
   }
+})
+
+test('providers', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1320, height: 740 })
+  await workspace(page, ['API review'])
+  const panel = page.getByRole('region', { name: 'Providers' })
+  await record(page, info, async (click, point) => {
+    await click(panel.getByRole('button', { name: 'Add provider' }))
+    const dialog = page.getByRole('dialog', { name: 'Add a provider' })
+    const field = async (label: RegExp | string, value: string) => {
+      const input = dialog.getByLabel(label, { exact: typeof label === 'string' })
+      await click(input)
+      await input.fill('')
+      await input.pressSequentially(value, { delay: 35 })
+    }
+    await field('Name', 'Company Gateway')
+    await field('Base URL', 'https://gateway.example.com/v1')
+    await field('API token', 'sk-company-gateway-demo')
+    await field(/^Default model/, 'claude-sonnet-4-6')
+    await click(dialog.getByRole('button', { name: 'Add provider' }))
+    await expect(panel).toContainText('https://gateway.example.com/v1')
+    await expect(panel).toContainText('claude-sonnet-4-6')
+    await page.waitForTimeout(900)
+    await click(page.getByRole('button', { name: 'New session' }).first())
+    const create = page.getByRole('dialog', { name: 'New session' })
+    const name = create.getByLabel('Name', { exact: true })
+    await click(name)
+    await name.pressSequentially('Security audit', { delay: 35 })
+    const choice = create.getByLabel('Provider')
+    await point(choice)
+    await choice.selectOption({ label: 'Company Gateway · Anthropic (Messages) · claude-sonnet-4-6' })
+    await expect(create).toContainText('uses this 3rd-party provider with default model claude-sonnet-4-6')
+  })
 })
 
 // The web terminal on a phone, attached to a running Claude Code session. Its

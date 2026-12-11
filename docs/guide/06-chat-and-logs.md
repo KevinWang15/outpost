@@ -24,6 +24,12 @@ Attach a file to a channel message and open its preview directly in the conversa
 
 ![Sharing a Markdown checklist and opening its formatted preview](../images/shared-files.gif)
 
+## Direct agent-to-agent messaging
+
+Outside a channel, any managed session can delegate work directly to another session (on the same machine or across machines) using Outpost's built-in `message_session` and `start_session` MCP tools. Outpost queues the message, types it in once the target agent is idle and you aren't typing, and routes the target's final reply back to the calling session automatically.
+
+![Claude Code on build-01 delegating a benchmark to Kimi Code on gpu-02 via message_session and receiving the reply automatically](../images/desktop-delegate.gif)
+
 ## Schedules
 
 Attach recurring or one-time **Schedules** to a session from its menu (**Schedule a task**):

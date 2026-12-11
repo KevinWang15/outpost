@@ -36,7 +36,7 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
         });
     });
 
-    let (bridge, _commands) = Bridge::recording();
+    let (bridge, commands) = Bridge::recording();
     let window = test.open_window(size(px(1120.), px(720.)), |w, cx| {
         cx.new(|cx| {
             let mut ws = Workspace::new(false, w, cx);
@@ -367,14 +367,17 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
             "tool": tool,
         })
     };
-    let recent = |id: &str, name: &str, machine: &str, origin: &str, tool: &str, minutes: f64| {
+    let recent = |id: &str, name: &str, machine: &str, origin: &str, tool: &str, minutes: f64, pending: u32| {
+        let ts = now - minutes * 60_000.;
         json!({
             "id": id,
             "title": format!("{name} · {machine}"),
             "machine": machine,
             "server": origin,
             "tool": tool,
-            "lastConnectedAt": now - minutes * 60_000.,
+            "lastConnectedAt": ts,
+            "lastActivityAt": ts,
+            "pendingPrompts": pending,
         })
     };
     test.update_window(window.into(), |root, w, cx| {
@@ -397,13 +400,20 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
                     }
                 ],
                 "recent": [
-                    recent("w-payments", "Payments migration", "build-01", local, "claude", 3.),
-                    recent("h-docs", "Open-source docs", "Home workstation", server, "codex", 21.),
-                    recent("w-indexer", "Search indexer", "gpu-02", local, "kimi", 130.),
-                    recent("h-router", "Router cleanup", "Home workstation", server, "antigravity", 1500.)
+                    recent("w-payments", "Payments migration", "build-01", local, "claude", 3., 2),
+                    recent("h-docs", "Open-source docs", "Home workstation", server, "codex", 21., 0),
+                    recent("w-indexer", "Search indexer", "gpu-02", local, "kimi", 130., 1),
+                    recent("h-router", "Router cleanup", "Home workstation", server, "antigravity", 1500., 0)
                 ],
                 "sessions": [
-                    session("w-payments", "Payments migration", "build-01", local, "claude", "~/src/payments"),
+                    json!({
+                        "id": "w-payments",
+                        "title": "Payments migration · build-01",
+                        "server": local,
+                        "detail": "claude · ~/src/payments · running",
+                        "tool": "claude",
+                        "pendingPrompts": 2,
+                    }),
                     session("w-indexer", "Search indexer", "gpu-02", local, "kimi", "~/src/search"),
                     session("w-release", "Release checklist", "build-01", local, "codex", "~/src/release"),
                     session("h-docs", "Open-source docs", "Home workstation", server, "codex", "~/oss/docs"),
@@ -426,6 +436,9 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
                 *s.remote.get(&n).expect("opened pane")
             };
             let work = open(s, 11, "Payments migration · build-01", local, "claude", "w-payments", w, cx);
+            if let Some(p) = s.panes.get(&work) {
+                p.update(cx, |p, _| p.pending_prompts = 2);
+            }
             s.split_at = Some((work, Axis::Across));
             let home = open(s, 12, "Open-source docs · Home workstation", server, "codex", "h-docs", w, cx);
             s.event(
@@ -1189,6 +1202,277 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
         )?;
         activity(&mut test, 34, "finished")?;
         frame("paste-answer", &mut test)?;
+
+        // Session TODO: scratchpad + queued pending prompts tied to the session,
+        // subtle pending-prompt indicator on the tab, and one-click Type In.
+        let todo_pane_id = test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                for id in s.panes.keys().copied().collect::<Vec<_>>() {
+                    s.remove_pane(id);
+                }
+                s.show(Page::Terminal, w, cx);
+                s.event(
+                    json!({"event": "opened", "pane": 35, "title": "Payments migration · build-01", "server": local, "tool": "claude", "sessionKey": "w-payments"}),
+                    w,
+                    cx,
+                );
+                s.event(json!({"event": "connection", "pane": 35, "state": { "kind": "connected" }}), w, cx);
+                s.event(json!({"event": "activity", "pane": 35, "activity": { "state": "idle" }}), w, cx);
+                s.event(
+                    json!({"event": "opened", "pane": 36, "title": "Search indexer · gpu-02", "server": local, "tool": "kimi", "sessionKey": "w-indexer"}),
+                    w,
+                    cx,
+                );
+                s.event(json!({"event": "connection", "pane": 36, "state": { "kind": "connected" }}), w, cx);
+                let p35 = s.remote[&35];
+                let p36 = s.remote[&36];
+                s.panes[&p35].update(cx, |p, cx| {
+                    p.pending_prompts = 2;
+                    p.reset(120, 34);
+                    p.grid_visible = true;
+                    p.feed(
+                        concat!(
+                            "\x1b[?25l\r\n",
+                            "  \x1b[1;38;5;209mClaude Code\x1b[0m \x1b[90mv2.1 · ~/src/payments\x1b[0m\r\n",
+                            "  \x1b[90m──────────────────────────────────────────────────\x1b[0m\r\n\r\n",
+                            "  \x1b[32m●\x1b[0m \x1b[1mEdit\x1b[0m \x1b[36msrc/ledger/writer.ts\x1b[0m \x1b[32m+51\x1b[0m \x1b[31m-19\x1b[0m\r\n",
+                            "  \x1b[32m●\x1b[0m \x1b[1mBash\x1b[0m \x1b[90mmake test-migrations\x1b[0m\r\n",
+                            "    \x1b[32m✔\x1b[0m All 14 migration tests passed \x1b[90m(2.4s)\x1b[0m\r\n\r\n",
+                            "  \x1b[37m●\x1b[0m Ledger writes now go to \x1b[36mpayments.ledger_entries\x1b[0m. Ready for the next step.\r\n\r\n",
+                            "  \x1b[38;5;209m>\x1b[0m \x1b[?25h"
+                        )
+                        .as_bytes(),
+                        cx,
+                    );
+                });
+                s.panes[&p36].update(cx, |p, _| p.pending_prompts = 1);
+                s.select(p35, w, cx);
+                cx.notify();
+                p35
+            })
+        })?;
+        frame("todo-start", &mut test)?;
+        while commands.try_recv().is_ok() {}
+        let todo_load_seq = test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.open_session_todo(todo_pane_id, w, cx);
+                s.todo.load_seq
+            })
+        })?;
+        let prompt1_uid = test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.event(
+                    json!({
+                        "event": "sessionTodo",
+                        "pane": 35,
+                        "seq": todo_load_seq,
+                        "scratchpad": "Staging DB migrated cleanly.\n- Verify webhook retry idempotency before cutover\n- Confirm ledger metrics panel reads payments.ledger_entries",
+                        "prompts": [
+                            {
+                                "id": "p-1",
+                                "text": "Run the webhook retry test suite and summarize any flaky cases"
+                            },
+                            {
+                                "id": "p-2",
+                                "text": "Draft the staging -> production rollout checklist with rollback SQL"
+                            }
+                        ],
+                        "updatedAt": "2026-12-11T03:50:00Z"
+                    }),
+                    w,
+                    cx,
+                );
+                s.todo.saved_once = true;
+                s.todo.prompts[0].uid
+            })
+        })?;
+        frame("todo-drawer", &mut test)?;
+        while commands.try_recv().is_ok() {}
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.add_todo_prompt(w, cx);
+                if let Some(last) = s.todo.prompts.last() {
+                    last.input.update(cx, |tb, cx| {
+                        tb.set_value(
+                            "Check that Grafana dashboards query payments.ledger_entries",
+                            cx,
+                        );
+                    });
+                }
+            });
+        })?;
+        test.run_until_parked();
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.flush_session_todo(cx);
+                while let Some(seq) = s.todo.in_flight.get(&todo_pane_id).copied() {
+                    s.event(
+                        json!({"event": "sessionTodoSaved", "pane": 35, "seq": seq}),
+                        w,
+                        cx,
+                    );
+                }
+            });
+        })?;
+        frame("todo-added", &mut test)?;
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.type_in_todo_prompt(prompt1_uid, w, cx);
+            });
+        })?;
+        feed(
+            &mut test,
+            35,
+            "Run the webhook retry test suite and summarize any flaky cases",
+        )?;
+        frame("todo-typed", &mut test)?;
+        activity(&mut test, 35, "working")?;
+        feed(
+            &mut test,
+            35,
+            concat!(
+                "\r\n\r\n",
+                "  \x1b[32m●\x1b[0m \x1b[1mBash\x1b[0m \x1b[90mmake test-webhooks RUNS=10\x1b[0m\r\n",
+                "    \x1b[32m✔\x1b[0m duplicate callback honors idempotency key \x1b[90m(10/10)\x1b[0m\r\n",
+                "    \x1b[32m✔\x1b[0m 429 retry respects Retry-After backoff \x1b[90m(10/10)\x1b[0m\r\n\r\n",
+                "  \x1b[37m●\x1b[0m All 12 webhook retry tests passed across 10 consecutive runs with zero flakes.\r\n\r\n",
+                "  \x1b[38;5;209m>\x1b[0m \x1b[?25h"
+            ),
+        )?;
+        activity(&mut test, 35, "finished")?;
+        // Let the transient "Typed prompt into terminal" toast fade before the final frame.
+        test.advance_clock(std::time::Duration::from_secs(4));
+        frame("todo-answer", &mut test)?;
+
+        // Direct agent-to-agent delegation across two machines in a split tab:
+        // Claude Code on build-01 calls `message_session`, Kimi Code on gpu-02
+        // receives it automatically, runs the benchmark, and its final reply
+        // arrives back in the left pane.
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                for id in s.panes.keys().copied().collect::<Vec<_>>() {
+                    s.remove_pane(id);
+                }
+                s.show(Page::Terminal, w, cx);
+                let open = |s: &mut Workspace, n: u64, title: &str, tool: &str, key: &str, w: &mut Window, cx: &mut Context<Workspace>| {
+                    s.event(
+                        json!({"event": "opened", "pane": n, "title": title, "server": local, "tool": tool, "sessionKey": key}),
+                        w,
+                        cx,
+                    );
+                    s.event(json!({"event": "connection", "pane": n, "state": { "kind": "connected" }}), w, cx);
+                    s.remote[&n]
+                };
+                let left = open(s, 37, "Release manager · build-01", "claude", "w-release", w, cx);
+                s.split_at = Some((left, Axis::Across));
+                let right = open(s, 38, "Benchmark runner · gpu-02", "kimi", "w-indexer", w, cx);
+                s.event(json!({"event": "activity", "pane": 37, "activity": { "state": "working" }}), w, cx);
+                s.event(json!({"event": "activity", "pane": 38, "activity": { "state": "idle" }}), w, cx);
+                for (id, output) in [
+                    (
+                        left,
+                        concat!(
+                            "\x1b[?25l\r\n",
+                            "  \x1b[1;38;5;209mClaude Code\x1b[0m \x1b[90mv2.1 · ~/src/payments\x1b[0m\r\n",
+                            "  \x1b[90m──────────────────────────────────────────────\x1b[0m\r\n\r\n",
+                            "  \x1b[1;37m> Ask @benchmark-runner to run the 10k reindex\x1b[0m\r\n",
+                            "  \x1b[1;37m  benchmark on main before we tag v1.1.0.\x1b[0m\r\n\r\n",
+                            "  \x1b[36m⠋\x1b[0m Delegating to @benchmark-runner…"
+                        ),
+                    ),
+                    (
+                        right,
+                        concat!(
+                            "\x1b[?25l\r\n",
+                            "  \x1b[1;38;5;141mKimi Code\x1b[0m \x1b[90m· ~/src/search\x1b[0m\r\n",
+                            "  \x1b[90m──────────────────────────────────────────────\x1b[0m\r\n\r\n",
+                            "  \x1b[90mReady on gpu-02 · branch main (clean)\x1b[0m\r\n\r\n",
+                            "  \x1b[38;5;141m>\x1b[0m \x1b[?25h"
+                        ),
+                    ),
+                ] {
+                    s.panes[&id].update(cx, |p, cx| {
+                        p.reset(64, 34);
+                        p.grid_visible = true;
+                        p.feed(output.as_bytes(), cx);
+                    });
+                }
+                s.select(left, w, cx);
+                cx.notify();
+            });
+        })?;
+        frame("delegate-ask", &mut test)?;
+        feed(
+            &mut test,
+            37,
+            concat!(
+                "\r\x1b[2K  \x1b[32m●\x1b[0m \x1b[1moutpost - message_session\x1b[0m \x1b[90m(MCP)\x1b[0m\r\n",
+                "    \x1b[90m⎿\x1b[0m  to: \"Benchmark runner\" (gpu-02) · delivered\r\n\r\n",
+                "  \x1b[37m●\x1b[0m Sent the benchmark request to \x1b[1m@benchmark-runner\x1b[0m.\r\n",
+                "    Its reply will arrive here automatically.\r\n\r\n",
+                "  \x1b[38;5;209m>\x1b[0m \x1b[?25h"
+            ),
+        )?;
+        activity(&mut test, 37, "idle")?;
+        feed(
+            &mut test,
+            38,
+            concat!(
+                "\x1b[?25l\x1b[33m[Outpost: From @release-manager]\x1b[0m\r\n",
+                "    Run the 10k reindex benchmark on main and report\r\n",
+                "    total time, p50/p99 latency, and peak RSS.\r\n\r\n",
+                "  \x1b[32m•\x1b[0m Ran \x1b[90mgit pull --ff-only\x1b[0m\r\n",
+                "  \x1b[36m⠋\x1b[0m Running \x1b[90mcargo bench --bench reindex -- 10000\x1b[0m…"
+            ),
+        )?;
+        activity(&mut test, 38, "working")?;
+        frame("delegate-sent", &mut test)?;
+        feed(
+            &mut test,
+            38,
+            concat!(
+                "\r\x1b[2K  \x1b[32m•\x1b[0m Warmup complete \x1b[90m(1.2s)\x1b[0m\r\n",
+                "  \x1b[36m⠙\x1b[0m Measuring 10,000 docs \x1b[90m(7,400 / 10,000)\x1b[0m…"
+            ),
+        )?;
+        frame("delegate-working", &mut test)?;
+        feed(
+            &mut test,
+            38,
+            concat!(
+                "\r\x1b[2K  \x1b[32m•\x1b[0m Benchmark finished \x1b[90m(5.8s)\x1b[0m\r\n\r\n",
+                "  \x1b[32m●\x1b[0m 10k reindex on \x1b[36mmain\x1b[0m completed in \x1b[1m5.8s\x1b[0m\r\n",
+                "    (p50 \x1b[1m0.41ms\x1b[0m, p99 \x1b[1m1.9ms\x1b[0m, peak RSS \x1b[1m184 MiB\x1b[0m).\r\n",
+                "    No regressions vs v1.0.5.\r\n\r\n",
+                "  \x1b[38;5;141m>\x1b[0m \x1b[?25h"
+            ),
+        )?;
+        activity(&mut test, 38, "finished")?;
+        feed(
+            &mut test,
+            37,
+            concat!(
+                "\x1b[?25l\x1b[33m[Outpost: Reply from @benchmark-runner]\x1b[0m\r\n",
+                "    10k reindex on main completed in 5.8s\r\n",
+                "    (p50 0.41ms, p99 1.9ms, peak RSS 184 MiB).\r\n",
+                "    No regressions vs v1.0.5.\r\n\r\n",
+                "  \x1b[36m⠹\x1b[0m Reviewing release checklist…"
+            ),
+        )?;
+        activity(&mut test, 37, "working")?;
+        frame("delegate-replied", &mut test)?;
+        feed(
+            &mut test,
+            37,
+            concat!(
+                "\r\x1b[2K  \x1b[37m●\x1b[0m Benchmark from \x1b[1m@benchmark-runner\x1b[0m on \x1b[1mgpu-02\x1b[0m is\r\n",
+                "    green (\x1b[1m5.8s\x1b[0m, p99 \x1b[1m1.9ms\x1b[0m, \x1b[1m184 MiB\x1b[0m RSS).\r\n",
+                "    All release gates pass — ready to tag \x1b[36mv1.1.0\x1b[0m.\r\n\r\n",
+                "  \x1b[38;5;209m>\x1b[0m \x1b[?25h"
+            ),
+        )?;
+        activity(&mut test, 37, "finished")?;
+        frame("delegate-done", &mut test)?;
     }
 
     Ok(())

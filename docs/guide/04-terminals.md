@@ -57,6 +57,10 @@ Press `Ctrl+Shift+F` (`Cmd+F` on macOS) in Outpost Desktop, or `Ctrl+F` (`Cmd+F`
 
 ![Opening an inline image in the native terminal viewer](../images/desktop-images.gif)
 
+- **Session TODO (`Cmd+Shift+L` / `Ctrl+Shift+L`)**: Open a per-session scratchpad and pending-prompts drawer saved on your Outpost server. Tabs, split pane headers, and session lists display a lowkey count whenever prompts are waiting, and **Type In** pastes a queued prompt straight into the terminal input without auto-submitting.
+
+![Opening Session TODO in Outpost Desktop, adding a pending prompt, and typing a queued prompt straight into Claude Code](../images/desktop-todo.gif)
+
 ### Interactive SSH bridge
 
 When you run interactive `ssh` from an **Outpost Desktop local shell** (PowerShell, Command Prompt, WSL, zsh, or bash) to a Linux machine that has the Outpost machine service installed, Outpost transparently upgrades that SSH session (connections to hosts without Outpost pass through unchanged).

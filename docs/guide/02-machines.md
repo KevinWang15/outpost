@@ -45,6 +45,16 @@ The **Proxies** panel on a machine's page holds proxies for that machine's sessi
 
 Sessions choose a proxy in their **Proxy** field (see [Sessions](03-sessions.md#launch-settings)).
 
+## Providers
+
+The **Providers** panel on a machine's page holds custom model endpoints (such as an internal LLM gateway or 3rd-party API) for that machine's sessions.
+
+- **Add provider** asks for a name, the wire protocol (**Anthropic (Messages)**, **OpenAI (Responses)**, **OpenAI (Chat Completions)**, or **Google Gemini**), base URL, API token, and an optional default model. Check **Skip TLS certificate verification** for endpoints using internal self-signed certificates.
+- API tokens are stored owner-only on the machine (`machine.sqlite`) and are never sent back to browser or desktop clients.
+- Each session's **Provider** dropdown filters to protocols compatible with its coding tool, and in Outpost Desktop you can open **Manage providers** directly beside the **Provider** field.
+
+![Adding a Company Gateway provider on Workstation and selecting it for a new Claude Code session](../images/providers.gif)
+
 ## Checking status and removing a machine
 
 On the Linux machine itself, inspect the active enrollment with:

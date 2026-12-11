@@ -43,6 +43,12 @@ Copy a screenshot and paste it into an Outpost session with **⌘V** or **Ctrl+V
 
 ![Kimi Code showing a pasted screenshot of the Machines page inline, then opening it in Outpost's image viewer](docs/images/desktop-images.gif)
 
+### Keep notes and queue prompts per session
+
+Press **⌘⇧L** on macOS or **Ctrl+Shift+L** on Windows and Linux (or choose **Session TODO…** from the menu) to open a session's scratchpad and pending-prompts list, saved on your Outpost server. Tabs and session lists show a subtle count whenever prompts are waiting, and **Type In** pastes a queued prompt straight into the terminal whenever you're ready.
+
+![Opening Session TODO in Outpost Desktop, adding a pending prompt, typing a queued prompt straight into Claude Code, and watching the tests pass](docs/images/desktop-todo.gif)
+
 Closing a pane leaves its session running on the machine. To bring back a previous layout, right-click the title bar and choose **Reopen all tabs from last session**. [Desktop controls and shortcuts](docs/guide/04-terminals.md)
 
 ## Search every agent's history
@@ -85,6 +91,12 @@ If a machine can only reach the internet through a proxy, add it under the machi
 
 While the session runs, Outpost opens a local proxy for it alone and gives its coding tool `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, and `NO_PROXY`. The tool's own TLS connection goes end to end, and the machine's connection to Outpost doesn't use the proxy. [Proxies](docs/guide/02-machines.md#proxies)
 
+### Connect custom model providers
+
+To route a coding tool through a company LLM gateway or 3rd-party endpoint, add it under the machine's **Providers**. Outpost supports Anthropic Messages, OpenAI Responses, OpenAI Chat Completions, and Google Gemini endpoints, keeps API tokens stored owner-only on the machine, and lets each session pick a compatible provider and default model. [Providers](docs/guide/02-machines.md#providers)
+
+![Adding a Company Gateway provider on Workstation and selecting it for a new Claude Code session](docs/images/providers.gif)
+
 ### Start, resume, and fork sessions
 
 On a machine's page, choose **New session** and give the task a name, a project directory, and a coding tool. You can come back to the session later, start a fresh conversation in it, or fork it into its own Git worktree to try another approach. Desktop's session picker creates sessions too, and so does `outpost new` in a shell on the machine. [Sessions and conversations](docs/guide/03-sessions.md) · [Machine CLI](docs/guide/05-machine-cli.md)
@@ -103,7 +115,9 @@ In the web app's **Chat**, create a channel, add sessions from one or more machi
 
 ![Creating a release-room channel, adding Builder and Reviewer, and choosing the reviewer with an @mention](docs/images/channel.gif)
 
-Outside a channel, an agent can message another session directly, start a new session for a side task, or schedule a message to itself to check on a build later. [Chat, schedules, and history](docs/guide/06-chat-and-logs.md)
+Outside a channel, an agent can message another session directly with `message_session`, start a new session for a side task, or schedule a message to itself to check on a build later. Outpost delivers the message once the target agent is idle and routes its final reply back automatically. [Chat, schedules, and history](docs/guide/06-chat-and-logs.md)
+
+![Claude Code on build-01 delegating a benchmark to Kimi Code on gpu-02 via message_session, Kimi running it automatically, and the reply returning to Claude Code](docs/images/desktop-delegate.gif)
 
 ## Follow activity across machines
 

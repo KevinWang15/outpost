@@ -14,8 +14,10 @@ const native = [
   'desktop-servers',
   'desktop-images',
   'desktop-find',
+  'desktop-todo',
+  'desktop-delegate',
 ]
-const web = ['local-machine', 'new-session', 'shared-files', 'channel', 'activity', 'proxy', 'phone']
+const web = ['local-machine', 'new-session', 'shared-files', 'channel', 'activity', 'proxy', 'providers', 'phone']
 const requested = process.argv.slice(2)
 const scenes = requested.length ? requested : [...native, ...web]
 for (const name of scenes) {

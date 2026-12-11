@@ -101,7 +101,7 @@ pub(super) struct SessionTodoState {
     pub(super) save_seq: u64,
     debounce_gen: u64,
     max_wait_gen: Option<u64>,
-    in_flight: HashMap<Id, u64>,
+    pub(super) in_flight: HashMap<Id, u64>,
     pending_save: HashMap<Id, SessionTodoInput>,
     next_uid: u64,
     scroll: ScrollHandle,

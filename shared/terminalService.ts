@@ -1,6 +1,6 @@
 /** Release and protocol contract shared by the server, renderer and target binary. */
 export const terminalService = {
-  version: '1.0.6',
+  version: '1.0.7',
   protocol: 1,
   scrollback: 10_000,
   maxCols: 400,

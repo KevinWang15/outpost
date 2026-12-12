@@ -4,6 +4,8 @@
 use crate::db::{InstallationMode, MachineDb, StoredSession};
 use crate::error::{MachineError, MachineResult};
 use crate::installation::{install_helper_scripts, read_installation};
+use crate::providers::list_providers;
+use crate::proxies::list_proxies;
 use crate::sessions::{create_session, list_sessions};
 use crate::state::{
     expand_home_path, home_dir, shell_quote, which, write_file_atomic, StateDir,
@@ -11,6 +13,10 @@ use crate::state::{
 use crate::tui::{run_new_session_tui, FieldId, NewSessionDraft, TuiOptions};
 use outpost_protocol::harness::HarnessId;
 use outpost_protocol::osc::{encode_open_session_osc, OpenSessionRequest};
+use outpost_protocol::provider::{
+    provider_compatibility_warning, provider_model_warning, provider_supports_tool, ProviderView,
+};
+use outpost_protocol::proxy::ProxyView;
 use outpost_protocol::session::{McpServer, SessionInput, SessionStatus};
 use outpost_protocol::validate::is_valid_env_name;
 use std::collections::{BTreeMap, HashSet};
@@ -39,6 +45,8 @@ Options:
   -d, --dir <PATH>           Project directory (default: current directory)
   -n, --name <NAME>          Session name (default: directory basename)
   -t, --tool <TOOL>          Coding tool ({tools})
+      --provider <PROVIDER>  3rd-party provider (name, ID, or \"default\")
+      --proxy <PROXY>        Network proxy (name, ID, or \"direct\")
       --create-dir           Create directory if it does not exist
       --no-create-dir        Do not create directory if missing
       --copy-from <SESSION>  Copy settings from an existing session (name or ID)
@@ -90,6 +98,8 @@ pub struct ParsedNewArgs {
     pub dir: Option<String>,
     pub name: Option<String>,
     pub tool: Option<HarnessId>,
+    pub provider: Option<String>,
+    pub proxy: Option<String>,
     pub create_directory: Option<bool>,
     pub copy_from: Option<String>,
     pub instructions: Option<String>,
@@ -281,6 +291,8 @@ pub fn parse_new_args(argv: &[String]) -> MachineResult<ParsedNewArgs> {
                 };
                 parsed.tool = Some(tool);
             }
+            "--provider" => parsed.provider = Some(take(&mut i, arg)?),
+            "--proxy" => parsed.proxy = Some(take(&mut i, arg)?),
             "--copy-from" => parsed.copy_from = Some(take(&mut i, arg)?),
             "-i" | "--instructions" => parsed.instructions = Some(take(&mut i, arg)?),
             "-m" | "--model" => parsed.model = Some(take(&mut i, arg)?),
@@ -383,6 +395,32 @@ fn find_session_match<'a>(sessions: &'a [StoredSession], needle: &str) -> Option
         .find(|s| s.id == trimmed)
         .or_else(|| sessions.iter().find(|s| s.name.eq_ignore_ascii_case(trimmed)))
         .or_else(|| sessions.iter().find(|s| s.id.to_ascii_lowercase().starts_with(&lower)))
+}
+
+fn find_provider_match<'a>(providers: &'a [ProviderView], needle: &str) -> Option<&'a ProviderView> {
+    let trimmed = needle.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    providers
+        .iter()
+        .find(|p| p.id == trimmed)
+        .or_else(|| providers.iter().find(|p| p.name.eq_ignore_ascii_case(trimmed)))
+        .or_else(|| providers.iter().find(|p| p.id.to_ascii_lowercase().starts_with(&lower)))
+}
+
+fn find_proxy_match<'a>(proxies: &'a [ProxyView], needle: &str) -> Option<&'a ProxyView> {
+    let trimmed = needle.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    proxies
+        .iter()
+        .find(|p| p.id == trimmed)
+        .or_else(|| proxies.iter().find(|p| p.name.eq_ignore_ascii_case(trimmed)))
+        .or_else(|| proxies.iter().find(|p| p.id.to_ascii_lowercase().starts_with(&lower)))
 }
 
 fn machine_hostname() -> Option<String> {
@@ -524,6 +562,8 @@ pub async fn run_new_command(
         let lb = b.last_connected_at.as_deref().unwrap_or(&b.created_at);
         lb.cmp(la)
     });
+    let providers = list_providers(state)?;
+    let proxies = list_proxies(state)?;
 
     let (installed, missing) = detect_installed_tools();
     if installed.is_empty() {
@@ -584,11 +624,52 @@ pub async fn run_new_command(
         && std::io::stdin().is_terminal()
         && std::io::stdout().is_terminal();
 
+    let initial_provider_id = match parsed.provider.as_deref().map(str::trim) {
+        Some(raw) if raw.eq_ignore_ascii_case("none") || raw.eq_ignore_ascii_case("default") => None,
+        Some(raw) => Some(
+            find_provider_match(&providers, raw)
+                .ok_or_else(|| {
+                    MachineError::not_found(format!(
+                        "Could not find provider \"{raw}\" on this machine."
+                    ))
+                })?
+                .id
+                .clone(),
+        ),
+        None => copied
+            .as_ref()
+            .and_then(|c| c.config.launch.provider.as_deref())
+            .and_then(|pid| providers.iter().find(|p| p.id == pid))
+            .filter(|p| provider_supports_tool(p.api, default_tool))
+            .map(|p| p.id.clone()),
+    };
+
+    let initial_proxy_id = match parsed.proxy.as_deref().map(str::trim) {
+        Some(raw) if raw.eq_ignore_ascii_case("none") || raw.eq_ignore_ascii_case("direct") => None,
+        Some(raw) => Some(
+            find_proxy_match(&proxies, raw)
+                .ok_or_else(|| {
+                    MachineError::not_found(format!(
+                        "Could not find proxy \"{raw}\" on this machine."
+                    ))
+                })?
+                .id
+                .clone(),
+        ),
+        None => copied
+            .as_ref()
+            .and_then(|c| c.config.launch.proxy.as_deref())
+            .and_then(|pid| proxies.iter().find(|p| p.id == pid))
+            .map(|p| p.id.clone()),
+    };
+
     let initial_draft = NewSessionDraft {
         name: default_name,
         tool: default_tool,
         root_dir: resolved_dir.to_string_lossy().into_owned(),
         create_directory: parsed.create_directory.unwrap_or(interactive && !dir_exists),
+        provider_id: initial_provider_id,
+        proxy_id: initial_proxy_id,
         instructions: parsed
             .instructions
             .clone()
@@ -635,6 +716,22 @@ pub async fn run_new_command(
                 "Directory does not exist. Check \"Create dir\" or enter an existing directory.".into(),
             ));
         }
+        if let Some(ref pid) = draft.provider_id {
+            let Some(p) = providers.iter().find(|p| p.id == *pid) else {
+                return Some((Some(FieldId::Provider), "Selected provider no longer exists on this machine.".into()));
+            };
+            if let Some(msg) = provider_compatibility_warning(p.api, draft.tool) {
+                return Some((Some(FieldId::Provider), msg));
+            }
+            if let Some(msg) = provider_model_warning(p.model.as_deref(), p.api, draft.tool, Some(&draft.model)) {
+                return Some((Some(FieldId::Model), msg));
+            }
+        }
+        if let Some(ref pid) = draft.proxy_id
+            && !proxies.iter().any(|p| p.id == *pid)
+        {
+            return Some((Some(FieldId::Proxy), "Selected proxy no longer exists on this machine.".into()));
+        }
         if draft.instructions.chars().count() > 32_000 {
             return Some((Some(FieldId::Instructions), "Instructions must fit within 32,000 characters.".into()));
         }
@@ -664,6 +761,8 @@ pub async fn run_new_command(
             installed_tools: &installed,
             missing_tools: &missing,
             existing_sessions: &existing,
+            providers: &providers,
+            proxies: &proxies,
             default_name_for_dir: &default_for_dir,
             validate: &validate,
             format_env: &format_env_text,
@@ -701,8 +800,8 @@ pub async fn run_new_command(
         args: Some(final_draft.args),
         env: Some(env),
         mcp_servers: Some(mcp_servers),
-        proxy: None,
-        provider: None,
+        proxy: final_draft.proxy_id,
+        provider: final_draft.provider_id,
         fork: None,
     };
 

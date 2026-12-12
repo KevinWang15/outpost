@@ -127,6 +127,7 @@ pub struct Pane {
     transport: Transport,
     pub focus: FocusHandle,
     pub title: String,
+    default_title: String,
     pub mark: Option<&'static crate::agent_mark::AgentMark>,
     pub connection: ConnectionState,
     pub status: String,
@@ -246,9 +247,11 @@ impl Pane {
     ) -> Entity<Self> {
         let title = Path::new(shell)
             .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
+            .and_then(|s| s.to_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Terminal")
+            .to_owned();
         let transport = Transport::Local {
             profile: LocalProfile {
                 shell: shell.into(),
@@ -323,6 +326,16 @@ impl Pane {
             ..Default::default()
         };
         let focus = cx.focus_handle();
+        let default_title = if title.trim().is_empty() {
+            "Terminal".to_owned()
+        } else {
+            title.clone()
+        };
+        let title = if title.trim().is_empty() {
+            default_title.clone()
+        } else {
+            title
+        };
         Self {
             term: Term::new(config, &SizeHint { cols: 2, rows: 2 }, events.clone()),
             parser: Default::default(),
@@ -330,6 +343,7 @@ impl Pane {
             transport,
             focus,
             title,
+            default_title,
             mark: None,
             connection: ConnectionState::Connected,
             status: String::new(),
@@ -669,8 +683,18 @@ impl Pane {
         for e in events {
             match e {
                 AnsiEvent::Title(s) if local => {
-                    self.title = s.chars().take(256).collect();
-                    cx.emit(PaneChanged)
+                    let next = resolve_local_title(Some(&s), &self.default_title);
+                    if self.title != next {
+                        self.title = next;
+                        cx.emit(PaneChanged);
+                    }
+                }
+                AnsiEvent::ResetTitle if local => {
+                    let next = resolve_local_title(None, &self.default_title);
+                    if self.title != next {
+                        self.title = next;
+                        cx.emit(PaneChanged);
+                    }
                 }
                 AnsiEvent::PtyWrite(data) if local => self.write(data.into_bytes(), cx),
                 AnsiEvent::ClipboardStore(_, text)
@@ -1389,10 +1413,32 @@ impl Pane {
     }
 }
 
+fn resolve_local_title(raw: Option<&str>, default_title: &str) -> String {
+    let cleaned = raw
+        .map(|s| {
+            s.chars()
+                .filter(|c| !c.is_control())
+                .take(256)
+                .collect::<String>()
+        })
+        .map(|s| s.trim().to_owned())
+        .unwrap_or_default();
+    if cleaned.is_empty() {
+        if default_title.trim().is_empty() {
+            "Terminal".to_owned()
+        } else {
+            default_title.to_owned()
+        }
+    } else {
+        cleaned
+    }
+}
+
 #[cfg(test)]
 pub(super) mod tests {
-    use super::{Events, SizeHint};
+    use super::{Events, SizeHint, resolve_local_title};
     use alacritty_terminal::{
+        event::Event as AnsiEvent,
         term::{Config, Term},
         vte::ansi::Processor,
     };
@@ -1402,5 +1448,56 @@ pub(super) mod tests {
         let mut parser: Processor = Default::default();
         parser.advance(&mut term, bytes);
         term
+    }
+
+    #[test]
+    fn empty_osc_title_and_reset_title_restore_default_title() {
+        fn feed(
+            parser: &mut Processor,
+            term: &mut Term<Events>,
+            events: &Events,
+            default_title: &str,
+            title: &mut String,
+            bytes: &[u8],
+        ) {
+            parser.advance(term, bytes);
+            for ev in std::mem::take(&mut *events.0.borrow_mut()) {
+                match ev {
+                    AnsiEvent::Title(s) => *title = resolve_local_title(Some(&s), default_title),
+                    AnsiEvent::ResetTitle => *title = resolve_local_title(None, default_title),
+                    _ => {}
+                }
+            }
+        }
+
+        let events = Events::default();
+        let mut term = Term::new(Config::default(), &SizeHint { cols: 80, rows: 24 }, events.clone());
+        let mut parser: Processor = Default::default();
+        let default_title = "pwsh";
+        let mut title = default_title.to_owned();
+
+        // Remote shell sets title, TUI overrides it, then TUI clears it with empty OSC 0 on exit.
+        feed(&mut parser, &mut term, &events, default_title, &mut title, b"\x1b]0;ke_wang@devbox: ~\x07");
+        assert_eq!(title, "ke_wang@devbox: ~");
+
+        feed(&mut parser, &mut term, &events, default_title, &mut title, b"\x1b]0;codex\x07");
+        assert_eq!(title, "codex");
+
+        feed(&mut parser, &mut term, &events, default_title, &mut title, b"\x1b]0;\x07");
+        assert_eq!(title, "pwsh");
+
+        // Whitespace-only / control-only OSC 2 also restores default rather than blanking the tab.
+        feed(&mut parser, &mut term, &events, default_title, &mut title, b"\x1b]2;   \t \x07");
+        assert_eq!(title, "pwsh");
+
+        // Title stack push (from initial unset title) -> set -> pop emits ResetTitle -> default.
+        let events2 = Events::default();
+        let mut term2 = Term::new(Config::default(), &SizeHint { cols: 80, rows: 24 }, events2.clone());
+        let mut parser2: Processor = Default::default();
+        let mut title2 = default_title.to_owned();
+        feed(&mut parser2, &mut term2, &events2, default_title, &mut title2, b"\x1b[22;0t\x1b]0;codex\x07");
+        assert_eq!(title2, "codex");
+        feed(&mut parser2, &mut term2, &events2, default_title, &mut title2, b"\x1b[23;0t");
+        assert_eq!(title2, "pwsh");
     }
 }

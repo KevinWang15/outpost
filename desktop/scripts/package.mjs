@@ -176,7 +176,7 @@ try {
         'Architecture: ' + arch,
         'Section: devel',
         'Priority: optional',
-        'Maintainer: Outpost contributors <KevinWang15@users.noreply.github.com>',
+        'Maintainer: Outpost contributors <me@ke.wang>',
         'Depends: libc6, libgcc-s1, libstdc++6, libfontconfig1, libxcb1, libxkbcommon-x11-0, libwayland-client0, libvulkan1, xvfb, bash, util-linux, ca-certificates, curl',
         'Description: Outpost terminal and local coding-session server',
         '',

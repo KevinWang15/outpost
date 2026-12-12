@@ -12,6 +12,8 @@ test('the guide moves through its steps, remembers progress and follows browser 
 
   await page.getByRole('button', { name: 'Continue' }).click()
   await expect(page).toHaveURL(/\/onboarding\?step=install-desktop$/)
+  await expect(page.getByText(/Run the Outpost installer/)).toBeVisible()
+  await expect(page.locator('a[href^="https://"]')).toHaveCount(0)
   // The new step announces itself: focus moves to its heading.
   await expect(stepHeading(page, 'Install Outpost Desktop')).toBeFocused()
   await expect(progress(page)).toHaveAttribute('aria-valuenow', '1')
@@ -30,15 +32,15 @@ test('the guide moves through its steps, remembers progress and follows browser 
   await expect(stepHeading(page, 'Add a machine')).toBeVisible()
   await expect(progress(page)).toHaveAttribute('aria-valuenow', '1')
 
-  // The last step: one Outpost Desktop window across a local server and a hosted one.
+  // The last step: one Outpost Desktop window across a local server and a team one.
   await page.goto('/onboarding?step=every-server')
   await expect(stepHeading(page, 'One app, every server')).toBeVisible()
   const diagram = page.getByRole('figure', { name: 'Two servers, one window' })
   await expect(diagram.getByText('Outpost Desktop', { exact: true })).toHaveCount(1)
   await expect(diagram.getByRole('listitem')).toHaveCount(2)
   await expect(diagram.getByText('Local Outpost server', { exact: true })).toBeVisible()
-  await expect(diagram.getByText('Hosted Outpost server', { exact: true })).toBeVisible()
-  await expect(page.getByText('No data from them goes to the public Outpost server.', { exact: false })).toBeVisible()
+  await expect(diagram.getByText("Your team's Outpost server", { exact: true })).toBeVisible()
+  await expect(page.getByText("a session's traffic goes through its own server alone", { exact: false })).toBeVisible()
   await page.getByRole('button', { name: 'Finish and open Machines' }).click()
   await expect(page).toHaveURL(/\/$/)
   await expect(page.getByRole('heading', { name: 'Run your coding agents on your own machines' })).toBeVisible()

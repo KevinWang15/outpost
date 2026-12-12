@@ -1,7 +1,7 @@
 // Refresh README images from the real app: a local-mode backend whose target is
 // a disposable home with fixture coding tools (tests/browser/server.ts).
 import { spawn } from 'node:child_process'
-import { chromium, devices } from '@playwright/test'
+import { chromium } from '@playwright/test'
 
 const api = Number(process.env.OUTPOST_SCREENSHOT_PORT ?? 4193),
   web = api + 1
@@ -78,13 +78,6 @@ try {
   await terminal.locator('.terminal-state.connected').waitFor()
   await terminal.waitForTimeout(800)
   await terminal.screenshot({ path: new URL('web-terminal.png', images).pathname })
-  const phone = await browser.newPage({ ...devices['iPhone 13'] })
-  await phone.addInitScript(() => globalThis.localStorage.setItem('outpost.onboarding.dismissed', '1'))
-  await phone.route('**/api/**', neutralize)
-  await phone.goto(`http://127.0.0.1:${web}/?target=${target.id}`)
-  await phone.getByRole('row').filter({ hasText: 'Release notes' }).waitFor()
-  await phone.locator('.card.software.ready').waitFor()
-  await phone.screenshot({ path: new URL('phone.png', images).pathname })
   await browser.close()
   console.log('Saved README images to docs/images/')
 } finally {

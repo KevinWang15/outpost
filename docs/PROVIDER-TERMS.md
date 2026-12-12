@@ -17,8 +17,8 @@ providers' terms. It was last checked against the terms in December 2026.
 - **Only supported interfaces.** Terminals use each tool's documented flags,
   hooks, plugins, extensions and MCP configuration. Chat uses the Agent Client
   Protocol (ACP). Claude Code and Codex run through their official ACP
-  adapters, and omp through its own ACP mode. Kimi Code, DeepSeek Harness, and
-  Antigravity CLI run their own ACP modes behind a small Outpost relay
+  adapters, and omp through its own ACP mode. Kimi Code, DeepSeek Harness,
+  Antigravity CLI and Nex run their own ACP modes behind a small Outpost relay
   that adjusts some messages. For Antigravity CLI it maps the session's
   instructions and MCP server capabilities onto `agy acp`'s own `_meta`
   fields. Pi has no ACP mode, so Outpost's own bridge drives Pi through

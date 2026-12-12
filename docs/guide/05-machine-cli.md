@@ -95,7 +95,7 @@ outpost new -y --json --no-open
 | --- | --- |
 | `[DIR]` or `-d, --dir <PATH>` | Project directory (defaults to current working directory) |
 | `-n, --name <NAME>` | Session name (defaults to unique directory basename) |
-| `-t, --tool <TOOL>` | Coding tool: `claude`, `codex`, `kimi`, `deepseek`, `antigravity`, `pi`, or `omp` |
+| `-t, --tool <TOOL>` | Coding tool: `claude`, `codex`, `kimi`, `deepseek`, `antigravity`, `pi`, `omp`, or `nex` |
 | `--provider <PROVIDER>` | 3rd-party provider (name, ID, or `default`) |
 | `--proxy <PROXY>` | Network proxy (name, ID, or `direct`) |
 | `--create-dir` / `--no-create-dir` | Create the target directory if it does not exist |

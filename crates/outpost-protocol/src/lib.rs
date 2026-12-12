@@ -64,10 +64,11 @@ mod tests {
 
     #[test]
     fn harness_registry_and_preview_match_contract() {
-        assert_eq!(harness::harnesses().len(), 7);
+        assert_eq!(harness::harnesses().len(), 8);
         assert!(HarnessId::Claude.valid_native_id("550e8400-e29b-41d4-a716-446655440000"));
         assert!(!HarnessId::Claude.valid_native_id("not-a-uuid"));
         assert!(HarnessId::Kimi.valid_native_id("session_abc-123"));
+        assert!(HarnessId::Nex.valid_native_id("0e90f078"));
         assert!(!HarnessId::Deepseek.supports_terminal());
         assert!(args_select_session(HarnessId::Claude, "--resume abc --verbose"));
         assert!(!args_select_session(HarnessId::Claude, "-- --resume abc"));

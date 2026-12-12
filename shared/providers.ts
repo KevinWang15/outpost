@@ -23,6 +23,7 @@ export const harnessProviderApis: Record<HarnessId, readonly ProviderApi[]> = {
   antigravity: ['openai-completions', 'gemini'],
   pi: ['anthropic', 'openai-responses', 'openai-completions', 'gemini'],
   omp: ['anthropic', 'openai-responses', 'openai-completions', 'gemini'],
+  nex: ['openai-responses'],
 }
 
 export function providerSupportsTool(api: ProviderApi, tool: HarnessId): boolean {

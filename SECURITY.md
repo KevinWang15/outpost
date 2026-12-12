@@ -2,11 +2,10 @@
 
 ## Report a vulnerability
 
-Email [me@ke.wang](mailto:me@ke.wang) with a description, the affected commit,
+Contact the Outpost maintainers privately with a description, the affected commit,
 reproduction steps and expected impact. Use synthetic targets and temporary
 data; keep credentials, private keys and conversation contents out of the
-report. If GitHub private vulnerability reporting is enabled, you can also use
-**Security → Report a vulnerability**.
+report.
 
 Security fixes target the latest release branch.
 

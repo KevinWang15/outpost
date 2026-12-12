@@ -40,7 +40,7 @@ Outpost server: ChatHub, which links to chat hosts, channels, deliveries, schedu
         ⇅  the machine connection, as for terminals: a chat stream through the node
 machine: outpost-terminal chat-serve (one per session, persistent)
         ⇅  ACP over stdio
-coding tool's ACP server: claude-agent-acp · codex-acp (bundled) · kimi acp · dsh · agy acp · Pi bridge · omp acp
+coding tool's ACP server: claude-agent-acp · codex-acp (bundled) · kimi acp · dsh · agy acp · Pi bridge · omp acp · nex acp
         ⇅  the tool's own CLI and native store
 ```
 
@@ -59,13 +59,14 @@ coding tool's ACP server: claude-agent-acp · codex-acp (bundled) · kimi acp ·
 
 | Tool | ACP server | Installed by |
 | --- | --- | --- |
-| Claude Code | Official [`claude-agent-acp`](https://github.com/agentclientprotocol/claude-agent-acp) release, run with the machine's own `claude` (`CLAUDE_CODE_EXECUTABLE`) | Installed separately on the machine at the version pinned in `shared/chatAgents.json`. The native CLI can start without the ACP adapter. |
-| Codex | Official [`codex-acp`](https://github.com/agentclientprotocol/codex-acp), run with the machine's own `codex` (`CODEX_PATH`) | Bundled in Outpost machine service (`outpost-terminal agent codex`), fetched with an integrity pin by `scripts/vendor-agents.mjs` |
+| Claude Code | Official `@agentclientprotocol/claude-agent-acp` npm package, run with the machine's own `claude` (`CLAUDE_CODE_EXECUTABLE`) | Installed separately on the machine with Node.js 22 or newer and npm at the version pinned in `shared-data/chatAgents.json`. The native CLI can start without the ACP adapter. |
+| Codex | Official `codex-acp`, run with the machine's own `codex` (`CODEX_PATH`) | Bundled in Outpost machine service (`outpost-terminal agent codex`), fetched with an integrity pin by `scripts/vendor-agents.mjs` |
 | Kimi Code | `kimi acp`, through `outpost-terminal agent kimi` | Kimi itself |
 | DeepSeek Harness | `dsh --profile acp`, through `outpost-terminal agent deepseek` | DeepSeek itself |
 | Antigravity CLI | `agy acp`, through `outpost-terminal agent antigravity` | Antigravity CLI itself |
 | Pi | Outpost's bridge to `pi --mode rpc` (`outpost-terminal agent pi`); Pi has no ACP server | Pi itself (npm) |
 | omp | `omp acp` | omp itself |
+| Nex | `nex acp`, through `outpost-terminal agent nex` | Installed beforehand; Outpost has no installer for it |
 
 The Claude adapter depends on Anthropic's proprietary Agent SDK. Outpost does not
 redistribute it. SSH setup can reuse an installed adapter or transfer
@@ -76,7 +77,7 @@ dependencies are Apache-2.0/MIT/BSD JavaScript using only Node built-ins.
 Session instructions (part of the session's configuration) are sent as ACP
 `systemPrompt` in `append` mode. Claude Code, Codex and Antigravity CLI advertise
 it, and so does Outpost's Pi bridge (as `--append-system-prompt`); Kimi,
-DeepSeek and omp do not, and the chat says so. The session's MCP servers
+DeepSeek, omp and Nex do not, and the chat says so. The session's MCP servers
 follow Outpost's in `mcpServers` (for Kimi, Outpost's plugin supplies Outpost's
 server, so `mcpServers` carries only the session's); servers by URL only when
 the agent advertises `mcpCapabilities.http`, and otherwise the chat names the
@@ -169,7 +170,8 @@ sessions deleted outside the server. An unavailable machine keeps its members.
 **Session messages.** Outpost's MCP server (`crates/outpost-machine/src/mcp.rs`) serves
 `list_machines`, `list_sessions`, `message_session`, `read_session`,
 `start_session`, `post_to_channel`, `fetch_file`, the schedule tools and the
-history tools to every session, in Chat or in a terminal. The MCP process reads the
+history tools to every session, in Chat or in a terminal (a Nex terminal gets
+none: Nex connects MCP servers only when you turn them on with `/mcp`). The MCP process reads the
 machine's current enrollment and sends the caller's session ID and
 request through its node to the server's Chat hub. The
 recipient works in its own chat, or in its terminal, where the message is typed
@@ -265,8 +267,7 @@ Uploads are buffered (at most two at a time per account) before they are stored.
   chat or the next message starts it again and the conversation continues.
 - Terminal arguments (`args`) do not apply to chat; the agent's mode and
   model are chosen in the chat instead.
-- Server-side Web Push is not implemented. Phones use the
-  web app; there is no native mobile app.
+- Server-side Web Push is not implemented.
 - A prompt whose host restarted before confirming it is reported as possibly not
   run; Outpost cannot tell whether the old process started it. A message typed in
   a session's chat is never resent automatically: if its confirmation is lost the

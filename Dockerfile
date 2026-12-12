@@ -37,8 +37,7 @@ RUN apt-get update \
     && useradd --uid 1000 --gid 1000 --create-home --shell /bin/sh outpost \
     && mkdir -p /state/outpost && chown -R outpost:outpost /state
 COPY --from=server-build /app/target/release/outpost-server /usr/local/bin/outpost-server
-LABEL org.opencontainers.image.source="https://github.com/KevinWang15/outpost" \
-      org.opencontainers.image.licenses="MIT" \
+LABEL org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.description="Outpost: persistent AI coding sessions with web and desktop terminals"
 ENV OUTPOST_MODE=hosted HOST=0.0.0.0 PORT=3000 OUTPOST_DATA_DIR=/state/outpost
 USER outpost

@@ -195,6 +195,7 @@ enum LoopMsg {
     Disconnected(u64),
     PtyOutput(Bytes),
     PtyReaderEof,
+    Conversation(String),
     ChildExited(Option<i32>),
     ReleaseHeldInput,
     PasteSendKey {
@@ -583,6 +584,43 @@ pub async fn serve_terminal_with_config(
         }
     };
 
+    // Both hooks and discovery must switch the live transcript reader before
+    // persisting the choice. Deliveries consult activity, not the registry.
+    let select_conversation = |activity: &mut TerminalActivity, conversation: String| {
+        activity.set_conversation(conversation.clone());
+        let st = state.clone();
+        let sid = record.id.clone();
+        tokio::spawn(async move {
+            let _ = follow_conversation(&st, &sid, DriverKind::Terminal, &conversation, false).await;
+        });
+    };
+
+    // Nex has no session-selection hooks: follow the session file its process holds open.
+    // No other coding tool needs this, so only a Nex terminal polls.
+    if let Some(pid) = child_pid.filter(|_| record.tool == HarnessId::Nex) {
+        let tx = loop_tx.clone();
+        let rec = record.clone();
+        let tool = record.tool;
+        tokio::spawn(async move {
+            let adapter = get_harness(tool);
+            let mut last = rec.conversation.clone().unwrap_or_default();
+            loop {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                if crate::processes::process_stat(pid).is_none() {
+                    break;
+                }
+                if let Some(conv) = adapter.open_conversation(pid, &rec)
+                    && conv != last
+                {
+                    last = conv.clone();
+                    if tx.send(LoopMsg::Conversation(conv)).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+    }
+
     // Main authoritative event loop.
     loop {
         tokio::select! {
@@ -666,6 +704,9 @@ pub async fn serve_terminal_with_config(
                         }
                         last_output_at = Instant::now();
                         drain_deadline = Some(last_output_at + Duration::from_millis(OUTPUT_DRAIN_MS));
+                    }
+                    LoopMsg::Conversation(conv) => {
+                        select_conversation(&mut activity, conv);
                     }
                     LoopMsg::PtyReaderEof => {
                         if child_exited {
@@ -1026,20 +1067,7 @@ pub async fn serve_terminal_with_config(
                                                 && adapter.valid_id(conv_id)
                                                 && conv_id != activity.conversation()
                                             {
-                                                let conv_owned = conv_id.to_owned();
-                                                activity.set_conversation(conv_owned.clone());
-                                                let st = state.clone();
-                                                let sid = record.id.clone();
-                                                tokio::spawn(async move {
-                                                    let _ = follow_conversation(
-                                                        &st,
-                                                        &sid,
-                                                        DriverKind::Terminal,
-                                                        &conv_owned,
-                                                        false,
-                                                    )
-                                                    .await;
-                                                });
+                                                select_conversation(&mut activity, conv_id.to_owned());
                                             }
                                         }
                                     }
@@ -1754,7 +1782,7 @@ pub async fn serve_terminal_with_config(
 
 /// Snapshot the current transcript position before typing a queued delivery.
 ///
-/// Harnesses that name a conversation only at the first prompt (Codex, Antigravity CLI)
+/// Harnesses that name a conversation only at the first prompt (Codex, Antigravity CLI, Nex)
 /// start with an empty `conversation` and produce `None`; once their hook reports the new
 /// conversation, [`read_transcript_answer`] reads it from offset 0.
 fn snapshot_transcript_mark(

@@ -126,5 +126,22 @@
     "imagePaste": "clipboard",
     "chatAdapter": null,
     "providerApis": ["anthropic", "openai-responses", "openai-completions", "gemini"]
+  },
+  {
+    "id": "nex",
+    "label": "Nex",
+    "command": "nex",
+    "installer": null,
+    "nativeId": "^[0-9a-f]{8}$",
+    "nativeIdHint": "an 8-character Nex session ID (e.g. 0e90f078)",
+    "selectionOptions": ["-r", "--resume"],
+    "storageKey": "HOME",
+    "storageDirectory": "",
+    "instructions": [],
+    "servers": ["chat"],
+    "terminal": true,
+    "imagePaste": "path",
+    "chatAdapter": null,
+    "providerApis": ["openai-responses"]
   }
 ]

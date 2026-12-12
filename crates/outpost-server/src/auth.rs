@@ -705,9 +705,7 @@ impl Deployment {
         match &self.kind {
             DeploymentKind::Local(local) => {
                 if !is_loopback_ip(client_ip) {
-                    return Some(
-                        "Outpost only accepts connections from this computer. Use an SSH tunnel for remote access.",
-                    );
+                    return Some("Outpost only accepts connections from this computer.");
                 }
                 if let Some(ref m_origin) = local.machine_origin
                     && host_hdr == Some(url_host_port(m_origin).as_str())

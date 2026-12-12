@@ -21,7 +21,6 @@ pub const SUPPORTING_PATH: &str = r#"PATH="$HOME/.outpost/bin:$HOME/.local/bin:$
 pub struct ClaudeAgentMeta {
     pub package: String,
     pub version: String,
-    pub repository: String,
     pub license: String,
 }
 
@@ -47,6 +46,7 @@ pub fn software_id_str(id: SoftwareId) -> &'static str {
         SoftwareId::Antigravity => "antigravity",
         SoftwareId::Pi => "pi",
         SoftwareId::Omp => "omp",
+        SoftwareId::Nex => "nex",
         SoftwareId::ClaudeAgentAcp => "claude-agent-acp",
     }
 }
@@ -208,61 +208,31 @@ pub fn posix_tool_installer(id: SoftwareId) -> Result<String, String> {
         return Ok(format!(
             r#"#!/bin/sh
 set -eu
-# Install the official Claude Code ACP adapter {version} ({license}) for Outpost Chat.
-# Outpost runs it with this machine's own claude, so its bundled copy is removed.
+# Install the pinned ACP adapter without its optional copy of Claude Code.
+# The launcher supplies this account's CLI via CLAUDE_CODE_EXECUTABLE.
 {requirements}
-require_command curl curl
-case "$(uname -m)" in
-  x86_64|amd64) arch=x64 ;;
-  aarch64|arm64) arch=arm64 ;;
-  *) echo "Unsupported CPU architecture '$(uname -m)': the Claude Code ACP adapter requires x86_64 or arm64." >&2; exit 1 ;;
-esac
-case "$(uname -s)" in
-  Darwin)
-    require_command unzip unzip
-    asset="claude-agent-acp-darwin-$arch.zip" ;;
-  Linux)
-    require_command tar tar
-    suffix=''
-    if ldd --version 2>&1 | grep -qi musl; then
-      suffix=-musl
-      [ -e /usr/lib/libstdc++.so.6 ] || {{
-        echo 'The Claude Code ACP adapter needs libstdc++, which is missing on this machine. Outpost installs nothing with administrator rights: ask an administrator to install libstdc++ and libgcc, then set up again.' >&2
-        exit 1
-      }}
-    fi
-    asset="claude-agent-acp-linux-$arch$suffix.tar.gz" ;;
-  *) echo "Unsupported OS '$(uname -s)': the Claude Code ACP adapter requires macOS or Linux." >&2; exit 1 ;;
-esac
+require_command node 'Node.js 22 or newer'
+require_command npm npm
+node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)' || {{
+  echo 'The Claude Code ACP adapter requires Node.js 22 or newer.' >&2
+  exit 1
+}}
 version='{version}'
 umask 077
 mkdir -p "$HOME/.outpost/bin" "$HOME/.outpost/agents"
 work=$(mktemp -d "$HOME/.outpost/agents/.install.XXXXXX")
 trap 'rm -rf "$work"' EXIT HUP INT TERM
-url="https://github.com/{repo}/releases/download/v$version/$asset"
-echo "Downloading Claude Code ACP adapter $version ($asset) from $url..."
-if ! curl --proto '=https' --tlsv1.2 -fSL --connect-timeout 15 --max-time 900 "$url" -o "$work/$asset" </dev/null; then
-  echo "Failed to download $url. Check network, proxy, or firewall access on this machine." >&2
-  exit 1
-fi
-mkdir "$work/unpacked"
-case "$asset" in
-  *.zip) unzip -q "$work/$asset" -d "$work/unpacked" </dev/null ;;
-  *) tar -xzf "$work/$asset" -C "$work/unpacked" </dev/null ;;
-esac
-rm -f "$work/$asset" "$work/unpacked/claude"
-chmod 700 "$work/unpacked/claude-agent-acp"
-actual_version=$("$work/unpacked/claude-agent-acp" --version </dev/null 2>&1 || true)
+npm install --prefix "$work" --omit=optional --ignore-scripts --no-audit --no-fund "{package}@$version" </dev/null
+actual_version=$("$work/node_modules/.bin/claude-agent-acp" --version </dev/null 2>&1 || true)
 [ "$actual_version" = "$version" ] || {{ echo "Unexpected adapter version: expected '$version', got '$actual_version'." >&2; exit 1; }}
 rm -rf "$HOME/.outpost/agents/claude-agent-acp-$version"
-mv "$work/unpacked" "$HOME/.outpost/agents/claude-agent-acp-$version"
-ln -sfn "../agents/claude-agent-acp-$version/claude-agent-acp" "$HOME/.outpost/bin/.claude-agent-acp.new"
+mv "$work" "$HOME/.outpost/agents/claude-agent-acp-$version"
+ln -sfn "../agents/claude-agent-acp-$version/node_modules/.bin/claude-agent-acp" "$HOME/.outpost/bin/.claude-agent-acp.new"
 mv -f "$HOME/.outpost/bin/.claude-agent-acp.new" "$HOME/.outpost/bin/claude-agent-acp"
 echo "Claude Code ACP adapter $version installed."
 "#,
             version = meta.version,
-            license = meta.license,
-            repo = meta.repository,
+            package = meta.package,
         ));
     }
 
@@ -382,6 +352,8 @@ mod tests {
         assert!(posix_tool_installer(SoftwareId::OutpostTerminal).is_err());
         let acp = posix_tool_installer(SoftwareId::ClaudeAgentAcp).expect("acp script");
         assert!(acp.contains(&claude_agent_meta().version));
-        assert!(acp.contains("libstdc++.so.6"));
+        assert!(acp.contains(&claude_agent_meta().package));
+        assert!(acp.contains("--omit=optional"));
+        assert!(!acp.contains("https://"));
     }
 }

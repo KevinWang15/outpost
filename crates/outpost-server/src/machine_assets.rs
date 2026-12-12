@@ -6,7 +6,6 @@ use crate::error::{ServerError, ServerResult};
 use crate::transport::{
     run_command, shell_quote, windows_machine_executable, CommandSpec, CommandStdin, RunOptions,
 };
-use futures_util::StreamExt;
 use outpost_protocol::machine::MACHINE_PROTOCOL_VERSION;
 use outpost_protocol::target::SoftwareId;
 use outpost_protocol::WORKSPACE_VERSION;
@@ -18,11 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
-use url::Url;
 use uuid::Uuid;
-
-pub const DEFAULT_RELEASE_BASE: &str =
-    "https://github.com/kevinwang15/outpost/releases/latest/download";
 
 pub const SUPPORTED_PLATFORMS: [&str; 6] = [
     "linux-x64",
@@ -153,58 +148,17 @@ impl MachineAssets {
     }
 
     async fn load(&self, file: &str) -> ServerResult<MachineAsset> {
-        let local_dir = self
-            .env
-            .get("OUTPOST_TERMINAL_ASSET_DIR")
+        // The bundled server supplies the exact set built with this release.
+        // A hosted server must mount the same assets explicitly.
+        let dir = self.env.get("OUTPOST_TERMINAL_ASSET_DIR")
             .filter(|s| !s.is_empty())
-            .map(PathBuf::from);
-        let base = self
-            .env
-            .get("OUTPOST_TERMINAL_RELEASE_BASE")
-            .filter(|s| !s.is_empty())
-            .map(String::as_str)
-            .unwrap_or(DEFAULT_RELEASE_BASE);
-
-        let manifest = if let Some(ref dir) = local_dir {
-            tokio::fs::read_to_string(dir.join("SHA256SUMS"))
-                .await
-                .map_err(|e| {
-                    ServerError::bad_gateway(format!("Could not read SHA256SUMS: {e}"))
-                })?
-        } else {
-            let parsed = Url::parse(base).map_err(|_| {
-                ServerError::bad_gateway("Machine release downloads require HTTPS.")
-            })?;
-            if parsed.scheme() != "https" {
-                return Err(ServerError::bad_gateway(
-                    "Machine release downloads require HTTPS.",
-                ));
-            }
-            let client = reqwest::Client::builder()
-                .timeout(Duration::from_secs(60))
-                .build()
-                .map_err(|e| ServerError::internal(e.to_string()))?;
-            let url = format!("{}/SHA256SUMS", base.trim_end_matches('/'));
-            let resp = client.get(&url).send().await.map_err(|e| {
-                ServerError::bad_gateway(format!("Could not obtain SHA256SUMS: {e}"))
-            })?;
-            if !resp.status().is_success() || resp.url().scheme() != "https" {
-                return Err(ServerError::bad_gateway(format!(
-                    "Could not obtain SHA256SUMS from the machine release (HTTP {}).",
-                    resp.status().as_u16()
-                )));
-            }
-            let bytes = resp.bytes().await.map_err(|e| {
-                ServerError::bad_gateway(format!("Could not read SHA256SUMS: {e}"))
-            })?;
-            if bytes.len() > 64 * 1024 {
-                return Err(ServerError::bad_gateway(
-                    "Machine release checksum manifest exceeds the size limit.",
-                ));
-            }
-            String::from_utf8_lossy(&bytes).into_owned()
-        };
-
+            .map(PathBuf::from)
+            .ok_or_else(|| ServerError::conflict(
+                "Set OUTPOST_TERMINAL_ASSET_DIR to the machine binaries and SHA256SUMS for this version of Outpost."
+            ))?;
+        let manifest = tokio::fs::read_to_string(dir.join("SHA256SUMS"))
+            .await
+            .map_err(|e| ServerError::bad_gateway(format!("Could not read SHA256SUMS: {e}")))?;
         let sha256 = parse_checksum(&manifest, file)?;
         let cache_dir = self
             .directory
@@ -234,54 +188,23 @@ impl MachineAssets {
             let mut total = 0usize;
             const MAX_BIN: usize = 192 * 1024 * 1024;
 
-            if let Some(ref dir) = local_dir {
-                let mut src = tokio::fs::File::open(dir.join(file)).await.map_err(|e| {
-                    ServerError::bad_gateway(format!("Could not read local asset {file}: {e}"))
-                })?;
-                let mut buf = vec![0u8; 64 * 1024];
-                loop {
-                    let n = src.read(&mut buf).await?;
-                    if n == 0 {
-                        break;
-                    }
-                    total += n;
-                    if total > MAX_BIN {
-                        return Err(ServerError::bad_gateway(
-                            "Machine release exceeds size limit.",
-                        ));
-                    }
-                    hasher.update(&buf[..n]);
-                    out_file.write_all(&buf[..n]).await?;
+            let mut src = tokio::fs::File::open(dir.join(file)).await.map_err(|e| {
+                ServerError::bad_gateway(format!("Could not read local asset {file}: {e}"))
+            })?;
+            let mut buf = vec![0u8; 64 * 1024];
+            loop {
+                let n = src.read(&mut buf).await?;
+                if n == 0 {
+                    break;
                 }
-            } else {
-                let client = reqwest::Client::builder()
-                    .timeout(Duration::from_secs(300))
-                    .build()
-                    .map_err(|e| ServerError::internal(e.to_string()))?;
-                let url = format!("{}/{file}", base.trim_end_matches('/'));
-                let resp = client.get(&url).send().await.map_err(|e| {
-                    ServerError::bad_gateway(format!("Could not download {file}: {e}"))
-                })?;
-                if !resp.status().is_success() || resp.url().scheme() != "https" {
-                    return Err(ServerError::bad_gateway(format!(
-                        "Could not obtain {file} from the machine release (HTTP {}).",
-                        resp.status().as_u16()
-                    )));
+                total += n;
+                if total > MAX_BIN {
+                    return Err(ServerError::bad_gateway(
+                        "Machine release exceeds size limit.",
+                    ));
                 }
-                let mut stream = resp.bytes_stream();
-                while let Some(chunk) = stream.next().await {
-                    let chunk = chunk.map_err(|e| {
-                        ServerError::bad_gateway(format!("Download interrupted for {file}: {e}"))
-                    })?;
-                    total += chunk.len();
-                    if total > MAX_BIN {
-                        return Err(ServerError::bad_gateway(
-                            "Machine release exceeds size limit.",
-                        ));
-                    }
-                    hasher.update(&chunk);
-                    out_file.write_all(&chunk).await?;
-                }
+                hasher.update(&buf[..n]);
+                out_file.write_all(&buf[..n]).await?;
             }
             out_file.flush().await?;
             drop(out_file);
@@ -541,4 +464,34 @@ pub async fn ensure_windows_local_service(
 
     let _ = tokio::fs::remove_dir_all(&stage).await;
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn machine_setup_requires_verified_local_assets() {
+        let state = tempfile::tempdir().unwrap();
+        let assets = MachineAssets::new(state.path().into(), HashMap::new());
+        let error = assets.service("linux-x64").await.unwrap_err();
+        assert!(error.message.contains("OUTPOST_TERMINAL_ASSET_DIR"));
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = asset_filename("linux-x64");
+        let sha = sha256_hex(b"verified");
+        std::fs::write(dir.path().join("SHA256SUMS"), format!("{sha}  {file}\n")).unwrap();
+        let env = HashMap::from([(
+            "OUTPOST_TERMINAL_ASSET_DIR".into(),
+            dir.path().display().to_string(),
+        )]);
+        let assets = MachineAssets::new(state.path().into(), env);
+        std::fs::write(dir.path().join(&file), b"wrong").unwrap();
+        let error = assets.service("linux-x64").await.unwrap_err();
+        assert!(error.message.contains("Checksum mismatch"));
+        std::fs::write(dir.path().join(&file), b"verified").unwrap();
+        let asset = assets.service("linux-x64").await.unwrap();
+        assert_eq!(asset.sha256, sha);
+        assert_eq!(std::fs::read(asset.path).unwrap(), b"verified");
+    }
 }

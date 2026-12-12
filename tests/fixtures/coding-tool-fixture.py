@@ -63,6 +63,10 @@ if tool == 'omp' and sys.argv[1:] == ['acp']:
     agent = Path(sys.argv[0]).resolve().parent / 'acp-agent-fixture'
     os.execve(sys.executable, [sys.executable, str(agent)], {**os.environ, 'FIXTURE_ACP_VARIANT': 'omp'})
 
+if tool == 'nex' and sys.argv[1:] == ['acp']:
+    agent = Path(sys.argv[0]).resolve().parent / 'acp-agent-fixture'
+    os.execve(sys.executable, [sys.executable, str(agent)], {**os.environ, 'FIXTURE_ACP_VARIANT': 'nex'})
+
 if tool == 'agy' and len(sys.argv) >= 2 and sys.argv[1] == 'acp':
     agent = Path(sys.argv[0]).resolve().parent / 'acp-agent-fixture'
     extra = {'FIXTURE_ACP_VARIANT': 'antigravity'}
@@ -198,6 +202,21 @@ elif tool == 'omp':
         )
         arguments = native_arguments
     pi_report(cli_session_id)
+elif tool == 'nex':
+    # Nex names its session when it starts, or resumes one with -r; it holds the file open.
+    sessions = Path.home() / '.config' / 'nex' / 'sessions'
+    if len(native_arguments) >= 2 and native_arguments[0] == '-r':
+        cli_session_id = native_arguments[1]
+        assert (sessions / (cli_session_id + '.jsonl')).exists()
+        arguments = native_arguments[2:]
+    else:
+        cli_session_id = os.urandom(4).hex()
+        sessions.mkdir(parents=True, exist_ok=True)
+        (sessions / (cli_session_id + '.jsonl')).write_text(
+            json.dumps({'type': 'session', 'time': datetime.now(timezone.utc).isoformat(), 'cwd': os.getcwd()}) + '\n'
+        )
+        arguments = native_arguments
+    nex_session = open(sessions / (cli_session_id + '.jsonl'), 'a')
 elif tool == 'agy' and len(native_arguments) >= 2 and native_arguments[0] == '--conversation':
     cli_session_id = native_arguments[1]
     gemini_dir = Path(os.environ.get('ANTIGRAVITY_GEMINI_DIR', str(Path.home() / '.gemini')))

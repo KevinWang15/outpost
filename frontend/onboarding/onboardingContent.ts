@@ -50,8 +50,6 @@ export interface OnboardingShortcut {
   other: readonly string[]
 }
 
-export { outpostReleasePage as DESKTOP_RELEASES_URL } from '../../shared/outpostRelease'
-
 export const ONBOARDING_TERMS: readonly OnboardingTerm[] = [
   {
     id: 'machine',
@@ -63,7 +61,7 @@ export const ONBOARDING_TERMS: readonly OnboardingTerm[] = [
     id: 'server',
     term: 'Outpost server',
     detail:
-      'Knows your machines and carries their terminals to you. Run one in local mode on your own computer, or host one at a public address. Outpost Desktop can use several at once.',
+      'Knows your machines and carries their terminals to you. Run one in local mode on your own computer, or host one for your team. Outpost Desktop can use several at once.',
   },
   {
     id: 'session',
@@ -80,7 +78,7 @@ export const ONBOARDING_TERMS: readonly OnboardingTerm[] = [
   {
     id: 'web-terminal',
     term: 'Web terminal',
-    detail: 'The same session in a browser tab, on a computer or a phone, with nothing to install.',
+    detail: 'The same session in a browser tab, in any browser, with nothing to install.',
   },
   {
     id: 'machine-cli',
@@ -259,21 +257,21 @@ export const ONBOARDING_STEPS: readonly OnboardingStepMeta[] = [
       {
         filename: 'desktop-two-servers.png',
         label: 'Two servers',
-        alt: 'Outpost Desktop recent sessions on build-01 and gpu-02 through 127.0.0.1:3000 and on Home workstation through outpost.example.com.',
+        alt: 'Outpost Desktop recent sessions on build-01 and gpu-02 through 127.0.0.1:3000 and on dev-03 through outpost.example.com.',
         caption: 'Recent sessions from both servers in one list, each naming its machine and server.',
         focus: { x: 50, y: 62, zoom: 1.3 },
       },
       {
         filename: 'desktop-two-servers-split.png',
         label: 'Side by side',
-        alt: 'Outpost Desktop with Payments migration on build-01 and Open-source docs on Home workstation in split panes.',
-        caption: 'A work session through the local server and a home session through the hosted one, in the same tab.',
+        alt: 'Outpost Desktop with Payments migration on build-01 and Developer docs on dev-03 in split panes.',
+        caption: 'A session through the local server and one through the team server, in the same tab.',
         focus: { x: 0, y: 0, zoom: 1.12 },
       },
       {
         filename: 'desktop-two-servers-picker.png',
         label: 'Sessions picker',
-        alt: 'The Outpost sessions picker listing sessions on build-01 and gpu-02 through 127.0.0.1:3000 and on Home workstation through outpost.example.com.',
+        alt: 'The Outpost sessions picker listing sessions on build-01 and gpu-02 through 127.0.0.1:3000 and on dev-03 through outpost.example.com.',
         caption: 'The sessions picker searches both servers at once.',
         focus: { x: 50, y: 40, zoom: 1.4 },
       },

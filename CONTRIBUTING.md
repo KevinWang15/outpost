@@ -108,13 +108,12 @@ needs a system package, check for it and name it for an administrator, and keep 
 without it where possible. The SSH and outbound container tests run as an account
 without administrator rights.
 
-For a self-hosted release, `OUTPOST_TERMINAL_RELEASE_BASE` can point to an HTTPS
-directory containing the version-matched executables and their `SHA256SUMS`.
-Publish four Linux builds and two macOS builds. Local and SSH setup receive the
+For a hosted server, set `OUTPOST_TERMINAL_ASSET_DIR` to a local directory
+with the matching x64 and arm64 binaries for Linux, Windows and macOS and
+their `SHA256SUMS` manifest. Local and SSH setup receive the
 matching executable from the server. Outbound setup downloads it from the server.
 Every method verifies the checksum and service version before installing.
-For a bundled Apple silicon installer, set `VITE_OUTPOST_MAC_ARM64_INSTALLER` at web
-build time to its public download path.
+
 
 Build the machine binary with `npm run build:terminal`; integration and browser tests use
 it too, since each simulated machine is its own account with its own `~/.outpost`. Use
@@ -138,6 +137,6 @@ it, and any limitations. Add a regression test when changing machine behavior,
 the terminal or node protocol, or a security boundary. Use synthetic data in
 screenshots and fixtures. [Recording the README demos](scripts/readme-demo/README.md)
 
-Report bugs through GitHub issues with reproduction steps, the commit, your
+Report bugs to the Outpost maintainers with reproduction steps, the commit, your
 operating system and terminal app, and the coding tool version. Remove private
 paths and credentials from logs first.

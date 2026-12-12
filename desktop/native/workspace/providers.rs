@@ -25,6 +25,7 @@ pub(super) fn harness_provider_apis(tool: &str) -> &'static [&'static str] {
         "deepseek" => &["anthropic", "openai-responses", "openai-completions"],
         "antigravity" => &["openai-completions", "gemini"],
         "pi" | "omp" => &["anthropic", "openai-responses", "openai-completions", "gemini"],
+        "nex" => &["openai-responses"],
         _ => &["anthropic", "openai-responses", "openai-completions", "gemini"],
     }
 }
@@ -489,7 +490,7 @@ impl Workspace {
                     .child(field_label("API protocol"))
                     .child(row().child(api_group))
                     .child(hint(
-                        "No protocol conversion is done — match the endpoint’s native protocol (Claude: Anthropic; Codex: OpenAI Responses; others support multiple).",
+                        "No protocol conversion is done — match the endpoint’s native protocol (Claude: Anthropic; Codex: OpenAI Responses; Nex: OpenAI Chat; others support multiple).",
                     )),
             )
             .child(card_divider())

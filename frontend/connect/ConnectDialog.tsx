@@ -73,7 +73,7 @@ export default function ConnectDialog({
             {
               id: 'web',
               name: 'Web terminal',
-              detail: 'Opens in your browser. No installation needed. Works on phones too.',
+              detail: 'Opens in your browser. No installation needed.',
               icon: <AppWindow size={20} />,
             },
             {

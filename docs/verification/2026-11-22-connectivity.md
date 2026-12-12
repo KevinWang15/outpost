@@ -1,6 +1,6 @@
 # Outpost v3 connectivity verification · 22 November 2026
 
-All six combinations of deployment mode and machine route passed on `c91bee59dd1e`. Each combination ran in three fresh Docker environments. One interrupted the machine connection, one replaced the workspace and then interrupted the viewer connection, and one ran the official Codex CLI through both the terminal and ACP. [Tested revision](https://github.com/KevinWang15/outpost/commit/c91bee59dd1e1ca58783dc31584baae656de5c23) · [Per-route measurements and release image digest](2026-11-22-connectivity.json)
+All six combinations of deployment mode and machine route passed on `c91bee59dd1e`. Each combination ran in three fresh Docker environments. One interrupted the machine connection, one replaced the workspace and then interrupted the viewer connection, and one ran the official Codex CLI through both the terminal and ACP. [Per-route measurements and release image digest](2026-11-22-connectivity.json)
 
 ## Reconnect time
 
@@ -10,7 +10,7 @@ The table shows the time until a terminal viewer automatically reattached after 
 | --- | ---: | ---: | --- |
 | Direct SSH | 56.5 s | 52.5 s | The target could accept SSH. New target-initiated TCP connections were blocked. |
 | SSH through a bastion | 54.1 s | 51.2 s | The target was reachable only through the jump host. New target-initiated TCP connections were blocked. |
-| Run setup on the machine | 53.0 s | 51.2 s | The target initiated the connection from behind NAT. The local workspace used a reachable machine-only TLS endpoint. In hosted mode the viewer and target were behind separate NAT routers. |
+| Run setup on the machine | 53.0 s | 51.2 s | The target initiated the connection to the server. The local workspace used a reachable machine-only TLS endpoint. In hosted mode the viewer and target were on separate networks. |
 
 ## What survived interruption
 

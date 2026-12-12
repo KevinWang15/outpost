@@ -210,6 +210,37 @@ export function drawScreen(ctx, w, h, s) {
       ctx.fillRect(24, 350 + i * 42, width, 12)
       ctx.fillRect(w / 2 + 24, 300 + i * 42, (width * 0.8) | 0, 12)
     }
+  } else if (s.mode === 'browser') {
+    // The web terminal in a browser: a tab strip, the address bar, then the session.
+    ctx.fillStyle = '#0d1628'
+    ctx.fillRect(0, 0, w, h)
+    ctx.fillStyle = '#1c2436'
+    ctx.fillRect(0, 0, w, 120)
+    ctx.fillStyle = '#0d1628'
+    ctx.fillRect(110, 12, 380, 52)
+    ;['#ff5f57', '#febc2e', '#28c840'].forEach((color, i) => {
+      ctx.fillStyle = color + 'cc'
+      ctx.beginPath()
+      ctx.arc(30 + i * 26, 38, 8, 0, Math.PI * 2)
+      ctx.fill()
+    })
+    ctx.textBaseline = 'middle'
+    ctx.font = `600 24px ${SANS}`
+    ctx.fillStyle = C.text
+    ctx.fillText(s.title ?? 'Web terminal', 132, 39)
+    ctx.fillStyle = '#121a2a'
+    ctx.fillRect(24, 74, w - 48, 36)
+    ctx.font = `400 22px ${SANS}`
+    ctx.fillStyle = C.dim
+    ctx.fillText(s.url ?? '127.0.0.1:6620/terminal', 44, 93)
+    ctx.font = `400 30px ${MONO}`
+    let y = 172
+    for (const [text, color] of s.lines ?? []) {
+      ctx.fillStyle = color ?? C.text
+      ctx.fillText(text, 36, y)
+      y += 50
+    }
+    if (s.status) statusChip(ctx, w - 30, h - 80, s, s.phase ?? 0, 1.25)
   } else if (s.mode === 'terminal') {
     ctx.fillStyle = '#0d1628'
     ctx.fillRect(0, 0, w, h)

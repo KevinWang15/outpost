@@ -25,7 +25,7 @@ closed. [V3 connectivity design](V3.md#what-the-connection-carries)
    viewers, a prompt queue, and who a prompt came from.
 5. **Outpost composes, the agent decides.** Channels, session messages and
    schedules become ordinary prompts with a short `[Outpost: …]` header, then
-   what was asked, then how to answer (`backend/chat/prompts.ts`). The header
+   what was asked, then how to answer (`crates/outpost-server/src/chat/transcript.rs`). The header
    and what was asked title the conversation. Agents use Outpost only through
    its MCP tools; their replies are their own turns.
 
@@ -149,9 +149,9 @@ snapshot on a slow link is not mistaken for silence.
 
 `ChatHub` keeps, per owner, the session list across machines (polled every 15 s
 while a page is open, with live chat activity merged in), handles, channels,
-deliveries, threads and schedules. State is in `<workspace>/chat/` (atomic JSON;
-channel messages are append-only JSONL). Deliveries are persisted with their
-composed prompt until accepted, and recovered after a server restart.
+deliveries, threads and schedules. The server keeps this state in `outpost.sqlite`.
+It saves each composed prompt before sending it and recovers unfinished deliveries
+when it restarts.
 
 **Channels.** Members reply only when mentioned (`@handle`, or `@all`). Each
 mentioned member gets one prompt with the channel messages it has not received
@@ -166,32 +166,39 @@ removes it from every channel and leaves a notice with its handle. Earlier
 messages stay in the transcript. A successful machine inventory also cleans up
 sessions deleted outside the server. An unavailable machine keeps its members.
 
-**Session messages.** Outpost's MCP server (`machine/mcp.ts`) serves
+**Session messages.** Outpost's MCP server (`crates/outpost-machine/src/mcp.rs`) serves
 `list_machines`, `list_sessions`, `message_session`, `read_session`,
 `start_session`, `post_to_channel`, `fetch_file`, the schedule tools and the
 history tools to every session, in Chat or in a terminal. The MCP process reads the
 machine's current enrollment and sends the caller's session ID and
 request through its node to the server's Chat hub. The
 recipient works in its own chat, or in its terminal, where the message is typed
-in when the agent is idle (see "Messages into terminals" in ARCHITECTURE.md);
-its final message returns to the sender as a new turn. A thread allows 6
+in when the agent is idle and the user has no draft. Manual delivery waits for
+**Deliver now**. The final message returns to the sender as a new turn. A thread allows 6
 messages. `start_session` creates the recipient first: it starts in chat with the
 message, and the activity log records which session started it.
 
-**Under failures.** A delivery ends in exactly one reply or one visible notice
-(`tests/integration/chat-faults.test.ts` injects the faults below).
+**Under failures.** The server uses the delivery ID to correlate acknowledgements,
+journal events and terminal receipts. A late event cannot reopen a completed or
+failed delivery. For a direct session message the server records the outcome and
+queues the reply or failure notice in one SQLite transaction. A reply is itself
+a delivery and never generates another automatic reply.
 
-- A host welcome carries its `instance` (one per host process). A delivery
-  records the instance its prompt was sent to. Prompt keys deduplicate within one
-  instance, so resending to it is safe and resending to another is not.
-- A request that reached a host but got no answer is *unconfirmed*, not failed.
-  The host's journal `queued` entry carries the key and the turn, so the hub
-  learns the turn even when the answer is lost. After a reconnect, an
-  unconfirmed delivery is resent to the same instance. If the instance changed, it
-  fails with a notice that the message may not have run.
-- A server restart keeps deliveries as they were. On start the hub reconnects to
-  their sessions and lists every chat user's sessions, which reconnects their
-  machines, so agents' Outpost tool calls get answers.
+- **Chat.** The server saves the host instance before writing the prompt. After a
+  disconnect it looks for the prompt key in the host journal. A queued turn
+  can be tracked even if the acknowledgement was lost. If the key is missing,
+  the server retries only on the same instance with a complete journal.
+  A different host or a truncated journal can make the outcome uncertain.
+  In that case the sender should check before retrying.
+- **Terminal.** The terminal saves the queue before acknowledging a message and
+  marks it typed before pasting it. The server polls by key, including after an
+  ambiguous send or server restart. A lost response does not trigger another paste.
+  The machine can return a final receipt even after the terminal exits. A clean
+  exit fails messages still waiting for submission. If the terminal crashes
+  between recording a paste and submitting it, the message may never run.
+- The server reconnects to unfinished deliveries on startup. The integration
+  test in `crates/outpost-server/tests/phase6_integration.rs` exercises the
+  MCP round trip through both chat and terminal sessions.
 - While its machine is not connected, an agent's Outpost tool call waits up to
   20 s for the node's endpoint. A call whose connection drops after it was sent
   fails with an error the agent sees; it may have run, and the agent decides

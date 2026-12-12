@@ -332,7 +332,10 @@ fn pi_family_provider(
     let mut env = BTreeMap::new();
     env.insert("OUTPOST_PROVIDER_API_KEY".into(), provider.api_key.clone());
     env.insert("OUTPOST_PI_PROVIDER".into(), serde_json::to_string(&spec)?);
-    Ok(ProviderLaunch { args, env, ..Default::default() })
+    // ACP display names can collide with a built-in model using a different
+    // wire protocol. Select the registered provider by its qualified ID.
+    let chat_model = model.map(|m| Some(format!("outpost/{m}")));
+    Ok(ProviderLaunch { args, env, chat_model, ..Default::default() })
 }
 
 pub struct PiHarness;

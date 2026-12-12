@@ -844,16 +844,26 @@ async fn execute_rpc(state: &StateDir, op: &str, args: Value) -> MachineResult<V
         }
         "sessions.deliveries" => {
             let id = args.get("id").and_then(Value::as_str).unwrap_or("");
-            let reply = terminal_driver_request(
-                state,
-                id,
-                json!({
-                    "type": "deliveries",
-                    "keys": args.get("keys"),
-                }),
-            )
-            .await?;
-            Ok(reply.get("deliveries").cloned().unwrap_or(Value::Null))
+            let keys: Vec<String> = serde_json::from_value(args["keys"].clone())?;
+            if keys.len() > 100 {
+                return Err(MachineError::bad_request("Invalid delivery query"));
+            }
+            let request = json!({ "type": "deliveries", "keys": keys });
+            match terminal_driver_request(state, id, request).await {
+                Ok(reply) => Ok(reply.get("deliveries").cloned().unwrap_or(Value::Null)),
+                Err(e) if e.status == 409 => {
+                    // The terminal can exit between completing a turn and the next poll.
+                    // Return only final receipts. A stopped process cannot make progress.
+                    use outpost_protocol::machine::TerminalDeliveryState::{Done, Failed};
+                    let receipts: Vec<_> = MachineDb::open(state)?.load_deliveries(id)?
+                        .into_iter()
+                        .filter(|item| keys.contains(&item.key) && matches!(item.state, Done | Failed))
+                        .map(|item| item.to_wire())
+                        .collect();
+                    Ok(serde_json::to_value(receipts)?)
+                }
+                Err(e) => Err(e),
+            }
         }
         "directories" => {
             let path = args.get("path").and_then(Value::as_str).unwrap_or("");

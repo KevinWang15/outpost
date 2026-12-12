@@ -27,7 +27,7 @@ use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use outpost_protocol::activity::ActivityState;
 use outpost_protocol::chat::{
-    Channel, ChannelInput, ChannelMember, ChannelMessage, ChannelView, ChatEntryBody,
+    Channel, ChannelInput, ChannelMember, ChannelMessage, ChannelView, ChatEntry, ChatEntryBody,
     ChatHostRequest, ChatOrigin, ChatServerMessage, ChatSession, ChatTarget, Delivery,
     DeliveryRerun, DeliverySource, DeliveryState, DeliveryVia, LinkState, MessageAuthor,
     MessageTurnRef, NoticeLevel, OriginPeer, Schedule, ScheduleCreator, ScheduleInput,
@@ -53,7 +53,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{mpsc, Semaphore};
+use tokio::sync::{mpsc, Notify, Semaphore};
 use tokio_util::io::ReaderStream;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -222,10 +222,9 @@ pub struct ChatHub {
     links: DashMap<String, Arc<ChatLink>>,
     next_client_id: AtomicU64,
     sending: Mutex<HashSet<String>>,
-    finishing: Mutex<HashSet<String>>,
     sends_rate: Mutex<HashMap<String, Vec<i64>>>,
     starts_rate: Mutex<HashMap<String, Vec<i64>>>,
-    terminal_poller_running: AtomicBool,
+    terminal_work: Notify,
     schedule_ticking: AtomicBool,
     cancel: CancellationToken,
 }
@@ -252,10 +251,9 @@ impl ChatHub {
             links: DashMap::new(),
             next_client_id: AtomicU64::new(1),
             sending: Mutex::new(HashSet::new()),
-            finishing: Mutex::new(HashSet::new()),
             sends_rate: Mutex::new(HashMap::new()),
             starts_rate: Mutex::new(HashMap::new()),
-            terminal_poller_running: AtomicBool::new(false),
+            terminal_work: Notify::new(),
             schedule_ticking: AtomicBool::new(false),
             cancel: CancellationToken::new(),
         })
@@ -317,6 +315,13 @@ impl ChatHub {
     }
 
     pub fn start(self: &Arc<Self>) {
+        let poller = self.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = poller.cancel.cancelled() => {}
+                _ = poller.poll_terminal_deliveries() => {}
+            }
+        });
         let this = self.clone();
         tokio::spawn(async move {
             if let Ok(owners) = this.deployment.background_owners().await {
@@ -401,13 +406,7 @@ impl ChatHub {
 
         let channels = self.store.list_channel_views(&owner.user_id).await?;
         let (schedules, _) = self.store.list_schedules(&owner.user_id).await?;
-        let deliveries: Vec<Delivery> = self
-            .store
-            .list_deliveries(&owner.user_id)
-            .await?
-            .into_iter()
-            .filter(not_stopped)
-            .collect();
+        let deliveries = self.store.active_deliveries(&owner.user_id).await?;
         let (sessions, targets) = {
             let g = acct.inner.lock();
             (g.view.clone(), g.targets.clone())
@@ -759,13 +758,7 @@ impl ChatHub {
         let hub_disposed = self.clone();
         let key_disposed = key.clone();
         let on_disposed = Arc::new(move |link: &Arc<ChatLink>| {
-            let remove = hub_disposed
-                .links
-                .get(&key_disposed)
-                .is_some_and(|e| Arc::ptr_eq(e.value(), link));
-            if remove {
-                hub_disposed.links.remove(&key_disposed);
-            }
+            hub_disposed.links.remove_if(&key_disposed, |_, current| Arc::ptr_eq(current, link));
         });
 
         let link = ChatLink::new(
@@ -776,8 +769,7 @@ impl ChatHub {
             on_changed,
             on_disposed,
         );
-        self.links.insert(key, link.clone());
-        Ok(link)
+        Ok(self.links.entry(key).or_insert(link).clone())
     }
 
     fn on_link_event(
@@ -832,58 +824,21 @@ impl ChatHub {
             LinkEvent::Info(_) => {
                 self.rebuild_view(acct);
             }
-            LinkEvent::Journal => {
+            LinkEvent::Journal | LinkEvent::Entry(_) => {
+                let snapshot = matches!(event, LinkEvent::Journal);
+                if let LinkEvent::Entry(entry) = event
+                    && !matches!(entry.body, ChatEntryBody::Queued { key: Some(_), .. }
+                        | ChatEntryBody::Started { .. } | ChatEntryBody::Ended { .. }
+                        | ChatEntryBody::Unqueued { .. })
+                {
+                    return;
+                }
                 let this = self.clone();
-                let acct_c = acct.clone();
-                let r_c = r.clone();
-                let link_c = link.clone();
+                let acct = acct.clone();
+                let r = r.clone();
+                let link = link.clone();
                 tokio::spawn(async move {
-                    this.reconcile_deliveries(&acct_c, &r_c, &link_c).await;
-                });
-            }
-            LinkEvent::Entry(entry) => {
-                let this = self.clone();
-                let acct_c = acct.clone();
-                let r_c = r.clone();
-                let link_c = link.clone();
-                tokio::spawn(async move {
-                    let Ok(deliveries) = this.store.list_deliveries(&acct_c.user_id).await else {
-                        return;
-                    };
-                    match entry.body {
-                        ChatEntryBody::Queued { turn, key: Some(key), .. } => {
-                            if let Some(d) = deliveries.into_iter().find(|item| {
-                                item.turn.is_none()
-                                    && not_stopped(item)
-                                    && prompt_key(item) == key
-                                    && delivery_ref(item).key() == r_c.key()
-                            }) {
-                                this.adopt_delivery(&acct_c, d, &link_c, turn).await;
-                            }
-                        }
-                        ChatEntryBody::Started { turn } => {
-                            if let Some(mut d) = deliveries.into_iter().find(|item| {
-                                item.target_id == r_c.target_id
-                                    && item.session_id == r_c.session_id
-                                    && item.turn.as_deref() == Some(turn.as_str())
-                                    && not_stopped(item)
-                            }) {
-                                d.state = DeliveryState::Running;
-                                let _ = this.save_and_broadcast_delivery(&acct_c, &mut d, DeliveryState::Sent).await;
-                            }
-                        }
-                        ChatEntryBody::Ended { turn, .. } => {
-                            if let Some(d) = deliveries.into_iter().find(|item| {
-                                item.target_id == r_c.target_id
-                                    && item.session_id == r_c.session_id
-                                    && item.turn.as_deref() == Some(turn.as_str())
-                                    && not_stopped(item)
-                            }) {
-                                this.finish_delivery(&acct_c, d, &link_c).await;
-                            }
-                        }
-                        _ => {}
-                    }
+                    this.reconcile_deliveries(&acct, &r, &link, snapshot).await;
                 });
             }
         }
@@ -1456,18 +1411,18 @@ impl ChatHub {
                 target_id: member.target_id.clone(),
                 session_id: member.session_id.clone(),
             };
-            if let Some(mut busy) = deliveries.iter().find(|d| {
+            if let Some(busy) = deliveries.iter().find(|d| {
                 not_stopped(d)
                     && matches!(&d.source, DeliverySource::Channel { channel_id, .. } if channel_id == &channel.id)
                     && delivery_ref(d).key() == member_ref.key()
             }).cloned() {
-                busy.rerun = Some(DeliveryRerun {
-                    root: message.root.clone(),
-                    hop: message.hop,
-                });
-                let prev = busy.state;
-                let _ = self.save_and_broadcast_delivery(acct, &mut busy, prev).await;
-                continue;
+                let rerun = DeliveryRerun { root: message.root.clone(), hop: message.hop };
+                if busy.rerun.as_ref() == Some(&rerun)
+                    || self.update_delivery(acct, &busy.id, None, move |d| d.rerun = Some(rerun))
+                    .await.is_some()
+                {
+                    continue;
+                }
             }
             let delivery = new_delivery(
                 &member_ref,
@@ -1490,7 +1445,7 @@ impl ChatHub {
         }
     }
 
-    async fn deliver_channel(self: &Arc<Self>, acct: &Arc<AccountState>, mut delivery: Delivery) {
+    async fn deliver_channel(self: &Arc<Self>, acct: &Arc<AccountState>, delivery: Delivery) {
         let DeliverySource::Channel { channel_id, root, hop, .. } = delivery.source.clone() else {
             return;
         };
@@ -1534,9 +1489,7 @@ impl ChatHub {
             })
             .collect();
         if delta.is_empty() {
-            let prev = delivery.state;
-            delivery.state = DeliveryState::Done;
-            let _ = self.save_and_broadcast_delivery(acct, &mut delivery, prev).await;
+            self.update_delivery(acct, &delivery.id, None, |d| d.state = DeliveryState::Done).await;
             return;
         }
         let last_id = delta.last().map(|m| m.id.clone());
@@ -1550,23 +1503,23 @@ impl ChatHub {
             .copy_member_files(acct, &channel, &delivery_ref(&delivery), &delta)
             .await;
 
-        let prev = delivery.state;
-        delivery.source = DeliverySource::Channel {
+        let prompt = channel_prompt(&channel, &member.handle, &delta, &missing);
+        let origin = ChatOrigin::Channel {
             channel_id: channel.id.clone(),
-            root,
-            hop,
-            through: last_id,
-        };
-        delivery.prompt = Some(channel_prompt(&channel, &member.handle, &delta, &missing));
-        delivery.files = attached_files;
-        delivery.origin = Some(ChatOrigin::Channel {
-            channel_id: channel.id.clone(),
-            channel: channel.name.clone(),
+            channel: channel.name,
             message_id: trigger.id.clone(),
             summary: summary(&trigger.text),
-        });
-        let _ = self.save_and_broadcast_delivery(acct, &mut delivery, prev).await;
-        self.send_delivery(acct, delivery).await;
+        };
+        if let Some(prepared) = self.update_delivery(acct, &delivery.id, None, move |d| {
+            if d.state == DeliveryState::Pending && d.prompt.is_none() {
+                d.source = DeliverySource::Channel { channel_id, root, hop, through: last_id };
+                d.prompt = Some(prompt);
+                d.files = attached_files;
+                d.origin = Some(origin);
+            }
+        }).await {
+            self.dispatch(acct, prepared);
+        }
     }
 
     /// True end-to-end streaming file forwarding into the recipient session's machine store.
@@ -1672,24 +1625,34 @@ impl ChatHub {
     // --------------------------------------------------------------------------------------------
 
     async fn add_delivery(&self, acct: &AccountState, delivery: &Delivery) -> ServerResult<()> {
-        self.store.save_delivery(&acct.user_id, delivery).await?;
+        self.store.insert_delivery(&acct.user_id, delivery).await?;
         acct.broadcast(ChatServerMessage::Delivery { delivery: delivery.clone() });
         Ok(())
     }
 
-    async fn save_and_broadcast_delivery(
-        &self,
-        acct: &AccountState,
-        delivery: &mut Delivery,
-        previous_state: DeliveryState,
-    ) -> ServerResult<()> {
-        delivery.updated_at = now_iso();
-        self.store.save_delivery(&acct.user_id, delivery).await?;
-        if delivery.state != previous_state {
-            self.log_delivery(acct, delivery).await;
-        }
+    async fn update_delivery(
+        self: &Arc<Self>,
+        acct: &Arc<AccountState>,
+        id: &str,
+        reply: Option<Delivery>,
+        change: impl FnOnce(&mut Delivery) + Send + 'static,
+    ) -> Option<Delivery> {
+        let (previous, delivery) = match self.store.update_delivery(&acct.user_id, id, reply.clone(), change).await {
+            Ok(result) => result?,
+            Err(e) => {
+                tracing::error!(delivery = id, error = %e.message, "Could not persist delivery");
+                return None;
+            }
+        };
         acct.broadcast(ChatServerMessage::Delivery { delivery: delivery.clone() });
-        Ok(())
+        if let Some(reply) = reply {
+            acct.broadcast(ChatServerMessage::Delivery { delivery: reply.clone() });
+            self.dispatch(acct, reply);
+        }
+        if delivery.state != previous {
+            self.log_delivery(acct, &delivery).await;
+        }
+        Some(delivery)
     }
 
     async fn log_delivery(&self, acct: &AccountState, delivery: &Delivery) {
@@ -1749,7 +1712,7 @@ impl ChatHub {
         let is_reply = matches!(&delivery.source, DeliverySource::Session { reply: true, .. });
         let what = if is_reply { "a reply" } else { "a message" };
         let msg = match delivery.state {
-            DeliveryState::Sent => format!("{to} received {what} from {from}"),
+            DeliveryState::Sent => format!("Sending {what} from {from} to {to}"),
             DeliveryState::Done if is_reply => format!("{to} took the reply from {from}"),
             DeliveryState::Done => format!("{to} answered {what} from {from}"),
             DeliveryState::Failed => format!(
@@ -1803,121 +1766,127 @@ impl ChatHub {
         self.activity.record(&acct.owner(), input);
     }
 
-    fn send_delivery(
-        self: &Arc<Self>,
-        acct: &Arc<AccountState>,
-        mut delivery: Delivery,
-    ) -> futures_util::future::BoxFuture<'static, ()> {
-        let this = self.clone();
+    fn dispatch(self: &Arc<Self>, acct: &Arc<AccountState>, delivery: Delivery) {
+        if self.cancel.is_cancelled() || !not_stopped(&delivery) {
+            return;
+        }
+        let id = delivery.id.clone();
+        if !self.sending.lock().insert(id.clone()) {
+            return;
+        }
+        let hub = self.clone();
         let acct = acct.clone();
-        Box::pin(async move {
-            if this.cancel.is_cancelled() || !not_stopped(&delivery) {
+        tokio::spawn(async move {
+            hub.send_delivery(&acct, delivery).await;
+            hub.sending.lock().remove(&id);
+        });
+    }
+
+    async fn send_delivery(self: &Arc<Self>, acct: &Arc<AccountState>, mut delivery: Delivery) {
+        let (Some(prompt), Some(origin)) = (delivery.prompt.clone(), delivery.origin.clone())
+        else {
+            self.fail_delivery(acct, delivery, "The message was not prepared for delivery.")
+                .await;
+            return;
+        };
+        let r = delivery_ref(&delivery);
+        let use_terminal = delivery.via == Some(DeliveryVia::Terminal)
+            || (delivery.via.is_none()
+                && acct
+                    .find_session(&r)
+                    .and_then(|s| s.session.driver)
+                    == Some(DriverKind::Terminal));
+        if use_terminal {
+            self.send_terminal_delivery(acct, delivery, prompt).await;
+            return;
+        }
+
+        let owner = acct.owner();
+        let link = match self.link(&owner, &r).await {
+            Ok(l) => l,
+            Err(e) => {
+                self.fail_delivery(acct, delivery, &e.message).await;
                 return;
             }
-            {
-                let mut s = this.sending.lock();
-                if !s.insert(delivery.id.clone()) {
-                    return;
+        };
+        link.hold(&delivery.id);
+        link.ensure(true);
+
+        let timeout = Duration::from_secs(180);
+        let instance = match link.wait_live(timeout).await {
+            Ok(instance) => instance,
+            Err(error) => {
+                self.fail_delivery(acct, delivery, &error).await;
+                return;
+            }
+        };
+        // The cached inventory can predate a terminal starting. A terminal's
+        // chat view accepts viewer prompts only, so use its actual queue.
+        if delivery.state == DeliveryState::Pending
+            && link.info().is_some_and(|info| info.native_terminal.is_some())
+        {
+            link.release(&delivery.id);
+            self.send_terminal_delivery(acct, delivery, prompt).await;
+            return;
+        }
+        // Persist the host before writing. Only this instance can deduplicate a retry.
+        if delivery.state == DeliveryState::Pending {
+            let host = instance.clone();
+            let Some(sent) = self.update_delivery(acct, &delivery.id, None, move |d| {
+                if d.state == DeliveryState::Pending {
+                    d.state = DeliveryState::Sent;
+                    d.host = Some(host);
+                    d.via = Some(DeliveryVia::Chat);
+                }
+            }).await else {
+                link.release(&delivery.id);
+                return;
+            };
+            delivery = sent;
+        }
+        if delivery.host.as_ref() != Some(&instance) {
+            self.fail_delivery(acct, delivery, "The session restarted before confirming the message. It may not have run.").await;
+            return;
+        }
+        let req_id = Uuid::new_v4().to_string();
+        let req = ChatHostRequest::Prompt {
+            id: req_id.clone(),
+            key: Some(prompt_key(&delivery)),
+            origin,
+            prompt: vec![json!({ "type": "text", "text": prompt })],
+            files: delivery.files.clone(),
+        };
+        let result = link.request(req, req_id, timeout, Some(&instance)).await;
+        if self.cancel.is_cancelled() {
+            return;
+        }
+        if result.unknown {
+            // A fresh welcome reconciles a dropped connection. A live timeout
+            // must also settle even if there is no subsequent reconnect.
+            if link.state() == LinkState::Live {
+                let entries = link.journal_entries();
+                if let Some(turn) = delivery_turn(&delivery, &entries) {
+                    self.adopt_delivery(acct, delivery, &entries, turn).await;
+                } else {
+                    self.fail_delivery(acct, delivery, "The chat did not confirm this message. Check before retrying.").await;
                 }
             }
-            let id_guard = delivery.id.clone();
-            async {
-                let (Some(prompt), Some(origin)) = (delivery.prompt.clone(), delivery.origin.clone())
-                else {
-                    this.fail_delivery(&acct, delivery, "The message was not prepared for delivery.")
-                        .await;
-                    return;
-                };
-                let r = delivery_ref(&delivery);
-                let use_terminal = delivery.via == Some(DeliveryVia::Terminal)
-                    || (delivery.via.is_none()
-                        && acct
-                            .find_session(&r)
-                            .and_then(|s| s.session.driver)
-                            == Some(DriverKind::Terminal));
-                if use_terminal {
-                    this.send_terminal_delivery(&acct, delivery, prompt).await;
-                    return;
-                }
-
-                let owner = acct.owner();
-                let link = match this.link(&owner, &r).await {
-                    Ok(l) => l,
-                    Err(e) => {
-                        this.fail_delivery(&acct, delivery, &e.message).await;
-                        return;
-                    }
-                };
-                link.hold(&delivery.id);
-                link.ensure(true);
-
-                let req_id = Uuid::new_v4().to_string();
-                let req = ChatHostRequest::Prompt {
-                    id: req_id.clone(),
-                    key: Some(prompt_key(&delivery)),
-                    origin,
-                    prompt: vec![json!({ "type": "text", "text": prompt })],
-                    files: delivery.files.clone(),
-                };
-                let this_cb = this.clone();
-                let acct_cb = acct.clone();
-                let mut delivery_cb = delivery.clone();
-                let on_sent = Box::new(move |instance: String| {
-                    if delivery_cb.host.as_deref() != Some(instance.as_str()) {
-                        let prev = delivery_cb.state;
-                        delivery_cb.state = DeliveryState::Sent;
-                        delivery_cb.host = Some(instance);
-                        delivery_cb.via = Some(DeliveryVia::Chat);
-                        tokio::spawn(async move {
-                            let _ = this_cb
-                                .save_and_broadcast_delivery(&acct_cb, &mut delivery_cb, prev)
-                                .await;
-                        });
-                    }
-                });
-
-                let result = link
-                    .request(req, req_id, Duration::from_secs(180), Some(on_sent))
-                    .await;
-                if this.cancel.is_cancelled() || result.unknown {
-                    return;
-                }
-                if !result.ok {
-                    this.fail_delivery(
-                        &acct,
-                        delivery,
-                        result
-                            .message
-                            .as_deref()
-                            .unwrap_or("The session did not accept the message."),
-                    )
-                    .await;
-                    return;
-                }
-                if let Some(turn) = result
-                    .data
-                    .as_ref()
-                    .and_then(|d| d.get("turn"))
-                    .and_then(Value::as_str)
-                {
-                    if let Ok(list) = this.store.list_deliveries(&acct.user_id).await
-                        && let Some(latest) = list.into_iter().find(|d| d.id == delivery.id)
-                    {
-                        delivery = latest;
-                    }
-                    this.adopt_delivery(&acct, delivery, &link, turn.to_owned())
-                        .await;
-                }
-            }
-            .await;
-            this.sending.lock().remove(&id_guard);
-        })
+        } else if !result.ok {
+            self.fail_delivery(acct, delivery, result.message.as_deref()
+                .unwrap_or("The session did not accept the message.")).await;
+        } else if let Some(turn) = result.data.as_ref()
+            .and_then(|d| d.get("turn")).and_then(Value::as_str)
+        {
+            self.adopt_delivery(acct, delivery, &link.journal_entries(), turn.to_owned()).await;
+        } else {
+            self.fail_delivery(acct, delivery, "The chat did not return a turn.").await;
+        }
     }
 
     async fn send_terminal_delivery(
         self: &Arc<Self>,
         acct: &Arc<AccountState>,
-        mut delivery: Delivery,
+        delivery: Delivery,
         prompt: String,
     ) {
         let owner = acct.owner();
@@ -1936,60 +1905,34 @@ impl ChatHub {
                 return;
             }
         };
-        let progress = match self
-            .sessions_client
-            .deliver(
-                &ctx,
-                &delivery.session_id,
-                &prompt_key(&delivery),
-                &prompt,
-                &delivery.files,
-            )
-            .await
-        {
-            Ok(p) => p,
-            Err(e) => {
-                self.fail_delivery(acct, delivery, &e.message).await;
-                return;
+        let Some(delivery) = self.update_delivery(acct, &delivery.id, None, |d| {
+            if d.state == DeliveryState::Pending {
+                d.state = DeliveryState::Sent;
+                d.via = Some(DeliveryVia::Terminal);
             }
-        };
-        if delivery.via != Some(DeliveryVia::Terminal) {
-            let prev = delivery.state;
-            delivery.state = DeliveryState::Sent;
-            delivery.via = Some(DeliveryVia::Terminal);
-            let _ = self.save_and_broadcast_delivery(acct, &mut delivery, prev).await;
+        }).await else { return };
+        match self.sessions_client.deliver(
+            &ctx, &delivery.session_id, &prompt_key(&delivery), &prompt, &delivery.files,
+        ).await {
+            Ok(progress) => self.apply_terminal_progress(acct, delivery, progress).await,
+            Err(e) if e.status.is_client_error() && e.status.as_u16() != 408 => {
+                self.fail_delivery(acct, delivery, &e.message).await;
+            }
+            // The machine may have accepted the prompt. Query the receipt by key,
+            // never paste it again on the strength of a lost RPC response.
+            Err(_) => {}
         }
-        self.apply_terminal_progress(acct, delivery, progress).await;
-        self.ensure_terminal_poller();
+        self.terminal_work.notify_one();
     }
 
-    fn ensure_terminal_poller(self: &Arc<Self>) {
-        if self.cancel.is_cancelled() {
-            return;
-        }
-        if self
-            .terminal_poller_running
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
-        {
-            return;
-        }
-        let this = self.clone();
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(2));
-            loop {
-                tokio::select! {
-                    _ = this.cancel.cancelled() => break,
-                    _ = interval.tick() => {
-                        let active = this.poll_terminal_deliveries_once().await;
-                        if active == 0 {
-                            break;
-                        }
-                    }
-                }
+    /// A notification during the last scan stays pending for the next wait.
+    async fn poll_terminal_deliveries(self: &Arc<Self>) {
+        loop {
+            self.terminal_work.notified().await;
+            while self.poll_terminal_deliveries_once().await > 0 {
+                tokio::time::sleep(Duration::from_secs(2)).await;
             }
-            this.terminal_poller_running.store(false, Ordering::SeqCst);
-        });
+        }
     }
 
     async fn poll_terminal_deliveries_once(self: &Arc<Self>) -> usize {
@@ -1997,13 +1940,17 @@ impl ChatHub {
         let accts: Vec<Arc<AccountState>> =
             self.accounts.iter().map(|e| e.value().clone()).collect();
         for acct in accts {
-            let Ok(list) = self.store.list_deliveries(&acct.user_id).await else {
+            let Ok(list) = self.store.active_deliveries(&acct.user_id).await else {
+                active += 1;
                 continue;
             };
             let mut by_session: HashMap<String, Vec<Delivery>> = HashMap::new();
             for d in list {
-                let is_sending = self.sending.lock().contains(&d.id);
-                if d.via == Some(DeliveryVia::Terminal) && not_stopped(&d) && !is_sending {
+                if d.via == Some(DeliveryVia::Terminal) {
+                    active += 1;
+                    if self.sending.lock().contains(&d.id) {
+                        continue;
+                    }
                     by_session
                         .entry(delivery_ref(&d).key())
                         .or_default()
@@ -2011,47 +1958,49 @@ impl ChatHub {
                 }
             }
             for group in by_session.into_values() {
-                active += group.len();
-                let target_id = group[0].target_id.clone();
-                let session_id = group[0].session_id.clone();
-                let keys: Vec<String> = group.iter().map(prompt_key).collect();
-                let owner = acct.owner();
-                let res: ServerResult<Vec<TerminalDelivery>> = async {
-                    let ctx = resolve_target(
-                        &self.deployment,
-                        &self.machines,
-                        self.multiplex_dir.clone(),
-                        &owner,
-                        &target_id,
-                    )
-                    .await?;
-                    self.sessions_client
-                        .deliveries(&ctx, &session_id, &keys)
-                        .await
-                }
-                .await;
-                match res {
-                    Ok(found) => {
-                        for d in group {
-                            let pk = prompt_key(&d);
-                            if let Some(p) = found.iter().find(|item| item.key == pk) {
-                                self.apply_terminal_progress(&acct, d, p.clone()).await;
-                            } else {
-                                self.fail_delivery(
-                                    &acct,
-                                    d,
-                                    "The session no longer has this message.",
-                                )
-                                .await;
+                // The terminal accepts up to 100 keys per receipt query.
+                for group in group.chunks(100) {
+                    let target_id = group[0].target_id.clone();
+                    let session_id = group[0].session_id.clone();
+                    let keys: Vec<String> = group.iter().map(prompt_key).collect();
+                    let owner = acct.owner();
+                    let res: ServerResult<Vec<TerminalDelivery>> = async {
+                        let ctx = resolve_target(
+                            &self.deployment,
+                            &self.machines,
+                            self.multiplex_dir.clone(),
+                            &owner,
+                            &target_id,
+                        )
+                        .await?;
+                        self.sessions_client
+                            .deliveries(&ctx, &session_id, &keys)
+                            .await
+                    }
+                    .await;
+                    match res {
+                        Ok(found) => {
+                            for d in group.iter().cloned() {
+                                let pk = prompt_key(&d);
+                                if let Some(p) = found.iter().find(|item| item.key == pk) {
+                                    self.apply_terminal_progress(&acct, d, p.clone()).await;
+                                } else {
+                                    self.fail_delivery(
+                                        &acct,
+                                        d,
+                                        "The terminal has no receipt for this message. Check before retrying.",
+                                    )
+                                    .await;
+                                }
                             }
                         }
-                    }
-                    Err(e) if matches!(e.status.as_u16(), 404 | 409 | 410) => {
-                        for d in group {
-                            self.fail_delivery(&acct, d, &e.message).await;
+                        Err(e) if matches!(e.status.as_u16(), 404 | 409 | 410) => {
+                            for d in group.iter().cloned() {
+                                self.fail_delivery(&acct, d, &e.message).await;
+                            }
                         }
+                        Err(_) => {}
                     }
-                    Err(_) => {}
                 }
             }
         }
@@ -2061,7 +2010,7 @@ impl ChatHub {
     async fn apply_terminal_progress(
         self: &Arc<Self>,
         acct: &Arc<AccountState>,
-        mut delivery: Delivery,
+        delivery: Delivery,
         progress: TerminalDelivery,
     ) {
         if !not_stopped(&delivery) {
@@ -2071,9 +2020,7 @@ impl ChatHub {
             TerminalDeliveryState::Waiting => {}
             TerminalDeliveryState::Typed => {
                 if delivery.state != DeliveryState::Running {
-                    let prev = delivery.state;
-                    delivery.state = DeliveryState::Running;
-                    let _ = self.save_and_broadcast_delivery(acct, &mut delivery, prev).await;
+                    self.update_delivery(acct, &delivery.id, None, |d| d.state = DeliveryState::Running).await;
                 }
             }
             TerminalDeliveryState::Done => {
@@ -2103,70 +2050,43 @@ impl ChatHub {
     async fn adopt_delivery(
         self: &Arc<Self>,
         acct: &Arc<AccountState>,
-        mut delivery: Delivery,
-        link: &Arc<ChatLink>,
+        delivery: Delivery,
+        entries: &[ChatEntry],
         turn: String,
     ) {
-        if !not_stopped(&delivery) || delivery.turn.as_deref() == Some(turn.as_str()) {
-            return;
-        }
-        let entries = link.journal_entries();
         let started = entries.iter().any(|e| {
             matches!(&e.body, ChatEntryBody::Started { turn: t } if t == &turn)
         });
-        let ended = entries.iter().any(|e| {
-            matches!(&e.body, ChatEntryBody::Ended { turn: t, .. } if t == &turn)
-        });
-        let prev = delivery.state;
-        delivery.state = if started {
-            DeliveryState::Running
-        } else {
-            DeliveryState::Sent
-        };
-        delivery.turn = Some(turn);
-        delivery.prompt = None;
-        let _ = self.save_and_broadcast_delivery(acct, &mut delivery, prev).await;
-        if ended {
-            self.finish_delivery(acct, delivery, link).await;
+        if delivery.turn.is_none() || (started && delivery.state == DeliveryState::Sent) {
+            let adopted = turn.clone();
+            self.update_delivery(acct, &delivery.id, None, move |d| {
+                if d.turn.is_none() {
+                    d.turn = Some(adopted);
+                    d.prompt = None;
+                }
+                if started {
+                    d.state = DeliveryState::Running;
+                }
+            }).await;
         }
-    }
-
-    async fn finish_delivery(
-        self: &Arc<Self>,
-        acct: &Arc<AccountState>,
-        delivery: Delivery,
-        link: &Arc<ChatLink>,
-    ) {
-        if !not_stopped(&delivery) || delivery.turn.is_none() {
-            return;
-        }
-        {
-            let mut f = self.finishing.lock();
-            if !f.insert(delivery.id.clone()) {
-                return;
-            }
-        }
-        let id_guard = delivery.id.clone();
-        let turn = delivery.turn.clone().unwrap();
-        let entries = link.journal_entries();
-        let stop = entries.iter().find_map(|e| match &e.body {
+        if entries.iter().any(|e| matches!(&e.body, ChatEntryBody::Unqueued { turn: t } if t == &turn)) {
+            self.fail_delivery(acct, delivery, "The message was removed from the queue.").await;
+        } else if let Some(stop) = entries.iter().find_map(|e| match &e.body {
             ChatEntryBody::Ended { turn: t, stop_reason, error } if t == &turn => {
                 Some((stop_reason.clone(), error.clone()))
             }
             _ => None,
-        });
-        link.release(&delivery.id);
-        let text = reply_text(&entries, &turn, 16_000);
-        let files = turn_files(&entries, &turn);
-        self.complete_delivery(acct, delivery, stop, text, files)
-            .await;
-        self.finishing.lock().remove(&id_guard);
+        }) {
+            let text = reply_text(entries, &turn, 16_000);
+            let files = turn_files(entries, &turn);
+            self.complete_delivery(acct, delivery, Some(stop), text, files).await;
+        }
     }
 
     async fn complete_delivery(
         self: &Arc<Self>,
         acct: &Arc<AccountState>,
-        mut delivery: Delivery,
+        delivery: Delivery,
         stop: Option<(String, Option<String>)>,
         text: String,
         files: Vec<SessionFile>,
@@ -2174,19 +2094,25 @@ impl ChatHub {
         if !not_stopped(&delivery) {
             return;
         }
-        let prev = delivery.state;
-        delivery.state = DeliveryState::Done;
-        delivery.error = stop.as_ref().and_then(|(_, e)| e.clone());
-        delivery.prompt = None;
-        let _ = self.save_and_broadcast_delivery(acct, &mut delivery, prev).await;
+        if matches!(delivery.source, DeliverySource::Session { .. })
+            && let Some((reason, error)) = &stop
+            && reason == "error"
+        {
+            self.fail_delivery(acct, delivery, error.as_deref().unwrap_or("The turn failed.")).await;
+            return;
+        }
+        let error = stop.as_ref().and_then(|(_, e)| e.clone());
+        let reply = self.session_reply(acct, &delivery, &text, stop.as_ref(), None);
+        let Some(delivery) = self.update_delivery(acct, &delivery.id, reply, move |d| {
+            d.state = DeliveryState::Done;
+            d.error = error;
+            d.prompt = None;
+        }).await else { return };
+        self.release_delivery(acct, &delivery);
 
         match delivery.source.clone() {
             DeliverySource::Channel { channel_id, root, hop, through } => {
                 self.handle_channel_reply(acct, &delivery, &channel_id, &root, hop, through, stop, text, files)
-                    .await;
-            }
-            DeliverySource::Session { thread_id, hop, from, reply: false } => {
-                self.handle_session_reply(acct, &delivery, thread_id, hop, from, stop, text)
                     .await;
             }
             DeliverySource::Schedule { schedule_id } => {
@@ -2194,7 +2120,7 @@ impl ChatHub {
                 let msg = stop.and_then(|(_, e)| e);
                 self.schedule_ran(acct, &schedule_id, ok, msg).await;
             }
-            DeliverySource::Session { reply: true, .. } => {}
+            DeliverySource::Session { .. } => {}
         }
     }
 
@@ -2336,51 +2262,27 @@ impl ChatHub {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    async fn handle_session_reply(
-        self: &Arc<Self>,
-        acct: &Arc<AccountState>,
-        delivery: &Delivery,
-        thread_id: String,
-        hop: u32,
-        from: ChannelMember,
-        stop: Option<(String, Option<String>)>,
-        text: String,
-    ) {
-        let r = delivery_ref(delivery);
-        let handle = acct
-            .find_session(&r)
-            .map(|s| s.handle)
-            .unwrap_or_else(|| "session".into());
-        let body = match stop.as_ref().map(|(r, _)| r.as_str()) {
-            Some("end_turn") | Some("max_tokens") => text,
-            other => {
-                let verb = if other == Some("cancelled") { "stopped" } else { "failed" };
-                let err_sfx = stop
-                    .as_ref()
-                    .and_then(|(_, e)| e.as_deref())
-                    .map(|e| format!(": {e}"))
-                    .unwrap_or_default();
-                format!("(@{handle} {verb} without replying{err_sfx}.)")
-            }
-        };
-        self.send_session_reply(acct, delivery, thread_id, hop, from, body)
-            .await;
+    fn release_delivery(&self, acct: &AccountState, delivery: &Delivery) {
+        if let Some(link) = self.links.get(&link_key(&acct.user_id, &delivery_ref(delivery))) {
+            link.release(&delivery.id);
+        }
     }
 
-    async fn send_session_reply(
-        self: &Arc<Self>,
-        acct: &Arc<AccountState>,
+    fn session_reply(
+        &self,
+        acct: &AccountState,
         delivery: &Delivery,
-        thread_id: String,
-        hop: u32,
-        from: ChannelMember,
-        body: String,
-    ) {
+        text: &str,
+        stop: Option<&(String, Option<String>)>,
+        failure: Option<&str>,
+    ) -> Option<Delivery> {
+        let DeliverySource::Session { thread_id, hop, from, reply: false } = delivery.source.clone() else {
+            return None;
+        };
         let r = delivery_ref(delivery);
         let to_ref = SessionRef { target_id: from.target_id, session_id: from.session_id };
-        if to_ref == r || acct.find_session(&to_ref).is_none() {
-            return;
+        if to_ref == r {
+            return None;
         }
         let member = acct.find_session(&r);
         let handle = member
@@ -2391,7 +2293,20 @@ impl ChatHub {
             .as_ref()
             .map(|s| s.session.name.clone())
             .unwrap_or_else(|| handle.clone());
-        let reply_del = new_delivery(
+        let body = if let Some(error) = failure {
+            format!("(@{handle} could not reply: {error})")
+        } else {
+            match stop.map(|(reason, _)| reason.as_str()) {
+                Some("end_turn" | "max_tokens") => text.to_owned(),
+                other => {
+                    let verb = if other == Some("cancelled") { "stopped" } else { "failed" };
+                    let suffix = stop.and_then(|(_, e)| e.as_deref())
+                        .map(|e| format!(": {e}")).unwrap_or_default();
+                    format!("(@{handle} {verb} without replying{suffix}.)")
+                }
+            }
+        };
+        Some(new_delivery(
             &to_ref,
             DeliverySource::Session {
                 thread_id: thread_id.clone(),
@@ -2414,40 +2329,27 @@ impl ChatHub {
                 thread_id,
                 summary: summary(&body),
             }),
-        );
-        if self.add_delivery(acct, &reply_del).await.is_ok() {
-            let this = self.clone();
-            let acct_c = acct.clone();
-            tokio::spawn(async move {
-                this.send_delivery(&acct_c, reply_del).await;
-            });
-        }
+        ))
     }
 
     async fn fail_delivery(
         self: &Arc<Self>,
         acct: &Arc<AccountState>,
-        mut delivery: Delivery,
+        delivery: Delivery,
         error: &str,
     ) {
         if self.cancel.is_cancelled() || !not_stopped(&delivery) {
             return;
         }
-        let r = delivery_ref(&delivery);
-        if let Some(link) = self.links.get(&link_key(&acct.user_id, &r)) {
-            link.release(&delivery.id);
-        }
-        let prev = delivery.state;
-        delivery.state = DeliveryState::Failed;
-        delivery.error = Some(error.to_owned());
-        delivery.prompt = None;
-        delivery.rerun = None;
-        let _ = self.save_and_broadcast_delivery(acct, &mut delivery, prev).await;
-
-        let member_name = acct
-            .find_session(&r)
-            .map(|s| format!("@{}", s.handle))
-            .unwrap_or_else(|| "The session".into());
+        let reply = self.session_reply(acct, &delivery, "", None, Some(error));
+        let message = error.to_owned();
+        let Some(delivery) = self.update_delivery(acct, &delivery.id, reply, move |d| {
+            d.state = DeliveryState::Failed;
+            d.error = Some(message);
+            d.prompt = None;
+            d.rerun = None;
+        }).await else { return };
+        self.release_delivery(acct, &delivery);
 
         match delivery.source.clone() {
             DeliverySource::Channel { channel_id, root, .. } => {
@@ -2467,16 +2369,11 @@ impl ChatHub {
                     .await;
                 }
             }
-            DeliverySource::Session { thread_id, hop, from, reply: false } => {
-                let body = format!("({member_name} could not reply: {error})");
-                self.send_session_reply(acct, &delivery, thread_id, hop, from, body)
-                    .await;
-            }
             DeliverySource::Schedule { schedule_id } => {
                 self.schedule_ran(acct, &schedule_id, false, Some(error.to_owned()))
                     .await;
             }
-            DeliverySource::Session { reply: true, .. } => {}
+            DeliverySource::Session { .. } => {}
         }
     }
 
@@ -2485,55 +2382,32 @@ impl ChatHub {
         acct: &Arc<AccountState>,
         r: &SessionRef,
         link: &Arc<ChatLink>,
+        snapshot: bool,
     ) {
-        let Ok(list) = self.store.list_deliveries(&acct.user_id).await else {
+        let Ok(list) = self.store.active_deliveries(&acct.user_id).await else { return };
+        let mut deliveries = list.into_iter().filter(|d| {
+            d.via != Some(DeliveryVia::Terminal) && d.state != DeliveryState::Pending
+                && delivery_ref(d) == *r
+        }).peekable();
+        if deliveries.peek().is_none() || link.state() != LinkState::Live {
             return;
-        };
-        let entries = link.journal_entries();
-        let snap = link.journal_snapshot();
-        for d in list {
-            let is_sending = self.sending.lock().contains(&d.id);
-            if delivery_ref(&d).key() != r.key()
-                || d.via == Some(DeliveryVia::Terminal)
-                || !matches!(d.state, DeliveryState::Sent | DeliveryState::Running)
-                || is_sending
-            {
-                continue;
-            }
-            if let Some(ref turn) = d.turn {
-                if entries
-                    .iter()
-                    .any(|e| matches!(&e.body, ChatEntryBody::Ended { turn: t, .. } if t == turn))
+        }
+        let journal = link.journal_snapshot();
+        for d in deliveries {
+            let turn = delivery_turn(&d, &journal.entries);
+            if let Some(turn) = turn {
+                if snapshot && !journal.entries.iter().any(|e| entry_turn(&e.body) == Some(&turn))
+                    && (!journal.truncated || d.host != link.instance())
                 {
-                    self.finish_delivery(acct, d, link).await;
-                } else if !snap.truncated
-                    && !entries.iter().any(|e| entry_turn(&e.body) == Some(turn.as_str()))
-                {
-                    self.fail_delivery(acct, d, "The session restarted before replying.")
-                        .await;
-                }
-            } else {
-                let pk = prompt_key(&d);
-                if let Some(turn) = entries.iter().find_map(|e| match &e.body {
-                    ChatEntryBody::Queued { turn, key: Some(k), .. } if k == &pk => {
-                        Some(turn.clone())
-                    }
-                    _ => None,
-                }) {
-                    self.adopt_delivery(acct, d, link, turn).await;
-                } else if d.host.is_some() && d.host == link.instance() {
-                    let this = self.clone();
-                    let acct_c = acct.clone();
-                    tokio::spawn(async move {
-                        this.send_delivery(&acct_c, d).await;
-                    });
+                    self.fail_delivery(acct, d, "The session restarted before replying.").await;
                 } else {
-                    self.fail_delivery(
-                        acct,
-                        d,
-                        "The session restarted before confirming the message; it may not have run.",
-                    )
-                    .await;
+                    self.adopt_delivery(acct, d, &journal.entries, turn).await;
+                }
+            } else if snapshot && !self.sending.lock().contains(&d.id) {
+                if d.host.is_some() && d.host == link.instance() && !journal.truncated {
+                    self.dispatch(acct, d);
+                } else {
+                    self.fail_delivery(acct, d, "The chat could not confirm the message. Check before retrying.").await;
                 }
             }
         }
@@ -2546,9 +2420,13 @@ impl ChatHub {
         link: &Arc<ChatLink>,
         message: Option<String>,
     ) {
-        let Ok(list) = self.store.list_deliveries(&acct.user_id).await else {
+        let Ok(list) = self.store.active_deliveries(&acct.user_id).await else {
             return;
         };
+        // A new attachment may have superseded the close event during the DB read.
+        if !matches!(link.state(), LinkState::Stopped | LinkState::Unavailable) {
+            return;
+        }
         let entries = link.journal_entries();
         for d in list {
             if d.target_id != r.target_id
@@ -2558,12 +2436,10 @@ impl ChatHub {
             {
                 continue;
             }
-            if let Some(ref turn) = d.turn
-                && entries
-                    .iter()
-                    .any(|e| matches!(&e.body, ChatEntryBody::Ended { turn: t, .. } if t == turn))
+            if let Some(turn) = delivery_turn(&d, &entries)
+                && entries.iter().any(|e| matches!(&e.body, ChatEntryBody::Ended { turn: t, .. } if t == &turn))
             {
-                self.finish_delivery(acct, d, link).await;
+                self.adopt_delivery(acct, d, &entries, turn).await;
             } else {
                 self.fail_delivery(
                     acct,
@@ -2578,13 +2454,13 @@ impl ChatHub {
     }
 
     async fn recover_deliveries(self: &Arc<Self>, acct: &Arc<AccountState>) {
-        let Ok(list) = self.store.list_deliveries(&acct.user_id).await else {
+        let Ok(list) = self.store.active_deliveries(&acct.user_id).await else {
             return;
         };
-        for d in list.into_iter().filter(not_stopped) {
+        for d in list {
             if d.state == DeliveryState::Pending {
                 if d.prompt.is_some() {
-                    self.send_delivery(acct, d).await;
+                    self.dispatch(acct, d);
                 } else if matches!(d.source, DeliverySource::Channel { .. }) {
                     self.deliver_channel(acct, d).await;
                 } else {
@@ -2592,10 +2468,20 @@ impl ChatHub {
                         .await;
                 }
             } else if d.via == Some(DeliveryVia::Terminal) {
-                self.ensure_terminal_poller();
-            } else if let Ok(link) = self.link(&acct.owner(), &delivery_ref(&d)).await {
+                self.terminal_work.notify_one();
+            } else {
+                let link = match self.link(&acct.owner(), &delivery_ref(&d)).await {
+                    Ok(link) => link,
+                    Err(error) => {
+                        self.fail_delivery(acct, d, &error.message).await;
+                        continue;
+                    }
+                };
                 link.hold(&d.id);
                 link.ensure(false);
+                if link.state() == LinkState::Live {
+                    self.reconcile_deliveries(acct, &delivery_ref(&d), &link, true).await;
+                }
             }
         }
     }
@@ -2604,7 +2490,7 @@ impl ChatHub {
     where
         F: Fn(&Delivery) -> bool,
     {
-        let Ok(list) = self.store.list_deliveries(&acct.user_id).await else {
+        let Ok(list) = self.store.active_deliveries(&acct.user_id).await else {
             return;
         };
         for d in list {
@@ -2848,11 +2734,7 @@ impl ChatHub {
             }),
         );
         if self.add_delivery(acct, &delivery).await.is_ok() {
-            let this = self.clone();
-            let acct_c = acct.clone();
-            tokio::spawn(async move {
-                this.send_delivery(&acct_c, delivery).await;
-            });
+            self.dispatch(acct, delivery);
         }
     }
 
@@ -2990,7 +2872,7 @@ impl ChatHub {
                 return Some(origin);
             }
         }
-        let list = self.store.list_deliveries(&acct.user_id).await.ok()?;
+        let list = self.store.active_deliveries(&acct.user_id).await.ok()?;
         list.into_iter()
             .find(|d| {
                 d.via == Some(DeliveryVia::Terminal)
@@ -3077,31 +2959,12 @@ impl ChatHub {
             .link(&acct.owner(), &r)
             .await
             .map_err(|e| e.message)?;
-        if link.state() == LinkState::Live {
-            return Ok(Some(link));
-        }
-        let mut sub = link.subscribe();
+        let _subscription = link.subscribe();
         link.ensure(false);
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-        loop {
-            if link.state() == LinkState::Live {
-                return Ok(Some(link));
-            }
-            match tokio::time::timeout_at(deadline, sub.rx.recv()).await {
-                Ok(Ok(LinkEvent::Journal)) => return Ok(Some(link)),
-                Ok(Ok(LinkEvent::Link { state: LinkState::Stopped, .. })) => return Ok(None),
-                Ok(Ok(LinkEvent::Link { state: LinkState::Unavailable, message })) => {
-                    return Err(message
-                        .unwrap_or_else(|| format!("@{} cannot be read right now.", session.handle)));
-                }
-                Ok(Ok(_)) => continue,
-                Ok(Err(_)) | Err(_) => {
-                    return Err(format!(
-                        "@{}’s machine did not answer in time. Try again shortly.",
-                        session.handle
-                    ));
-                }
-            }
+        match link.wait_live(Duration::from_secs(20)).await {
+            Ok(_) => Ok(Some(link)),
+            Err(_) if link.state() == LinkState::Stopped => Ok(None),
+            Err(error) => Err(format!("@{}: {error}", session.handle)),
         }
     }
 
@@ -3472,7 +3335,7 @@ impl ChatHub {
                 let origin = self.running_origin(&acct, caller_ref).await;
                 let running_source = self
                     .store
-                    .list_deliveries(&acct.user_id)
+                    .active_deliveries(&acct.user_id)
                     .await
                     .unwrap_or_default()
                     .into_iter()
@@ -3750,11 +3613,7 @@ impl ChatHub {
             }),
         );
         self.add_delivery(acct, &delivery).await?;
-        let this = self.clone();
-        let acct_c = acct.clone();
-        tokio::spawn(async move {
-            this.send_delivery(&acct_c, delivery).await;
-        });
+        self.dispatch(acct, delivery);
         Ok(())
     }
 }
@@ -3783,6 +3642,16 @@ fn new_delivery(
         created_at: at.clone(),
         updated_at: at,
     }
+}
+
+fn delivery_turn(d: &Delivery, entries: &[ChatEntry]) -> Option<String> {
+    d.turn.clone().or_else(|| {
+        let key = prompt_key(d);
+        entries.iter().find_map(|e| match &e.body {
+            ChatEntryBody::Queued { turn, key: Some(k), .. } if k == &key => Some(turn.clone()),
+            _ => None,
+        })
+    })
 }
 
 fn entry_turn(body: &ChatEntryBody) -> Option<&str> {
@@ -3983,3 +3852,50 @@ fn schedule_agent_view(schedule: &Schedule) -> Value {
 }
 
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::ServerDb;
+
+    #[tokio::test]
+    async fn delivery_completion_commits_exactly_one_reply_even_under_races() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ChatStore::new(ServerDb::open(dir.path()).unwrap());
+        let make = |reply| new_delivery(
+            &SessionRef { target_id: "machine".into(), session_id: "agent".into() },
+            DeliverySource::Session {
+                thread_id: "thread".into(),
+                hop: 1,
+                from: ChannelMember {
+                    target_id: "machine".into(), session_id: "sender".into(),
+                    name: "Sender".into(), handle: "sender".into(),
+                },
+                reply,
+            },
+            Some("prompt".into()),
+            None,
+        );
+        let original = make(false);
+        store.insert_delivery("owner", &original).await.unwrap();
+        let id = &original.id;
+        // Fail the reply INSERT. Completion must roll back too.
+        let finish = |d: &mut Delivery| d.state = DeliveryState::Done;
+        assert!(store.update_delivery("owner", id, Some(original.clone()), finish).await.is_err());
+        assert_eq!(store.active_deliveries("owner").await.unwrap(), vec![original.clone()]);
+
+        let (done, failed) = tokio::join!(
+            store.update_delivery("owner", id, Some(make(true)), finish),
+            store.update_delivery("owner", id, Some(make(true)), |d| d.state = DeliveryState::Failed),
+        );
+        assert_ne!(done.unwrap().is_some(), failed.unwrap().is_some());
+        let stale = store.update_delivery("owner", id, None, |d| d.state = DeliveryState::Sent).await.unwrap();
+        assert!(stale.is_none());
+        drop(store);
+        let reopened = ChatStore::new(ServerDb::open(dir.path()).unwrap());
+        assert_eq!(reopened.list_deliveries("owner").await.unwrap().len(), 2);
+        let active = reopened.active_deliveries("owner").await.unwrap();
+        assert_eq!(active.len(), 1);
+        assert!(matches!(active[0].source, DeliverySource::Session { reply: true, .. }));
+    }
+}

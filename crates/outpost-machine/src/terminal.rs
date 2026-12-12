@@ -249,6 +249,7 @@ pub async fn serve_terminal_with_config(
     }
 
     let record: StoredSession = MachineDb::open(&state)?.require_session(&config.session)?;
+    let mut deliveries = Deliveries::load(state.clone(), record.id.clone())?;
     let adapter = get_harness(record.tool);
     let image_strategy = adapter.definition().image_paste;
 
@@ -449,7 +450,6 @@ pub async fn serve_terminal_with_config(
         record.id.clone(),
         config.conversation.clone(),
     );
-    let mut deliveries = Deliveries::load(state.clone(), record.id.clone());
 
     let restoring_count = Arc::new(AtomicUsize::new(0));
     let mut next_conn_id: u64 = 1;
@@ -548,6 +548,9 @@ pub async fn serve_terminal_with_config(
                                  conns: &HashMap<u64, ConnState>,
                                  viewers: &HashMap<u64, ViewerState>,
                                  loop_tx: &mpsc::UnboundedSender<LoopMsg>| {
+        if child_exited || held_input.is_some() {
+            return;
+        }
         let mode = current_delivery_mode();
         let outcome = deliveries.tick(
             now_ms(),
@@ -561,15 +564,16 @@ pub async fn serve_terminal_with_config(
         if let Some(status) = outcome.status_changed {
             broadcast_control(&deliveries_control_payload(status), conns, viewers);
         }
-        if let Some(text) = outcome.text_to_type
-            && !child_exited
-        {
+        if let Some(text) = outcome.text_to_type {
             let payload = if term.bracketed_paste() {
                 format!("\x1b[200~{text}\x1b[201~").into_bytes()
             } else {
                 text.into_bytes()
             };
-            let _ = pty_write_tx.try_send(payload);
+            if pty_write_tx.try_send(payload).is_err() {
+                deliveries.write_failed(false);
+                return;
+            }
             *held_input = Some(Vec::new());
             let tx = loop_tx.clone();
             tokio::spawn(async move {
@@ -722,7 +726,9 @@ pub async fn serve_terminal_with_config(
                     LoopMsg::ReleaseHeldInput => {
                         let waiting = held_input.take().unwrap_or_default();
                         if !child_exited {
-                            let _ = pty_write_tx.try_send(b"\r".to_vec());
+                            if pty_write_tx.try_send(b"\r".to_vec()).is_err() {
+                                deliveries.write_failed(true);
+                            }
                             for data in waiting {
                                 let _ = pty_write_tx.try_send(data);
                             }
@@ -1781,38 +1787,12 @@ fn deliveries_control_payload(status: DeliveryStatus) -> Value {
     }
 }
 
-fn prompt_anchor_line(line: &str) -> &str {
-    let trimmed = line.trim();
-    match trimmed.char_indices().nth(200) {
-        Some((idx, _)) => &trimmed[..idx],
-        None => trimmed,
-    }
-}
-
 fn prompt_matches_user_message(prompt: &str, recorded: &str) -> bool {
-    let norm_prompt = prompt.replace("\r\n", "\n");
-    let norm_prompt = norm_prompt.trim();
-    if norm_prompt.is_empty() {
-        return false;
-    }
-    let norm_recorded = recorded.replace("\r\n", "\n");
-    if norm_recorded.contains(norm_prompt) {
-        return true;
-    }
-    let mut lines = norm_prompt
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty());
-    let Some(first) = lines.next() else {
-        return false;
-    };
-    if !norm_recorded.contains(prompt_anchor_line(first)) {
-        return false;
-    }
-    if let Some(second) = lines.next() {
-        return norm_recorded.contains(prompt_anchor_line(second));
-    }
-    true
+    // Harnesses may wrap the submitted prompt. Require its entire body, since
+    // repeated headers and opening lines are common in session messages.
+    let normalized = prompt.replace("\r\n", "\n");
+    let prompt = normalized.trim();
+    !prompt.is_empty() && recorded.replace("\r\n", "\n").contains(prompt)
 }
 
 fn scan_transcript_for_answer(
@@ -1829,6 +1809,9 @@ fn scan_transcript_for_answer(
         return TranscriptAnswer::default();
     };
     let size = meta.len();
+    if size == offset {
+        return TranscriptAnswer::default();
+    }
     let format = adapter
         .history_session(
             &path,
@@ -1963,6 +1946,14 @@ mod tests {
         use std::io::Write;
         writeln!(f, "{line1}").unwrap();
         writeln!(f, "{line2}").unwrap();
+    }
+
+    #[test]
+    fn delivery_match_requires_more_than_a_shared_opening_line() {
+        let a = "[Outpost: From @peer]\nPlease check\nfirst.rs";
+        let b = "[Outpost: From @peer]\nPlease check\nsecond.rs";
+        assert!(!prompt_matches_user_message(a, b));
+        assert!(prompt_matches_user_message(a, &format!("<user>\r\n{a}\r\n</user>")));
     }
 
     #[test]

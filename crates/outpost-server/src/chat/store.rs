@@ -396,13 +396,22 @@ impl ChatStore {
     // --------------------------------------------------------------------------------------------
 
     pub async fn list_deliveries(&self, user_id: &str) -> ServerResult<Vec<Delivery>> {
+        self.deliveries(user_id, false).await
+    }
+
+    pub async fn active_deliveries(&self, user_id: &str) -> ServerResult<Vec<Delivery>> {
+        self.deliveries(user_id, true).await
+    }
+
+    async fn deliveries(&self, user_id: &str, active_only: bool) -> ServerResult<Vec<Delivery>> {
         let uid = user_id.to_owned();
         self.db
             .read(move |conn| {
                 let mut stmt = conn.prepare(
-                    "SELECT delivery_json FROM deliveries WHERE user_id = ?1 ORDER BY created_at ASC, id ASC",
+                    "SELECT delivery_json FROM deliveries WHERE user_id = ?1
+                     AND (NOT ?2 OR state IN ('pending', 'sent', 'running')) ORDER BY created_at ASC, id ASC",
                 )?;
-                let mut rows = stmt.query([&uid])?;
+                let mut rows = stmt.query(params![uid, active_only])?;
                 let mut out = Vec::new();
                 while let Some(r) = rows.next()? {
                     let raw: String = r.get(0)?;
@@ -415,24 +424,49 @@ impl ChatStore {
             .await
     }
 
-    pub async fn save_delivery(&self, user_id: &str, delivery: &Delivery) -> ServerResult<()> {
+    pub async fn insert_delivery(&self, user_id: &str, delivery: &Delivery) -> ServerResult<()> {
         let uid = user_id.to_owned();
         let d = delivery.clone();
+        self.db.write(move |conn| insert_delivery(conn, &uid, &d)).await
+    }
+
+    /// Apply an event to the current row, never to a snapshot taken before an await.
+    /// Only the winning transition can create a reply, in the same commit as completion.
+    pub async fn update_delivery(
+        &self,
+        user_id: &str,
+        id: &str,
+        reply: Option<Delivery>,
+        change: impl FnOnce(&mut Delivery) + Send + 'static,
+    ) -> ServerResult<Option<(DeliveryState, Delivery)>> {
+        let uid = user_id.to_owned();
+        let id = id.to_owned();
         self.db
             .write(move |conn| {
-                let state_s = delivery_state_str(d.state);
-                let json = serde_json::to_string(&d)?;
-                conn.execute(
-                    "INSERT INTO deliveries (id, user_id, target_id, session_id, state, delivery_json, created_at, updated_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                     ON CONFLICT(id) DO UPDATE SET
-                       state = excluded.state,
-                       delivery_json = excluded.delivery_json,
-                       updated_at = excluded.updated_at",
-                    params![d.id, uid, d.target_id, d.session_id, state_s, json, d.created_at, d.updated_at],
+                let tx = conn.transaction()?;
+                let raw: Option<String> = tx.query_row(
+                    "SELECT delivery_json FROM deliveries
+                     WHERE user_id = ?1 AND id = ?2 AND state NOT IN ('done', 'failed')",
+                    params![uid, id],
+                    |row| row.get(0),
+                ).optional()?;
+                let Some(raw) = raw else { return Ok(None) };
+                let mut d: Delivery = serde_json::from_str(&raw)?;
+                let before = d.clone();
+                change(&mut d);
+                if d == before {
+                    return Ok(None);
+                }
+                d.updated_at = now_iso();
+                tx.execute(
+                    "UPDATE deliveries SET state = ?1, delivery_json = ?2, updated_at = ?3 WHERE id = ?4",
+                    params![delivery_state_str(d.state), serde_json::to_string(&d)?, d.updated_at, id],
                 )?;
                 if matches!(d.state, DeliveryState::Done | DeliveryState::Failed) {
-                    conn.execute(
+                    if let Some(reply) = reply {
+                        insert_delivery(&tx, &uid, &reply)?;
+                    }
+                    tx.execute(
                         "DELETE FROM deliveries
                          WHERE user_id = ?1 AND state IN ('done', 'failed')
                            AND id NOT IN (
@@ -444,7 +478,8 @@ impl ChatStore {
                         params![uid, KEEP_COMPLETED_DELIVERIES],
                     )?;
                 }
-                Ok(())
+                tx.commit()?;
+                Ok(Some((before.state, d)))
             })
             .await
     }
@@ -603,6 +638,16 @@ impl ChatStore {
             })
             .await
     }
+}
+
+fn insert_delivery(conn: &rusqlite::Connection, uid: &str, d: &Delivery) -> ServerResult<()> {
+    conn.execute(
+        "INSERT INTO deliveries (id, user_id, target_id, session_id, state, delivery_json, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![d.id, uid, d.target_id, d.session_id, delivery_state_str(d.state),
+            serde_json::to_string(d)?, d.created_at, d.updated_at],
+    )?;
+    Ok(())
 }
 
 fn delivery_state_str(state: DeliveryState) -> &'static str {

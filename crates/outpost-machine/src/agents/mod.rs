@@ -259,7 +259,7 @@ pub async fn run_agent(state: &StateDir, args: &[String]) -> MachineResult<i32> 
             let exe = executable.ok_or_else(|| {
                 MachineError::bad_request("Usage: outpost-terminal agent antigravity <executable>")
             })?;
-            antigravity::run_antigravity_agent(exe).await
+            antigravity::run_antigravity_agent(exe, &args[2..]).await
         }
         "deepseek" => {
             let exe = executable.ok_or_else(|| {

@@ -429,6 +429,7 @@ async fn chat_ws_sqlite_channels_streaming_attachments_schedules_and_agent_tools
     })
     .await
     .unwrap();
+    state.chat.start();
     let (addr, server_handle) = spawn_server(state.clone()).await;
     let base = format!("http://{addr}");
     let http = reqwest::Client::builder().no_proxy().build().unwrap();
@@ -459,6 +460,9 @@ async fn chat_ws_sqlite_channels_streaming_attachments_schedules_and_agent_tools
     let mut enroll = Command::new(machine_bin())
         .args(["enroll", "outbound", &base, &target_id])
         .env("HOME", &machine_home)
+        .env("OUTPOST_STATE_DIRECTORY", machine_home.join(".outpost"))
+        .env_remove("OUTPOST_SESSION_ID")
+        .env_remove("OUTPOST_DRIVER")
         .env("PATH", &test_path)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -477,6 +481,9 @@ async fn chat_ws_sqlite_channels_streaming_attachments_schedules_and_agent_tools
     let mut connect_child = Command::new(machine_bin())
         .arg("connect")
         .env("HOME", &machine_home)
+        .env("OUTPOST_STATE_DIRECTORY", machine_home.join(".outpost"))
+        .env_remove("OUTPOST_SESSION_ID")
+        .env_remove("OUTPOST_DRIVER")
         .env("PATH", &test_path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -828,10 +835,140 @@ async fn chat_ws_sqlite_channels_streaming_attachments_schedules_and_agent_tools
         .unwrap();
     assert_eq!(cancelled["cancelled"], true);
 
+    #[cfg(unix)]
+    verify_session_messaging(&state, &caller_ref, &machine_home, &work_dir, &fake_claude, &test_path).await;
+
     let _ = ws_tx.close().await;
     let _ = connect_child.kill().await;
     state.close().await;
     let _ = server_handle.await;
+}
+
+#[cfg(unix)]
+async fn verify_session_messaging(
+    state: &AppState,
+    caller_ref: &SessionRef,
+    machine_home: &Path,
+    work_dir: &Path,
+    fake_claude: &Path,
+    test_path: &str,
+) {
+    use outpost_protocol::chat::{ChatHostRequest, ChatOrigin, DeliverySource, DeliveryState, DeliveryVia};
+    use std::os::unix::fs::PermissionsExt;
+
+    // The sender fixture runs the actual stdio MCP tool. Both hosts can emit
+    // queued, started and ended before the server finishes a single DB write.
+    let adapter = machine_home.join(".outpost/bin/claude-agent-acp");
+    std::fs::create_dir_all(adapter.parent().unwrap()).unwrap();
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/acp-agent-fixture.py"),
+        &adapter,
+    ).unwrap();
+    std::fs::set_permissions(&adapter, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/coding-tool-fixture.py"),
+        fake_claude,
+    ).unwrap();
+    std::fs::set_permissions(fake_claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(work_dir.join("capture-input"), "").unwrap();
+    std::fs::write(work_dir.join("answer-prompts"), "").unwrap();
+    let owner = Owner::local();
+    let ctx = outpost_server::sessions::resolve_target(
+        &state.deployment, &state.machines, None, &owner, &caller_ref.target_id,
+    ).await.unwrap();
+    let sessions = &state.chat.sessions_client;
+    let link = state.chat.link(&owner, caller_ref).await.unwrap();
+    link.ensure(true);
+    let cases = [
+        (DeliveryVia::Chat, "ping-chat"),
+        (DeliveryVia::Terminal, "ping-terminal"),
+        (DeliveryVia::Chat, "crash"),
+    ];
+    for (i, (via, message)) in cases.into_iter().enumerate() {
+        let name = format!("peer-{i}");
+        let input = serde_json::from_value(json!({
+            "name": name, "rootDir": work_dir, "tool": HarnessId::Claude,
+            "env": { "PATH": test_path }
+        })).unwrap();
+        let peer = sessions.create(&ctx, &input, None).await.unwrap();
+        state.chat.refresh_for(&owner).await.unwrap();
+        // Deliberately start after refresh to exercise a stale driver in inventory.
+        let terminal = if via == DeliveryVia::Terminal {
+            let stream = sessions.attach(&ctx, &peer.id, 80, 24, true, None, None).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while !work_dir.join("heartbeat.json").exists() {
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            }).await.unwrap();
+            Some(stream)
+        } else {
+            None
+        };
+        if message == "crash" {
+            // Only the recipient should see the fixture's exit command.
+            state.chat.call_agent_tool(
+                &owner, Some(caller_ref), "message_session",
+                json!({ "session": name, "message": message }),
+            ).await.unwrap();
+        } else {
+            let id = format!("delegate-{i}");
+            let result = link.request(
+                ChatHostRequest::Prompt {
+                    id: id.clone(),
+                    key: None,
+                    origin: ChatOrigin::User,
+                    prompt: vec![json!({"type":"text", "text":format!("message {name}: {message}")})],
+                    files: vec![],
+                },
+                id,
+                Duration::from_secs(10),
+                None,
+            ).await;
+            assert!(result.ok, "{result:?}");
+        }
+        let mut rows = vec![];
+        for _ in 0..200 {
+            rows = state.chat.store.list_deliveries(&owner.user_id).await.unwrap();
+            if rows.len() >= 2 * (i + 1) && rows.iter().all(|d| matches!(d.state, DeliveryState::Done | DeliveryState::Failed)) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        if let Some(stream) = terminal {
+            stream.end(None);
+        }
+        sessions.terminate(&ctx, &peer.id).await.unwrap();
+        assert_eq!(rows.len(), 2 * (i + 1), "{rows:?} {:?}", link.journal_entries());
+        let pair = &rows[2 * i..];
+        assert_eq!(pair[0].via, Some(via), "{pair:?}");
+        assert_eq!(pair[1].via, Some(DeliveryVia::Chat));
+        assert!(matches!(pair[0].source, DeliverySource::Session { reply: false, .. }));
+        assert!(matches!(pair[1].source, DeliverySource::Session { reply: true, .. }));
+        assert_eq!(pair[1].state, DeliveryState::Done, "{pair:?}");
+        let Some(ChatOrigin::Reply { summary, .. }) = &pair[1].origin else {
+            panic!("No reply origin in {pair:?}");
+        };
+        if message == "crash" {
+            assert_eq!(pair[0].state, DeliveryState::Failed, "{pair:?}");
+            assert!(summary.contains("could not reply"), "{summary}");
+            continue;
+        }
+        assert_eq!(pair[0].state, DeliveryState::Done, "{pair:?}");
+        for row in pair {
+            if row.via == Some(DeliveryVia::Chat) {
+                assert!(row.host.is_some() && row.turn.is_some());
+            }
+        }
+        assert!(summary.contains(&format!("Fixture reply to: {message}")), "{pair:?}");
+        if via == DeliveryVia::Terminal {
+            // The last receipt is still available if the poller missed the exit.
+            let key = outpost_server::chat::hub::prompt_key(&pair[0]);
+            let receipts = sessions.deliveries(&ctx, &peer.id, &[key]).await.unwrap();
+            assert_eq!(receipts.len(), 1);
+            assert_eq!(receipts[0].reply, Some(format!("Fixture reply to: {message}")));
+        }
+    }
+    sessions.terminate(&ctx, &caller_ref.session_id).await.unwrap();
 }
 
 #[tokio::test]

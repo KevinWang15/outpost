@@ -31,6 +31,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
+const GEMINI_SETTINGS: &str = "{\"modelProvider\":\"gemini\"}\n";
 const PLUGIN_ID: &str = "outpost";
 const TRANSCRIPT_NAMES: &[&str] = &["transcript_full.jsonl", "transcript.jsonl"];
 
@@ -552,14 +553,12 @@ impl Harness for AntigravityHarness {
                 None
             };
             if provider.api == ProviderApi::Gemini {
-                let settings_json =
-                    format!("{}\n", serde_json::to_string_pretty(&json!({ "modelProvider": "gemini" }))?);
                 let settings_path = write_hashed_provider_file(
                     &launch.state,
                     "antigravity",
                     "settings",
                     "json",
-                    &settings_json,
+                    GEMINI_SETTINGS,
                 )?;
                 let mut env = BTreeMap::new();
                 env.insert("GEMINI_API_KEY".into(), provider.api_key.clone());
@@ -626,17 +625,29 @@ impl Harness for AntigravityHarness {
         &self,
         state: &StateDir,
         executable: &Path,
-        _launch: Option<&LaunchContext>,
+        launch: Option<&LaunchContext>,
     ) -> MachineResult<ChatLaunch> {
-        Ok(ChatLaunch {
-            command: vec![
-                state.executable_path().to_string_lossy().into_owned(),
-                "agent".into(),
-                "antigravity".into(),
-                executable.to_string_lossy().into_owned(),
-            ],
-            env: BTreeMap::new(),
-        })
+        let mut command = vec![
+            state.executable_path().to_string_lossy().into_owned(),
+            "agent".into(),
+            "antigravity".into(),
+            executable.to_string_lossy().into_owned(),
+        ];
+        if let Some(launch) = launch
+            && launch.provider.as_ref().is_some_and(|p| p.api == ProviderApi::Gemini)
+        {
+            // agy acp ignores the terminal's --settings flag. A dedicated CLI
+            // directory selects Gemini without changing the user's settings
+            // or moving the shared brain and conversations directories.
+            let dir = "outpost-gemini";
+            let settings = self.store_of(&launch.session)
+                .join("antigravity-cli")
+                .join(dir)
+                .join("settings.json");
+            write_if_changed(&settings, GEMINI_SETTINGS.as_bytes(), 0o600)?;
+            command.extend(["--cli_dir_name".into(), dir.into()]);
+        }
+        Ok(ChatLaunch { command, env: BTreeMap::new() })
     }
 
     fn chat_resumable(&self, session: &StoredSession, conversation: &str) -> bool {

@@ -76,6 +76,63 @@ fn sample_session(id: &str, tool: HarnessId, root_dir: &Path, storage: BTreeMap<
     }
 }
 
+#[tokio::test]
+async fn chat_keeps_the_selected_provider_when_the_model_is_also_builtin() {
+    use outpost_machine::harnesses::{LaunchContext, StdioLaunchServer};
+    use outpost_protocol::provider::{Provider, ProviderApi};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let state = StateDir::from_path(home.join(".outpost"));
+    state.ensure_private().unwrap();
+    for tool in [HarnessId::Pi, HarnessId::Omp, HarnessId::Antigravity] {
+        let adapter = get_harness(tool);
+        let storage = adapter.storage(home.to_string_lossy().into_owned());
+        let provider = Provider {
+            id: "a".repeat(32),
+            name: "custom".into(),
+            api: if tool == HarnessId::Antigravity {
+                ProviderApi::Gemini
+            } else {
+                ProviderApi::OpenAiCompletions
+            },
+            model: Some("gpt-4o".into()),
+            base_url: "http://localhost:9876".into(),
+            api_key: "test-key".into(),
+            skip_tls_verify: false,
+        };
+        let launch = LaunchContext {
+            state: state.clone(),
+            session: sample_session("peer", tool, home, storage),
+            conversation: String::new(),
+            executable: PathBuf::from(adapter.command()),
+            environment: BTreeMap::new(),
+            outpost: StdioLaunchServer {
+                name: "outpost".into(),
+                command: "outpost-terminal".into(),
+                args: vec!["mcp".into()],
+                env: BTreeMap::new(),
+            },
+            servers: vec![],
+            hook: vec![],
+            provider: Some(provider.clone()),
+        };
+        if tool == HarnessId::Antigravity {
+            let chat = adapter.chat(&state, &launch.executable, Some(&launch)).unwrap();
+            let args = &chat.command;
+            assert_eq!(args[args.len() - 2], "--cli_dir_name");
+            let cli = home.join("antigravity-cli");
+            let path = cli.join(args.last().unwrap()).join("settings.json");
+            let settings: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            assert_eq!(settings, json!({"modelProvider": "gemini"}));
+            assert!(!cli.join("settings.json").exists());
+        } else {
+            let config = adapter.provider(&launch, &provider).await.unwrap();
+            assert_eq!(config.chat_model, Some(Some("outpost/gpt-4o".into())));
+        }
+    }
+}
+
 #[test]
 fn harnesses_and_parallel_history_catalog_checkpoint_and_pagination() {
     let tmp = tempfile::tempdir().unwrap();

@@ -41,13 +41,10 @@ pub struct LinkResult {
     pub unknown: bool,
 }
 
-type OnSentCallback = Box<dyn FnOnce(String) + Send>;
-
-struct PendingRequest {
-    request: ChatHostRequest,
-    sent_instance: Option<String>,
-    on_sent: Option<OnSentCallback>,
-    reply: oneshot::Sender<LinkResult>,
+impl LinkResult {
+    fn error(message: impl Into<String>, unknown: bool) -> Self {
+        Self { ok: false, message: Some(message.into()), data: None, unknown }
+    }
 }
 
 struct LinkInner {
@@ -61,7 +58,7 @@ struct LinkInner {
     stream_gen: u64,
     holds: HashSet<String>,
     listeners: usize,
-    pending: HashMap<String, PendingRequest>,
+    pending: HashMap<String, oneshot::Sender<LinkResult>>,
     failures: usize,
     disposed: bool,
     idle_gen: u64,
@@ -272,10 +269,11 @@ impl ChatLink {
             g.writer = Some(wr.clone());
         }
 
-        if let Ok(frame) = encode_control(&ChatHostRequest::Hello {
-            protocol: CHAT_HOST_PROTOCOL_VERSION,
-        }) {
-            wr.try_write(&frame);
+        let hello = ChatHostRequest::Hello { protocol: CHAT_HOST_PROTOCOL_VERSION };
+        if !encode_control(&hello).is_ok_and(|frame| wr.try_write(&frame)) {
+            wr.end(None);
+            self.handle_closed(stream_gen, "Could not start the chat stream.".into(), None);
+            return;
         }
 
         let mut decoder = FrameDecoder::new();
@@ -306,7 +304,11 @@ impl ChatLink {
                         let pid = Uuid::new_v4().to_string();
                         probe_id = Some(pid.clone());
                         if let Ok(f) = encode_control(&ChatHostRequest::Ping { id: pid }) {
-                            wr.try_write(&f);
+                            let g = self.inner.lock();
+                            if g.stream_gen == stream_gen && !wr.try_write(&f) {
+                                wr.end(None);
+                                break ("Could not ping the chat.".into(), None);
+                            }
                         }
                     }
                 }
@@ -385,7 +387,7 @@ impl ChatLink {
     fn handle_message(self: &Arc<Self>, stream_gen: u64, msg: ChatHostMessage) -> bool {
         match msg {
             ChatHostMessage::Welcome { instance, info, journal, .. } => {
-                let to_send: Vec<(ChatHostRequest, Option<OnSentCallback>, String)> = {
+                {
                     let mut g = self.inner.lock();
                     if g.disposed || g.stream_gen != stream_gen {
                         return false;
@@ -393,31 +395,12 @@ impl ChatLink {
                     g.failures = 0;
                     g.journal.load(journal);
                     g.info = Some(info);
-                    g.instance = Some(instance.clone());
+                    g.instance = Some(instance);
                     g.state = LinkState::Live;
                     g.message = None;
-                    let mut out = Vec::new();
-                    for p in g.pending.values_mut() {
-                        if p.sent_instance.is_none() {
-                            p.sent_instance = Some(instance.clone());
-                            out.push((p.request.clone(), p.on_sent.take(), instance.clone()));
-                        }
-                    }
-                    out
-                };
+                }
                 self.emit(LinkEvent::Link { state: LinkState::Live, message: None });
                 self.emit(LinkEvent::Journal);
-                let writer = self.inner.lock().writer.clone();
-                if let Some(wr) = writer {
-                    for (req, on_sent, inst) in to_send {
-                        if let Ok(f) = encode_control(&req) {
-                            wr.try_write(&f);
-                        }
-                        if let Some(cb) = on_sent {
-                            cb(inst);
-                        }
-                    }
-                }
                 true
             }
             ChatHostMessage::Entry { entry } => {
@@ -449,7 +432,7 @@ impl ChatLink {
             ChatHostMessage::Result { id, ok, message, data } => {
                 let pending = self.inner.lock().pending.remove(&id);
                 if let Some(p) = pending {
-                    let _ = p.reply.send(LinkResult { ok, message, data, unknown: false });
+                    let _ = p.send(LinkResult { ok, message, data, unknown: false });
                 }
                 true
             }
@@ -470,26 +453,7 @@ impl ChatLink {
             g.writer = None;
             g.stream_cancel = None;
 
-            let mut settle_list: Vec<(oneshot::Sender<LinkResult>, LinkResult)> = Vec::new();
-            let sent_ids: Vec<String> = g
-                .pending
-                .iter()
-                .filter(|(_, p)| p.sent_instance.is_some())
-                .map(|(k, _)| k.clone())
-                .collect();
-            for id in sent_ids {
-                if let Some(p) = g.pending.remove(&id) {
-                    settle_list.push((
-                        p.reply,
-                        LinkResult {
-                            ok: false,
-                            message: Some(UNANSWERED.into()),
-                            data: None,
-                            unknown: true,
-                        },
-                    ));
-                }
-            }
+            let settle_list = std::mem::take(&mut g.pending);
 
             let ended = g
                 .info
@@ -520,23 +484,6 @@ impl ChatLink {
             g.state = next_state;
             g.message = next_msg.clone();
 
-            if matches!(next_state, LinkState::Stopped | LinkState::Unavailable) {
-                let fail_msg = g
-                    .message
-                    .clone()
-                    .unwrap_or_else(|| "The session is not running in chat. Start it first.".into());
-                for (_, p) in g.pending.drain() {
-                    settle_list.push((
-                        p.reply,
-                        LinkResult {
-                            ok: false,
-                            message: Some(fail_msg.clone()),
-                            data: None,
-                            unknown: false,
-                        },
-                    ));
-                }
-            }
             (
                 if changed { Some((next_state, next_msg)) } else { None },
                 retry_ms,
@@ -544,8 +491,8 @@ impl ChatLink {
             )
         };
 
-        for (tx, res) in settle_list {
-            let _ = tx.send(res);
+        for tx in settle_list.into_values() {
+            let _ = tx.send(LinkResult::error(UNANSWERED, true));
         }
         if let Some((st, msg)) = state_change {
             self.emit(LinkEvent::Link { state: st, message: msg });
@@ -566,85 +513,66 @@ impl ChatLink {
         self.schedule_idle();
     }
 
+    /// Subscribe before checking state so a welcome racing the check cannot be lost.
+    pub(super) async fn wait_live(&self, timeout: Duration) -> Result<String, String> {
+        let mut events = self.events_tx.subscribe();
+        tokio::time::timeout(timeout, async {
+            loop {
+                {
+                    let g = self.inner.lock();
+                    if g.disposed || matches!(g.state, LinkState::Stopped | LinkState::Unavailable) {
+                        return Err(g.message.clone().unwrap_or_else(|| "The chat closed.".into()));
+                    }
+                    if g.state == LinkState::Live && let Some(instance) = &g.instance {
+                        return Ok(instance.clone());
+                    }
+                }
+                // Lag is fine. We only need to wake up and inspect the latest state.
+                let _ = events.recv().await;
+            }
+        }).await.unwrap_or_else(|_| Err("The chat did not start in time.".into()))
+    }
+
     pub async fn request(
         self: &Arc<Self>,
         request: ChatHostRequest,
         req_id: String,
         timeout: Duration,
-        on_sent: Option<OnSentCallback>,
+        expected_instance: Option<&str>,
     ) -> LinkResult {
-        let (tx, rx) = oneshot::channel::<LinkResult>();
-        let immediate_send: Option<(MachineStreamWriter, String, Option<OnSentCallback>)> = {
-            let mut g = self.inner.lock();
-            if g.disposed || matches!(g.state, LinkState::Stopped | LinkState::Unavailable) {
-                return LinkResult {
-                    ok: false,
-                    message: Some(
-                        g.message
-                            .clone()
-                            .unwrap_or_else(|| "The session is not running in chat. Start it first.".into()),
-                    ),
-                    data: None,
-                    unknown: false,
-                };
-            }
-            if g.state == LinkState::Live
-                && let (Some(wr), Some(inst)) = (g.writer.clone(), g.instance.clone())
-            {
-                g.pending.insert(
-                    req_id.clone(),
-                    PendingRequest {
-                        request: request.clone(),
-                        sent_instance: Some(inst.clone()),
-                        on_sent: None,
-                        reply: tx,
-                    },
-                );
-                Some((wr, inst, on_sent))
-            } else {
-                g.pending.insert(
-                    req_id.clone(),
-                    PendingRequest {
-                        request: request.clone(),
-                        sent_instance: None,
-                        on_sent,
-                        reply: tx,
-                    },
-                );
-                None
-            }
+        let started = Instant::now();
+        let instance = match self.wait_live(timeout).await {
+            Ok(instance) => instance,
+            Err(e) => return LinkResult::error(e, false),
         };
-
-        if let Some((wr, inst, cb)) = immediate_send {
-            if let Ok(f) = encode_control(&request) {
-                wr.try_write(&f);
-            }
-            if let Some(cb) = cb {
-                cb(inst);
-            }
+        if expected_instance.is_some_and(|expected| expected != instance) {
+            return LinkResult::error("The session restarted before confirming the message. Check before retrying.", false);
         }
-
-        match tokio::time::timeout(timeout, rx).await {
+        let Ok(frame) = encode_control(&request) else {
+            return LinkResult::error("Could not encode the chat request.", false);
+        };
+        let (tx, rx) = oneshot::channel();
+        {
+            let mut g = self.inner.lock();
+            // Keep the instance check, frame write and registration together. A reconnect
+            // cannot redirect a request whose key belongs to a different host.
+            let Some(wr) = g.writer.as_ref().filter(|_| {
+                !g.disposed && g.state == LinkState::Live && g.instance.as_ref() == Some(&instance)
+            }) else {
+                return LinkResult::error("The chat connection changed before sending.", false);
+            };
+            if !wr.try_write(&frame) {
+                // A partial frame cannot be followed by another request on this stream.
+                wr.end(None);
+                return LinkResult::error("Could not write the chat request.", false);
+            }
+            g.pending.insert(req_id.clone(), tx);
+        }
+        match tokio::time::timeout(timeout.saturating_sub(started.elapsed()), rx).await {
             Ok(Ok(res)) => res,
-            Ok(Err(_)) => LinkResult {
-                ok: false,
-                message: Some("The chat closed.".into()),
-                data: None,
-                unknown: false,
-            },
-            Err(_) => {
-                let removed = self.inner.lock().pending.remove(&req_id);
-                let was_sent = removed.is_some_and(|p| p.sent_instance.is_some());
-                LinkResult {
-                    ok: false,
-                    message: Some(if was_sent {
-                        UNANSWERED.into()
-                    } else {
-                        "The chat did not start in time.".into()
-                    }),
-                    data: None,
-                    unknown: was_sent,
-                }
+            _ => {
+                self.inner.lock().pending.remove(&req_id);
+                LinkResult::error(UNANSWERED, true)
             }
         }
     }
@@ -666,28 +594,12 @@ impl ChatLink {
             if let Some(wr) = g.writer.take() {
                 wr.end(None);
             }
-            let mut out = Vec::new();
-            for (_, p) in g.pending.drain() {
-                let was_sent = p.sent_instance.is_some();
-                out.push((
-                    p.reply,
-                    LinkResult {
-                        ok: false,
-                        message: Some(if was_sent {
-                            UNANSWERED.into()
-                        } else {
-                            "The chat closed.".into()
-                        }),
-                        data: None,
-                        unknown: was_sent,
-                    },
-                ));
-            }
-            out
+            std::mem::take(&mut g.pending)
         };
-        for (tx, res) in settle_list {
-            let _ = tx.send(res);
+        for tx in settle_list.into_values() {
+            let _ = tx.send(LinkResult::error(UNANSWERED, true));
         }
+        let _ = self.events_tx.send(LinkEvent::Link { state: LinkState::Stopped, message: None });
         (self.on_disposed)(self);
     }
 

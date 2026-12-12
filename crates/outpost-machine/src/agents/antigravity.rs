@@ -102,7 +102,7 @@ impl RelayHooks for AntigravityHooks {
     }
 }
 
-pub async fn run_antigravity_agent(executable: &str) -> MachineResult<i32> {
+pub async fn run_antigravity_agent(executable: &str, extra_args: &[String]) -> MachineResult<i32> {
     let mut args = vec!["acp".to_owned()];
     if let Ok(gemini_dir) = std::env::var("ANTIGRAVITY_GEMINI_DIR")
         && !gemini_dir.is_empty()
@@ -110,6 +110,7 @@ pub async fn run_antigravity_agent(executable: &str) -> MachineResult<i32> {
         args.push("--gemini-dir".into());
         args.push(gemini_dir);
     }
+    args.extend_from_slice(extra_args);
     relay(
         executable,
         &args,

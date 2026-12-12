@@ -270,25 +270,19 @@ pub fn parse_terminal_input(data: &[u8], mut emit: impl FnMut(InputAction)) {
                 emit(InputAction::ControlKey);
             }
             _ => {
-                let tail = &data[i..];
-                match std::str::from_utf8(tail) {
-                    Ok(s) => {
-                        let ch = s.chars().next().unwrap();
-                        i += ch.len_utf8();
-                        emit(InputAction::Char { whitespace: ch.is_whitespace() });
-                    }
-                    Err(err) => {
-                        if err.valid_up_to() > 0 {
-                            let s = std::str::from_utf8(&tail[..err.valid_up_to()]).unwrap();
-                            let ch = s.chars().next().unwrap();
-                            i += ch.len_utf8();
-                            emit(InputAction::Char { whitespace: ch.is_whitespace() });
-                        } else {
-                            i += 1;
-                            emit(InputAction::Char { whitespace: false });
-                        }
-                    }
-                }
+                // Validate only the next scalar. Validating the entire remaining
+                // paste once per character makes large prompts quadratic.
+                let width = match b {
+                    0xc2..=0xdf => 2,
+                    0xe0..=0xef => 3,
+                    0xf0..=0xf4 => 4,
+                    _ => 1,
+                };
+                let ch = data.get(i..i + width)
+                    .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                    .and_then(|s| s.chars().next());
+                i += ch.map_or(1, char::len_utf8);
+                emit(InputAction::Char { whitespace: ch.is_some_and(char::is_whitespace) });
             }
         }
     }
@@ -373,12 +367,10 @@ pub struct Deliveries {
 }
 
 impl Deliveries {
-    pub fn load(state: StateDir, session_id: String) -> Self {
-        let items = MachineDb::open(&state)
-            .ok()
-            .and_then(|db| db.load_deliveries(&session_id).ok())
-            .unwrap_or_default();
-        Self {
+    pub fn load(state: StateDir, session_id: String) -> MachineResult<Self> {
+        // An unreadable queue must never be overwritten with an empty one.
+        let items = MachineDb::open(&state)?.load_deliveries(&session_id)?;
+        Ok(Self {
             state,
             session_id,
             items,
@@ -387,7 +379,7 @@ impl Deliveries {
             drafts: HashSet::new(),
             last_activity: None,
             last_status: None,
-        }
+        })
     }
 
     pub fn waiting_count(&self) -> u32 {
@@ -448,25 +440,30 @@ impl Deliveries {
         }
     }
 
-    fn save_items(&self) {
-        if let Ok(mut db) = MachineDb::open(&self.state) {
-            let _ = db.save_deliveries(&self.session_id, &self.items);
+    fn save_items(&self) -> MachineResult<()> {
+        MachineDb::open(&self.state)?.save_deliveries(&self.session_id, &self.items)
+    }
+
+    fn save_progress(&self) {
+        if let Err(error) = self.save_items() {
+            eprintln!("Could not persist terminal delivery progress: {error}");
         }
     }
 
     /// Synchronize line-edit state with turn lifecycle transitions.
     pub fn observe_activity(&mut self, state: ActivityState) {
-        // Entering `Working` from any other state means the pending prompt/modal action was
-        // submitted; clear any tracked unsubmitted draft while preserving future type-ahead.
         if state == ActivityState::Working && self.last_activity != Some(ActivityState::Working) {
-            self.line.clear();
+            self.on_prompt_submitted();
         }
         self.last_activity = Some(state);
     }
 
-    /// Clear tracked unsubmitted input when a harness hook reports `UserPromptSubmit`.
     pub fn on_prompt_submitted(&mut self) {
-        self.line.clear();
+        // The delivery cleared its line before the paste. Keystrokes since then
+        // are the user's next draft, even if submission was reported late.
+        if !self.items.iter().any(|d| d.state == TerminalDeliveryState::Typed) {
+            self.line.clear();
+        }
     }
 
     pub fn add(
@@ -480,7 +477,7 @@ impl Deliveries {
         }
         let mut parts = Vec::new();
         if !text.is_empty() {
-            parts.push(text.to_owned());
+            parts.push(text.replace("\r\n", "\n"));
         }
         for fid in file_ids {
             let (_, path) = read_file(&self.state, &self.session_id, fid)?;
@@ -512,7 +509,10 @@ impl Deliveries {
         };
         let wire = item.to_wire();
         self.items.push(item);
-        self.save_items();
+        if let Err(error) = self.save_items() {
+            self.items.pop();
+            return Err(error);
+        }
         Ok(wire)
     }
 
@@ -522,8 +522,11 @@ impl Deliveries {
             .iter()
             .position(|i| i.key == key && i.state == TerminalDeliveryState::Waiting)
         {
-            self.items.remove(pos);
-            self.save_items();
+            let removed = self.items.remove(pos);
+            if self.save_items().is_err() {
+                self.items.insert(pos, removed);
+                return false;
+            }
             return true;
         }
         false
@@ -569,7 +572,7 @@ impl Deliveries {
         }
         turn.started = true;
         turn.files.push(file);
-        self.save_items();
+        self.save_progress();
     }
 
     /// Track user typing so queued prompts never paste onto an unfinished command line.
@@ -647,11 +650,28 @@ impl Deliveries {
         self.last_input_ms = 0;
     }
 
+    pub fn write_failed(&mut self, pasted: bool) {
+        if pasted {
+            // The delivery is still on the input line. Do not paste the next one over it.
+            self.line.push(false);
+        }
+        if let Some(item) = self.items.iter_mut().find(|i| i.state == TerminalDeliveryState::Typed) {
+            item.state = TerminalDeliveryState::Failed;
+            item.error = Some("Could not submit the message to the terminal. Check the input line.".into());
+            self.save_progress();
+        }
+    }
+
     pub fn exited(
         &mut self,
         answer_fn: impl Fn(Option<&TranscriptMark>, &str) -> TranscriptAnswer,
     ) {
         for item in &mut self.items {
+            if item.state == TerminalDeliveryState::Waiting {
+                item.state = TerminalDeliveryState::Failed;
+                item.error = Some("The coding tool exited before accepting the message.".into());
+                continue;
+            }
             if item.state != TerminalDeliveryState::Typed {
                 continue;
             }
@@ -665,7 +685,7 @@ impl Deliveries {
                 item.error = Some("The coding tool exited before replying.".into());
             }
         }
-        self.save_items();
+        self.save_progress();
     }
 
     pub fn tick(
@@ -686,7 +706,7 @@ impl Deliveries {
         {
             let settled = self.progress_typed(idx, now, activity, answer_fn);
             if settled {
-                self.save_items();
+                self.save_progress();
             } else {
                 outcome.status_changed = self.take_status_change(now, mode, activity);
                 return outcome;
@@ -697,25 +717,22 @@ impl Deliveries {
             .items
             .iter()
             .position(|i| i.state == TerminalDeliveryState::Waiting)
+            && self.status_snapshot(now, mode, activity).reason.is_none()
         {
-            let forced = self.items[next_idx].forced;
-            let ready = !(mode == DeliveryMode::Manual && !forced)
-                && matches!(activity.state, ActivityState::Idle | ActivityState::Finished)
-                && (forced || (self.drafts.is_empty() && !self.line.is_open()))
-                && now - self.last_input_ms >= TYPING_PAUSE_MS;
-
-            if ready {
-                let mark = mark_fn();
-                let text = {
-                    let item = &mut self.items[next_idx];
-                    item.state = TerminalDeliveryState::Typed;
-                    item.typed_at = Some(now);
-                    item.mark = mark;
-                    item.text.clone()
-                };
+            let item = &mut self.items[next_idx];
+            item.state = TerminalDeliveryState::Typed;
+            item.typed_at = Some(now);
+            item.mark = mark_fn();
+            // Never type while the durable receipt still says waiting. Otherwise a
+            // terminal restart would paste the same prompt again.
+            if self.save_items().is_ok() {
                 self.line.clear();
-                self.save_items();
-                outcome.text_to_type = Some(text);
+                outcome.text_to_type = Some(self.items[next_idx].text.clone());
+            } else {
+                let item = &mut self.items[next_idx];
+                item.state = TerminalDeliveryState::Waiting;
+                item.typed_at = None;
+                item.mark = None;
             }
         }
 
@@ -737,7 +754,18 @@ impl Deliveries {
                 return false;
             }
             if !item.started {
-                if now - item.typed_at.unwrap_or(now) > START_LIMIT_MS {
+                // A fast turn can finish without an observable Working report.
+                // Only a completed, matching transcript is proof it ran.
+                let expired = now - item.typed_at.unwrap_or(now) >= START_LIMIT_MS;
+                if expired || activity.state == ActivityState::Finished {
+                    let answer = answer_fn(item.mark.as_ref(), &item.text);
+                    if answer.ended {
+                        item.state = TerminalDeliveryState::Done;
+                        item.reply = answer.reply;
+                        return true;
+                    }
+                }
+                if expired {
                     item.state = TerminalDeliveryState::Failed;
                     item.error = Some("The coding tool did not start working on the message.".into());
                     return true;
@@ -803,8 +831,85 @@ mod tests {
     fn new_deliveries() -> (tempfile::TempDir, Deliveries) {
         let tmp = tempfile::tempdir().unwrap();
         let state = StateDir::from_path(tmp.path());
-        let d = Deliveries::load(state, "sess-1".into());
+        let session = crate::db::StoredSession {
+            id: "sess-1".into(),
+            name: "delivery".into(),
+            tool: outpost_protocol::harness::HarnessId::Claude,
+            root_dir: tmp.path().to_string_lossy().into_owned(),
+            created_at: crate::state::now_iso(),
+            last_connected_at: None,
+            storage: Default::default(),
+            delivery: DeliveryMode::Auto,
+            config: outpost_protocol::session::SessionConfig { revision: 1, launch: Default::default() },
+            conversation: None,
+            conversations: Vec::new(),
+        };
+        MachineDb::open(&state).unwrap().insert_session(&session, None).unwrap();
+        let d = Deliveries::load(state, session.id).unwrap();
         (tmp, d)
+    }
+
+    #[test]
+    fn delivery_receipts_survive_restart_and_do_not_repeat_a_paste() {
+        let (_tmp, mut queue) = new_deliveries();
+        queue.add("first", "first", &[]).unwrap();
+        queue.add("next", "second", &[]).unwrap();
+        let typed = queue.tick(10_000, DeliveryMode::Auto, &idle_act(), || None, |_, _| unreachable!());
+        assert_eq!(typed.text_to_type.as_deref(), Some("first"));
+        let mut queue = Deliveries::load(queue.state, queue.session_id).unwrap();
+        assert_eq!(queue.add("first", "first", &[]).unwrap().state, TerminalDeliveryState::Typed);
+        let waiting = queue.tick(10_500, DeliveryMode::Auto, &idle_act(), || None, |_, _| unreachable!());
+        assert!(waiting.text_to_type.is_none());
+        queue.exited(|_, _| TranscriptAnswer { ended: true, reply: Some("answer".into()) });
+        let mut queue = Deliveries::load(queue.state, queue.session_id).unwrap();
+        assert_eq!(queue.add("first", "first", &[]).unwrap().reply.as_deref(), Some("answer"));
+        assert_eq!(queue.add("next", "second", &[]).unwrap().state, TerminalDeliveryState::Failed);
+        assert_eq!(queue.waiting_count(), 0);
+    }
+
+    #[test]
+    fn delivery_requires_a_durable_receipt_before_acknowledging_or_typing() {
+        let (_tmp, mut queue) = new_deliveries();
+        queue.add("waiting", "one", &[]).unwrap();
+        // Simulate the session being deleted during a send (SQLite foreign key failure).
+        MachineDb::open(&queue.state).unwrap().delete_session(&queue.session_id, &[]).unwrap();
+        assert!(queue.add("new", "two", &[]).is_err());
+        assert_eq!(queue.waiting_count(), 1);
+        let outcome = queue.tick(10_000, DeliveryMode::Auto, &idle_act(), || None, |_, _| unreachable!());
+        assert!(outcome.text_to_type.is_none());
+        assert_eq!(queue.waiting_count(), 1);
+    }
+
+    #[test]
+    fn delivery_accepts_a_fast_completed_turn_and_preserves_type_ahead() {
+        let (_tmp, mut queue) = new_deliveries();
+        queue.add("first", "hello\r\nthere", &[]).unwrap();
+        assert!(queue.add("bad", "a\rb", &[]).is_err());
+        queue.add("second", "again", &[]).unwrap();
+        queue.tick(10_000, DeliveryMode::Auto, &idle_act(), || None, |_, _| unreachable!());
+        let fast = queue.tick(10_500, DeliveryMode::Auto, &finished_act(), || None, |_, text| {
+            assert_eq!(text, "hello\nthere");
+            TranscriptAnswer { ended: true, reply: Some("world".into()) }
+        });
+        assert_eq!(fast.text_to_type.as_deref(), Some("again"));
+        assert_eq!(queue.items[0].reply.as_deref(), Some("world"));
+        queue.on_input(b"draft", 10_600);
+        queue.on_prompt_submitted();
+        queue.tick(11_000, DeliveryMode::Auto, &working_act(), || None, |_, _| unreachable!());
+        assert!(queue.line.is_open());
+    }
+
+    #[test]
+    fn delivery_does_not_append_to_an_unsubmitted_paste() {
+        let (_tmp, mut queue) = new_deliveries();
+        queue.add("first", "hello", &[]).unwrap();
+        queue.add("second", "again", &[]).unwrap();
+        queue.tick(10_000, DeliveryMode::Auto, &idle_act(), || None, |_, _| unreachable!());
+        queue.write_failed(true);
+        let outcome = queue.tick(20_000, DeliveryMode::Auto, &idle_act(), || None, |_, _| unreachable!());
+        assert_eq!(queue.items[0].state, TerminalDeliveryState::Failed);
+        assert!(outcome.text_to_type.is_none());
+        assert_eq!(outcome.status_changed.unwrap().reason, Some(DeliveryWaitReason::Typing));
     }
 
     #[test]

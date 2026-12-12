@@ -398,7 +398,8 @@ impl Harness for NexHarness {
             .and_then(Value::as_str)
             .map(str::trim)
             .unwrap_or("");
-        !has_calls && !text.is_empty() && !text.ends_with(':')
+        // Nex asks the model to continue after either form of trailing colon.
+        !has_calls && !text.is_empty() && !text.ends_with([':', '：'])
     }
 
     fn terminal_environment(&self, launch: &LaunchContext) -> BTreeMap<String, String> {

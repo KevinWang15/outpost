@@ -30,18 +30,18 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio_util::codec::Framed;
 use uuid::Uuid;
 
-fn insert_dummy_session(state: &StateDir, root_dir: &str) -> String {
+fn insert_dummy_session(state: &StateDir, root_dir: &str, tool: HarnessId) -> String {
     let sid = Uuid::new_v4().to_string();
     let mut db = MachineDb::open(state).unwrap();
     db.insert_session(
         &StoredSession {
             id: sid.clone(),
             name: format!("test-{}", &sid[..8]),
-            tool: HarnessId::Claude,
+            tool,
             root_dir: root_dir.to_owned(),
             created_at: now_iso(),
             last_connected_at: None,
-            storage: BTreeMap::new(),
+            storage: outpost_machine::harnesses::get_harness(tool).storage(root_dir.to_owned()),
             delivery: DeliveryMode::Auto,
             config: SessionConfig { revision: 1, launch: LaunchSettings::default() },
             conversation: None,
@@ -53,12 +53,72 @@ fn insert_dummy_session(state: &StateDir, root_dir: &str) -> String {
     sid
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn nex_delivery_follows_discovered_transcript() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = StateDir::from_path(tmp.path().join(".outpost"));
+    state.ensure_private().unwrap();
+    let root = tmp.path().to_str().unwrap();
+    let sid = insert_dummy_session(&state, root, HarnessId::Nex);
+    let socket = StateDir::terminal_socket_rel(&sid);
+    std::fs::create_dir_all(tmp.path().join(".config/nex/sessions")).unwrap();
+
+    // Like Nex, the child keeps its session open, emits working/idle and
+    // can continue a response without a second real user prompt.
+    let script = r#"
+        IFS= read -r line
+        exec 3>.config/nex/sessions/abcd1234.jsonl
+        printf '\033]7501;state=working:app=nex\007'
+        printf '{"type":"message","msg":{"role":"user","content":"%s"}}\n' "$line" >&3
+        echo '{"type":"message","msg":{"role":"assistant","content":"Progress："}}' >&3
+        echo '{"type":"message","msg":{"role":"user","synthetic":true,"content":"Continue"}}' >&3
+        echo '{"type":"message","msg":{"role":"assistant","content":"pong"}}' >&3
+        printf '\033]7501;state=idle:app=nex\007'
+        IFS= read -r line
+    "#;
+    let config = TerminalServeConfig {
+        socket: socket.clone(),
+        session: sid,
+        revision: 1,
+        conversation: String::new(),
+        command: vec!["/bin/sh".into(), "-c".into(), script.into()],
+        cwd: root.to_owned(),
+        env: BTreeMap::new(),
+        cols: 80,
+        rows: 24,
+        scrollback: None,
+        proxy: None,
+    };
+    let server = tokio::spawn(serve_terminal_with_config(state.clone(), config));
+    let send = json!({"type":"deliver","key":"first","text":"ping","files":[]});
+    let poll = json!({"type":"deliveries","keys":["first"]});
+    let timeout = Duration::from_secs(2);
+    tokio::time::timeout(Duration::from_secs(8), async {
+        while ipc::request(&state, &socket, &send, timeout).await.unwrap().is_none() {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        loop {
+            let reply = ipc::request(&state, &socket, &poll, timeout).await.unwrap().unwrap();
+            let item = &reply["deliveries"][0];
+            assert_ne!(item["state"], "failed", "{item}");
+            if item["state"] == "done" {
+                assert_eq!(item["reply"], "pong");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }).await.unwrap();
+    ipc::request(&state, &socket, &json!({"type":"stop"}), timeout).await.unwrap();
+    server.await.unwrap().unwrap();
+}
+
 #[tokio::test]
 async fn pty_serve_checkpoint_restore_osc7501_files_and_orphan_exit() {
     let tmp = tempfile::tempdir().unwrap();
     let state = StateDir::from_path(tmp.path().join(".outpost"));
     state.ensure_private().unwrap();
-    let sid = insert_dummy_session(&state, tmp.path().to_str().unwrap());
+    let sid = insert_dummy_session(&state, tmp.path().to_str().unwrap(), HarnessId::Claude);
     let sock_rel = StateDir::terminal_socket_rel(&sid);
 
     let mut env: BTreeMap<String, String> = std::env::vars().collect();
@@ -335,7 +395,7 @@ async fn node_mux_rpcs_streaming_files_and_reverse_agent_call() {
     state.ensure_private().unwrap();
     let node_sock = format!("run/node-{}.sock", "c".repeat(32));
     enroll_ssh(&state, &node_sock, false).await.unwrap();
-    let sid = insert_dummy_session(&state, tmp.path().to_str().unwrap());
+    let sid = insert_dummy_session(&state, tmp.path().to_str().unwrap(), HarnessId::Claude);
 
     let (server_to_node_wr, node_in) = tokio::io::duplex(256 * 1024);
     let (node_out, mut server_from_node_rd) = tokio::io::duplex(256 * 1024);

@@ -195,6 +195,7 @@ enum LoopMsg {
     Disconnected(u64),
     PtyOutput(Bytes),
     PtyReaderEof,
+    Conversation(String),
     ChildExited(Option<i32>),
     ReleaseHeldInput,
     PasteSendKey {
@@ -579,10 +580,21 @@ pub async fn serve_terminal_with_config(
         }
     };
 
+    // Both hooks and discovery must switch the live transcript reader before
+    // persisting the choice. Deliveries consult activity, not the registry.
+    let select_conversation = |activity: &mut TerminalActivity, conversation: String| {
+        activity.set_conversation(conversation.clone());
+        let st = state.clone();
+        let sid = record.id.clone();
+        tokio::spawn(async move {
+            let _ = follow_conversation(&st, &sid, DriverKind::Terminal, &conversation, false).await;
+        });
+    };
+
     // Nex has no session-selection hooks: follow the session file its process holds open.
     // No other coding tool needs this, so only a Nex terminal polls.
     if let Some(pid) = child_pid.filter(|_| record.tool == HarnessId::Nex) {
-        let st = state.clone();
+        let tx = loop_tx.clone();
         let rec = record.clone();
         let tool = record.tool;
         tokio::spawn(async move {
@@ -597,8 +609,9 @@ pub async fn serve_terminal_with_config(
                     && conv != last
                 {
                     last = conv.clone();
-                    let _ =
-                        follow_conversation(&st, &rec.id, DriverKind::Terminal, &conv, false).await;
+                    if tx.send(LoopMsg::Conversation(conv)).is_err() {
+                        break;
+                    }
                 }
             }
         });
@@ -687,6 +700,9 @@ pub async fn serve_terminal_with_config(
                         }
                         last_output_at = Instant::now();
                         drain_deadline = Some(last_output_at + Duration::from_millis(OUTPUT_DRAIN_MS));
+                    }
+                    LoopMsg::Conversation(conv) => {
+                        select_conversation(&mut activity, conv);
                     }
                     LoopMsg::PtyReaderEof => {
                         if child_exited {
@@ -1045,20 +1061,7 @@ pub async fn serve_terminal_with_config(
                                                 && adapter.valid_id(conv_id)
                                                 && conv_id != activity.conversation()
                                             {
-                                                let conv_owned = conv_id.to_owned();
-                                                activity.set_conversation(conv_owned.clone());
-                                                let st = state.clone();
-                                                let sid = record.id.clone();
-                                                tokio::spawn(async move {
-                                                    let _ = follow_conversation(
-                                                        &st,
-                                                        &sid,
-                                                        DriverKind::Terminal,
-                                                        &conv_owned,
-                                                        false,
-                                                    )
-                                                    .await;
-                                                });
+                                                select_conversation(&mut activity, conv_id.to_owned());
                                             }
                                         }
                                     }

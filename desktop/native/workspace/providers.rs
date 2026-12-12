@@ -25,7 +25,7 @@ pub(super) fn harness_provider_apis(tool: &str) -> &'static [&'static str] {
         "deepseek" => &["anthropic", "openai-responses", "openai-completions"],
         "antigravity" => &["openai-completions", "gemini"],
         "pi" | "omp" => &["anthropic", "openai-responses", "openai-completions", "gemini"],
-        "nex" => &["openai-completions"],
+        "nex" => &["openai-responses"],
         _ => &["anthropic", "openai-responses", "openai-completions", "gemini"],
     }
 }

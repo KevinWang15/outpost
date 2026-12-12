@@ -142,6 +142,6 @@
     "terminal": true,
     "imagePaste": "path",
     "chatAdapter": null,
-    "providerApis": ["openai-completions"]
+    "providerApis": ["openai-responses"]
   }
 ]

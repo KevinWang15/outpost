@@ -109,6 +109,8 @@ pub(super) struct SessionTodoState {
     #[cfg(feature = "ui-tests")]
     delete_bounds: Arc<std::sync::Mutex<HashMap<u64, Bounds<Pixels>>>>,
     #[cfg(feature = "ui-tests")]
+    empty_add_bounds: Arc<std::sync::Mutex<Option<Bounds<Pixels>>>>,
+    #[cfg(feature = "ui-tests")]
     pub(super) badge_bounds: Arc<std::sync::Mutex<HashMap<String, Bounds<Pixels>>>>,
 }
 
@@ -151,6 +153,8 @@ impl SessionTodoState {
             focus: cx.focus_handle(),
             #[cfg(feature = "ui-tests")]
             delete_bounds: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            #[cfg(feature = "ui-tests")]
+            empty_add_bounds: Arc::new(std::sync::Mutex::new(None)),
             #[cfg(feature = "ui-tests")]
             badge_bounds: Arc::new(std::sync::Mutex::new(HashMap::new())),
         }
@@ -923,19 +927,45 @@ impl Workspace {
                     ),
             )
             .when(prompt_rows.is_empty(), |el| {
-                el.child(
-                    div()
-                        .w_full()
-                        .px(px(14.))
-                        .py(px(16.))
-                        .rounded(px(8.))
-                        .border_1()
-                        .border_color(rgb(0x242424))
-                        .bg(rgb(0x0f0f0f))
-                        .text_size(px(12.5))
-                        .text_color(rgb(MUTED))
-                        .child("No pending prompts yet. Click “Add prompt” to queue follow-ups you can type into the terminal later."),
-                )
+                let can_add = self.todo.loaded && !at_limit;
+                #[allow(unused_mut)]
+                let mut empty_box = div()
+                    .id("todo-empty-add-prompt")
+                    .relative()
+                    .w_full()
+                    .px(px(14.))
+                    .py(px(16.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(rgb(0x242424))
+                    .bg(rgb(0x0f0f0f))
+                    .text_size(px(12.5))
+                    .text_color(rgb(MUTED))
+                    .when(can_add, |el| {
+                        el.cursor_pointer()
+                            .hover(|s| {
+                                s.border_color(rgb(0x3a3a3a))
+                                    .bg(rgb(0x161616))
+                                    .text_color(rgb(TEXT))
+                            })
+                            .on_click(cx.listener(|s, _, w, cx| s.add_todo_prompt(w, cx)))
+                    })
+                    .child("No pending prompts yet. Click here or “Add prompt” to queue follow-ups you can type into the terminal later.");
+                #[cfg(feature = "ui-tests")]
+                {
+                    let empty_add_bounds = self.todo.empty_add_bounds.clone();
+                    empty_box = empty_box.child(
+                        canvas(
+                            move |bounds, _, _| {
+                                *empty_add_bounds.lock().unwrap() = Some(bounds);
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    );
+                }
+                el.child(empty_box)
             })
             .when(!prompt_rows.is_empty(), |el| {
                 el.child(col().w_full().gap(px(8.)).children(prompt_rows))
@@ -1464,6 +1494,76 @@ mod ui_test {
             flushed_on_toggle,
             "closing Session TODO via shortcut must flush pending unsaved edits"
         );
+
+        // 6. Clicking the empty Pending prompts placeholder acts the same as clicking "Add prompt"
+        // (adds a prompt row and focuses its input).
+        let empty_open_seq = test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.open_session_todo(pane_id, w, cx);
+                s.todo.load_seq
+            })
+        })?;
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.event(
+                    json!({
+                        "event": "sessionTodo",
+                        "pane": 1,
+                        "seq": empty_open_seq,
+                        "scratchpad": "",
+                        "prompts": [],
+                        "updatedAt": null
+                    }),
+                    w,
+                    cx,
+                );
+                assert!(s.todo.prompts.is_empty());
+            });
+        })?;
+        draw(&mut test)?;
+        let empty_center = test.update_window(window.into(), |root, _w, cx| {
+            let ws = root.downcast::<Workspace>().unwrap().read(cx);
+            ws.todo
+                .empty_add_bounds
+                .lock()
+                .unwrap()
+                .expect("empty placeholder bounds")
+                .center()
+        })?;
+        test.update_window(window.into(), |_, w, cx| {
+            w.dispatch_event(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    position: empty_center,
+                    button: MouseButton::Left,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                cx,
+            );
+            w.dispatch_event(
+                PlatformInput::MouseUp(MouseUpEvent {
+                    position: empty_center,
+                    button: MouseButton::Left,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                }),
+                cx,
+            );
+        })?;
+        draw(&mut test)?;
+        test.update_window(window.into(), |root, w, cx| {
+            let ws = root.downcast::<Workspace>().unwrap().read(cx);
+            assert_eq!(
+                ws.todo.prompts.len(),
+                1,
+                "clicking the empty Pending prompts area must add a prompt"
+            );
+            assert!(
+                ws.todo.prompts[0].input.read(cx).focus_handle(cx).is_focused(w),
+                "newly added prompt input must receive focus"
+            );
+        })?;
         Ok(())
     }
 

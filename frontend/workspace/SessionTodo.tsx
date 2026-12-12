@@ -608,9 +608,14 @@ function SessionTodoEditor({
         </div>
 
         {prompts.length === 0 ? (
-          <p className="session-todo-empty">
-            No pending prompts yet. Click “Add prompt” to queue follow-ups you can type into the session later.
-          </p>
+          <button
+            type="button"
+            className="session-todo-empty"
+            disabled={!loaded || prompts.length >= MAX_PROMPTS}
+            onClick={addPrompt}
+          >
+            No pending prompts yet. Click here or “Add prompt” to queue follow-ups you can type into the session later.
+          </button>
         ) : (
           <ul className="session-todo-list">
             {prompts.map((prompt, index) => {

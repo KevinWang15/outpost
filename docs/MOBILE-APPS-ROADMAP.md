@@ -33,7 +33,7 @@ The [pinned GPUI fork](../Cargo.toml) supplies both native backends. `gpui_ios` 
 
 Replay one recorded terminal stream on an Android phone and an iPhone. Compare both screens with Desktop for cursor position, Chinese character widths, emoji, box drawing and inline images. Open the keyboard, rotate the device and resume after locking it.
 
-**Continue with GPUI** if both phones render correctly, accept composed text and redraw after resume. If either backend fails these checks or requires a second long-lived GPUI fork, prototype Swift and Kotlin views over the same Rust core using [UniFFI](https://mozilla.github.io/uniffi-rs/latest/). Pass input and batched screen updates across that boundary.
+**Continue with GPUI** if both phones render correctly, accept composed text and redraw after resume. If either backend fails these checks or requires a second long-lived GPUI fork, prototype Swift and Kotlin views over the same Rust core using UniFFI. Pass input and batched screen updates across that boundary.
 
 ### 2. Attach to a live session · 1–2 weeks
 

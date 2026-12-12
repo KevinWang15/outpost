@@ -1,6 +1,6 @@
 # Outpost Architecture (v2.0)
 
-Outpost runs persistent AI coding sessions across local, SSH, WSL, and outbound NAT-traversal machines, accessible from a web workspace and a native GPUI desktop application.
+Outpost runs persistent AI coding sessions across local, SSH, WSL, and outbound machines, accessible from a web workspace and a native GPUI desktop application.
 
 The server, machine service, shared terminal engine and native applications live in [one Rust workspace](../Cargo.toml). Packages inherit the workspace version and use one Cargo lockfile. The [iOS and Android apps](../mobile/README.md) share a Rust phone interface and use Desktop’s remote client and terminal renderer. Node.js and Vite build the browser React SPA and run frontend tests.
 
@@ -25,7 +25,7 @@ The server, machine service, shared terminal engine and native applications live
 | [`crates/outpost-client`](../crates/outpost-client/src) | Platform-neutral account API, browser sign-in, session creation, typed terminal events and socket state machines shared by Desktop and both phones. |
 | [`crates/outpost-native-ui`](../crates/outpost-native-ui/src) | Shared GPUI theme and agent marks. |
 | [`crates/outpost-terminal-view`](../crates/outpost-terminal-view/src) | Ordered VT and image updates, a remote viewer and drawing instructions for native terminal clients. Its optional `paint` feature provides the shared GPUI painter. |
-| `crates/outpost-machine` | Single binary `outpost-terminal` (symlinked as `outpost`): `machine.sqlite` (WAL), multiplexed `node` daemon, persistent PTY daemon (`serve`), ACP chat host (`chat-serve`), native `agent codex` (`codex app-server` ↔ ACP v1) + 4 agent adapters, 7 coding harnesses, Rayon parallel history scanner, loopback proxy tunnel, Rustls TLS CA bundler, native OS clipboards (`x11rb`/AppKit/Win32), SSH bridge (`ssh-shell`/`ssh-wrap`), stdio MCP server, and CLI/TUI. |
+| `crates/outpost-machine` | Single binary `outpost-terminal` (symlinked as `outpost`): `machine.sqlite` (WAL), multiplexed `node` daemon, persistent PTY daemon (`serve`), ACP chat host (`chat-serve`), native `agent codex` (`codex app-server` ↔ ACP v1) + 5 agent adapters, 9 coding harnesses, Rayon parallel history scanner, loopback proxy tunnel, Rustls TLS CA bundler, native OS clipboards (`x11rb`/AppKit/Win32), SSH bridge (`ssh-shell`/`ssh-wrap`), stdio MCP server, and CLI/TUI. |
 | `crates/outpost-server` | Multi-threaded Axum/Tower HTTP+WS server with `rust-embed` SPA assets (`--features embed-client`), `outpost.sqlite` (WAL), `history.sqlite` (WAL + FTS5 trigram + static `sqlite-vec` + batched `ort`/`candle` embeddings), Local & Hosted deployments, SSH/WSL/Local/Outbound transports, Terminal Broker, SQLite Chat Hub, Native Activity Log + SSRF-safe webhooks, and `--supervise-local` mode for All-in-One. |
 | `desktop/` | `outpost-desktop` (GPUI native terminal workspace using zero-copy typed `ServiceCommand`/`ServiceEvent` channels) and `outpost-all-in-one` (spawns sibling `outpost-server --supervise-local` detached with zero shell/Node runtime). |
 | [`mobile/`](../mobile/README.md) | `outpost-mobile` provides the phone viewport, account, live terminal and shared GPUI screens. The iPhone executable and Android NativeActivity supply platform lifecycle, keyboard insets, browser callbacks and credential storage. |
@@ -99,9 +99,9 @@ WAL mode with OS `File::lock()` (`flock`/`LockFileEx`) for process singletons (`
 
 ## Coding Harnesses & Chat
 
-The coding tools implement `crates/outpost-machine/src/harnesses/mod.rs`: `claude`, `codex`, `kimi`, `deepseek`, `antigravity`, `pi`, `omp`, and `opencode`.
+The coding tools implement `crates/outpost-machine/src/harnesses/mod.rs`: `claude`, `codex`, `kimi`, `deepseek`, `antigravity`, `pi`, `omp`, `opencode`, and `nex`.
 
-- **ACP Chat (`chat-serve`)**: Native NDJSON JSON-RPC 2.0 ACP v1 host with `ChatJournal` compaction, inline images, and built-in pure-Rust adapters (`agent codex` bridging `codex app-server` ↔ ACP v1, `agent pi`, `agent deepseek`, `agent kimi`, `agent antigravity`).
+- **ACP Chat (`chat-serve`)**: Native NDJSON JSON-RPC 2.0 ACP v1 host with `ChatJournal` compaction, inline images, and built-in pure-Rust adapters (`agent codex` bridging `codex app-server` ↔ ACP v1, `agent pi`, `agent deepseek`, `agent kimi`, `agent antigravity`, `agent nex`).
 - **OpenCode** runs its own `opencode acp` server. A session-scoped terminal plugin reports the active session ID on each prompt and emits OSC 7501 status updates. The history reader opens OpenCode's SQLite store read-only and uses one checkpoint per session. Live replies use an insertion cursor so repeating a prompt cannot return its previous answer.
 - **Cross-interface views**: `ChatTerminal` exposes a chat session in a PTY; `TerminalChat` exposes a terminal session in the chat UI.
 - **Native Activity Log**: Stored in `outpost.sqlite`, queried via `/api/logs/events`, streamed live via native Axum SSE `/api/logs/stream`, and rendered natively in `frontend/logs/ActivityLog.tsx`.

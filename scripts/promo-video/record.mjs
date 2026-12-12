@@ -16,7 +16,7 @@ const native = [
   'desktop-images',
   'desktop-find',
 ]
-const web = ['local-machine', 'new-session', 'channel', 'shared-files', 'activity', 'proxy', 'phone']
+const web = ['local-machine', 'new-session', 'channel', 'shared-files', 'activity', 'web-terminal']
 const requested = process.argv.slice(2)
 const scenes = requested.length ? requested : [...native, ...web]
 

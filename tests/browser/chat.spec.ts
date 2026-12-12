@@ -234,26 +234,27 @@ test('a schedule runs once at a chosen time or repeats, and shows when in the si
   await expect(page.locator('.chat-row').filter({ hasText: 'Morning review' })).toContainText('Weekdays at 09:00')
 })
 
-test('OpenCode chat resumes the same native conversation after restart', async ({ page }) => {
-  await addClaudeTarget(page, 'OpenCode box')
-  await page.getByRole('navigation', { name: 'Server tools' }).getByRole('link', { name: 'Chat' }).click()
-  await newSession(page, 'Coder', '~/open-code', 'Be brief.', 'OpenCode')
-  const composer = page.getByRole('textbox', { name: 'Message' })
-  await composer.fill('测试 OpenCode')
-  await composer.press('Enter')
-  await expect(page.locator('.reply .markdown').last()).toContainText('Fixture reply to: 测试 OpenCode')
-  const actions = page.getByRole('button', { name: 'Actions for Coder' })
-  await actions.click()
-  await page.getByRole('menuitem', { name: 'New conversation' }).click()
-  await expect(page.locator('.transcript')).toContainText('Started a new conversation.')
-  await actions.click()
-  await page.getByRole('menuitem', { name: 'Conversations' }).click()
-  const entries = page.getByRole('list', { name: 'Conversations' }).getByRole('listitem')
-  await expect(entries).toHaveCount(2)
-  await expect(entries.last()).toContainText('ses_')
-  await entries
-    .last()
-    .getByRole('button', { name: /^Resume/ })
-    .click()
-  await expect(page.locator('.reply .markdown').last()).toContainText('Fixture reply to: 测试 OpenCode')
-})
+for (const { tool, resume } of [
+  { tool: 'OpenCode', resume: /^Resume ses_/ },
+  { tool: 'Nex', resume: /^Resume [0-9a-f]{8}$/ },
+]) {
+  test(`${tool} chat resumes the same native conversation after restart`, async ({ page }) => {
+    await addClaudeTarget(page, `${tool} box`)
+    await page.getByRole('navigation', { name: 'Server tools' }).getByRole('link', { name: 'Chat' }).click()
+    await newSession(page, 'Coder', `~/${tool.toLowerCase()}`, 'Be brief.', tool)
+    const composer = page.getByRole('textbox', { name: 'Message' })
+    await composer.fill(`测试 ${tool}`)
+    await composer.press('Enter')
+    await expect(page.locator('.reply .markdown').last()).toContainText(`Fixture reply to: 测试 ${tool}`)
+    const actions = page.getByRole('button', { name: 'Actions for Coder' })
+    await actions.click()
+    await page.getByRole('menuitem', { name: 'New conversation' }).click()
+    await expect(page.locator('.transcript')).toContainText('Started a new conversation.')
+    await actions.click()
+    await page.getByRole('menuitem', { name: 'Conversations' }).click()
+    const entries = page.getByRole('list', { name: 'Conversations' }).getByRole('listitem')
+    await expect(entries).toHaveCount(2)
+    await entries.last().getByRole('button', { name: resume }).click()
+    await expect(page.locator('.reply .markdown').last()).toContainText(`Fixture reply to: 测试 ${tool}`)
+  })
+}

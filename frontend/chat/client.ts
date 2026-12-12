@@ -105,16 +105,18 @@ export class ChatClient {
     let files = this.sessionFiles.get(key)
     if (!files) {
       const auth = () => ({ token: this.token, base })
+      const link = async (id: string, action: 'view' | 'download') => {
+        const response = await fileRequest(auth(), `/${id}/${action}`, AbortSignal.timeout(30_000), 'POST')
+        return ((await response.json()) as { url: string }).url
+      }
       files = new SessionFiles({
         readFile: (file, signal) => sessionFileBlob(auth(), file, signal),
         listFiles: signal => listSessionFiles(auth(), signal),
         removeFile: async (id, signal) => {
           await fileRequest(auth(), '/' + id, signal, 'DELETE')
         },
-        viewFile: async file => {
-          const response = await fileRequest(auth(), `/${file.id}/view`, AbortSignal.timeout(30_000), 'POST')
-          return ((await response.json()) as { url: string }).url
-        },
+        viewFile: file => link(file.id, 'view'),
+        downloadUrl: file => link(file.id, 'download'),
       })
       this.sessionFiles.set(key, files)
     }

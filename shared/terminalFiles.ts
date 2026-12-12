@@ -21,7 +21,6 @@ export function validFileRead(value: unknown): value is FileRead {
     sessionFileId(request.file) &&
     Number.isSafeInteger(request.offset) &&
     request.offset >= 0 &&
-    request.offset <= maxUploadBytes &&
     request.offset % terminalFileChunk === 0
   )
 }

@@ -1,7 +1,7 @@
 import Type, { type Static } from 'typebox'
 import { Value } from 'typebox/value'
 import previews from '../shared-data/filePreviews.json' with { type: 'json' }
-import { imageMediaTypes } from './images'
+import { imageMediaTypes, maxImageBytes } from './images'
 
 /** Session files are immutable snapshots, owned by one managed session: files
  * its agent published, files sent to it in a message, and files uploaded to it
@@ -18,7 +18,7 @@ export const sessionFileSchema = Type.Object(
     id: Type.String({ pattern: fileIdPattern.source }),
     name: Type.String({ minLength: 1, maxLength: 240, pattern: '^(?!\\.{1,2}$)[^\\u0000-\\u001f\\u007f/\\\\]+$' }),
     createdAt: Type.String(),
-    size: Type.Integer({ minimum: 0, maximum: maxUploadBytes }),
+    size: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
     mediaType: Type.Enum(['application/octet-stream', ...imageMediaTypes]),
     source: Type.Enum(sessionFileSources),
   },
@@ -38,7 +38,8 @@ export function sniffMediaType(prefix: Uint8Array) {
   if (ascii(0, 'RIFF') && ascii(8, 'WEBP')) return 'image/webp'
   return 'application/octet-stream'
 }
-export const previewImage = (file: SessionFile) => (imageMediaTypes as readonly string[]).includes(file.mediaType)
+export const previewImage = (file: SessionFile) =>
+  file.size <= maxImageBytes && (imageMediaTypes as readonly string[]).includes(file.mediaType)
 
 /** How the file viewer shows a file: a raster image by its stored type, a document
  * by its name. The stored type stays the bytes' own; previews never change it. */
@@ -50,8 +51,10 @@ export function previewKind(file: Pick<SessionFile, 'name' | 'mediaType'>): Prev
   return extension && Object.hasOwn(extensions, extension) ? extensions[extension] : null
 }
 /** Text is laid out in the viewer; pages render in the system's web view. */
-export const previewLimit = (kind: Exclude<PreviewKind, 'image'>) =>
-  kind === 'markdown' || kind === 'text' ? previews.maxTextBytes : previews.maxPageBytes
+export function previewLimit(kind: PreviewKind) {
+  if (kind === 'image') return maxImageBytes
+  return kind === 'markdown' || kind === 'text' ? previews.maxTextBytes : previews.maxPageBytes
+}
 
 /** A filename the target store accepts: no directories or control characters. */
 export const sessionFileName = (name: unknown): name is string =>

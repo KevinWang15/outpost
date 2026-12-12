@@ -1,10 +1,12 @@
 import { SessionFileCache } from '../../shared/sessionFileCache'
-import type { SessionFile } from '../../shared/sessionFiles'
+import { previewKind, previewLimit, type SessionFile } from '../../shared/sessionFiles'
 
 interface SessionFileSource {
   readFile(file: SessionFile, signal: AbortSignal): Promise<Blob>
   listFiles(signal: AbortSignal): Promise<SessionFile[]>
   removeFile(id: string, signal: AbortSignal): Promise<void>
+  /** Let the browser stream downloads to disk outside the preview cache. */
+  downloadUrl(file: SessionFile): string | Promise<string>
   /** A short-lived URL a preview frame loads an HTML or PDF file from. */
   viewFile(file: SessionFile): Promise<string>
 }
@@ -22,7 +24,7 @@ export class SessionFiles {
   readonly remove: (id: string, signal: AbortSignal) => Promise<void>
   readonly view: (file: SessionFile) => Promise<string>
 
-  constructor(source: SessionFileSource) {
+  constructor(private readonly source: SessionFileSource) {
     this.originals = new SessionFileCache(source.readFile)
     this.list = source.listFiles
     this.view = file => source.viewFile(file)
@@ -59,20 +61,18 @@ export class SessionFiles {
   }
 
   async read(file: SessionFile) {
+    const kind = previewKind(file)
+    if (!kind || file.size > previewLimit(kind)) throw new Error('This file cannot be previewed.')
     return this.originals.read(file)
   }
 
   async download(file: SessionFile) {
-    const blob = await this.read(file)
-    const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
-    link.href = url
+    link.href = await this.source.downloadUrl(file)
     link.download = file.name
     document.body.append(link)
     link.click()
     link.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 30_000)
-    return true
   }
 
   retain(files: SessionFile[]) {

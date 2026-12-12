@@ -1,14 +1,15 @@
 //! Chat WebSocket (`/api/chat`) and true end-to-end streaming file routes (`/api/chat/files/*`,
 //! `/api/chat/channels/*/files*`) authenticated via `ChatTokens` bearer grants.
 
+use super::sessions::attachment_response;
 use crate::app::{respond, AppState};
 use crate::auth::Owner;
 use crate::error::{ServerError, ServerResult};
-use crate::signed::{encode_rfc5987_filename, ViewedFile};
+use crate::signed::{FileAction, ViewedFile};
 use axum::body::Body;
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -24,6 +25,7 @@ use tokio_util::io::ReaderStream;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/chat", get(chat_ws))
+        .route("/api/chat/downloads/{token}", get(download_chat_file))
         .route(
             "/api/chat/files/{target_id}/{session_id}",
             get(list_chat_session_files)
@@ -35,8 +37,8 @@ pub fn router() -> Router<AppState> {
             get(download_chat_session_file_streaming).delete(delete_chat_session_file),
         )
         .route(
-            "/api/chat/files/{target_id}/{session_id}/{file_id}/view",
-            post(create_chat_session_file_view),
+            "/api/chat/files/{target_id}/{session_id}/{file_id}/{action}",
+            post(create_chat_session_file_link),
         )
         .route(
             "/api/chat/channels/{channel_id}/files",
@@ -49,8 +51,8 @@ pub fn router() -> Router<AppState> {
             get(download_chat_channel_file_streaming),
         )
         .route(
-            "/api/chat/channels/{channel_id}/files/{file_id}/view",
-            post(create_chat_channel_file_view),
+            "/api/chat/channels/{channel_id}/files/{file_id}/{action}",
+            post(create_chat_channel_file_link),
         )
 }
 
@@ -176,53 +178,57 @@ async fn download_chat_session_file_streaming(
         if !is_session_file_id(&file_id) {
             return Err(ServerError::bad_request("Invalid session file ID."));
         }
-        let permit = state.chat_download_limiter.acquire(&owner.user_id)?;
-        let ctx = state.resolve(&owner, &target_id).await?;
-        let (file, mut stream) = state
-            .files
-            .open_read_stream(&ctx, &session_id, &file_id, None)
-            .await?;
-        if !state.desktop.active(&owner) {
-            return Err(ServerError::unauthorized("Sign-in ended. Connect again."));
-        }
-        // Forward through a bounded channel holding the RAII transfer permit until EOF or client drop.
-        let (tx, rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(16);
-        tokio::spawn(async move {
-            let _guard = permit;
-            while let Some(item) = stream.next().await {
-                if tx.send(item).await.is_err() {
-                    break;
-                }
-            }
-        });
-        let mut resp = Response::new(Body::from_stream(
-            tokio_stream::wrappers::ReceiverStream::new(rx),
-        ));
-        *resp.status_mut() = StatusCode::OK;
-        let h = resp.headers_mut();
-        if let Ok(ct) = HeaderValue::from_str(file.media_type.as_str()) {
-            h.insert(header::CONTENT_TYPE, ct);
-        }
-        let cd = format!(
-            "attachment; filename*=UTF-8''{}",
-            encode_rfc5987_filename(&file.name)
-        );
-        if let Ok(v) = HeaderValue::from_str(&cd) {
-            h.insert(header::CONTENT_DISPOSITION, v);
-        }
-        if let Ok(cl) = HeaderValue::from_str(&file.size.to_string()) {
-            h.insert(header::CONTENT_LENGTH, cl);
-        }
-        Ok(resp)
+        stream_chat_file(&state, owner, ViewedFile::Session { target_id, session_id, file_id }).await
     }
     .await;
     respond(&state, res)
 }
 
-async fn create_chat_session_file_view(
+/// The browser cannot set the chat Authorization header on a download. This URL
+/// grants access to one file for a short time and requires an active login.
+async fn download_chat_file(State(state): State<AppState>, Path(token): Path<String>) -> Response {
+    let res = async {
+        let (owner, file) = state
+            .file_views
+            .open(&token, FileAction::Download)
+            .filter(|(owner, _)| state.is_owner_active(owner))
+            .ok_or_else(|| ServerError::unauthorized("This download expired. Download the file again."))?;
+        stream_chat_file(&state, owner, file).await
+    }
+    .await;
+    respond(&state, res)
+}
+
+async fn stream_chat_file(state: &AppState, owner: Owner, file: ViewedFile) -> ServerResult<Response> {
+    match file {
+        ViewedFile::Session { target_id, session_id, file_id } => {
+            let permit = state.chat_download_limiter.acquire(&owner.user_id)?;
+            let ctx = state.resolve(&owner, &target_id).await?;
+            let (file, stream) = state
+                .files
+                .open_read_stream(&ctx, &session_id, &file_id, None)
+                .await?;
+            if !state.is_owner_active(&owner) {
+                return Err(ServerError::unauthorized("Sign-in ended. Connect again."));
+            }
+            // Keep the permit until the body finishes or the browser cancels.
+            let body = Body::from_stream(stream.inspect(move |_| {
+                let _ = &permit;
+            }));
+            Ok(attachment_response(&file, body))
+        }
+        ViewedFile::Channel { channel_id, file_id } => {
+            let (meta, file) = state.chat.open_channel_file(&owner, &channel_id, &file_id).await?;
+            let stream = ReaderStream::with_capacity(file, 64 * 1024);
+            Ok(attachment_response(&meta, Body::from_stream(stream)))
+        }
+    }
+}
+
+async fn create_chat_session_file_link(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Path((target_id, session_id, file_id)): Path<(String, String, String)>,
+    Path((target_id, session_id, file_id, action)): Path<(String, String, String, FileAction)>,
 ) -> Response {
     let res: ServerResult<Response> = async {
         let owner = chat_owner(&state, &headers)?;
@@ -236,6 +242,7 @@ async fn create_chat_session_file_view(
         let url = state.file_views.url(
             &owner,
             &ViewedFile::Session { target_id, session_id, file_id },
+            action,
         );
         Ok(Json(json!({ "url": url })).into_response())
     }
@@ -321,37 +328,16 @@ async fn download_chat_channel_file_streaming(
         if !is_uuid_lower(&channel_id) {
             return Err(ServerError::bad_request("Invalid channel."));
         }
-        let (meta, file) = state
-            .chat
-            .open_channel_file(&owner, &channel_id, &file_id)
-            .await?;
-        let stream = ReaderStream::with_capacity(file, 64 * 1024);
-        let mut resp = Response::new(Body::from_stream(stream));
-        *resp.status_mut() = StatusCode::OK;
-        let h = resp.headers_mut();
-        if let Ok(ct) = HeaderValue::from_str(meta.media_type.as_str()) {
-            h.insert(header::CONTENT_TYPE, ct);
-        }
-        let cd = format!(
-            "attachment; filename*=UTF-8''{}",
-            encode_rfc5987_filename(&meta.name)
-        );
-        if let Ok(v) = HeaderValue::from_str(&cd) {
-            h.insert(header::CONTENT_DISPOSITION, v);
-        }
-        if let Ok(cl) = HeaderValue::from_str(&meta.size.to_string()) {
-            h.insert(header::CONTENT_LENGTH, cl);
-        }
-        Ok(resp)
+        stream_chat_file(&state, owner, ViewedFile::Channel { channel_id, file_id }).await
     }
     .await;
     respond(&state, res)
 }
 
-async fn create_chat_channel_file_view(
+async fn create_chat_channel_file_link(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Path((channel_id, file_id)): Path<(String, String)>,
+    Path((channel_id, file_id, action)): Path<(String, String, FileAction)>,
 ) -> Response {
     let res: ServerResult<Response> = async {
         let owner = chat_owner(&state, &headers)?;
@@ -363,7 +349,7 @@ async fn create_chat_channel_file_view(
         }
         let url = state
             .file_views
-            .url(&owner, &ViewedFile::Channel { channel_id, file_id });
+            .url(&owner, &ViewedFile::Channel { channel_id, file_id }, action);
         Ok(Json(json!({ "url": url })).into_response())
     }
     .await;

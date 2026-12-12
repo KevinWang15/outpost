@@ -2,7 +2,7 @@
 use crate::service::ServiceError;
 pub use outpost_protocol::{
     files::{
-        MAX_IMAGE_BYTES, MAX_SESSION_FILES, MAX_UPLOAD_BYTES, PreviewKind,
+        MAX_IMAGE_BYTES, MAX_SAFE_FILE_SIZE, MAX_SESSION_FILES, MAX_UPLOAD_BYTES, PreviewKind,
         TERMINAL_FILE_CHUNK as FILE_CHUNK, image_problem, is_session_file_id as inline_image_id,
         is_valid_session_file_name as session_file_name,
     },
@@ -224,7 +224,7 @@ pub fn parse_session_file(value: &Value) -> Result<SessionFile, ServiceError> {
     let valid = inline_image_id(&file.id)
         && session_file_name(&file.name)
         && chrono::DateTime::parse_from_rfc3339(&file.created_at).is_ok()
-        && file.size <= MAX_UPLOAD_BYTES
+        && file.size <= MAX_SAFE_FILE_SIZE
         && (file.media_type == "application/octet-stream" || file.previewable())
         && ["published", "received", "uploaded"].contains(&file.source.as_str());
     if valid { Ok(file) } else { Err(invalid()) }

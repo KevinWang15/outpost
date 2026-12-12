@@ -84,9 +84,9 @@ function PagePreview({ file, access, pdf }: { file: SessionFile; access: Session
 function Preview({ file, access }: { file: SessionFile; access: SessionFiles }) {
   const kind = previewKind(file)
   if (!kind) return <Message title="Preview not supported">Download this file to open it in another app.</Message>
-  if (kind === 'image') return <ImagePreview file={file} access={access} />
   if (file.size > previewLimit(kind))
     return <Message title="Too large to preview">Download this file to open it in another app.</Message>
+  if (kind === 'image') return <ImagePreview file={file} access={access} />
   if (kind === 'markdown' || kind === 'text')
     return <TextPreview file={file} access={access} markdown={kind === 'markdown'} />
   return <PagePreview file={file} access={access} pdf={kind === 'pdf'} />

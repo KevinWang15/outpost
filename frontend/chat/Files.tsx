@@ -9,6 +9,7 @@ import { FileThumbnail } from '../files/FileThumbnail'
 import { FileViewer } from '../files/FileViewer'
 import { fileSize, type SessionFiles } from '../files/sessionFiles'
 import { useSessionFiles, type SessionFilesState } from '../files/useSessionFiles'
+import { useShowError } from '../ui/error-context'
 import { FilesContext } from './context'
 
 /** A file where its turn or channel message shows it. */
@@ -23,6 +24,7 @@ export function FileCard({
   removed?: boolean
   onOpen(id: string): void
 }) {
+  const showError = useShowError()
   return (
     <div className={`file-card ${removed ? 'removed' : ''}`}>
       <button
@@ -43,7 +45,7 @@ export function FileCard({
           className="icon-button"
           aria-label={`Download ${file.name}`}
           title="Download"
-          onClick={() => void access.download(file)}
+          onClick={() => void access.download(file).catch(error => showError('Could not download the file', error))}
         >
           <Download size={16} />
         </button>

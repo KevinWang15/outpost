@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { expect, test } from './fixtures'
 import { addClaudeTarget, newSession } from './chat-fixture'
 
@@ -65,6 +66,12 @@ test('Outpost Chat: talk to a session, approve a step, and work with sessions in
   await expect(viewer).toContainText('report.txt')
   await expect(viewer.locator('.file-viewer-text')).toContainText('Fixture file report.txt')
   await viewer.getByRole('button', { name: 'Close viewer' }).click()
+  const report = page.waitForEvent('download')
+  await files.getByRole('button', { name: 'Download report.txt' }).click()
+  const download = await report
+  expect(download.url()).toContain('/api/chat/downloads/')
+  expect(download.suggestedFilename()).toBe('report.txt')
+  expect(await readFile(await download.path(), 'utf8')).toContain('Fixture file report.txt')
   await files.getByRole('button', { name: 'Remove report.txt' }).click()
   await expect(card).toContainText('Removed')
   await files.getByRole('button', { name: 'Close files' }).click()
@@ -119,6 +126,9 @@ test('Outpost Chat: talk to a session, approve a step, and work with sessions in
   await expect(
     page.locator('.channel-message').filter({ hasText: 'draft the notes' }).locator('.file-card'),
   ).toContainText('brief.md')
+  const brief = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Download brief.md' }).first().click()
+  expect(await readFile(await (await brief).path(), 'utf8')).toBe('# Launch brief\n')
   const reply = page
     .locator('.channel-message')
     .filter({ hasText: 'Fixture reply to: the user: writer draft the notes' })
@@ -167,17 +177,17 @@ test('a remembered web terminal shares prompts and replies with the open Chat vi
 test('Fork in Chat is the same New session, filled in, on the source machine', async ({ page }) => {
   await addClaudeTarget(page, 'Fork chat box')
   await page.getByRole('navigation', { name: 'Workspace tools' }).getByRole('link', { name: 'Chat' }).click()
-  await newSession(page, 'Writer', '~/chat-fork-writer', 'Write release notes.')
-  await page.getByRole('button', { name: 'Actions for Writer' }).click()
+  await newSession(page, 'Release writer', '~/chat-fork-writer', 'Write release notes.')
+  await page.getByRole('button', { name: 'Actions for Release writer' }).click()
   await page.getByRole('menuitem', { name: 'Fork', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Fork Writer', exact: true })
-  await expect(dialog.getByLabel('Name')).toHaveValue('Writer (fork)')
+  const dialog = page.getByRole('dialog', { name: 'Fork Release writer', exact: true })
+  await expect(dialog.getByLabel('Name')).toHaveValue('Release writer (fork)')
   await expect(dialog.getByRole('combobox', { name: 'Project directory' })).toHaveValue(/chat-fork-writer$/)
   await expect(dialog.getByLabel(/^Machine/)).toBeDisabled()
   await expect(dialog.getByLabel('Instructions')).toHaveValue('Write release notes.')
   await dialog.getByRole('button', { name: 'Fork session', exact: true }).click()
   await expect(dialog).toBeHidden()
-  await expect(page.getByRole('heading', { name: 'Writer (fork)', level: 1 })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Release writer (fork)', level: 1 })).toBeVisible()
 })
 
 test('a schedule runs once at a chosen time or repeats, and shows when in the sidebar', async ({ page }) => {

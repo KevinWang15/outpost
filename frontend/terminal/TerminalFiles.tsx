@@ -22,20 +22,17 @@ export default function TerminalFiles({
   revision: number
   restoreFocus(): void
 }) {
+  const filesPath = `/targets/${encodeURIComponent(targetId)}/sessions/${encodeURIComponent(sessionId)}/files`
   const access = useMemo(
     () =>
       new SessionFiles({
         readFile: connection.readFile,
         listFiles: connection.listFiles,
         removeFile: connection.removeFile,
-        viewFile: file =>
-          api<{ url: string }>(
-            `/targets/${encodeURIComponent(targetId)}/sessions/${encodeURIComponent(sessionId)}/files/${file.id}/view`,
-            'POST',
-            {},
-          ).then(view => view.url),
+        downloadUrl: file => `/api${filesPath}/${file.id}`,
+        viewFile: file => api<{ url: string }>(`${filesPath}/${file.id}/view`, 'POST', {}).then(view => view.url),
       }),
-    [connection, targetId, sessionId],
+    [connection, filesPath],
   )
   const state = useSessionFiles(access, connected, revision, true)
   const { files, error } = state

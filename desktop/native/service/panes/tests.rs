@@ -586,6 +586,27 @@ async fn previews_and_saves_read_each_file_once() {
 }
 
 #[tokio::test]
+async fn saving_replaces_the_destination_only_after_a_complete_download() {
+    let mut h = Harness::new(Script::default()).await;
+    let pane = h.open().await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("saved.png");
+    std::fs::write(&path, b"original").unwrap();
+
+    // Only the final chunk is short, after the first batch has reached disk.
+    let mut incomplete = file();
+    incomplete["size"] = json!(sample().len() + 1);
+    let save = h.command(pane, "saveFile", json!({"file": incomplete, "path": path}));
+    assert_eq!(save.await.unwrap().unwrap_err().message, "The session sent an incomplete file.");
+    assert_eq!(std::fs::read(&path).unwrap(), b"original");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+
+    h.command(pane, "saveFile", json!({"file": file(), "path": path})).await.unwrap().unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), sample());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[tokio::test]
 async fn a_pasted_image_is_uploaded_then_pasted() {
     let mut h = Harness::new(Script::default()).await;
     let pane = h.open().await;

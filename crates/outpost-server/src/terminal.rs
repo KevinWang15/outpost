@@ -37,6 +37,72 @@ use uuid::Uuid;
 
 const HIGH_WATER_BYTES: usize = 256 * 1024;
 const MAX_CONNECTIONS_PER_USER: usize = 16;
+const CHUNK_BASE64_LEN: usize = 4 * TERMINAL_FILE_CHUNK.div_ceil(3);
+
+struct PendingTransfer {
+    kind: &'static str,
+    continuation_window: Option<Instant>,
+}
+
+/// The terminal input and control budget is shared by text and binary frames.
+struct InputWindow {
+    until: Instant,
+    messages: u32,
+    bytes: usize,
+}
+
+impl InputWindow {
+    fn new(now: Instant) -> Self {
+        Self { until: now + Duration::from_secs(1), messages: 0, bytes: 0 }
+    }
+
+    fn allow_message(&mut self, now: Instant) -> bool {
+        if now >= self.until {
+            *self = Self::new(now);
+        }
+        self.messages += 1;
+        self.messages <= 300
+    }
+
+    fn allow_input(&mut self, bytes: usize) -> bool {
+        self.bytes = self.bytes.saturating_add(bytes);
+        self.bytes <= 1024 * 1024
+    }
+
+    // The first request always counts. A large transfer can then take thousands
+    // of chunks, already paced by the outstanding request limit.
+    fn start_transfer(&self, message: &ClientMessage) -> PendingTransfer {
+        let (kind, continuation) = match message {
+            ClientMessage::FileRead { offset, .. } => ("file-read", *offset > 0),
+            ClientMessage::InlineImageRead { offset, .. } => ("image-read", *offset > 0),
+            ClientMessage::FileWrite { offset, chunk, .. } => {
+                ("file-write", *offset > 0 && chunk.len() == CHUNK_BASE64_LEN)
+            }
+            ClientMessage::ImageWrite { offset, chunk, .. } => {
+                ("image-write", *offset > 0 && chunk.len() == CHUNK_BASE64_LEN)
+            }
+            ClientMessage::FileList { .. } => ("file-list", false),
+            ClientMessage::FileRemove { .. } => ("file-remove", false),
+            ClientMessage::ImagePaste { .. } => ("image-paste", false),
+            ClientMessage::FileCommit { .. } => ("file-commit", false),
+            ClientMessage::FileCancel { .. } => ("file-cancel", false),
+            _ => unreachable!("only attachment requests are tracked"),
+        };
+        PendingTransfer { kind, continuation_window: continuation.then_some(self.until) }
+    }
+
+    fn finish_transfer(&mut self, request: PendingTransfer, ok: bool, chunk: Option<&str>) {
+        // Only refund a successful full chunk from this window. Writes carry
+        // the bytes in the request, reads in the reply.
+        let read = matches!(request.kind, "file-read" | "image-read");
+        if ok
+            && request.continuation_window == Some(self.until)
+            && (!read || chunk.is_some_and(|s| s.len() == CHUNK_BASE64_LEN))
+        {
+            self.messages -= 1;
+        }
+    }
+}
 
 const CLOSED_ENDED: &str =
     "The coding tool exited. Connect again to start it in the same conversation.";
@@ -326,12 +392,10 @@ impl TerminalBroker {
         let mut last_output_progress = Instant::now();
         let mut pending_frames: Vec<Bytes> = Vec::new();
         let mut pending_bytes: usize = 0;
-        let mut transfers: HashMap<String, &'static str> = HashMap::new();
+        let mut transfers: HashMap<String, PendingTransfer> = HashMap::new();
         let mut sig_count: u32 = 0;
         let mut sig_until = Instant::now();
-        let mut win_msgs: u32 = 0;
-        let mut win_bytes: usize = 0;
-        let mut win_until = Instant::now();
+        let mut input = InputWindow::new(Instant::now());
         let mut probe: Option<(String, Instant)> = None;
         let mut alive = true;
         let mut attach_deadline = Instant::now() + Duration::from_millis(ATTACH_TIMEOUT_MS);
@@ -595,7 +659,8 @@ impl TerminalBroker {
                                             }
                                             continue;
                                         }
-                                        let transfer = transfers.remove(id);
+                                        let pending = transfers.remove(id);
+                                        let transfer = pending.as_ref().map(|request| request.kind);
                                         let msg = obj.get("message").and_then(Value::as_str).map(str::to_owned);
                                         let files = if transfer == Some("file-list") {
                                             obj.get("files")
@@ -605,15 +670,17 @@ impl TerminalBroker {
                                         } else {
                                             None
                                         };
-                                        let max_chunk_b64 = 4 * TERMINAL_FILE_CHUNK.div_ceil(3);
                                         let chunk = if matches!(transfer, Some("file-read" | "image-read")) {
                                             obj.get("chunk")
                                                 .and_then(Value::as_str)
-                                                .filter(|s| s.len() <= max_chunk_b64)
+                                                .filter(|s| s.len() <= CHUNK_BASE64_LEN)
                                                 .map(str::to_owned)
                                         } else {
                                             None
                                         };
+                                        if let Some(request) = pending {
+                                            input.finish_transfer(request, ok, chunk.as_deref());
+                                        }
                                         let (size, mime) = if transfer == Some("image-read") {
                                             let sz = obj.get("size").and_then(Value::as_u64);
                                             let m = obj
@@ -751,15 +818,10 @@ impl TerminalBroker {
                             break 'main;
                         }
                         Message::Binary(data) => {
-                            let now = Instant::now();
-                            if win_until <= now {
-                                win_msgs = 0;
-                                win_bytes = 0;
-                                win_until = now + Duration::from_secs(1);
-                            }
-                            win_msgs += 1;
-                            win_bytes = win_bytes.saturating_add(data.len());
-                            if win_msgs > 300 || data.len() > MAX_INPUT_MESSAGE_BYTES || win_bytes > 1024 * 1024 {
+                            if !input.allow_message(Instant::now())
+                                || data.len() > MAX_INPUT_MESSAGE_BYTES
+                                || !input.allow_input(data.len())
+                            {
                                 let _ = ws_tx.send(Message::Close(Some(CloseFrame { code: 1008, reason: "Input rate exceeded".into() }))).await;
                                 break 'main;
                             }
@@ -776,14 +838,7 @@ impl TerminalBroker {
                             }
                         }
                         Message::Text(text) => {
-                            let now = Instant::now();
-                            if win_until <= now {
-                                win_msgs = 0;
-                                win_bytes = 0;
-                                win_until = now + Duration::from_secs(1);
-                            }
-                            win_msgs += 1;
-                            if win_msgs > 300 {
+                            if !input.allow_message(Instant::now()) {
                                 let _ = ws_tx.send(Message::Close(Some(CloseFrame { code: 1008, reason: "Message rate exceeded".into() }))).await;
                                 break 'main;
                             }
@@ -838,8 +893,7 @@ impl TerminalBroker {
                                     }
                                 }
                                 ClientMessage::Send { id, data } | ClientMessage::Paste { id, data } => {
-                                    win_bytes = win_bytes.saturating_add(data.len());
-                                    if win_bytes > 1024 * 1024 {
+                                    if !input.allow_input(data.len()) {
                                         let _ = ws_tx.send(Message::Close(Some(CloseFrame { code: 1008, reason: "Input rate exceeded".into() }))).await;
                                         break 'main;
                                     }
@@ -893,19 +947,7 @@ impl TerminalBroker {
                                         }
                                         continue;
                                     }
-                                    let kind_tag = match &client_msg {
-                                        ClientMessage::FileList { .. } => "file-list",
-                                        ClientMessage::FileRemove { .. } => "file-remove",
-                                        ClientMessage::FileRead { .. } => "file-read",
-                                        ClientMessage::InlineImageRead { .. } => "image-read",
-                                        ClientMessage::ImageWrite { .. } => "image-write",
-                                        ClientMessage::ImagePaste { .. } => "image-paste",
-                                        ClientMessage::FileWrite { .. } => "file-write",
-                                        ClientMessage::FileCommit { .. } => "file-commit",
-                                        ClientMessage::FileCancel { .. } => "file-cancel",
-                                        _ => "",
-                                    };
-                                    transfers.insert(id.clone(), kind_tag);
+                                    transfers.insert(id.clone(), input.start_transfer(&client_msg));
                                     if let Ok(f) = encode_control(&client_msg) {
                                         stream_wr.try_write(&f);
                                     }
@@ -1060,4 +1102,78 @@ async fn send_close_split(
     let _ = ws_tx
         .send(Message::Close(Some(CloseFrame { code: 1000, reason: r.into() })))
         .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read_at(offset: u64) -> ClientMessage {
+        ClientMessage::FileRead { id: "read".into(), file: "a".repeat(32), offset }
+    }
+
+    #[test]
+    fn file_read_offsets_are_independent_of_upload_limits() {
+        let last = (10u64 << 30) - TERMINAL_FILE_CHUNK as u64;
+        assert!(read_at(last).validate().is_ok());
+        assert!(read_at(last + 1).validate().is_err());
+        assert!(read_at(1 << 53).validate().is_err());
+    }
+
+    #[test]
+    fn fast_download_and_upload_leave_room_for_terminal_input() {
+        let now = Instant::now();
+        let mut input = InputWindow::new(now);
+        let chunk = "A".repeat(CHUNK_BASE64_LEN);
+        let step = TERMINAL_FILE_CHUNK as u64;
+        for i in 0..400 {
+            assert!(input.allow_message(now));
+            let request = input.start_transfer(&read_at(i * step));
+            input.finish_transfer(request, true, Some(&chunk));
+
+            assert!(input.allow_message(now));
+            let request = input.start_transfer(&ClientMessage::FileWrite {
+                id: "write".into(),
+                transfer: "upload".into(),
+                name: "sample.bin".into(),
+                size: 400 * step,
+                offset: i * step,
+                chunk: chunk.clone(),
+            });
+            input.finish_transfer(request, true, None);
+        }
+        assert_eq!(input.messages, 2);
+        assert!(input.allow_message(now));
+        assert!(input.allow_input(1));
+    }
+
+    #[test]
+    fn failed_short_or_late_reads_do_not_replenish_the_message_budget() {
+        let now = Instant::now();
+        let mut input = InputWindow::new(now);
+        let read = read_at(TERMINAL_FILE_CHUNK as u64);
+        let chunk = "A".repeat(CHUNK_BASE64_LEN);
+        assert!(input.allow_message(now));
+        let late = input.start_transfer(&read);
+        let next = now + Duration::from_secs(1);
+        for (ok, result) in [
+            (false, Some(chunk.as_str())),
+            (true, None),
+            (true, Some("")),
+            (true, Some("AA==")),
+        ] {
+            assert!(input.allow_message(next));
+            let request = input.start_transfer(&read);
+            input.finish_transfer(request, ok, result);
+        }
+        input.finish_transfer(late, true, Some(&chunk));
+        for _ in 4..300 {
+            assert!(input.allow_message(next));
+        }
+        assert!(!input.allow_message(next));
+        assert!(input.allow_input(1024 * 1024));
+        assert!(!input.allow_input(1));
+        assert!(input.allow_message(next + Duration::from_secs(1)));
+        assert!(input.allow_input(1));
+    }
 }

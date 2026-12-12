@@ -9,6 +9,9 @@ use std::sync::OnceLock;
 pub const MAX_SESSION_FILE_BYTES: u64 = 256 * 1024 * 1024;
 /// Streaming terminal upload limit (512 MiB).
 pub const MAX_UPLOAD_BYTES: u64 = 512 * 1024 * 1024;
+/// Sizes and offsets must round-trip through JSON numbers in web clients.
+/// Upload limits apply when storing a file, not when reading one.
+pub const MAX_SAFE_FILE_SIZE: u64 = (1 << 53) - 1;
 /// Maximum stored files per managed session.
 pub const MAX_SESSION_FILES: usize = 100;
 /// Maximum raw image paste size (16 MiB).
@@ -124,7 +127,7 @@ impl SessionFile {
         if !is_valid_session_file_name(&self.name) {
             return Err("Invalid session file name.");
         }
-        if self.size > MAX_UPLOAD_BYTES {
+        if self.size > MAX_SAFE_FILE_SIZE {
             return Err("Session file exceeds size limit.");
         }
         if self.created_at.is_empty() || self.created_at.len() > 80 {

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
+import { parseSessionFile, previewImage } from '../../shared/sessionFiles'
+import { terminalFileChunk, validFileRead } from '../../shared/terminalFiles'
 import { TerminalSocket } from '../../shared/terminal/socket'
 import type { TerminalState } from '../../shared/terminal/connection'
 import type { ServerMessage } from '../../shared/protocol'
@@ -539,6 +541,18 @@ const storedFile = {
   mediaType: 'application/octet-stream' as const,
   source: 'uploaded' as const,
 }
+test('reading a stored file is independent of the upload size limit', () => {
+  const size = 10 * 1024 ** 3
+  const file = parseSessionFile({ ...storedFile, size, mediaType: 'image/png' })
+  assert.equal(file.size, size)
+  assert.equal(previewImage(file), false)
+  const read = { type: 'file-read', id: 'read', file: file.id, offset: size - terminalFileChunk }
+  assert.equal(validFileRead(read), true)
+  assert.equal(validFileRead({ ...read, offset: size - 1 }), false)
+  assert.equal(validFileRead({ ...read, offset: 2 ** 53 }), false)
+  assert.throws(() => parseSessionFile({ ...storedFile, size: 2 ** 53 }))
+})
+
 const turn = () => new Promise<void>(resolve => setImmediate(resolve))
 
 test('an upload sends its chunks in order, four at a time, then stores the file and answers with its path', async t => {

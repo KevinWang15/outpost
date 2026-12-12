@@ -24,7 +24,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// Why work stopped when nobody gave a reason, as an `AbortSignal` says it.
 pub const ABORTED: &str = "This operation was aborted";
@@ -36,7 +36,7 @@ const RECONNECTED: &str = "The terminal reconnected during the upload. Upload th
 const READ_LANES: usize = 3;
 /// Uploads keep this many chunks in flight, within the server's eight requests.
 const UPLOAD_WINDOW: usize = 4;
-/// Files read for previews and saves are kept up to this many bytes.
+/// Total bytes retained for previews.
 const CACHE_LIMIT: usize = 64 * 1024 * 1024;
 
 /// A way to stop work that checks it between steps, with the reason it stopped.
@@ -66,12 +66,21 @@ struct Entry {
     bytes: usize,
 }
 
+#[derive(Default)]
 struct CacheState {
     /// Least recently used first.
     entries: Vec<Entry>,
-    /// The last read: reads go one after another.
-    tail: Shared<futures_util::future::BoxFuture<'static, ()>>,
     serial: u64,
+}
+
+impl CacheState {
+    fn cached(&mut self, id: &str) -> Option<Load> {
+        let index = self.entries.iter().position(|entry| entry.id == id)?;
+        let entry = self.entries.remove(index);
+        let load = entry.load.clone();
+        self.entries.push(entry);
+        Some(load)
+    }
 }
 
 /// A connection's bounded cache of its session's files, which never change. Reads
@@ -80,12 +89,13 @@ struct CacheState {
 pub struct FileCache {
     link: Link,
     state: Mutex<CacheState>,
+    // Previews and saves share the machine's limited read lanes.
+    reads: tokio::sync::Mutex<()>,
 }
 
 impl FileCache {
     pub fn new(link: Link) -> Arc<Self> {
-        let tail = futures_util::future::ready(()).boxed().shared();
-        Arc::new(Self { link, state: Mutex::new(CacheState { entries: Vec::new(), tail, serial: 0 }) })
+        Arc::new(Self { link, state: Mutex::default(), reads: tokio::sync::Mutex::default() })
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, CacheState> {
@@ -94,26 +104,21 @@ impl FileCache {
 
     pub fn read(self: &Arc<Self>, file: SessionFile) -> Load {
         let mut state = self.state();
-        if let Some(index) = state.entries.iter().position(|entry| entry.id == file.id) {
-            let entry = state.entries.remove(index);
-            let load = entry.load.clone();
-            state.entries.push(entry);
+        if let Some(load) = state.cached(&file.id) {
             return load;
         }
         state.serial += 1;
         let serial = state.serial;
         let abort = Abort::default();
-        let previous = state.tail.clone();
         let (cache, id) = (self.clone(), file.id.clone());
         let task = tokio::spawn({
             let abort = abort.clone();
             async move {
-                previous.await;
+                let _reading = cache.reads.lock().await;
                 let read = async {
                     abort.check()?;
-                    // Each request times out on its own: a download that makes progress
-                    // may take longer than one request.
-                    let bytes = read_file(&cache.link, &file, &abort).await?;
+                    let mut bytes = Vec::new();
+                    read_file(&cache.link, &file, &abort, &mut bytes).await?;
                     abort.check()?;
                     Ok(bytes)
                 };
@@ -123,7 +128,6 @@ impl FileCache {
         });
         let load =
             async move { task.await.unwrap_or_else(|_| Err(ServiceError::new(ABORTED))) }.boxed().shared();
-        state.tail = load.clone().map(drop).boxed().shared();
         state.entries.push(Entry { id, serial, abort, load: load.clone(), bytes: 0 });
         load
     }
@@ -194,39 +198,41 @@ fn decode(chunk: Option<&String>, bytes: usize) -> Option<Vec<u8>> {
     STANDARD.decode(chunk).ok().filter(|decoded| decoded.len() == bytes)
 }
 
-/// A session file's bytes, a few chunks at a time, reporting progress.
-async fn read_file(link: &Link, file: &SessionFile, abort: &Abort) -> Result<Vec<u8>, ServiceError> {
+/// Requests time out individually. Only one batch is buffered, even on a slow disk.
+async fn read_file(
+    link: &Link,
+    file: &SessionFile,
+    abort: &Abort,
+    output: &mut (impl AsyncWrite + Unpin),
+) -> Result<(), ServiceError> {
     let attempt = link
         .attempt()
         .await
         .ok_or_else(|| ServiceError::new("Connect the terminal before downloading a file."))?;
     let guard = Some(Guard { attempt, error: CHANGED });
-    let chunks: Vec<_> = chunks(file.size).collect();
-    let received = std::sync::atomic::AtomicU64::new(0);
-    let mut parts = Vec::with_capacity(chunks.len());
-    for batch in chunks.chunks(READ_LANES) {
+    let mut chunks = chunks(file.size).peekable();
+    let mut received = 0u64;
+    while chunks.peek().is_some() {
         // Wait for the whole batch, so a failed read leaves no request behind.
-        let reads = batch.iter().map(|&(offset, length)| {
-            let received = &received;
-            async move {
-                abort.check()?;
-                let message = json!({ "type": "file-read", "file": file.id, "offset": offset });
-                let reply = link.request(message, guard, REQUEST_TIMEOUT).await?;
-                abort.check()?;
-                let reply = reply.check("Could not read the session file.")?;
-                let bytes = decode(reply.chunk.as_ref(), length)
-                    .ok_or_else(|| ServiceError::new("The session sent an incomplete file."))?;
-                let total =
-                    received.fetch_add(length as u64, std::sync::atomic::Ordering::SeqCst) + length as u64;
-                link.emit_if_current("fileProgress", json!({ "id": file.id, "received": total }));
-                Ok::<_, ServiceError>(bytes)
-            }
+        let reads = chunks.by_ref().take(READ_LANES).map(|(offset, length)| async move {
+            abort.check()?;
+            let message = json!({ "type": "file-read", "file": file.id, "offset": offset });
+            let reply = link.request(message, guard, REQUEST_TIMEOUT).await?;
+            abort.check()?;
+            let reply = reply.check("Could not read the session file.")?;
+            decode(reply.chunk.as_ref(), length)
+                .ok_or_else(|| ServiceError::new("The session sent an incomplete file."))
         });
+        // join_all preserves offset order even when the replies arrive out of order.
         for read in join_all(reads).await {
-            parts.extend(read?);
+            let bytes = read?;
+            output.write_all(&bytes).await?;
+            received += bytes.len() as u64;
+            link.emit_if_current("fileProgress", json!({ "id": file.id, "received": received }));
         }
     }
-    Ok(parts)
+    output.flush().await?;
+    Ok(())
 }
 
 /// The session's files (`listFiles`), from the answer to a `file-list` request.
@@ -304,10 +310,23 @@ pub fn save(link: Link, cache: &Arc<FileCache>, file: Value, path: String) -> Wo
         Ok(file) => file,
         Err(error) => return Box::pin(std::future::ready(Err(error))),
     };
-    let read = cache.read(file);
+    let preview = cache.state().cached(&file.id);
+    let cache = cache.clone();
     Box::pin(async move {
-        let bytes = read.await?;
-        tokio::fs::write(&path, &*bytes).await?;
+        // Keep the destination intact on disconnect, a bad chunk or a full disk.
+        let destination = Path::new(&path);
+        let dir = destination.parent().unwrap_or_else(|| Path::new("."));
+        let (writer, temporary) = tempfile::NamedTempFile::new_in(dir)?.into_parts();
+        let mut output = tokio::fs::File::from_std(writer);
+        if let Some(preview) = preview {
+            output.write_all(preview.await?.as_slice()).await?;
+            output.flush().await?;
+        } else {
+            let _reading = cache.reads.lock().await;
+            read_file(&link, &file, &Abort::default(), &mut output).await?;
+        }
+        drop(output);
+        temporary.persist(destination).map_err(|err| err.error)?;
         link.events.emit_always("fileSaved", json!({ "path": path }));
         Ok(())
     })

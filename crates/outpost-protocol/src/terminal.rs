@@ -9,7 +9,7 @@
 use crate::activity::SessionActivity;
 use crate::files::{
     image_problem, is_session_file_id, is_valid_session_file_name, SessionFile, MAX_IMAGE_BYTES,
-    MAX_UPLOAD_BYTES, TERMINAL_FILE_CHUNK,
+    MAX_SAFE_FILE_SIZE, MAX_UPLOAD_BYTES, TERMINAL_FILE_CHUNK,
 };
 use crate::harness::HarnessId;
 use crate::validate::{is_hex_lower, is_key_id};
@@ -253,7 +253,7 @@ impl ClientMessage {
             Self::FileRead { id, file, offset } => {
                 if !is_key_id(id)
                     || !is_session_file_id(file)
-                    || *offset > MAX_UPLOAD_BYTES
+                    || *offset > MAX_SAFE_FILE_SIZE
                     || *offset % TERMINAL_FILE_CHUNK as u64 != 0
                 {
                     return Err("Invalid file-read request.");

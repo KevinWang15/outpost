@@ -389,6 +389,12 @@ test('an uploaded page and Markdown file preview in the session file viewer', as
       '<script>try { localStorage.length; storage.textContent = "readable" } catch { storage.textContent = "isolated" }</script>',
   )
   await page.getByRole('button', { name: 'Session files (2)' }).click()
+  const save = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Download notes.md' }).click()
+  const download = await save
+  expect(download.url()).toContain('/api/targets/')
+  expect(download.suggestedFilename()).toBe('notes.md')
+  expect(await readFile(await download.path(), 'utf8')).toBe('# Release notes\n\n- **Faster** previews\n')
   await page.getByTitle('View notes.md').click()
   const viewer = page.getByRole('dialog', { name: 'Session file viewer' })
   await expect(viewer.getByRole('heading', { name: 'Release notes' })).toBeVisible()

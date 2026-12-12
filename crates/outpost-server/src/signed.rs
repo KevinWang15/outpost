@@ -227,7 +227,7 @@ impl ConnectTokens {
 }
 
 // ------------------------------------------------------------------------------------------------
-// FileViews (signed preview URLs for sandboxed HTML & inline PDF frames)
+// Signed links for previews and browser downloads
 // ------------------------------------------------------------------------------------------------
 
 const VIEW_LIFETIME_MS: i64 = 10 * 60_000;
@@ -240,17 +240,34 @@ pub enum ViewedFile {
     Channel { channel_id: String, file_id: String },
 }
 
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FileAction {
+    View,
+    Download,
+}
+
 pub struct FileViews {
-    signer: Signer,
+    previews: Signer,
+    downloads: Signer,
 }
 
 impl FileViews {
     pub fn new(secret: impl Into<String>) -> Self {
-        Self { signer: Signer::new(secret, "outpost-file-view", 2048) }
+        let secret = secret.into();
+        Self {
+            previews: Signer::new(secret.clone(), "outpost-file-view", 2048),
+            downloads: Signer::new(secret, "outpost-file-download", 2048),
+        }
     }
 
-    pub fn url(&self, owner: &Owner, file: &ViewedFile) -> String {
-        let expires = now_ms() + VIEW_LIFETIME_MS;
+    pub fn url(&self, owner: &Owner, file: &ViewedFile, action: FileAction) -> String {
+        // Downloads only need time to start. A preview URL must never authorize a download.
+        let (signer, path, lifetime) = match action {
+            FileAction::View => (&self.previews, "/api/file-views", VIEW_LIFETIME_MS),
+            FileAction::Download => (&self.downloads, "/api/chat/downloads", 60_000),
+        };
+        let expires = now_ms() + lifetime;
         let payload = match file {
             ViewedFile::Session { target_id, session_id, file_id } => json!({
                 "v": 1,
@@ -270,11 +287,14 @@ impl FileViews {
                 "e": expires,
             }),
         };
-        format!("/api/file-views/{}", self.signer.seal(&payload))
+        format!("{path}/{}", signer.seal(&payload))
     }
 
-    pub fn open(&self, token: &str) -> Option<(Owner, ViewedFile)> {
-        let p = self.signer.open(token)?;
+    pub fn open(&self, token: &str, action: FileAction) -> Option<(Owner, ViewedFile)> {
+        let p = match action {
+            FileAction::View => self.previews.open(token)?,
+            FileAction::Download => self.downloads.open(token)?,
+        };
         if p.get("v").and_then(Value::as_u64) != Some(1) {
             return None;
         }
@@ -393,6 +413,22 @@ mod tests {
         assert!(tokens.redeem(&res, None).is_some());
         assert!(tokens.redeem(&res, None).is_some(), "resume token is reusable");
         assert!(tokens.redeem(&res, Some(&grant)).is_none(), "activate requires launch token");
+    }
+
+    #[test]
+    fn file_links_only_authorize_the_intended_action_and_file() {
+        let links = FileViews::new("test-secret");
+        let owner = Owner::local();
+        let file = ViewedFile::Channel { channel_id: "channel".into(), file_id: "f".repeat(32) };
+        for (action, other) in [
+            (FileAction::View, FileAction::Download),
+            (FileAction::Download, FileAction::View),
+        ] {
+            let url = links.url(&owner, &file, action);
+            let token = url.rsplit('/').next().unwrap();
+            assert_eq!(links.open(token, action), Some((owner.clone(), file.clone())));
+            assert!(links.open(token, other).is_none());
+        }
     }
 
     #[test]

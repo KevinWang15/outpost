@@ -6,7 +6,7 @@ use crate::error::{ServerError, ServerResult};
 use crate::sessions::{
     describe_session_changes, issue_terminal_launch, log_session_created, session_creation_key,
 };
-use crate::signed::{build_file_view_response, encode_rfc5987_filename, ViewedFile};
+use crate::signed::{build_file_view_response, encode_rfc5987_filename, FileAction, ViewedFile};
 use crate::terminal::TerminalQuery;
 use axum::body::Body;
 use axum::extract::ws::WebSocketUpgrade;
@@ -67,7 +67,7 @@ pub fn router() -> Router<AppState> {
             get(get_session_todo_route).put(put_session_todo_route),
         )
         .route("/api/targets/{target_id}/directories", get(list_directories))
-        // Streaming session files (zero-buffering 256 MiB upload & download!) + preview views
+        // Streaming session files and bounded previews
         .route(
             "/api/targets/{target_id}/sessions/{session_id}/files",
             get(list_session_files)
@@ -612,23 +612,27 @@ async fn download_session_file_streaming(
             .files
             .open_read_stream(&ctx, &session_id, &file_id, None)
             .await?;
-        let mut resp = Response::new(Body::from_stream(stream));
-        let encoded = encode_rfc5987_filename(&file.name);
-        resp.headers_mut().insert(
-            header::CONTENT_TYPE,
-            HeaderValue::from_str(file.media_type.as_str())
-                .unwrap_or(HeaderValue::from_static("application/octet-stream")),
-        );
-        if let Ok(v) = HeaderValue::from_str(&file.size.to_string()) {
-            resp.headers_mut().insert(header::CONTENT_LENGTH, v);
-        }
-        if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename*=UTF-8''{encoded}")) {
-            resp.headers_mut().insert(header::CONTENT_DISPOSITION, v);
-        }
-        Ok(resp)
+        Ok(attachment_response(&file, Body::from_stream(stream)))
     }
     .await;
     respond(&state, res)
+}
+
+pub(super) fn attachment_response(file: &SessionFile, body: Body) -> Response {
+    let mut resp = Response::new(body);
+    let encoded = encode_rfc5987_filename(&file.name);
+    resp.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(file.media_type.as_str())
+            .unwrap_or(HeaderValue::from_static("application/octet-stream")),
+    );
+    if let Ok(v) = HeaderValue::from_str(&file.size.to_string()) {
+        resp.headers_mut().insert(header::CONTENT_LENGTH, v);
+    }
+    if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename*=UTF-8''{encoded}")) {
+        resp.headers_mut().insert(header::CONTENT_DISPOSITION, v);
+    }
+    resp
 }
 
 async fn remove_session_file(
@@ -667,6 +671,7 @@ async fn create_file_view_url(
         let url = state.file_views.url(
             &ctx.owner,
             &ViewedFile::Session { target_id, session_id, file_id },
+            FileAction::View,
         );
         Ok(Json(json!({ "url": url })))
     }
@@ -679,7 +684,7 @@ async fn serve_file_view(
     Path(token): Path<String>,
 ) -> Response {
     let res: ServerResult<Response> = async {
-        let Some((owner, viewed)) = state.file_views.open(&token) else {
+        let Some((owner, viewed)) = state.file_views.open(&token, FileAction::View) else {
             return Err(ServerError::unauthorized(
                 "This preview expired. Open the file again.",
             ));

@@ -1,4 +1,4 @@
-import { maxSessionFileBytes, maxSessionFiles, parseSessionFile, type SessionFile } from '../../shared/sessionFiles'
+import { maxSessionFiles, parseSessionFile, type SessionFile } from '../../shared/sessionFiles'
 
 interface SessionFileAuthorization {
   token: string
@@ -54,7 +54,7 @@ export async function sessionFileBlob(
       const { value, done } = await reader.read()
       if (done) break
       size += value.length
-      if (size > file.size || size > maxSessionFileBytes) throw new Error('File exceeds its declared size.')
+      if (size > file.size) throw new Error('File exceeds its declared size.')
       chunks.push(value)
     }
     if (size !== file.size) throw new Error('File transfer was incomplete. Try again.')

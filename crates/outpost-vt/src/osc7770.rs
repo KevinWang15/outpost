@@ -1,8 +1,8 @@
 //! Private OSC 7770 byte-stream scanner (`open-session` and interactive SSH bridge).
 
 use outpost_protocol::osc::{
-    parse_open_session_osc_data, parse_ssh_remote_payload, OpenSessionRequest, SshRemoteMessage,
-    MAX_SSH_BRIDGE_PAYLOAD_BYTES,
+    parse_local_job_osc_data, parse_open_session_osc_data, parse_ssh_remote_payload,
+    OpenSessionRequest, SshRemoteMessage, MAX_SSH_BRIDGE_PAYLOAD_BYTES,
 };
 
 const MAX_OSC_7770_PAYLOAD_BYTES: usize = MAX_SSH_BRIDGE_PAYLOAD_BYTES;
@@ -13,6 +13,7 @@ const OSC_7770_HEADER: &[u8] = b"7770;";
 pub enum Osc7770Event {
     OpenSession(OpenSessionRequest),
     SshBridge(SshRemoteMessage),
+    LocalJob(Option<String>),
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -74,6 +75,8 @@ impl Osc7770Scanner {
         {
             if let Some(req) = parse_open_session_osc_data(text) {
                 found.push(Osc7770Event::OpenSession(req));
+            } else if let Some(job) = parse_local_job_osc_data(text) {
+                found.push(Osc7770Event::LocalJob(job));
             } else if self.ssh_bridge_enabled
                 && let Some(msg) = parse_ssh_remote_payload(text)
             {
@@ -241,6 +244,8 @@ mod tests {
             clipboard: true,
         };
         stream.extend_from_slice(encode_ssh_bridge_osc(&ssh_msg, true).as_bytes());
+        stream.extend_from_slice(b"\x1b]7770;outpost;job;ssh root@10.9.185.84\x07");
+        stream.extend_from_slice(b"\x1b]7770;outpost;job;\x07");
         stream.extend_from_slice(b"after");
 
         let mut out = Vec::new();
@@ -269,6 +274,8 @@ mod tests {
                     hostname: Some("devbox".into()),
                 }),
                 Osc7770Event::SshBridge(ssh_msg),
+                Osc7770Event::LocalJob(Some("ssh root@10.9.185.84".into())),
+                Osc7770Event::LocalJob(None),
             ]
         );
     }

@@ -27,17 +27,24 @@ function ssh {
     command ssh "$@"
     return $?
   fi
-  local __dest="" __skip=0 __opt_o=0 __passthrough=0 __arg __ch __rest
+  local __dest="" __user="" __skip=0 __opt_o=0 __opt_l=0 __passthrough=0 __no_job=0 __arg __ch __rest
   for __arg in "$@"; do
     if [ "$__skip" -eq 1 ]; then
       if [ "$__opt_o" -eq 1 ]; then
         case "$__arg" in
-          [Rr][Ee][Mm][Oo][Tt][Ee][Cc][Oo][Mm][Mm][Aa][Nn][Dd]*|[Rr][Ee][Qq][Uu][Ee][Ss][Tt][Tt][Tt][Yy]=[Nn][Oo])
+          [Rr][Ee][Mm][Oo][Tt][Ee][Cc][Oo][Mm][Mm][Aa][Nn][Dd]*)
             __passthrough=1
+            ;;
+          [Rr][Ee][Qq][Uu][Ee][Ss][Tt][Tt][Tt][Yy]=[Nn][Oo])
+            __passthrough=1
+            __no_job=1
             break
             ;;
         esac
         __opt_o=0
+      elif [ "$__opt_l" -eq 1 ]; then
+        __user="$__arg"
+        __opt_l=0
       fi
       __skip=0
       continue
@@ -59,7 +66,17 @@ function ssh {
           case "$__ch" in
             G|N|O|T|V|W|f|M|s)
               __passthrough=1
+              __no_job=1
               break 2
+              ;;
+            l)
+              if [ -z "$__rest" ]; then
+                __skip=1
+                __opt_l=1
+              else
+                __user="$__rest"
+              fi
+              break
               ;;
             o)
               if [ -z "$__rest" ]; then
@@ -67,15 +84,19 @@ function ssh {
                 __opt_o=1
               else
                 case "$__rest" in
-                  [Rr][Ee][Mm][Oo][Tt][Ee][Cc][Oo][Mm][Mm][Aa][Nn][Dd]*|[Rr][Ee][Qq][Uu][Ee][Ss][Tt][Tt][Tt][Yy]=[Nn][Oo])
+                  [Rr][Ee][Mm][Oo][Tt][Ee][Cc][Oo][Mm][Mm][Aa][Nn][Dd]*)
                     __passthrough=1
+                    ;;
+                  [Rr][Ee][Qq][Uu][Ee][Ss][Tt][Tt][Tt][Yy]=[Nn][Oo])
+                    __passthrough=1
+                    __no_job=1
                     break 2
                     ;;
                 esac
               fi
               break
               ;;
-            B|b|c|D|E|e|F|I|i|J|L|l|m|p|Q|R|S|w)
+            B|b|c|D|E|e|F|I|i|J|L|m|p|Q|R|S|w)
               if [ -z "$__rest" ]; then
                 __skip=1
               fi
@@ -89,17 +110,51 @@ function ssh {
         ;;
     esac
   done
+  local __bridge=1 __job="" __target=""
   if [ "$__passthrough" -eq 1 ] || [ -z "$__dest" ]; then
-    command ssh "$@"
-    return $?
+    __bridge=0
   fi
   case "$__dest" in
-    git@*|hg@*|svn@*)
-      command ssh "$@"
-      return $?
+    ""|git@*|hg@*|svn@*)
+      __bridge=0
+      __no_job=1
       ;;
   esac
-  command ssh -t "$@" "$__outpost_ssh_bootstrap"
+  if [ "$__no_job" -eq 0 ] && [ -n "$__dest" ]; then
+    case "$__dest" in
+      *@*) __target="$__dest" ;;
+      *)
+        if [ -n "$__user" ]; then
+          __target="${__user}@${__dest}"
+        else
+          __target="$__dest"
+        fi
+        ;;
+    esac
+    case "$__target" in
+      *[[:cntrl:]]*) __target="$(printf '%s' "$__target" | tr -d '\000-\037\177')" ;;
+    esac
+    if [ -n "$__target" ]; then
+      __job="ssh $__target"
+    fi
+  fi
+  if [ -n "$__job" ]; then
+    (
+      trap 'printf "\033]7770;outpost;job;\007"' EXIT
+      printf '\033]7770;outpost;job;%s\007' "$__job"
+      if [ "$__bridge" -eq 1 ]; then
+        command ssh -t "$@" "$__outpost_ssh_bootstrap"
+      else
+        command ssh "$@"
+      fi
+    )
+    return $?
+  fi
+  if [ "$__bridge" -eq 1 ]; then
+    command ssh -t "$@" "$__outpost_ssh_bootstrap"
+  else
+    command ssh "$@"
+  fi
 }
 "#;
 
@@ -173,17 +228,26 @@ const FISH_HOOK: &str = r#"function ssh --wraps ssh
     return $status
   end
   set -l dest ""
+  set -l user ""
   set -l skip 0
   set -l opt_o 0
+  set -l opt_l 0
   set -l passthrough 0
+  set -l no_job 0
   for arg in $argv
     if test $skip -eq 1
       if test $opt_o -eq 1
-        if string match -qir '^(remotecommand|requesttty=no)' -- $arg
+        if string match -qir '^remotecommand' -- $arg
           set passthrough 1
+        else if string match -qir '^requesttty=no' -- $arg
+          set passthrough 1
+          set no_job 1
           break
         end
         set opt_o 0
+      else if test $opt_l -eq 1
+        set user $arg
+        set opt_l 0
       end
       set skip 0
       continue
@@ -202,34 +266,69 @@ const FISH_HOOK: &str = r#"function ssh --wraps ssh
         set rest (string sub -s 2 -- $rest)
         if contains -- $ch G N O T V W f M s
           set passthrough 1
+          set no_job 1
+          break
+        else if test "$ch" = "l"
+          if test -z "$rest"
+            set skip 1
+            set opt_l 1
+          else
+            set user $rest
+          end
           break
         else if test "$ch" = "o"
           if test -z "$rest"
             set skip 1
             set opt_o 1
-          else if string match -qir '^(remotecommand|requesttty=no)' -- $rest
+          else if string match -qir '^remotecommand' -- $rest
             set passthrough 1
+          else if string match -qir '^requesttty=no' -- $rest
+            set passthrough 1
+            set no_job 1
           end
           break
-        else if contains -- $ch B b c D E e F I i J L l m p Q R S w
+        else if contains -- $ch B b c D E e F I i J L m p Q R S w
           if test -z "$rest"
             set skip 1
           end
           break
         end
       end
-      if test $passthrough -eq 1
+      if test $no_job -eq 1
         break
       end
     else
       set dest $arg
     end
   end
+  set -l bridge 1
   if test $passthrough -eq 1; or test -z "$dest"; or string match -qr '^(git|hg|svn)@' -- $dest
-    command ssh $argv
-    return $status
+    set bridge 0
   end
-  command ssh -t $argv '__OUTPOST_REMOTE_BOOTSTRAP__'
+  set -l job ""
+  if test $no_job -eq 0; and test -n "$dest"; and not string match -qr '^(git|hg|svn)@' -- $dest
+    set -l target $dest
+    if test -n "$user"; and not string match -q '*@*' -- $dest
+      set target "$user@$dest"
+    end
+    set target (string replace -ra '[\x00-\x1f\x7f]' '' -- $target)
+    if test -n "$target"
+      set job "ssh $target"
+    end
+  end
+  if test -n "$job"
+    printf '\033]7770;outpost;job;%s\007' "$job"
+  end
+  if test $bridge -eq 1
+    command ssh -t $argv '__OUTPOST_REMOTE_BOOTSTRAP__'
+  else
+    command ssh $argv
+  end
+  set -l rc $status
+  if test -n "$job"
+    printf '\033]7770;outpost;job;\007'
+  end
+  return $rc
 end
 "#;
 
@@ -249,14 +348,21 @@ function global:__OutpostInvokeSsh {
     return
   }
   $dest = $null
+  $sshUser = $null
   $skip = $false
   $optO = $false
+  $optL = $false
   $passthrough = $false
+  $noJob = $false
   foreach ($arg in $SshArgs) {
     if ($skip) {
       if ($optO) {
-        if ($arg -match '^(?i)(RemoteCommand|RequestTTY=no)') { $passthrough = $true; break }
+        if ($arg -match '^(?i)RemoteCommand') { $passthrough = $true }
+        elseif ($arg -match '^(?i)RequestTTY=no') { $passthrough = $true; $noJob = $true; break }
         $optO = $false
+      } elseif ($optL) {
+        $sshUser = $arg
+        $optL = $false
       }
       $skip = $false
       continue
@@ -267,28 +373,52 @@ function global:__OutpostInvokeSsh {
       $rest = $arg.Substring(1)
       for ($i = 0; $i -lt $rest.Length; $i++) {
         $ch = $rest[$i]
-        if ('GNOTVWfMs'.IndexOf($ch) -ge 0) { $passthrough = $true; break }
-        if ($ch -eq 'o') {
-          if ($i + 1 -ge $rest.Length) { $skip = $true; $optO = $true }
-          elseif ($rest.Substring($i + 1) -match '^(?i)(RemoteCommand|RequestTTY=no)') { $passthrough = $true }
+        if ('GNOTVWfMs'.IndexOf($ch) -ge 0) { $passthrough = $true; $noJob = $true; break }
+        if ($ch -eq 'l') {
+          if ($i + 1 -ge $rest.Length) { $skip = $true; $optL = $true }
+          else { $sshUser = $rest.Substring($i + 1) }
           break
         }
-        if ('BbcDEeFIiJLlmpQRSw'.IndexOf($ch) -ge 0) {
+        if ($ch -eq 'o') {
+          if ($i + 1 -ge $rest.Length) { $skip = $true; $optO = $true }
+          elseif ($rest.Substring($i + 1) -match '^(?i)RemoteCommand') { $passthrough = $true }
+          elseif ($rest.Substring($i + 1) -match '^(?i)RequestTTY=no') { $passthrough = $true; $noJob = $true }
+          break
+        }
+        if ('BbcDEeFIiJLmpQRSw'.IndexOf($ch) -ge 0) {
           if ($i + 1 -ge $rest.Length) { $skip = $true }
           break
         }
       }
-      if ($passthrough) { break }
+      if ($noJob) { break }
     } else {
       $dest = $arg
     }
   }
-  if ($passthrough -or -not $dest -or $dest -match '^(?i)(git|hg|svn)@') {
-    & $realSsh @SshArgs
-    return
+  $bridge = (-not $passthrough) -and $dest -and ($dest -notmatch '^(?i)(git|hg|svn)@')
+  $jobTitle = $null
+  if ((-not $noJob) -and $dest -and ($dest -notmatch '^(?i)(git|hg|svn)@')) {
+    $target = if ($dest.Contains('@') -or -not $sshUser) { $dest } else { "$sshUser@$dest" }
+    $target = ($target -replace '[\x00-\x1F\x7F]', '').Trim()
+    if ($target) { $jobTitle = "ssh $target" }
   }
   $bootstrap = '__OUTPOST_REMOTE_BOOTSTRAP__'
-  & $realSsh -t @SshArgs $bootstrap
+  if ($jobTitle) {
+    try {
+      [Console]::Write("$([char]27)]7770;outpost;job;$jobTitle$([char]7)")
+      if ($bridge) {
+        & $realSsh -t @SshArgs $bootstrap
+      } else {
+        & $realSsh @SshArgs
+      }
+    } finally {
+      [Console]::Write("$([char]27)]7770;outpost;job;$([char]7)")
+    }
+  } elseif ($bridge) {
+    & $realSsh -t @SshArgs $bootstrap
+  } else {
+    & $realSsh @SshArgs
+  }
 }
 
 function global:ssh {

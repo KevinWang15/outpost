@@ -127,7 +127,7 @@ pub struct Pane {
     transport: Transport,
     pub focus: FocusHandle,
     pub title: String,
-    default_title: String,
+    local_title: LocalTitleState,
     pub mark: Option<&'static crate::agent_mark::AgentMark>,
     pub connection: ConnectionState,
     pub status: String,
@@ -182,7 +182,84 @@ pub struct Pane {
     link_press: Option<String>,
     ssh_bridge: SshBridgePane,
     ssh_paste_timeout: Option<Task<()>>,
+    os_job_refresh: Option<Task<()>>,
     last_open_session: Option<(String, Instant)>,
+}
+
+const MAX_LOCAL_JOB_DEPTH: usize = 16;
+
+/// Layered title model for local terminal panes:
+/// 1. Explicit dynamic `OSC 0`/`OSC 2` title (while non-empty)
+/// 2. Active shell job context pushed by Outpost's SSH hooks (works across WSL2/POSIX/PowerShell/cmd)
+/// 3. Live OS foreground process fallback (for unbridged `ssh` and other foreground commands)
+/// 4. Shell/profile `default_title`
+struct LocalTitleState {
+    default_title: String,
+    osc_title: Option<String>,
+    job_stack: Vec<String>,
+    os_job_title: Option<String>,
+}
+
+impl LocalTitleState {
+    fn new(default_title: String) -> Self {
+        let default_title = if default_title.trim().is_empty() {
+            "Terminal".to_owned()
+        } else {
+            default_title
+        };
+        Self {
+            default_title,
+            osc_title: None,
+            job_stack: Vec::new(),
+            os_job_title: None,
+        }
+    }
+
+    fn effective(&self) -> &str {
+        if let Some(t) = self.osc_title.as_deref() {
+            return t;
+        }
+        if let Some(t) = self.job_stack.last().map(String::as_str) {
+            return t;
+        }
+        if let Some(t) = self.os_job_title.as_deref() {
+            return t;
+        }
+        &self.default_title
+    }
+
+    fn needs_os_job_refresh(&self) -> bool {
+        self.osc_title.is_none() && self.job_stack.is_empty() && self.os_job_title.is_some()
+    }
+
+    fn set_osc_title(&mut self, raw: Option<&str>) {
+        let cleaned = raw.and_then(normalize_osc_title);
+        self.osc_title = cleaned;
+        if self.osc_title.is_some() {
+            self.os_job_title = None;
+        }
+    }
+
+    fn apply_job_event(&mut self, job: Option<String>) {
+        match job.and_then(|j| normalize_osc_title(&j)) {
+            Some(label) => {
+                if self.job_stack.len() >= MAX_LOCAL_JOB_DEPTH {
+                    self.job_stack.remove(0);
+                }
+                self.job_stack.push(label);
+                self.osc_title = None;
+                self.os_job_title = None;
+            }
+            None => {
+                self.job_stack.pop();
+                self.osc_title = None;
+            }
+        }
+    }
+
+    fn set_os_job_title(&mut self, job: Option<String>) {
+        self.os_job_title = job.and_then(|j| normalize_osc_title(&j));
+    }
 }
 
 impl EventEmitter<PaneOpenSession> for Pane {}
@@ -326,13 +403,9 @@ impl Pane {
             ..Default::default()
         };
         let focus = cx.focus_handle();
-        let default_title = if title.trim().is_empty() {
-            "Terminal".to_owned()
-        } else {
-            title.clone()
-        };
+        let local_title = LocalTitleState::new(title.clone());
         let title = if title.trim().is_empty() {
-            default_title.clone()
+            local_title.default_title.clone()
         } else {
             title
         };
@@ -343,7 +416,7 @@ impl Pane {
             transport,
             focus,
             title,
-            default_title,
+            local_title,
             mark: None,
             connection: ConnectionState::Connected,
             status: String::new(),
@@ -395,6 +468,7 @@ impl Pane {
             link_press: None,
             ssh_bridge: SshBridgePane::default(),
             ssh_paste_timeout: None,
+            os_job_refresh: None,
             last_open_session: None,
         }
     }
@@ -666,6 +740,10 @@ impl Pane {
                     let actions = self.ssh_bridge.handle_remote(msg);
                     self.apply_ssh_bridge_actions(actions, cx);
                 }
+                Osc7770Event::LocalJob(job) if local => {
+                    self.local_title.apply_job_event(job);
+                    self.sync_local_title(true, cx);
+                }
                 _ => {}
             }
         }
@@ -683,18 +761,12 @@ impl Pane {
         for e in events {
             match e {
                 AnsiEvent::Title(s) if local => {
-                    let next = resolve_local_title(Some(&s), &self.default_title);
-                    if self.title != next {
-                        self.title = next;
-                        cx.emit(PaneChanged);
-                    }
+                    self.local_title.set_osc_title(Some(&s));
+                    self.sync_local_title(self.local_title.osc_title.is_none(), cx);
                 }
                 AnsiEvent::ResetTitle if local => {
-                    let next = resolve_local_title(None, &self.default_title);
-                    if self.title != next {
-                        self.title = next;
-                        cx.emit(PaneChanged);
-                    }
+                    self.local_title.set_osc_title(None);
+                    self.sync_local_title(true, cx);
                 }
                 AnsiEvent::PtyWrite(data) if local => self.write(data.into_bytes(), cx),
                 AnsiEvent::ClipboardStore(_, text)
@@ -1158,6 +1230,9 @@ impl Pane {
                         Output::Closed(reason) => {
                             s.ssh_bridge.clear();
                             s.ssh_paste_timeout = None;
+                            s.os_job_refresh = None;
+                            s.local_title.job_stack.clear();
+                            s.local_title.os_job_title = None;
                             s.clear_local_activity(cx);
                             s.status = reason;
                             cx.emit(PaneChanged);
@@ -1373,6 +1448,69 @@ impl Drop for Pane {
 }
 
 impl Pane {
+    fn query_foreground_job(&self) -> Option<String> {
+        let Transport::Local {
+            process: LocalProcess::Running(pty),
+            ..
+        } = &self.transport
+        else {
+            return None;
+        };
+        pty.foreground_job_title()
+    }
+
+    fn sync_local_title(&mut self, query_os_if_needed: bool, cx: &mut Context<Self>) {
+        if query_os_if_needed
+            && self.local_title.osc_title.is_none()
+            && self.local_title.job_stack.is_empty()
+        {
+            let os_job = self.query_foreground_job();
+            self.local_title.set_os_job_title(os_job);
+        }
+        let next = self.local_title.effective().to_owned();
+        if self.title != next {
+            self.title = next;
+            cx.emit(PaneChanged);
+        }
+        if self.local_title.needs_os_job_refresh() {
+            if self.os_job_refresh.is_none() {
+                self.os_job_refresh = Some(cx.spawn(async move |this, cx| {
+                    loop {
+                        cx.background_executor()
+                            .timer(Duration::from_secs(1))
+                            .await;
+                        let keep_going = this
+                            .update(cx, |s, cx| {
+                                if !s.local_title.needs_os_job_refresh() {
+                                    s.os_job_refresh = None;
+                                    return false;
+                                }
+                                let os_job = s.query_foreground_job();
+                                s.local_title.set_os_job_title(os_job);
+                                let next = s.local_title.effective().to_owned();
+                                if s.title != next {
+                                    s.title = next;
+                                    cx.emit(PaneChanged);
+                                    cx.notify();
+                                }
+                                if !s.local_title.needs_os_job_refresh() {
+                                    s.os_job_refresh = None;
+                                    return false;
+                                }
+                                true
+                            })
+                            .unwrap_or(false);
+                        if !keep_going {
+                            break;
+                        }
+                    }
+                }));
+            }
+        } else {
+            self.os_job_refresh = None;
+        }
+    }
+
     /// Where the terminal grid was last laid out, in the window.
     pub(crate) fn grid_bounds(&self) -> Bounds<Pixels> {
         self.bounds
@@ -1413,35 +1551,25 @@ impl Pane {
     }
 }
 
-fn resolve_local_title(raw: Option<&str>, default_title: &str) -> String {
-    let cleaned = raw
-        .map(|s| {
-            s.chars()
-                .filter(|c| !c.is_control())
-                .take(256)
-                .collect::<String>()
-        })
-        .map(|s| s.trim().to_owned())
-        .unwrap_or_default();
-    if cleaned.is_empty() {
-        if default_title.trim().is_empty() {
-            "Terminal".to_owned()
-        } else {
-            default_title.to_owned()
-        }
-    } else {
-        cleaned
-    }
+fn normalize_osc_title(raw: &str) -> Option<String> {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(256)
+        .collect();
+    let trimmed = cleaned.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
 #[cfg(test)]
 pub(super) mod tests {
-    use super::{Events, SizeHint, resolve_local_title};
+    use super::{Events, LocalTitleState, SizeHint};
     use alacritty_terminal::{
         event::Event as AnsiEvent,
         term::{Config, Term},
         vte::ansi::Processor,
     };
+    use outpost_vt::osc7770::{Osc7770Event, Osc7770Scanner};
 
     pub(super) fn term_with(bytes: &[u8], cols: u16, rows: u16) -> Term<Events> {
         let mut term = Term::new(Config::default(), &SizeHint { cols, rows }, Events::default());
@@ -1451,20 +1579,41 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn empty_osc_title_and_reset_title_restore_default_title() {
+    fn empty_osc_title_and_reset_title_restore_ssh_job_or_default_title() {
         fn feed(
+            scanner: &mut Osc7770Scanner,
             parser: &mut Processor,
             term: &mut Term<Events>,
             events: &Events,
-            default_title: &str,
-            title: &mut String,
+            state: &mut LocalTitleState,
+            os_job: Option<&str>,
             bytes: &[u8],
         ) {
-            parser.advance(term, bytes);
+            let (filtered, osc7770_events) = scanner.scan(bytes);
+            let feed_bytes = filtered.as_deref().unwrap_or(bytes);
+            parser.advance(term, feed_bytes);
+            for ev in osc7770_events {
+                if let Osc7770Event::LocalJob(job) = ev {
+                    state.apply_job_event(job);
+                    if state.osc_title.is_none() && state.job_stack.is_empty() {
+                        state.set_os_job_title(os_job.map(str::to_owned));
+                    }
+                }
+            }
             for ev in std::mem::take(&mut *events.0.borrow_mut()) {
                 match ev {
-                    AnsiEvent::Title(s) => *title = resolve_local_title(Some(&s), default_title),
-                    AnsiEvent::ResetTitle => *title = resolve_local_title(None, default_title),
+                    AnsiEvent::Title(s) => {
+                        state.set_osc_title(Some(&s));
+                        if state.osc_title.is_none() && state.job_stack.is_empty() {
+                            state.set_os_job_title(os_job.map(str::to_owned));
+                        }
+                    }
+                    AnsiEvent::ResetTitle => {
+                        state.set_osc_title(None);
+                        if state.job_stack.is_empty() {
+                            state.set_os_job_title(os_job.map(str::to_owned));
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -1473,31 +1622,50 @@ pub(super) mod tests {
         let events = Events::default();
         let mut term = Term::new(Config::default(), &SizeHint { cols: 80, rows: 24 }, events.clone());
         let mut parser: Processor = Default::default();
-        let default_title = "pwsh";
-        let mut title = default_title.to_owned();
+        let mut scanner = Osc7770Scanner::default();
+        let mut state = LocalTitleState::new("pwsh".into());
 
-        // Remote shell sets title, TUI overrides it, then TUI clears it with empty OSC 0 on exit.
-        feed(&mut parser, &mut term, &events, default_title, &mut title, b"\x1b]0;ke_wang@devbox: ~\x07");
-        assert_eq!(title, "ke_wang@devbox: ~");
+        // 1. Local shell starts and emits its title; SSH hook starts `ssh root@10.9.185.84`.
+        feed(&mut scanner, &mut parser, &mut term, &events, &mut state, None, b"\x1b]0;C:\\Users\\ke-wang\x07");
+        assert_eq!(state.effective(), "C:\\Users\\ke-wang");
 
-        feed(&mut parser, &mut term, &events, default_title, &mut title, b"\x1b]0;codex\x07");
-        assert_eq!(title, "codex");
+        feed(&mut scanner, &mut parser, &mut term, &events, &mut state, None, b"\x1b]7770;outpost;job;ssh root@10.9.185.84\x07");
+        assert_eq!(state.effective(), "ssh root@10.9.185.84");
 
-        feed(&mut parser, &mut term, &events, default_title, &mut title, b"\x1b]0;\x07");
-        assert_eq!(title, "pwsh");
+        // 2. Remote shell sets its title, then codex overrides it, then codex clears it with empty OSC 0.
+        feed(&mut scanner, &mut parser, &mut term, &events, &mut state, None, b"\x1b]0;root@devbox: ~\x07");
+        assert_eq!(state.effective(), "root@devbox: ~");
 
-        // Whitespace-only / control-only OSC 2 also restores default rather than blanking the tab.
-        feed(&mut parser, &mut term, &events, default_title, &mut title, b"\x1b]2;   \t \x07");
-        assert_eq!(title, "pwsh");
+        feed(&mut scanner, &mut parser, &mut term, &events, &mut state, None, b"\x1b]0;codex\x07");
+        assert_eq!(state.effective(), "codex");
 
-        // Title stack push (from initial unset title) -> set -> pop emits ResetTitle -> default.
+        feed(&mut scanner, &mut parser, &mut term, &events, &mut state, None, b"\x1b]0;\x07");
+        assert_eq!(state.effective(), "ssh root@10.9.185.84");
+
+        // Whitespace-only OSC 2 also keeps the SSH job fallback.
+        feed(&mut scanner, &mut parser, &mut term, &events, &mut state, None, b"\x1b]2;   \t \x07");
+        assert_eq!(state.effective(), "ssh root@10.9.185.84");
+
+        // 3. Exiting SSH pops job context and clears stale remote title back to default.
+        feed(&mut scanner, &mut parser, &mut term, &events, &mut state, None, b"\x1b]7770;outpost;job;\x07");
+        assert_eq!(state.effective(), "pwsh");
+
+        // 4. Unbridged SSH (no job_stack): empty OSC 0 falls back to OS foreground job inspection.
+        feed(&mut scanner, &mut parser, &mut term, &events, &mut state, Some("ssh root@10.9.185.84"), b"\x1b]0;codex\x07");
+        assert_eq!(state.effective(), "codex");
+        feed(&mut scanner, &mut parser, &mut term, &events, &mut state, Some("ssh root@10.9.185.84"), b"\x1b]0;\x07");
+        assert_eq!(state.effective(), "ssh root@10.9.185.84");
+        assert!(state.needs_os_job_refresh());
+
+        // 5. Title stack push (from initial unset title) -> set -> pop emits ResetTitle -> default.
         let events2 = Events::default();
         let mut term2 = Term::new(Config::default(), &SizeHint { cols: 80, rows: 24 }, events2.clone());
         let mut parser2: Processor = Default::default();
-        let mut title2 = default_title.to_owned();
-        feed(&mut parser2, &mut term2, &events2, default_title, &mut title2, b"\x1b[22;0t\x1b]0;codex\x07");
-        assert_eq!(title2, "codex");
-        feed(&mut parser2, &mut term2, &events2, default_title, &mut title2, b"\x1b[23;0t");
-        assert_eq!(title2, "pwsh");
+        let mut scanner2 = Osc7770Scanner::default();
+        let mut state2 = LocalTitleState::new("pwsh".into());
+        feed(&mut scanner2, &mut parser2, &mut term2, &events2, &mut state2, None, b"\x1b[22;0t\x1b]0;codex\x07");
+        assert_eq!(state2.effective(), "codex");
+        feed(&mut scanner2, &mut parser2, &mut term2, &events2, &mut state2, None, b"\x1b[23;0t");
+        assert_eq!(state2.effective(), "pwsh");
     }
 }

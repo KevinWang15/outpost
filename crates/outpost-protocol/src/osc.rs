@@ -17,7 +17,9 @@ use std::sync::OnceLock;
 
 pub const OPEN_SESSION_OSC: u16 = 7770;
 pub const OPEN_SESSION_PREFIX: &str = "outpost;open-session;";
+pub const LOCAL_JOB_PREFIX: &str = "outpost;job;";
 pub const MAX_OPEN_SESSION_OSC_BYTES: usize = 4096;
+pub const MAX_LOCAL_JOB_OSC_BYTES: usize = 512;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -105,6 +107,27 @@ pub fn parse_open_session_osc_data(data: &str) -> Option<OpenSessionRequest> {
         target_id,
         hostname: clean_opt_text(req.hostname, 128),
     })
+}
+
+/// Parse a private OSC 7770 local job-title context frame (`outpost;job;<label>`).
+/// Returns `Some(Some(label))` to push an active foreground job label (e.g. `ssh root@host`),
+/// `Some(None)` to pop/clear it on exit, or `None` if the payload is not a local-job frame.
+pub fn parse_local_job_osc_data(data: &str) -> Option<Option<String>> {
+    if data.len() > MAX_LOCAL_JOB_OSC_BYTES {
+        return None;
+    }
+    let raw = data.strip_prefix(LOCAL_JOB_PREFIX)?;
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(128)
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        Some(None)
+    } else {
+        Some(Some(trimmed.to_owned()))
+    }
 }
 
 // ============================================================================================

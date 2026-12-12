@@ -65,7 +65,7 @@ fn history_pool() -> &'static rayon::ThreadPool {
 /// Harnesses whose `history_session()` metadata depends solely on `path` itself (no sibling files).
 fn is_self_contained_source(id: HarnessId, path: &Path) -> bool {
     match id {
-        HarnessId::Codex | HarnessId::Pi | HarnessId::Omp => true,
+        HarnessId::Codex | HarnessId::Pi | HarnessId::Omp | HarnessId::Nex => true,
         HarnessId::Claude => !path.components().any(|c| c.as_os_str() == "subagents"),
         _ => false,
     }

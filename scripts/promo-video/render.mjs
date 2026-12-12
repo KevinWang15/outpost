@@ -135,10 +135,10 @@ const featureClips = {
   ],
   resume: [
     {
-      web: 'phone',
+      web: 'web-terminal',
       cue: 'pick',
-      device: 'phone',
-      marks: [{ click: 0, delay: 0.1, untilClick: 1, rect: [0, 0.905, 0.86, 0.99] }],
+      // The message box, from opening it until the answer is sent.
+      marks: [{ click: 1, delay: 0.1, untilClick: 2, extra: 0.4, rect: [0, 0.92, 1, 0.995] }],
     },
   ],
   history: [
@@ -182,8 +182,6 @@ const featureClips = {
     },
   ],
   web: [{ web: 'local-machine' }, { web: 'new-session', cue: 'start' }],
-  // The recording holds still on the test's result while it is pointed out.
-  proxy: [{ web: 'proxy', marks: [{ click: 5, delay: 0.55, pause: 1.7, rect: [0.69, 0.898, 0.988, 0.978] }] }],
   chat: [
     { web: 'channel', marks: [{ click: 5, delay: 0.4, untilClick: 6, extra: 0.8, rect: [0.12, 0.72, 0.99, 0.99] }] },
     { web: 'shared-files', cue: 'share' },

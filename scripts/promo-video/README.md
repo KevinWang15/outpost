@@ -25,20 +25,6 @@ The steps write to the ignored `test-results/promo-video/` directory:
 
 To check one moment, render stills, such as `node scripts/promo-video/render.mjs --still 12,48.5`. `--from 50 --to 70` renders a part, `--plan` prints only the timeline, and `--mix` mixes the soundtrack again over a picture that's already rendered.
 
-## Update the video in the README
-
-The project README plays a copy under GitHub's 10 MB attachment limit: 720p, with a light denoise that takes out the film grain, in two passes. Set the video bitrate so the file comes to about 9.5 MB, in kbit/s 76000 ÷ the video's length in seconds, less 86 for the sound. For a 184-second video that's 327:
-
-```sh
-cd test-results/promo-video
-filters='hqdn3d=1.5:1.5:6:6,scale=1280:720:flags=lanczos'
-ffmpeg -i outpost.mp4 -vf "$filters" -c:v libx264 -preset veryslow -tune animation -b:v 327k -pass 1 -an -f null /dev/null
-ffmpeg -i outpost.mp4 -vf "$filters" -c:v libx264 -preset veryslow -tune animation -b:v 327k -pass 2 \
-  -c:a aac -b:a 80k -pix_fmt yuv420p -movflags +faststart outpost-readme.mp4
-```
-
-Drag `outpost-readme.mp4` into an issue or pull request comment on GitHub, then put the `https://github.com/user-attachments/assets/…` address it gives on a line of its own in the README. Leave the address bare: signed-in visitors can't play a video in a `<video>` tag.
-
 ## Change it
 
 - The words are in [script.mjs](script.mjs): each scene's lines, who speaks them, the phrases its picture reacts to, and the pause after it. After changing a line, run `audio.mjs` again. The timeline follows the takes.

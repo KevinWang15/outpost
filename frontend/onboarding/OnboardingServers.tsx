@@ -6,17 +6,17 @@ const routes = [
     server: 'Local Outpost server',
     address: '127.0.0.1:6620',
     machine: 'build-01, gpu-02',
-    location: 'Inside the company network',
-    link: 'SSH to work machines',
+    location: 'Reached over your SSH setup',
+    link: 'SSH to your machines',
     direction: ArrowDown,
   },
   {
     connection: 'Over HTTPS',
-    server: 'Hosted Outpost server',
+    server: "Your team's Outpost server",
     address: 'outpost.example.com',
-    machine: 'Home workstation',
-    location: 'Behind your home router',
-    link: 'Home machine connects out',
+    machine: 'dev-03',
+    location: 'Joined with a setup command',
+    link: 'Set up on the machine',
     direction: ArrowUp,
   },
 ]
@@ -28,7 +28,7 @@ export function OnboardingServers() {
         <Monitor size={22} aria-hidden="true" />
         <span>
           <strong>Outpost Desktop</strong>
-          <small>One window on your work computer</small>
+          <small>One window on your computer</small>
         </span>
       </div>
       <ul className="onboarding-route-branches">

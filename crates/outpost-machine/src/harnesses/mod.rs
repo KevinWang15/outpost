@@ -1,6 +1,6 @@
 //! Coding harness adapter trait and registry.
 //!
-//! Each coding tool (`claude`, `codex`, `kimi`, `deepseek`, `antigravity`, `pi`, `omp`, `opencode`)
+//! Each coding tool (`claude`, `codex`, `kimi`, `deepseek`, `antigravity`, `pi`, `omp`, `opencode`, `nex`)
 //! implements [`Harness`] to own its native conversation IDs, transcript store format, hooks,
 //! MCP server injection, 3rd-party provider wiring, and ACP chat adapter.
 
@@ -10,6 +10,7 @@ pub mod codex;
 pub mod deepseek;
 pub mod kimi;
 pub mod opencode;
+pub mod nex;
 pub mod pi;
 
 use crate::db::StoredSession;
@@ -273,6 +274,10 @@ pub trait Harness: Send + Sync {
         None
     }
 
+    fn open_conversation(&self, _pid: u32, _session: &StoredSession) -> Option<String> {
+        None
+    }
+
     fn hook_payload(&self, _session: &StoredSession, payload: Value) -> Option<Value> {
         Some(payload)
     }
@@ -401,6 +406,7 @@ static ANTIGRAVITY_ADAPTER: antigravity::AntigravityHarness = antigravity::Antig
 static PI_ADAPTER: pi::PiHarness = pi::PiHarness;
 static OMP_ADAPTER: pi::OmpHarness = pi::OmpHarness;
 static OPENCODE_ADAPTER: opencode::OpenCodeHarness = opencode::OpenCodeHarness;
+static NEX_ADAPTER: nex::NexHarness = nex::NexHarness;
 
 pub fn get_harness(id: HarnessId) -> &'static dyn Harness {
     match id {
@@ -412,6 +418,7 @@ pub fn get_harness(id: HarnessId) -> &'static dyn Harness {
         HarnessId::Pi => &PI_ADAPTER,
         HarnessId::Omp => &OMP_ADAPTER,
         HarnessId::Opencode => &OPENCODE_ADAPTER,
+        HarnessId::Nex => &NEX_ADAPTER,
     }
 }
 
@@ -688,6 +695,26 @@ mod context_window_tests {
         assert_eq!(cfg_b["provider"]["anthropic"]["models"]["claude-sonnet-4-5"]["limit"]["context"], 200_000);
         assert_eq!(cfg_b["provider"]["anthropic"]["models"]["claude-sonnet-4-5"]["limit"]["output"], 50_000);
         assert!(cfg_b["provider"]["anthropic"]["models"]["claude-sonnet-4-5"]["limit"].get("input").is_none());
+
+        // 9. Nex: writes provider.context_windows {".*": tokens} into overlay HOME (with and without provider).
+        let nex = get_harness(HarnessId::Nex);
+        let nex_prov = sample_provider(ProviderApi::OpenAiResponses, Some("nex-model"));
+        let ctx_nex_prov = make_ctx(tmp.path(), HarnessId::Nex, None, Some(500_000), Some(nex_prov.clone()));
+        let nex_launch = nex.provider(&ctx_nex_prov, &nex_prov).await.unwrap();
+        let nex_cfg: Value = serde_json::from_str(
+            &std::fs::read_to_string(Path::new(&nex_launch.env["HOME"]).join(".config/nex/config.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(nex_cfg["provider"]["context_windows"][".*"], 500_000);
+
+        let mut ctx_nex_def = make_ctx(tmp.path(), HarnessId::Nex, Some("my-nex"), Some(256_000), None);
+        nex.configure_launch(&mut ctx_nex_def, DriverKind::Terminal).unwrap();
+        let nex_def_cfg: Value = serde_json::from_str(
+            &std::fs::read_to_string(Path::new(&ctx_nex_def.environment["HOME"]).join(".config/nex/config.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(nex_def_cfg["provider"]["model"], "my-nex");
+        assert_eq!(nex_def_cfg["provider"]["context_windows"][".*"], 256_000);
 
         // Outpost-private plumbing vars must not leak into sessions without a context window override.
         let mut pi_clean = make_ctx(tmp.path(), HarnessId::Pi, None, None, None);

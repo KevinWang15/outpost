@@ -203,8 +203,8 @@ function ProviderDialog({
             ))}
           </select>
           <small>
-            Outpost does not convert protocols — match the endpoint’s native protocol (Claude: Anthropic; Codex: OpenAI
-            Responses; Kimi, DeepSeek, Antigravity, Pi, omp and OpenCode support multiple).
+            Match the endpoint’s native protocol. Claude uses Anthropic. Codex and Nex use OpenAI Responses. Kimi,
+            DeepSeek, Antigravity, Pi, omp and OpenCode support multiple protocols.
           </small>
         </label>
         <label className="field">

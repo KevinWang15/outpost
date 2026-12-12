@@ -14,6 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       cmake \
       curl \
       fonts-dejavu-core \
+      fonts-jetbrains-mono \
       fonts-liberation \
       fonts-noto-core \
       git \
@@ -41,13 +42,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       xauth \
       xvfb \
     && rm -rf /var/lib/apt/lists/*
-
-# Install Inter & JetBrains Mono for crisp web and native terminal typography.
-RUN mkdir -p /usr/local/share/fonts/onboarding \
-    && curl -fsSL "https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip" -o /tmp/jbm.zip \
-    && python3 -c "import zipfile, pathlib; z=zipfile.ZipFile('/tmp/jbm.zip'); [pathlib.Path('/usr/local/share/fonts/onboarding/' + pathlib.Path(n).name).write_bytes(z.read(n)) for n in z.namelist() if n.startswith('fonts/ttf/') and n.endswith('.ttf')]" \
-    && rm -f /tmp/jbm.zip \
-    && fc-cache -f
 
 # Install stable Rust toolchain (edition 2024) for compiling the GPUI desktop screenshot harness.
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \

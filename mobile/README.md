@@ -85,7 +85,7 @@ Start at the repository root. Native applications inherit the workspace version 
 
 ### Terminal input and text editing
 
-[Direct typing](src/ui/direct.rs) uses GPUI’s input handler. Only uncommitted IME text lives locally. The remote program owns the line and cursor, so a Backspace still has to cross the wire when the phone has no text. [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm/blob/main/Sources/SwiftTerm/iOS/iOSTerminalView.swift#L3387) and [Termux](https://github.com/termux/termux-app/blob/master/terminal-view/src/main/java/com/termux/view/TerminalView.java#L332) handle this same case. Outpost uses the shared terminal key encoder and bracketed paste implementation.
+[Direct typing](src/ui/direct.rs) uses GPUI’s input handler. Only uncommitted IME text lives locally. The remote program owns the line and cursor, so a Backspace still has to cross the wire when the phone has no text. Outpost uses the shared terminal key encoder and bracketed paste implementation.
 
 [Text fields](src/ui/field.rs) share their values and validation with the GPUI preview. On phones, [UIKit](ios/Editor.m) and [Android](android/Editor.java) handle the caret, selection handles, edit menu, undo and IME composition. Search and the server address use a native field from the first tap. In scrolling forms, tapping a row opens the system editor there. The other rows stay scrollable and secrets stay masked.
 

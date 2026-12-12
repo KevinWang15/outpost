@@ -3,7 +3,8 @@
 use outpost_machine::agents::run_agent;
 use outpost_machine::chat::serve_chat;
 use outpost_machine::cli::{
-    run_attach_command, run_install_cli_command, run_list_command, run_new_command,
+    is_dir_shorthand, run_attach_command, run_install_cli_command, run_list_command,
+    run_new_command,
 };
 use outpost_machine::commands::{run_hook, run_session_command};
 use outpost_machine::db::InstallationMode;
@@ -19,7 +20,8 @@ use outpost_protocol::terminal::TERMINAL_PROTOCOL_VERSION;
 use std::path::PathBuf;
 
 const USAGE: &str = "\
-Usage: outpost COMMAND
+Usage: outpost COMMAND | DIR [OPTIONS]
+  . | DIR [OPTIONS]    shorthand for `outpost new DIR [OPTIONS]`
   new [DIR] [OPTIONS]  create a new session (interactive TUI or --yes) and open in Outpost
   ls                   list Outpost sessions on this machine
   attach SESSION       open an existing session in an enclosing Outpost terminal
@@ -92,7 +94,7 @@ async fn dispatch(role: &str, args: &[String], initial_cwd: &std::path::Path) ->
         .map(|b| b.state_dir().clone())
         .unwrap_or_else(StateDir::default_user);
 
-    let should_enter = !matches!(role, "agent" | "--version" | "ssh-shell" | "ssh-wrap")
+    let should_enter = !matches!(role, "agent" | "--version" | "-h" | "--help" | "ssh-shell" | "ssh-wrap")
         && (!session_cmd || binding.is_some());
     if should_enter {
         state.enter()?;
@@ -211,8 +213,19 @@ async fn dispatch(role: &str, args: &[String], initial_cwd: &std::path::Path) ->
             Ok(0)
         }
         "attach" => run_attach_command(&state, args),
+        "-h" | "--help" => {
+            println!("{USAGE}");
+            Ok(0)
+        }
         "install-cli" => {
             run_install_cli_command(&state, args, initial_cwd)?;
+            Ok(0)
+        }
+        _ if is_dir_shorthand(role, initial_cwd) => {
+            let mut full_args = Vec::with_capacity(args.len() + 1);
+            full_args.push(role.to_owned());
+            full_args.extend_from_slice(args);
+            run_new_command(&state, &full_args, initial_cwd).await?;
             Ok(0)
         }
         _ => Err(MachineError::bad_request(USAGE)),

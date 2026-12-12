@@ -29,6 +29,7 @@ fn new_usage() -> String {
     format!(
         "\
 Usage: outpost new [DIR] [OPTIONS]
+   or: outpost <DIR> [OPTIONS]   (e.g. outpost .)
 
 Create an Outpost session on this machine and open it in Outpost.
 Without --yes (in a TTY), launches an interactive terminal UI pre-filled with
@@ -52,6 +53,32 @@ Options:
       --json                 Print created session as JSON
   -h, --help                 Show this help"
     )
+}
+
+/// Whether the first CLI token looks like a directory shorthand (`outpost .`,
+/// `outpost ./app`, `outpost ~/proj`, `outpost /path`, or an existing subdirectory
+/// in `initial_cwd`) rather than an unknown subcommand typo.
+pub fn is_dir_shorthand(arg: &str, initial_cwd: &Path) -> bool {
+    if arg.is_empty() || arg.starts_with('-') {
+        return false;
+    }
+    if matches!(arg, "." | ".." | "~")
+        || arg.starts_with("./")
+        || arg.starts_with("../")
+        || arg.starts_with(".\\")
+        || arg.starts_with("..\\")
+        || arg.starts_with("~/")
+        || arg.starts_with("~\\")
+        || arg.contains('/')
+        || arg.contains('\\')
+    {
+        return true;
+    }
+    let bytes = arg.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return true;
+    }
+    initial_cwd.join(arg).is_dir()
 }
 
 #[derive(Debug, Default)]
@@ -911,3 +938,54 @@ pub fn remove_cli_links(state: &StateDir) {
 
 #[cfg(not(unix))]
 pub fn remove_cli_links(_state: &StateDir) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dir_shorthand_recognizes_paths_and_existing_dirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let existing_sub = tmp.path().join("my-app");
+        fs::create_dir_all(&existing_sub).unwrap();
+        let regular_file = tmp.path().join("README.md");
+        fs::write(&regular_file, "hi").unwrap();
+
+        assert!(is_dir_shorthand(".", tmp.path()));
+        assert!(is_dir_shorthand("..", tmp.path()));
+        assert!(is_dir_shorthand("~", tmp.path()));
+        assert!(is_dir_shorthand("~/dev/app", tmp.path()));
+        assert!(is_dir_shorthand("./new-dir", tmp.path()));
+        assert!(is_dir_shorthand("../sibling", tmp.path()));
+        assert!(is_dir_shorthand("/tmp/project", tmp.path()));
+        assert!(is_dir_shorthand("sub/dir", tmp.path()));
+        assert!(is_dir_shorthand(r".\win-dir", tmp.path()));
+        assert!(is_dir_shorthand(r"C:\Users\dev", tmp.path()));
+        assert!(is_dir_shorthand("my-app", tmp.path()));
+
+        // Unknown subcommand typos, flags, empty strings, and plain files must not trigger shorthand.
+        assert!(!is_dir_shorthand("", tmp.path()));
+        assert!(!is_dir_shorthand("-h", tmp.path()));
+        assert!(!is_dir_shorthand("--help", tmp.path()));
+        assert!(!is_dir_shorthand("nwe", tmp.path()));
+        assert!(!is_dir_shorthand("statsu", tmp.path()));
+        assert!(!is_dir_shorthand("README.md", tmp.path()));
+    }
+
+    #[test]
+    fn parse_new_args_accepts_dot_shorthand_with_flags() {
+        let argv: Vec<String> = [".", "-t", "claude", "-y", "--no-open"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let parsed = parse_new_args(&argv).unwrap();
+        assert_eq!(parsed.dir.as_deref(), Some("."));
+        assert_eq!(parsed.tool, Some(HarnessId::Claude));
+        assert!(parsed.yes);
+        assert!(!parsed.open);
+
+        let cwd = Path::new("/workspace/demo");
+        assert_eq!(resolve_path_input(".", cwd), PathBuf::from("/workspace/demo"));
+        assert_eq!(resolve_path_input("..", cwd), PathBuf::from("/workspace"));
+    }
+}

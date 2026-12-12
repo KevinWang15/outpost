@@ -4,16 +4,13 @@
 
 use crate::db::StoredSession;
 use crate::error::{MachineError, MachineResult};
-#[cfg(unix)]
 use crate::state::expand_home_path;
 use outpost_protocol::harness::HarnessId;
 use std::collections::BTreeMap;
 use std::io::IsTerminal;
 #[cfg(unix)]
 use std::io::{Read, Write};
-use std::path::Path;
-#[cfg(unix)]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug)]
 pub struct NewSessionDraft {
@@ -77,8 +74,7 @@ pub struct TuiOptions<'a> {
     pub format_env: &'a dyn Fn(&BTreeMap<String, String>) -> String,
 }
 
-#[cfg(unix)]
-mod unix_impl {
+mod layout {
     use super::*;
 
     pub const RESET: &str = "\x1b[0m";
@@ -93,6 +89,487 @@ mod unix_impl {
     pub const AMBER: &str = "\x1b[38;5;214m";
     pub const RED: &str = "\x1b[38;5;203m";
     pub const INVERT_ACCENT: &str = "\x1b[1;30;48;5;75m";
+
+    const FOOTER_FULL: &str =
+        "Tab/↑↓ move · ←→ select · Enter next/submit · Ctrl-S create · Esc cancel";
+    const FOOTER_MED: &str = "↑↓ move · ←→ select · Enter next · Ctrl-S create · Esc quit";
+    const FOOTER_SHORT: &str = "↑↓ move · ←→ pick · ^S create · Esc quit";
+
+    pub fn char_display_width(ch: char) -> usize {
+        let cp = ch as u32;
+        if cp < 0x20 || cp == 0x7F {
+            return 0;
+        }
+        if matches!(
+            cp,
+            0x0300..=0x036F
+                | 0x1AB0..=0x1AFF
+                | 0x1DC0..=0x1DFF
+                | 0x200B..=0x200F
+                | 0x20D0..=0x20FF
+                | 0xFE00..=0xFE0F
+                | 0xFE20..=0xFE2F
+        ) {
+            return 0;
+        }
+        if matches!(
+            cp,
+            0x1100..=0x115F
+                | 0x2329..=0x232A
+                | 0x2E80..=0x303E
+                | 0x3040..=0xA4CF
+                | 0xAC00..=0xD7A3
+                | 0xF900..=0xFAFF
+                | 0xFE10..=0xFE19
+                | 0xFE30..=0xFE6F
+                | 0xFF00..=0xFF60
+                | 0xFFE0..=0xFFE6
+                | 0x1F300..=0x1FAFF
+                | 0x20000..=0x3FFFD
+        ) {
+            return 2;
+        }
+        1
+    }
+
+    pub fn str_display_width(text: &str) -> usize {
+        text.chars().map(char_display_width).sum()
+    }
+
+    pub fn resolve_dir(raw: &str, cwd: &Path) -> Option<PathBuf> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let expanded = expand_home_path(trimmed);
+        let abs = if expanded.is_absolute() {
+            expanded
+        } else {
+            cwd.join(expanded)
+        };
+        Some(crate::harnesses::normalize_lexical(&abs))
+    }
+
+    pub fn dir_exists(raw: &str, cwd: &Path) -> bool {
+        resolve_dir(raw, cwd).is_some_and(|p| p.is_dir())
+    }
+
+    pub fn truncate_str(text: &str, max_width: usize) -> String {
+        if max_width == 0 {
+            return String::new();
+        }
+        if str_display_width(text) <= max_width {
+            return text.to_owned();
+        }
+        if max_width == 1 {
+            return "…".into();
+        }
+        let target = max_width - 1;
+        let mut out = String::new();
+        let mut used = 0usize;
+        for ch in text.chars() {
+            let w = char_display_width(ch);
+            if used + w > target {
+                break;
+            }
+            out.push(ch);
+            used += w;
+        }
+        out.push('…');
+        out
+    }
+
+    pub fn visible_width(ansi: &str) -> usize {
+        let mut len = 0usize;
+        let mut chars = ansi.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if ch == '\x1b' {
+                if chars.peek() == Some(&'[') {
+                    chars.next();
+                    for c in chars.by_ref() {
+                        if ('@'..='~').contains(&c) {
+                            break;
+                        }
+                    }
+                }
+                continue;
+            }
+            len += char_display_width(ch);
+        }
+        len
+    }
+
+    pub fn truncate_ansi(ansi: &str, max_width: usize) -> String {
+        if max_width == 0 {
+            return String::new();
+        }
+        let mut out = String::with_capacity(ansi.len());
+        let mut used = 0usize;
+        let mut truncated = false;
+        let mut chars = ansi.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if ch == '\x1b' {
+                out.push(ch);
+                if chars.peek() == Some(&'[') {
+                    out.push(chars.next().unwrap());
+                    for c in chars.by_ref() {
+                        out.push(c);
+                        if ('@'..='~').contains(&c) {
+                            break;
+                        }
+                    }
+                }
+                continue;
+            }
+            let w = char_display_width(ch);
+            if used + w > max_width {
+                truncated = true;
+                break;
+            }
+            out.push(ch);
+            used += w;
+        }
+        if truncated {
+            out.push_str(RESET);
+        }
+        out
+    }
+
+    pub fn pad_box_line(content: &str, inner: usize) -> String {
+        let used = visible_width(content);
+        if used > inner {
+            let clipped = truncate_ansi(content, inner);
+            let pad = inner.saturating_sub(visible_width(&clipped));
+            format!("{BORDER}│{RESET} {clipped}{} {BORDER}│{RESET}", " ".repeat(pad))
+        } else {
+            let pad = inner - used;
+            format!("{BORDER}│{RESET} {content}{} {BORDER}│{RESET}", " ".repeat(pad))
+        }
+    }
+
+    pub fn render_text_input(
+        value: &str,
+        cursor: usize,
+        width: usize,
+        focused: bool,
+        placeholder: &str,
+    ) -> String {
+        let view_w = width.max(1);
+        let chars: Vec<char> = value.chars().collect();
+        let clamped = cursor.min(chars.len());
+        if chars.is_empty() && !focused {
+            return format!("{DIM}{}{RESET}", truncate_str(placeholder, view_w));
+        }
+        if !focused {
+            if str_display_width(value) <= view_w {
+                return format!("{FG}{value}{RESET}");
+            }
+            // Show tail with leading ellipsis if the cursor was near the end, otherwise head.
+            let prefix_w: usize = chars[..clamped].iter().map(|&c| char_display_width(c)).sum();
+            if prefix_w >= view_w && view_w >= 2 {
+                let mut tail_chars = Vec::new();
+                let mut used = 0usize;
+                let budget = view_w - 1;
+                for &c in chars[..clamped].iter().rev() {
+                    let w = char_display_width(c);
+                    if used + w > budget {
+                        break;
+                    }
+                    tail_chars.push(c);
+                    used += w;
+                }
+                tail_chars.reverse();
+                let body: String = tail_chars.into_iter().collect();
+                return format!("{FG}…{body}{RESET}");
+            }
+            return format!("{FG}{}{RESET}", truncate_str(value, view_w));
+        }
+
+        let at = chars.get(clamped).copied().unwrap_or(' ');
+        let at_w = char_display_width(at).max(1);
+        let mut before_chars = Vec::new();
+        let mut before_w = 0usize;
+        let max_before_w = view_w.saturating_sub(at_w);
+        for &c in chars[..clamped].iter().rev() {
+            let w = char_display_width(c);
+            if before_w + w > max_before_w {
+                break;
+            }
+            before_chars.push(c);
+            before_w += w;
+        }
+        before_chars.reverse();
+        let before: String = before_chars.into_iter().collect();
+
+        let mut after = String::new();
+        let mut used = before_w + at_w;
+        if clamped < chars.len() {
+            for &c in &chars[clamped + 1..] {
+                let w = char_display_width(c);
+                if used + w > view_w {
+                    break;
+                }
+                after.push(c);
+                used += w;
+            }
+        }
+        let tail = if chars.is_empty() && !placeholder.is_empty() {
+            format!("{DIM}{}{RESET}", truncate_str(placeholder, view_w.saturating_sub(at_w)))
+        } else {
+            String::new()
+        };
+        format!("{FG}{before}\x1b[7m{at}\x1b[27m{FG}{after}{tail}{RESET}")
+    }
+
+    /// Wrap installed harness pills into one or more rows that each fit within `max_width`.
+    /// Every pill uses a fixed `" {label} "` slot width so moving selection with `←`/`→`
+    /// never shifts neighboring pills or alters line breaks.
+    pub fn wrap_tool_pills(
+        tools: &[HarnessId],
+        selected: HarnessId,
+        focused: bool,
+        max_width: usize,
+    ) -> Vec<String> {
+        if tools.is_empty() {
+            return vec![String::new()];
+        }
+        let max_label_w = max_width.saturating_sub(2).max(1);
+        let mut rows: Vec<String> = Vec::new();
+        let mut cur_row = String::new();
+        let mut cur_w = 0usize;
+
+        for &id in tools {
+            let lbl = truncate_str(id.label(), max_label_w);
+            let pill_w = str_display_width(&lbl) + 2;
+            let pill = if selected == id && focused {
+                format!("{INVERT_ACCENT} {lbl} {RESET}")
+            } else if selected == id {
+                format!("{ACCENT_BG}{BOLD}{FG} {lbl} {RESET}")
+            } else {
+                format!(" {MUTED}{lbl}{RESET} ")
+            };
+
+            if cur_w > 0 && cur_w + pill_w > max_width {
+                rows.push(std::mem::take(&mut cur_row));
+                cur_w = 0;
+            }
+            cur_row.push_str(&pill);
+            cur_w += pill_w;
+        }
+        if !cur_row.is_empty() || rows.is_empty() {
+            rows.push(cur_row);
+        }
+        rows
+    }
+
+    pub fn render_frame(
+        opts: &TuiOptions<'_>,
+        draft: &NewSessionDraft,
+        focused: FieldId,
+        advanced_open: bool,
+        cursors: &[usize; 8],
+        error: &str,
+        term_cols: usize,
+    ) -> Vec<String> {
+        let cols = if term_cols < 52 {
+            term_cols.max(24)
+        } else {
+            term_cols.min(96)
+        };
+        let inner = cols.saturating_sub(4);
+        let label_w = if inner < 48 { 13usize } else { 14usize };
+        let input_w = inner.saturating_sub(label_w + 3).max(8);
+        let top_bar = "─".repeat(inner + 2);
+        let mut lines = Vec::new();
+        lines.push(format!("{BORDER}╭{top_bar}╮{RESET}"));
+
+        let title_prefix = format!("{BOLD}{ACCENT}Outpost{RESET} {BOLD}{FG}New session{RESET}");
+        let header_cwd_budget = inner.saturating_sub(21);
+        let header = if header_cwd_budget >= 4 {
+            format!(
+                "{title_prefix}  {MUTED}{}{RESET}",
+                truncate_str(&opts.initial_cwd.to_string_lossy(), header_cwd_budget)
+            )
+        } else {
+            truncate_ansi(&title_prefix, inner)
+        };
+        lines.push(pad_box_line(&header, inner));
+        lines.push(format!("{BORDER}├{top_bar}┤{RESET}"));
+
+        let push_row = |lines: &mut Vec<String>, id: FieldId, label: &str, body: &str| {
+            let active = focused == id;
+            let marker = if active { format!("{ACCENT}▸{RESET}") } else { " ".into() };
+            let lbl = if active {
+                format!("{BOLD}{ACCENT}{label:<label_w$}{RESET}")
+            } else {
+                format!("{MUTED}{label:<label_w$}{RESET}")
+            };
+            lines.push(pad_box_line(&format!("{marker} {lbl} {body}"), inner));
+        };
+        let cont_prefix = " ".repeat(label_w + 2);
+
+        let dup = opts
+            .existing_sessions
+            .iter()
+            .any(|s| s.name.eq_ignore_ascii_case(draft.name.trim()));
+        let name_badge = if dup { format!(" {RED}exists{RESET}") } else { String::new() };
+        let name_badge_w = if dup { 7 } else { 0 };
+        let name_w = input_w.saturating_sub(name_badge_w).max(4);
+        push_row(
+            &mut lines,
+            FieldId::Name,
+            "Name",
+            &format!(
+                "{}{name_badge}",
+                render_text_input(&draft.name, cursors[0], name_w, focused == FieldId::Name, "Refactor billing")
+            ),
+        );
+
+        let tool_rows = wrap_tool_pills(
+            opts.installed_tools,
+            draft.tool,
+            focused == FieldId::Tool,
+            input_w,
+        );
+        push_row(&mut lines, FieldId::Tool, "Coding tool", &tool_rows[0]);
+        for row in &tool_rows[1..] {
+            lines.push(pad_box_line(&format!("{cont_prefix} {row}"), inner));
+        }
+        if !opts.missing_tools.is_empty() && focused == FieldId::Tool {
+            let missing = format!(
+                "Not installed: {}",
+                opts.missing_tools.iter().map(|t| t.label()).collect::<Vec<_>>().join(", ")
+            );
+            lines.push(pad_box_line(
+                &format!("{cont_prefix} {DIM}{}{RESET}", truncate_str(&missing, input_w)),
+                inner,
+            ));
+        }
+
+        let exists = dir_exists(&draft.root_dir, opts.initial_cwd);
+        let (dir_status, dir_badge_w) = if draft.root_dir.trim().is_empty() {
+            (String::new(), 0usize)
+        } else if exists {
+            (format!(" {GREEN}exists{RESET}"), 7usize)
+        } else {
+            (format!(" {AMBER}new{RESET}"), 4usize)
+        };
+        let dir_w = input_w.saturating_sub(dir_badge_w).max(4);
+        push_row(
+            &mut lines,
+            FieldId::RootDir,
+            "Directory",
+            &format!(
+                "{}{dir_status}",
+                render_text_input(&draft.root_dir, cursors[1], dir_w, focused == FieldId::RootDir, "/path/to/project")
+            ),
+        );
+
+        let chk = if draft.create_directory {
+            format!("{ACCENT}[x]{RESET}")
+        } else {
+            format!("{MUTED}[ ]{RESET}")
+        };
+        let create_lbl = truncate_str(
+            "Create directory if it does not exist",
+            input_w.saturating_sub(4),
+        );
+        push_row(
+            &mut lines,
+            FieldId::CreateDirectory,
+            "Create dir",
+            &format!("{chk} {FG}{create_lbl}{RESET}"),
+        );
+
+        if !opts.existing_sessions.is_empty() {
+            let cur = draft
+                .copy_from_id
+                .as_deref()
+                .and_then(|id| opts.existing_sessions.iter().find(|s| s.id == id));
+            let copy_budget = if focused == FieldId::CopyFrom {
+                input_w.saturating_sub(4).max(4)
+            } else {
+                input_w
+            };
+            let copy_lbl = match cur {
+                Some(s) => format!(
+                    "{FG}{}{RESET}",
+                    truncate_str(&format!("{} · {}", s.name, s.tool.label()), copy_budget)
+                ),
+                None => format!("{DIM}{}{RESET}", truncate_str("None (start empty)", copy_budget)),
+            };
+            let body = if focused == FieldId::CopyFrom {
+                format!("{ACCENT}‹ {RESET}{copy_lbl}{ACCENT} ›{RESET}")
+            } else {
+                copy_lbl
+            };
+            push_row(&mut lines, FieldId::CopyFrom, "Copy settings", &body);
+        }
+
+        push_row(
+            &mut lines,
+            FieldId::Instructions,
+            "Instructions",
+            &render_text_input(
+                &draft.instructions,
+                cursors[2],
+                input_w,
+                focused == FieldId::Instructions,
+                "Optional standing instructions",
+            ),
+        );
+
+        let adv_full = "▸ Show advanced options (model, mode, args, env, MCP)";
+        let adv_label = if advanced_open {
+            truncate_str("▾ Hide advanced options", input_w)
+        } else if str_display_width(adv_full) <= input_w {
+            adv_full.to_owned()
+        } else {
+            truncate_str("▸ Show advanced options", input_w)
+        };
+        push_row(&mut lines, FieldId::Advanced, "Advanced", &format!("{MUTED}{adv_label}{RESET}"));
+
+        if advanced_open {
+            push_row(&mut lines, FieldId::Model, "Model", &render_text_input(&draft.model, cursors[3], input_w, focused == FieldId::Model, "Default model"));
+            push_row(&mut lines, FieldId::Mode, "Mode", &render_text_input(&draft.mode, cursors[4], input_w, focused == FieldId::Mode, "Default mode"));
+            push_row(&mut lines, FieldId::Args, "CLI args", &render_text_input(&draft.args, cursors[5], input_w, focused == FieldId::Args, "Extra arguments"));
+            push_row(&mut lines, FieldId::EnvText, "Environment", &render_text_input(&draft.env_text, cursors[6], input_w, focused == FieldId::EnvText, "KEY=VALUE"));
+            push_row(&mut lines, FieldId::McpText, "MCP JSON", &render_text_input(&draft.mcp_text, cursors[7], input_w, focused == FieldId::McpText, "{...} or @file.json"));
+        }
+
+        let btn_text = if input_w >= 25 {
+            "  Create & Open Session  ".to_owned()
+        } else {
+            format!(" {} ", truncate_str("Create & Open", input_w.saturating_sub(2).max(1)))
+        };
+        let btn = if focused == FieldId::Submit {
+            format!("{INVERT_ACCENT}{btn_text}{RESET}")
+        } else {
+            format!("{ACCENT_BG}{BOLD}{FG}{btn_text}{RESET}")
+        };
+        push_row(&mut lines, FieldId::Submit, "", &btn);
+
+        if !error.is_empty() {
+            lines.push(format!("{BORDER}├{top_bar}┤{RESET}"));
+            lines.push(pad_box_line(&format!("{RED}{}{RESET}", truncate_str(error, inner)), inner));
+        }
+        lines.push(format!("{BORDER}├{top_bar}┤{RESET}"));
+        let footer = if str_display_width(FOOTER_FULL) <= inner {
+            FOOTER_FULL.to_owned()
+        } else if str_display_width(FOOTER_MED) <= inner {
+            FOOTER_MED.to_owned()
+        } else {
+            truncate_str(FOOTER_SHORT, inner)
+        };
+        lines.push(pad_box_line(&format!("{MUTED}{footer}{RESET}"), inner));
+        lines.push(format!("{BORDER}╰{top_bar}╯{RESET}"));
+        lines
+    }
+}
+
+#[cfg(unix)]
+mod unix_impl {
+    use super::*;
 
     pub struct TuiTerminalGuard {
         saved: libc::termios,
@@ -137,101 +614,6 @@ mod unix_impl {
             }
         }
         80
-    }
-
-    pub fn resolve_dir(raw: &str, cwd: &Path) -> Option<PathBuf> {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            return None;
-        }
-        let expanded = expand_home_path(trimmed);
-        if expanded.is_absolute() {
-            Some(expanded)
-        } else {
-            Some(cwd.join(expanded))
-        }
-    }
-
-    pub fn dir_exists(raw: &str, cwd: &Path) -> bool {
-        resolve_dir(raw, cwd).is_some_and(|p| p.is_dir())
-    }
-
-    pub fn truncate_str(text: &str, max: usize) -> String {
-        if max == 0 {
-            return String::new();
-        }
-        let chars: Vec<char> = text.chars().collect();
-        if chars.len() <= max {
-            return text.to_owned();
-        }
-        if max == 1 {
-            return "…".into();
-        }
-        let mut s: String = chars[..max - 1].iter().collect();
-        s.push('…');
-        s
-    }
-
-    pub fn visible_len(ansi: &str) -> usize {
-        let mut len = 0usize;
-        let mut in_esc = false;
-        for ch in ansi.chars() {
-            if in_esc {
-                if matches!(ch, 'm' | 'K' | 'H') {
-                    in_esc = false;
-                }
-                continue;
-            }
-            if ch == '\x1b' {
-                in_esc = true;
-                continue;
-            }
-            len += 1;
-        }
-        len
-    }
-
-    pub fn pad_box_line(content: &str, inner: usize) -> String {
-        let used = visible_len(content);
-        let pad = inner.saturating_sub(used);
-        format!("{BORDER}│{RESET} {content}{} {BORDER}│{RESET}", " ".repeat(pad))
-    }
-
-    pub fn render_text_input(
-        value: &str,
-        cursor: usize,
-        width: usize,
-        focused: bool,
-        placeholder: &str,
-    ) -> String {
-        let chars: Vec<char> = value.chars().collect();
-        let clamped = cursor.min(chars.len());
-        if chars.is_empty() && !focused {
-            return format!("{DIM}{}{RESET}", truncate_str(placeholder, width));
-        }
-        let view_w = width.max(4);
-        let start = if clamped >= view_w { clamped - view_w + 1 } else { 0 };
-        let end = (start + view_w).min(chars.len());
-        let slice = &chars[start..end];
-        if !focused {
-            let prefix = if start > 0 { "…" } else { "" };
-            let body: String = slice.iter().collect();
-            return format!("{FG}{}{RESET}", truncate_str(&format!("{prefix}{body}"), view_w));
-        }
-        let rel = clamped - start;
-        let before: String = slice[..rel.min(slice.len())].iter().collect();
-        let at = slice.get(rel).copied().unwrap_or(' ');
-        let after: String = if rel < slice.len() {
-            slice[rel + 1..].iter().collect()
-        } else {
-            String::new()
-        };
-        let tail = if chars.is_empty() && !placeholder.is_empty() {
-            format!("{DIM}{}{RESET}", truncate_str(placeholder, view_w.saturating_sub(1)))
-        } else {
-            String::new()
-        };
-        format!("{FG}{before}\x1b[7m{at}\x1b[27m{FG}{after}{tail}{RESET}")
     }
 
     pub enum Key {
@@ -381,6 +763,8 @@ mod unix_impl {
 }
 
 #[cfg(unix)]
+use layout::{dir_exists, render_frame, resolve_dir};
+#[cfg(unix)]
 use unix_impl::*;
 
 /// Run the interactive `outpost new` form in the alternate screen buffer.
@@ -470,163 +854,15 @@ pub fn run_new_session_tui(opts: TuiOptions<'_>) -> MachineResult<Option<NewSess
                       advanced_open: bool,
                       cursors: &[usize; 8],
                       error: &str| {
-            let cols = tty_cols().clamp(52, 96);
-            let inner = cols - 4;
-            let label_w = 16usize;
-            let input_w = inner.saturating_sub(label_w + 3).max(18);
-            let top_bar = "─".repeat(inner + 2);
-            let mut lines = Vec::new();
-            lines.push(format!("{BORDER}╭{top_bar}╮{RESET}"));
-            lines.push(pad_box_line(
-                &format!(
-                    "{BOLD}{ACCENT}Outpost{RESET} {BOLD}{FG}New session{RESET}  {MUTED}{}{RESET}",
-                    truncate_str(&opts.initial_cwd.to_string_lossy(), inner.saturating_sub(22).max(10))
-                ),
-                inner,
-            ));
-            lines.push(format!("{BORDER}├{top_bar}┤{RESET}"));
-
-            let push_row = |lines: &mut Vec<String>, id: FieldId, label: &str, body: &str| {
-                let active = focused == id;
-                let marker = if active { format!("{ACCENT}▸{RESET}") } else { " ".into() };
-                let lbl = if active {
-                    format!("{BOLD}{ACCENT}{label:<label_w$}{RESET}")
-                } else {
-                    format!("{MUTED}{label:<label_w$}{RESET}")
-                };
-                lines.push(pad_box_line(&format!("{marker} {lbl} {body}"), inner));
-            };
-
-            let dup = opts
-                .existing_sessions
-                .iter()
-                .any(|s| s.name.eq_ignore_ascii_case(draft.name.trim()));
-            let name_badge = if dup { format!(" {RED}exists{RESET}") } else { String::new() };
-            let name_w = input_w.saturating_sub(if dup { 7 } else { 0 }).max(12);
-            push_row(
-                &mut lines,
-                FieldId::Name,
-                "Name",
-                &format!(
-                    "{}{name_badge}",
-                    render_text_input(&draft.name, cursors[0], name_w, focused == FieldId::Name, "Refactor billing")
-                ),
+            let lines = render_frame(
+                &opts,
+                draft,
+                focused,
+                advanced_open,
+                cursors,
+                error,
+                tty_cols(),
             );
-
-            let pills: String = opts
-                .installed_tools
-                .iter()
-                .map(|&id| {
-                    let lbl = id.label();
-                    if draft.tool == id && focused == FieldId::Tool {
-                        format!("{INVERT_ACCENT} {lbl} {RESET}")
-                    } else if draft.tool == id {
-                        format!("{ACCENT_BG}{BOLD}{FG} {lbl} {RESET}")
-                    } else {
-                        format!("{MUTED}{lbl}{RESET}")
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("  ");
-            push_row(&mut lines, FieldId::Tool, "Coding tool", &pills);
-            if !opts.missing_tools.is_empty() && focused == FieldId::Tool {
-                let missing = format!(
-                    "Not installed: {}",
-                    opts.missing_tools.iter().map(|t| t.label()).collect::<Vec<_>>().join(", ")
-                );
-                lines.push(pad_box_line(
-                    &format!("  {} {DIM}{}{RESET}", " ".repeat(label_w), truncate_str(&missing, input_w)),
-                    inner,
-                ));
-            }
-
-            let exists = dir_exists(&draft.root_dir, opts.initial_cwd);
-            let dir_status = if draft.root_dir.trim().is_empty() {
-                String::new()
-            } else if exists {
-                format!(" {GREEN}exists{RESET}")
-            } else {
-                format!(" {AMBER}new{RESET}")
-            };
-            let dir_w = input_w.saturating_sub(if dir_status.is_empty() { 0 } else { 7 }).max(12);
-            push_row(
-                &mut lines,
-                FieldId::RootDir,
-                "Directory",
-                &format!(
-                    "{}{dir_status}",
-                    render_text_input(&draft.root_dir, cursors[1], dir_w, focused == FieldId::RootDir, "/path/to/project")
-                ),
-            );
-
-            let chk = if draft.create_directory {
-                format!("{ACCENT}[x]{RESET}")
-            } else {
-                format!("{MUTED}[ ]{RESET}")
-            };
-            push_row(
-                &mut lines,
-                FieldId::CreateDirectory,
-                "Create dir",
-                &format!("{chk} {FG}Create directory if it does not exist{RESET}"),
-            );
-
-            if !opts.existing_sessions.is_empty() {
-                let cur = draft
-                    .copy_from_id
-                    .as_deref()
-                    .and_then(|id| opts.existing_sessions.iter().find(|s| s.id == id));
-                let copy_lbl = match cur {
-                    Some(s) => format!(
-                        "{FG}{}{RESET}",
-                        truncate_str(&format!("{} · {}", s.name, s.tool.label()), input_w.saturating_sub(6).max(12))
-                    ),
-                    None => format!("{DIM}None (start empty){RESET}"),
-                };
-                let body = if focused == FieldId::CopyFrom {
-                    format!("{ACCENT}‹ {RESET}{copy_lbl}{ACCENT} ›{RESET}")
-                } else {
-                    copy_lbl
-                };
-                push_row(&mut lines, FieldId::CopyFrom, "Copy settings", &body);
-            }
-
-            push_row(
-                &mut lines,
-                FieldId::Instructions,
-                "Instructions",
-                &render_text_input(&draft.instructions, cursors[2], input_w, focused == FieldId::Instructions, "Optional standing instructions"),
-            );
-
-            let adv_label = if advanced_open { "▾ Hide advanced options" } else { "▸ Show advanced options (model, mode, args, env, MCP)" };
-            push_row(&mut lines, FieldId::Advanced, "Advanced", &format!("{MUTED}{adv_label}{RESET}"));
-
-            if advanced_open {
-                push_row(&mut lines, FieldId::Model, "Model", &render_text_input(&draft.model, cursors[3], input_w, focused == FieldId::Model, "Default model"));
-                push_row(&mut lines, FieldId::Mode, "Mode", &render_text_input(&draft.mode, cursors[4], input_w, focused == FieldId::Mode, "Default mode"));
-                push_row(&mut lines, FieldId::Args, "CLI args", &render_text_input(&draft.args, cursors[5], input_w, focused == FieldId::Args, "Extra arguments"));
-                push_row(&mut lines, FieldId::EnvText, "Environment", &render_text_input(&draft.env_text, cursors[6], input_w, focused == FieldId::EnvText, "KEY=VALUE"));
-                push_row(&mut lines, FieldId::McpText, "MCP JSON", &render_text_input(&draft.mcp_text, cursors[7], input_w, focused == FieldId::McpText, "{...} or @file.json"));
-            }
-
-            let btn = if focused == FieldId::Submit {
-                format!("{INVERT_ACCENT}  Create & Open Session  {RESET}")
-            } else {
-                format!("{ACCENT_BG}{BOLD}{FG}  Create & Open Session  {RESET}")
-            };
-            push_row(&mut lines, FieldId::Submit, "", &btn);
-
-            if !error.is_empty() {
-                lines.push(format!("{BORDER}├{top_bar}┤{RESET}"));
-                lines.push(pad_box_line(&format!("{RED}{}{RESET}", truncate_str(error, inner)), inner));
-            }
-            lines.push(format!("{BORDER}├{top_bar}┤{RESET}"));
-            lines.push(pad_box_line(
-                &format!("{MUTED}Tab/↑↓ move · ←→ select · Enter next/submit · Ctrl-S create · Esc cancel{RESET}"),
-                inner,
-            ));
-            lines.push(format!("{BORDER}╰{top_bar}╯{RESET}"));
-
             let mut out = std::io::stdout().lock();
             let _ = write!(out, "\x1b[H\x1b[2J{}", lines.join("\r\n"));
             let _ = out.flush();
@@ -865,6 +1101,191 @@ pub fn run_new_session_tui(opts: TuiOptions<'_>) -> MachineResult<Option<NewSess
                 }
             }
             render(&draft, focused, advanced_open, &cursors, &error);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::layout::*;
+    use super::*;
+    use outpost_protocol::session::{DeliveryMode, LaunchSettings, SessionConfig};
+
+    fn strip_ansi(s: &str) -> String {
+        let mut out = String::new();
+        let mut chars = s.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if ch == '\x1b' {
+                if chars.peek() == Some(&'[') {
+                    chars.next();
+                    for c in chars.by_ref() {
+                        if ('@'..='~').contains(&c) {
+                            break;
+                        }
+                    }
+                }
+                continue;
+            }
+            out.push(ch);
+        }
+        out
+    }
+
+    fn sample_draft() -> NewSessionDraft {
+        NewSessionDraft {
+            name: "outpost-2".into(),
+            tool: HarnessId::Claude,
+            root_dir: "/root/outpost".into(),
+            create_directory: false,
+            instructions: String::new(),
+            model: String::new(),
+            mode: String::new(),
+            args: String::new(),
+            env_text: String::new(),
+            mcp_text: String::new(),
+            copy_from_id: None,
+        }
+    }
+
+    fn sample_existing() -> StoredSession {
+        StoredSession {
+            id: "sess-1".into(),
+            name: "existing-app".into(),
+            tool: HarnessId::Codex,
+            root_dir: "/root/existing-app".into(),
+            created_at: "2026-12-12T00:00:00Z".into(),
+            last_connected_at: None,
+            storage: BTreeMap::new(),
+            delivery: DeliveryMode::Auto,
+            config: SessionConfig {
+                revision: 1,
+                launch: LaunchSettings::default(),
+            },
+            conversation: None,
+            conversations: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn frame_never_exceeds_box_width_across_sizes_and_states() {
+        let cwd = Path::new("/root/outpost");
+        let existing = vec![sample_existing()];
+        let default_name = |_: &Path| "demo".to_owned();
+        let validate = |_: &NewSessionDraft| None;
+        let format_env = |_: &BTreeMap<String, String>| String::new();
+
+        for term_cols in [44usize, 52, 60, 64, 72, 80, 96, 120] {
+            let expected_cols = if term_cols < 52 { term_cols.max(24) } else { term_cols.min(96) };
+            for focused in [
+                FieldId::Name,
+                FieldId::Tool,
+                FieldId::RootDir,
+                FieldId::CopyFrom,
+                FieldId::Advanced,
+                FieldId::Submit,
+            ] {
+                for &tool in &HarnessId::ALL {
+                    let mut draft = sample_draft();
+                    draft.tool = tool;
+                    let opts = TuiOptions {
+                        initial: draft.clone(),
+                        initial_cwd: cwd,
+                        installed_tools: &HarnessId::ALL,
+                        missing_tools: &[HarnessId::Deepseek, HarnessId::Antigravity],
+                        existing_sessions: &existing,
+                        default_name_for_dir: &default_name,
+                        validate: &validate,
+                        format_env: &format_env,
+                    };
+                    let cursors = [9, 13, 0, 0, 0, 0, 0, 0];
+                    for advanced in [false, true] {
+                        let lines = render_frame(
+                            &opts,
+                            &draft,
+                            focused,
+                            advanced,
+                            &cursors,
+                            "A validation error that might be fairly long on narrow terminals",
+                            term_cols,
+                        );
+                        for (idx, line) in lines.iter().enumerate() {
+                            assert_eq!(
+                                visible_width(line),
+                                expected_cols,
+                                "line {idx} width mismatch at term_cols={term_cols}, focused={focused:?}, tool={tool:?}, advanced={advanced}: {:?}",
+                                strip_ansi(line),
+                            );
+                        }
+                        let plain_all = lines
+                            .iter()
+                            .map(|l| strip_ansi(l))
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        for h in HarnessId::ALL {
+                            if expected_cols >= 52 {
+                                assert!(
+                                    plain_all.contains(h.label()),
+                                    "missing tool label {:?} at term_cols={term_cols}",
+                                    h.label()
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tool_pill_wrapping_is_stable_across_selection_changes() {
+        for width in [31usize, 43, 59, 75] {
+            let baseline: Vec<String> = wrap_tool_pills(&HarnessId::ALL, HarnessId::Claude, true, width)
+                .into_iter()
+                .map(|r| strip_ansi(&r))
+                .collect();
+            for &selected in &HarnessId::ALL {
+                for focused in [false, true] {
+                    let rows = wrap_tool_pills(&HarnessId::ALL, selected, focused, width);
+                    for row in &rows {
+                        assert!(
+                            visible_width(row) <= width,
+                            "tool row exceeded max_width={width}: {:?}",
+                            strip_ansi(row)
+                        );
+                    }
+                    let stripped: Vec<String> = rows.into_iter().map(|r| strip_ansi(&r)).collect();
+                    assert_eq!(
+                        stripped, baseline,
+                        "selection change to {selected:?} (focused={focused}) shifted pill layout at width={width}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wide_cjk_input_respects_box_width() {
+        let cwd = Path::new("/root/项目目录");
+        let mut draft = sample_draft();
+        draft.name = "中文测试会话名称一二三四五六七八九十".into();
+        draft.root_dir = "/root/我的项目/子目录/测试路径".into();
+        let default_name = |_: &Path| "demo".to_owned();
+        let validate = |_: &NewSessionDraft| None;
+        let format_env = |_: &BTreeMap<String, String>| String::new();
+        let opts = TuiOptions {
+            initial: draft.clone(),
+            initial_cwd: cwd,
+            installed_tools: &HarnessId::ALL,
+            missing_tools: &[],
+            existing_sessions: &[],
+            default_name_for_dir: &default_name,
+            validate: &validate,
+            format_env: &format_env,
+        };
+        let cursors = [draft.name.chars().count(), draft.root_dir.chars().count(), 0, 0, 0, 0, 0, 0];
+        let lines = render_frame(&opts, &draft, FieldId::Name, false, &cursors, "", 64);
+        for (idx, line) in lines.iter().enumerate() {
+            assert_eq!(visible_width(line), 64, "CJK line {idx} overflowed: {:?}", strip_ansi(line));
         }
     }
 }

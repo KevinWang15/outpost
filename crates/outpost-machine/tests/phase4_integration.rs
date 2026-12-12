@@ -822,6 +822,44 @@ async fn mcp_server_managed_and_standalone_plus_local_times_and_cli() {
     let parsed_req = parse_open_session_osc_data(payload).expect("valid OSC 7770 payload");
     assert_eq!(parsed_req.session_id, created_id);
     assert_eq!(parsed_req.name.as_deref(), Some("cli-test"));
+
+    // 5b) Directory shorthand `outpost .` behaves like `outpost new .`, and `--help` exits 0.
+    let dot_work = tmp.path().join("dot-project");
+    fs::create_dir_all(&dot_work).unwrap();
+    let dot_out = Command::new(bin_path())
+        .current_dir(&dot_work)
+        .args([".", "-t", "claude", "--yes", "--no-open", "--json"])
+        .env("HOME", tmp.path())
+        .env("PATH", &path_env)
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        dot_out.status.success(),
+        "outpost . failed: {}",
+        String::from_utf8_lossy(&dot_out.stderr)
+    );
+    let dot_sess: Value = serde_json::from_slice(&dot_out.stdout).unwrap();
+    assert_eq!(dot_sess["name"], "dot-project");
+    assert_eq!(dot_sess["rootDir"], dot_work.to_string_lossy().as_ref());
+
+    let help_out = Command::new(bin_path())
+        .args(["--help"])
+        .env("HOME", tmp.path())
+        .output()
+        .await
+        .unwrap();
+    assert!(help_out.status.success());
+    assert!(String::from_utf8_lossy(&help_out.stdout).contains(". | DIR [OPTIONS]"));
+
+    let bad_out = Command::new(bin_path())
+        .current_dir(&dot_work)
+        .args(["definitely-not-a-command"])
+        .env("HOME", tmp.path())
+        .output()
+        .await
+        .unwrap();
+    assert!(!bad_out.status.success());
 }
 
 #[tokio::test]

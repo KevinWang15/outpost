@@ -26,15 +26,21 @@ If the install directory is not yet in your `PATH`, `install-cli` prints the exa
 > [!NOTE]
 > On a machine running Outpost in local mode as `root` (for example under systemd in WSL), sessions live in `/root/.outpost`. Run `outpost` as that same execution user so it shares the server's session registry.
 
-## Creating a session interactively (`outpost new`)
+## Creating a session interactively (`outpost .` / `outpost new`)
 
 `cd` into any project directory and run:
+
+```bash
+outpost .
+```
+
+You can also pass another directory path directly (`outpost ./my-app`, `outpost ~/dev/my-app`, `outpost /path/to/repo`) or use the explicit `outpost new` subcommand (`outpost new [DIR] [OPTIONS]`):
 
 ```bash
 outpost new
 ```
 
-When run in an interactive TTY (without `--yes` or `--json`), `outpost new` opens a full-screen terminal UI with the same fields as **New session** in the Outpost app, pre-filled with sensible defaults:
+When run in an interactive TTY (without `--yes` or `--json`), `outpost .` and `outpost new` open a full-screen terminal UI with the same fields as **New session** in the Outpost app, pre-filled with sensible defaults:
 
 - **Directory**: pre-filled with your current working directory (`$PWD`), with a live `exists` / `new` badge.
 - **Name**: pre-filled with a unique basename derived from the directory (and stays synced as you edit the directory until you customize it).
@@ -63,10 +69,10 @@ Pass `-y` (`--yes`) or `--json` to skip the TUI and create a session immediately
 
 ```bash
 # Quick session in the current directory with default tool and directory basename
-outpost new -y
+outpost . -y
 
 # Create a session in a new folder with custom tool, model, instructions, and env vars
-outpost new ~/dev/my-app -y \
+outpost ~/dev/my-app -y \
   --create-dir \
   --name "My App" \
   --tool claude \

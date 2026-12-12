@@ -302,6 +302,81 @@ fn harnesses_and_parallel_history_catalog_checkpoint_and_pagination() {
     assert_eq!(DeepSeekHarness.id(), HarnessId::Deepseek);
 }
 
+#[test]
+fn large_history_records_keep_neighboring_prompts_and_page_each_part() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("claude");
+    let project = home.join("projects/fixture");
+    fs::create_dir_all(&project).unwrap();
+    let path = project.join("11111111-1111-4111-8111-111111111111.jsonl");
+    let sessions = vec![sample_session(
+        &Uuid::new_v4().to_string(),
+        HarnessId::Claude,
+        temp.path(),
+        get_harness(HarnessId::Claude).storage(home.to_string_lossy().into_owned()),
+    )];
+    let source = HistorySourceRef {
+        tool: HarnessId::Claude,
+        home: home.to_string_lossy().into_owned(),
+        path: path.to_string_lossy().into_owned(),
+    };
+    let prefix = fs::read_to_string(fixture("history/claude-original.jsonl")).unwrap();
+    let record = json!({
+        "type":"user", "uuid":"combined", "message":{"role":"user","content":[
+            {"type":"tool_result","content":format!("{}終", "x".repeat(2 * 1024 * 1024))},
+            {"type":"text","text":"keep this follow-up"}
+        ]}
+    });
+    let trailing = r#"{"type":"user","message":{"content":"later"}}"#;
+    let data = format!("{prefix}\n{record}\n{trailing}");
+    fs::write(&path, &data).unwrap();
+    let read = |checkpoint| {
+        read_batch(&sessions, &[HistoryBatchItemRequest { source: source.clone(), checkpoint }])
+            .unwrap()
+            .files
+            .remove(0)
+    };
+    let file = read(None);
+    assert!(file.pending);
+    assert_eq!(file.checkpoint.offset, (data.len() - trailing.len()) as u64);
+    let [tool, prompt] = &file.messages[file.messages.len() - 2..] else { unreachable!() };
+    assert!(tool.truncated);
+    assert!(tool.position < prompt.position);
+    assert_eq!(prompt.text, "keep this follow-up");
+    for (part, text) in [(tool, "終"), (prompt, "p")] {
+        let page = read_message(
+            &sessions,
+            &HistoryReadMessageRequest {
+                source: source.clone(),
+                position: part.position,
+                content_hash: part.content_hash.clone(),
+                offset: part.total_chars as usize - 1,
+                limit: 20,
+            },
+        )
+        .unwrap();
+        assert_eq!(page.text, text);
+        assert_eq!(page.next_offset, None);
+    }
+    fs::write(&path, format!("{data}\n")).unwrap();
+    let next = read(Some(file.checkpoint));
+    assert!(!next.reset && !next.pending);
+    assert_eq!(next.messages.len(), 1);
+    assert_eq!(next.messages[0].text, "later");
+
+    let oversized = format!("{data}\n{}", "z".repeat(8 * 1024 * 1024 + 5));
+    fs::write(&path, &oversized).unwrap();
+    let checkpoint = next.checkpoint;
+    let unfinished = read(Some(checkpoint.clone()));
+    assert_eq!(unfinished.checkpoint.offset, checkpoint.offset);
+    fs::write(&path, format!("{oversized}\n{trailing}\n")).unwrap();
+    let skipped = read(Some(unfinished.checkpoint));
+    assert!(skipped.pending && skipped.messages.is_empty());
+    let after = read(Some(skipped.checkpoint));
+    assert_eq!(after.messages[0].text, "later");
+    assert!(!after.pending);
+}
+
 #[tokio::test]
 async fn chat_serve_acp_and_chat_terminal_cross_interface_view() {
     let tmp = tempfile::tempdir().unwrap();
@@ -739,6 +814,7 @@ async fn mcp_server_managed_and_standalone_plus_local_times_and_cli() {
 
     let start = local_day_bound("2026-11-30", &tokyo, false);
     assert_eq!(start, "2026-11-29T15:00:00Z");
+    assert_eq!(local_day_bound("2026-11-30", &tokyo, true), "2026-11-30T14:59:59.999999999Z");
     let mut filter = Map::new();
     filter.insert("after".into(), Value::String("2026-11-30".into()));
     let expanded = local_history_dates(filter, &tokyo);

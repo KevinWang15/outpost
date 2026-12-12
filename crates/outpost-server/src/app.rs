@@ -143,7 +143,10 @@ impl ServerHooks for IntegratedHooks {
                 return Err("This tool requires a managed Outpost session.".into());
             }
             if is_history_tool(&call.tool) {
-                return history.call(&owner, &call.tool, call.arguments).await;
+                return history
+                    .call(&owner, &call.tool, call.arguments)
+                    .await
+                    .map_err(|e| e.message);
             }
             if is_chat_agent_tool(&call.tool) {
                 let caller = call

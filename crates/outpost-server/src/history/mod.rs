@@ -35,7 +35,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::Semaphore;
+use tokio::sync::{OnceCell, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 pub fn is_history_tool(tool: &str) -> bool {
@@ -217,7 +217,7 @@ pub struct HistoryHub {
     reader: Arc<dyn HistoryReader>,
     embedder: Arc<dyn Embedder>,
     background: bool,
-    accounts: DashMap<String, Arc<AccountHistory>>,
+    accounts: DashMap<String, Arc<OnceCell<Arc<AccountHistory>>>>,
     cancel: CancellationToken,
 }
 
@@ -271,33 +271,41 @@ impl HistoryHub {
         }
     }
 
-    fn account(&self, owner: &Owner) -> ServerResult<Arc<AccountHistory>> {
-        if let Some(existing) = self.accounts.get(&owner.user_id) {
-            *existing.owner.lock() = owner.clone();
-            return Ok(existing.value().clone());
-        }
-        let path = self.db_path(&owner.user_id);
-        let secret = format!("{}:{}", self.deployment.secret, owner.user_id);
-        let store = HistoryStore::open(&path, &secret)?;
-        let acct = Arc::new(AccountHistory {
-            owner: Mutex::new(owner.clone()),
-            store,
-            machines: Mutex::new(Vec::new()),
-            states: Mutex::new(HashMap::new()),
-            syncing: AtomicBool::new(false),
-            full_sync_requested: AtomicBool::new(false),
-            embedding_running: AtomicBool::new(false),
-            continuation_scheduled: AtomicBool::new(false),
-            embedding_error: Mutex::new(None),
-            embedding_retry_at_ms: Mutex::new(0),
-            embedding_chunks_per_sec: Mutex::new(None),
-            closed: AtomicBool::new(false),
-        });
-        let entry = self
-            .accounts
-            .entry(owner.user_id.clone())
-            .or_insert_with(|| acct.clone());
-        Ok(entry.value().clone())
+    fn loaded_account(&self, user: &str) -> Option<Arc<AccountHistory>> {
+        self.accounts.get(user)?.get().cloned()
+    }
+
+    fn loaded_accounts(&self) -> Vec<Arc<AccountHistory>> {
+        self.accounts.iter().filter_map(|entry| entry.get().cloned()).collect()
+    }
+
+    async fn account(&self, owner: &Owner) -> ServerResult<Arc<AccountHistory>> {
+        // Opening a large index can include a one-time queue upgrade. Concurrent
+        // callers share one open without blocking terminal I/O or other accounts.
+        let slot = self.accounts.entry(owner.user_id.clone()).or_default().clone();
+        let acct = slot.get_or_try_init(|| async {
+            let path = self.db_path(&owner.user_id);
+            let secret = format!("{}:{}", self.deployment.secret, owner.user_id);
+            let store = tokio::task::spawn_blocking(move || HistoryStore::open(&path, &secret))
+                .await
+                .map_err(|e| ServerError::internal(format!("History open task failed: {e}")))??;
+            Ok::<_, ServerError>(Arc::new(AccountHistory {
+                owner: Mutex::new(owner.clone()),
+                store,
+                machines: Mutex::new(Vec::new()),
+                states: Mutex::new(HashMap::new()),
+                syncing: AtomicBool::new(false),
+                full_sync_requested: AtomicBool::new(false),
+                embedding_running: AtomicBool::new(false),
+                continuation_scheduled: AtomicBool::new(false),
+                embedding_error: Mutex::new(None),
+                embedding_retry_at_ms: Mutex::new(0),
+                embedding_chunks_per_sec: Mutex::new(None),
+                closed: AtomicBool::new(false),
+            }))
+        }).await?;
+        *acct.owner.lock() = owner.clone();
+        Ok(acct.clone())
     }
 
     pub fn start(self: &Arc<Self>) {
@@ -331,7 +339,7 @@ impl HistoryHub {
                     _ = interval.tick() => {
                         if let Ok(owners) = this.deployment.background_owners().await {
                             for owner in owners {
-                                if !this.accounts.contains_key(&owner.user_id) {
+                                if this.loaded_account(&owner.user_id).is_none() {
                                     this.watch(&owner);
                                 }
                             }
@@ -340,10 +348,12 @@ impl HistoryHub {
                         for uid in keys {
                             let valid = this.deployment.account(&uid).is_some();
                             if !valid {
-                                if let Some((_, acct)) = this.accounts.remove(&uid) {
+                                if let Some((_, slot)) = this.accounts.remove(&uid)
+                                    && let Some(acct) = slot.get()
+                                {
                                     acct.closed.store(true, Ordering::SeqCst);
                                 }
-                            } else if let Some(acct) = this.accounts.get(&uid).map(|e| e.value().clone()) {
+                            } else if let Some(acct) = this.loaded_account(&uid) {
                                 this.spawn_sync(acct, SyncMode::Full);
                             }
                         }
@@ -357,13 +367,23 @@ impl HistoryHub {
         if self.cancel.is_cancelled() || !self.background {
             return;
         }
-        if let Ok(acct) = self.account(owner) {
-            self.spawn_sync(acct, SyncMode::Full);
+        // Ordinary requests (including search and status polls) must not start
+        // a catalog sweep on every call. Active accounts already have a timer.
+        if let Some(acct) = self.loaded_account(&owner.user_id) {
+            *acct.owner.lock() = owner.clone();
+            return;
         }
+        let this = self.clone();
+        let owner = owner.clone();
+        tokio::spawn(async move {
+            if let Ok(acct) = this.account(&owner).await {
+                this.spawn_sync(acct, SyncMode::Full);
+            }
+        });
     }
 
     pub fn forget_target(&self, owner: &Owner, target_id: &str) {
-        if let Some(acct) = self.accounts.get(&owner.user_id) {
+        if let Some(acct) = self.loaded_account(&owner.user_id) {
             acct.states.lock().remove(target_id);
             acct.machines.lock().retain(|m| m.id != target_id);
         }
@@ -371,8 +391,8 @@ impl HistoryHub {
 
     pub fn close(&self) {
         self.cancel.cancel();
-        for entry in self.accounts.iter() {
-            entry.value().closed.store(true, Ordering::SeqCst);
+        for acct in self.loaded_accounts() {
+            acct.closed.store(true, Ordering::SeqCst);
         }
         self.accounts.clear();
         self.embedder.close();
@@ -487,7 +507,7 @@ impl HistoryHub {
             let acct_c = acct.clone();
             handles.push(tokio::spawn(async move {
                 let _p = permit;
-                this.refresh_machine(&acct_c, &m).await;
+                this.refresh_machine(&acct_c, &m, mode).await;
             }));
         }
         for h in handles {
@@ -502,7 +522,7 @@ impl HistoryHub {
         Ok(())
     }
 
-    async fn refresh_machine(&self, acct: &Arc<AccountHistory>, machine: &HistoryMachine) {
+    async fn refresh_machine(&self, acct: &Arc<AccountHistory>, machine: &HistoryMachine, mode: SyncMode) {
         let after = {
             let mut states = acct.states.lock();
             let st = states.entry(machine.id.clone()).or_default();
@@ -524,16 +544,14 @@ impl HistoryHub {
             )
             .await?;
 
-            let catalog = self.reader.catalog(ctx.clone(), after).await?;
-            if self.cancel.is_cancelled() || acct.closed.load(Ordering::Relaxed) {
-                return Ok(());
-            }
-
-            let changed = acct
-                .store
-                .catalog_sources(machine.clone(), catalog.sources)
-                .await?;
-            let batch_pending: Vec<HistorySource> = {
+            // After the last catalog page, drain the queued files directly.
+            // Restarting discovery for every batch rescanned all transcript directories.
+            if mode == SyncMode::Full || after.is_some() {
+                let catalog = self.reader.catalog(ctx.clone(), after).await?;
+                if self.cancel.is_cancelled() || acct.closed.load(Ordering::Relaxed) {
+                    return Ok(());
+                }
+                let changed = acct.store.catalog_sources(machine.clone(), catalog.sources).await?;
                 let mut states = acct.states.lock();
                 let st = states.entry(machine.id.clone()).or_default();
                 st.after = catalog.next;
@@ -541,6 +559,10 @@ impl HistoryHub {
                 for s in changed {
                     st.pending.insert(s.id.clone(), s);
                 }
+            }
+            let batch_pending: Vec<HistorySource> = {
+                let mut states = acct.states.lock();
+                let st = states.entry(machine.id.clone()).or_default();
                 let mut list: Vec<HistorySource> = st.pending.values().cloned().collect();
                 list.sort_by(|a, b| {
                     let am = a.modified.parse::<i128>().unwrap_or(0);
@@ -791,8 +813,7 @@ impl HistoryHub {
                     .await
                 {
                     Ok(_) => {
-                        for entry in this.accounts.iter() {
-                            let a = entry.value().clone();
+                        for a in this.loaded_accounts() {
                             *a.embedding_error.lock() = None;
                             *a.embedding_retry_at_ms.lock() = 0;
                             this.pump_embeddings(a);
@@ -815,7 +836,7 @@ impl HistoryHub {
     /// Snapshot of history search coverage, embedding model health, and per-machine sync state.
     pub async fn status(self: &Arc<Self>, owner: &Owner) -> ServerResult<HistoryStatus> {
         self.watch(owner);
-        let acct = self.account(owner)?;
+        let acct = self.account(owner).await?;
         let machines = self.load_machines(&acct).await?;
         let ids: Vec<String> = machines.iter().map(|m| m.id.clone()).collect();
         let coverage = acct.store.coverage(ids).await?;
@@ -849,7 +870,7 @@ impl HistoryHub {
 
     /// Trigger a full machine sync and immediately retry embedding backfill.
     pub async fn refresh_status(self: &Arc<Self>, owner: &Owner) -> ServerResult<HistoryStatus> {
-        let acct = self.account(owner)?;
+        let acct = self.account(owner).await?;
         *acct.embedding_retry_at_ms.lock() = 0;
         *acct.embedding_error.lock() = None;
         self.spawn_sync(acct.clone(), SyncMode::Full);
@@ -859,13 +880,11 @@ impl HistoryHub {
 
     /// Clear backoff and retry downloading/initializing the embedding model right away.
     pub async fn retry_embeddings(self: &Arc<Self>, owner: &Owner) -> ServerResult<HistoryStatus> {
-        let acct = self.account(owner)?;
-        for entry in self.accounts.iter() {
-            *entry.value().embedding_retry_at_ms.lock() = 0;
-            *entry.value().embedding_error.lock() = None;
+        let acct = self.account(owner).await?;
+        for account in self.loaded_accounts() {
+            *account.embedding_retry_at_ms.lock() = 0;
+            *account.embedding_error.lock() = None;
         }
-        *acct.embedding_retry_at_ms.lock() = 0;
-        *acct.embedding_error.lock() = None;
         self.spawn_warmup_and_pump(&acct);
         self.status(owner).await
     }
@@ -945,8 +964,7 @@ impl HistoryHub {
             .snapshot()
             .is_some_and(|s| s.state == EmbedderState::Ready)
         {
-            for entry in self.accounts.iter() {
-                let a = entry.value().clone();
+            for a in self.loaded_accounts() {
                 *a.embedding_error.lock() = None;
                 *a.embedding_retry_at_ms.lock() = 0;
                 self.pump_embeddings(a);
@@ -955,23 +973,26 @@ impl HistoryHub {
         self.status(owner).await
     }
 
-    /// Execute any of the 5 history MCP tools (`search_history`, `read_context`, `read_message`,
-    /// `get_session`, `refresh_index`) on behalf of `owner`.
+    /// Shared by MCP and the authenticated web history reader. Keep structured
+    /// errors until the transport boundary so the web can apply hosted redaction.
     pub async fn call(
         self: &Arc<Self>,
         owner: &Owner,
         tool: &str,
         args: Value,
-    ) -> Result<Value, String> {
+    ) -> ServerResult<Value> {
         if self.cancel.is_cancelled() {
-            return Err("Outpost history is restarting. Retry shortly.".into());
+            return Err(ServerError::service_unavailable("Outpost history is restarting. Retry shortly."));
         }
         if self.deployment.account(&owner.user_id).is_none() {
-            return Err("This Outpost account is no longer available.".into());
+            return Err(ServerError::unauthorized("This Outpost account is no longer available."));
         }
         let obj = args.as_object().cloned().unwrap_or_default();
-        let acct = self.account(owner).map_err(|e| e.message)?;
-        let machines = self.load_machines(&acct).await.map_err(|e| e.message)?;
+        if tool == "search_history" {
+            self.watch(owner);
+        }
+        let acct = self.account(owner).await?;
+        let machines = self.load_machines(&acct).await?;
 
         let selected: Vec<HistoryMachine> = if let Some(wanted) =
             obj.get("machine").and_then(Value::as_str)
@@ -987,11 +1008,11 @@ impl HistoryHub {
                     .collect()
             };
             if matches.len() != 1 {
-                return Err(if matches.len() > 1 {
-                    "Several machines have that name. Use a machine ID.".into()
+                return Err(ServerError::bad_request(if matches.len() > 1 {
+                    "Several machines have that name. Use a machine ID."
                 } else {
-                    "That machine is not configured for this account.".into()
-                });
+                    "That machine is not configured for this account."
+                }));
             }
             matches
         } else {
@@ -1009,7 +1030,7 @@ impl HistoryHub {
                     let acct_c = acct.clone();
                     handles.push(tokio::spawn(async move {
                         let _p = permit;
-                        this.refresh_machine(&acct_c, &m).await;
+                        this.refresh_machine(&acct_c, &m, SyncMode::Full).await;
                     }));
                 }
                 for h in handles {
@@ -1019,16 +1040,15 @@ impl HistoryHub {
                     .get("embedLimit")
                     .and_then(Value::as_u64)
                     .unwrap_or(0)
-                    .min(2000) as usize;
+                    .min(100) as usize;
                 let embedded = if embed_limit > 0 {
                     acct.store
                         .embed_pending(&self.embedder, ids.clone(), embed_limit)
-                        .await
-                        .map_err(|e| e.message)?
+                        .await?
                 } else {
                     0
                 };
-                let coverage = acct.store.coverage(ids).await.map_err(|e| e.message)?;
+                let coverage = acct.store.coverage(ids).await?;
                 Ok(json!({
                     "embedded": embedded,
                     "coverage": coverage,
@@ -1037,17 +1057,12 @@ impl HistoryHub {
                 }))
             }
             "search_history" => {
-                self.watch(owner);
                 let mut input: HistorySearchInput = serde_json::from_value(Value::Object(obj))
-                    .map_err(|e| format!("Invalid history tool arguments: {e}"))?;
+                    .map_err(|e| ServerError::bad_request(format!("Invalid history tool arguments: {e}")))?;
                 if input.machine.is_some() && !selected.is_empty() {
                     input.machine = Some(selected[0].id.clone());
                 }
-                let mut res = acct
-                    .store
-                    .search(&self.embedder, input, ids)
-                    .await
-                    .map_err(|e| e.message)?;
+                let mut res = acct.store.search(&self.embedder, input, ids).await?;
                 let status = self.machine_status(&acct, &selected);
                 let sem_status = res["semanticStatus"].as_str().unwrap_or("");
                 let pending_chunks = res["coverage"]["pendingChunks"].as_u64().unwrap_or(0);
@@ -1055,9 +1070,9 @@ impl HistoryHub {
                     m["indexing"] == true
                         || !m["error"].is_null()
                         || m["warnings"].as_array().is_some_and(|w| !w.is_empty())
-                }) || (sem_status != "not_requested"
-                    && sem_status != "literal_query"
-                    && pending_chunks > 0);
+                }) || res["coverage"]["truncatedMessages"].as_u64().unwrap_or(0) > 0
+                    || sem_status == "unavailable"
+                    || (matches!(sem_status, "used" | "pending") && pending_chunks > 0);
                 if let Some(map) = res.as_object_mut() {
                     map.insert("machines".into(), Value::Array(status));
                     map.insert("partial".into(), Value::Bool(partial));
@@ -1074,7 +1089,7 @@ impl HistoryHub {
                     .and_then(Value::as_str)
                     .map(ToOwned::to_owned);
                 if cursor.is_none() && session_id.is_none() {
-                    return Err("Supply a search cursor or sessionId.".into());
+                    return Err(ServerError::bad_request("Supply a search cursor or sessionId."));
                 }
                 let direction = obj
                     .get("direction")
@@ -1088,25 +1103,20 @@ impl HistoryHub {
                 acct.store
                     .read_context(cursor, session_id, direction, limit, max_chars, ids)
                     .await
-                    .map_err(|e| e.message)
             }
             "read_message" => {
                 let cursor = obj
                     .get("cursor")
                     .and_then(Value::as_str)
-                    .ok_or_else(|| "Supply a history cursor.".to_owned())?
+                    .ok_or_else(|| ServerError::bad_request("Supply a history cursor."))?
                     .to_owned();
                 let offset = obj.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
                 let limit = obj
                     .get("limit")
                     .and_then(Value::as_u64)
                     .unwrap_or(8000)
-                    .clamp(1, 64_000) as usize;
-                let outcome = acct
-                    .store
-                    .read_message(cursor, offset, limit, ids)
-                    .await
-                    .map_err(|e| e.message)?;
+                    .clamp(1, 20_000) as usize;
+                let outcome = acct.store.read_message(cursor, offset, limit, ids).await?;
                 let Some(native) = outcome.native else {
                     return Ok(outcome.page);
                 };
@@ -1117,13 +1127,8 @@ impl HistoryHub {
                     owner,
                     &native.machine_id,
                 )
-                .await
-                .map_err(|e| e.message)?;
-                let native_page = self
-                    .reader
-                    .message(ctx, native)
-                    .await
-                    .map_err(|e| e.message)?;
+                .await?;
+                let native_page = self.reader.message(ctx, native).await?;
                 let mut merged = outcome.page;
                 if let Some(map) = merged.as_object_mut() {
                     map.insert("text".into(), Value::String(native_page.text));
@@ -1136,14 +1141,13 @@ impl HistoryHub {
                 let session_id = obj
                     .get("sessionId")
                     .and_then(Value::as_str)
-                    .ok_or_else(|| "Supply a sessionId.".to_owned())?
+                    .ok_or_else(|| ServerError::bad_request("Supply a sessionId."))?
                     .to_owned();
                 acct.store
                     .get_session(session_id, ids)
                     .await
-                    .map_err(|e| e.message)
             }
-            _ => Err(format!("Unknown Outpost history tool: {tool}")),
+            _ => Err(ServerError::bad_request(format!("Unknown Outpost history tool: {tool}"))),
         }
     }
 }
@@ -1184,7 +1188,7 @@ mod tests {
     struct PagedMockReader {
         /// Map target_id -> total pages returned before `next: None`.
         pages_by_target: HashMap<String, usize>,
-        /// Optional pending source returned on page 1 of a target that stalls with `pending: true`
+        /// Optional pending source returned on the last page that stalls with `pending: true`
         /// and unchanged offset (simulating a trailing line without `\n`).
         stalled_source_target: Option<String>,
         catalog_calls: Arc<Mutex<HashMap<String, usize>>>,
@@ -1214,7 +1218,7 @@ mod tests {
                 } else {
                     None
                 };
-                let sources = if stalled && page_idx == 1 {
+                let sources = if stalled && next.is_none() {
                     vec![HistorySource {
                         id: "stalled-src".into(),
                         tool: HarnessId::Codex,
@@ -1330,7 +1334,7 @@ mod tests {
 
         // Pre-seed m-two out of phase (`after = Some("page-1")`) to simulate a machine that
         // reconnected mid-cycle (the exact phase-lock condition that previously looped forever).
-        let acct = hub.account(&owner).unwrap();
+        let acct = hub.account(&owner).await.unwrap();
         acct.states.lock().insert(
             "m-two".to_owned(),
             MachineSyncState { after: Some("page-1".into()), ..Default::default() },
@@ -1370,9 +1374,9 @@ mod tests {
             "m-two must NOT restart from page 1 while m-six finishes its pages"
         );
 
-        // Now trigger a fresh full sweep on m-two (with the stalled source at offset=20, size=50):
-        // First read sets offset=20 (progress from None -> Some(20)), second continuation read
-        // sees offset=20 == prev_offset=20 (stalled) and removes it from `pending` cleanly!
+        // Both reads after the last catalog page should share one discovery pass.
+        assert_eq!(read_calls.load(Ordering::SeqCst), 2);
+        // The next regular sweep should check the stalled file once.
         hub.spawn_sync(acct.clone(), SyncMode::Full);
         let deadline2 = tokio::time::Instant::now() + Duration::from_secs(3);
         loop {
@@ -1392,10 +1396,8 @@ mod tests {
                 "Stalled pending file caused infinite continuation loop"
             );
         }
-        assert!(
-            read_calls.load(Ordering::SeqCst) <= 2,
-            "stalled pending file must stop after confirming zero progress"
-        );
+        assert_eq!(read_calls.load(Ordering::SeqCst), 3);
+        assert_eq!(catalog_calls.lock()["m-two"], 3);
         hub.close();
     }
 }

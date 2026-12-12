@@ -22,7 +22,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -154,6 +154,38 @@ impl SourceReader {
         match self {
             Self::Memory { incomplete, .. } => *incomplete,
             Self::Disk { .. } => false,
+        }
+    }
+
+    /// Read only up to the catalogued end, even while the harness is appending.
+    fn records(&mut self, offset: u64) -> MachineResult<Box<dyn BufRead + '_>> {
+        match self {
+            Self::Memory { data, .. } => Ok(Box::new(&data[offset as usize..])),
+            Self::Disk { file, size, .. } => {
+                file.seek(SeekFrom::Start(offset))?;
+                Ok(Box::new(BufReader::with_capacity(128 * 1024, file.take(*size - offset))))
+            }
+        }
+    }
+
+    /// A record may emit several messages. Each position is a byte inside that record.
+    fn record_start(&mut self, position: u64) -> MachineResult<u64> {
+        if position >= self.size() {
+            return Err(MachineError::conflict("The native history changed. Refresh the history index."));
+        }
+        let mut end = position;
+        while end > 0 && position - end <= MAX_LINE_BYTES as u64 {
+            let start = end.saturating_sub(4096);
+            let bytes = self.read_at(start, (end - start) as usize);
+            if let Some(index) = bytes.iter().rposition(|&b| b == b'\n') {
+                return Ok(start + index as u64 + 1);
+            }
+            end = start;
+        }
+        if end == 0 {
+            Ok(0)
+        } else {
+            Err(MachineError::bad_request("This native history record exceeds the read limit"))
         }
     }
 
@@ -534,65 +566,43 @@ pub fn read_batch(
             previous.and_then(|p| p.identity.clone())
         };
         let mut messages = Vec::new();
-        let mut position = offset;
-        let mut window: Vec<u8> = Vec::new();
-        let mut window_start = position;
-
-        // Complete newline-terminated lines only; trailing incomplete writes wait for append.
-        while position < size && total_bytes < MAX_BATCH_BYTES && Instant::now() < deadline {
-            let rel = (position - window_start) as usize;
-            let mut nl = window[rel..].iter().position(|&b| b == b'\n').map(|i| rel + i);
-            while nl.is_none() && window.len() - rel <= MAX_LINE_BYTES {
-                let more = reader.read_at(window_start + window.len() as u64, 1024 * 1024);
-                if more.is_empty() {
-                    break;
+        let mut records = reader.records(offset)?;
+        let mut line = Vec::new();
+        'records: while offset < size && total_bytes < MAX_BATCH_BYTES && Instant::now() < deadline {
+            line.clear();
+            let n = records.by_ref().take(MAX_LINE_BYTES as u64 + 1).read_until(b'\n', &mut line)?;
+            if !line.ends_with(b"\n") {
+                if n <= MAX_LINE_BYTES {
+                    break; // An append will complete this record. Keep its start as the checkpoint.
                 }
-                let mut next_win = Vec::with_capacity(window.len() - rel + more.len());
-                next_win.extend_from_slice(&window[rel..]);
-                next_win.extend_from_slice(&more);
-                window = next_win;
-                window_start = position;
-                nl = window.iter().position(|&b| b == b'\n');
-                break_if_found(&nl);
-                if nl.is_some() {
-                    break;
-                }
-            }
-            let cur_rel = (position - window_start) as usize;
-            let Some(newline) = nl else {
-                if window.len() - cur_rel <= MAX_LINE_BYTES {
-                    break; // Incomplete trailing record still being written.
+                // Do not checkpoint halfway through an oversized record still being written.
+                let mut skipped = n;
+                loop {
+                    let buffer = records.fill_buf()?;
+                    if buffer.is_empty() || Instant::now() >= deadline {
+                        break 'records;
+                    }
+                    let newline = buffer.iter().position(|&b| b == b'\n');
+                    let count = newline.map_or(buffer.len(), |i| i + 1);
+                    records.consume(count);
+                    skipped += count;
+                    if newline.is_some() {
+                        break;
+                    }
                 }
                 push_warning("An oversized native history record was skipped.".into());
-                let mut skip = window_start + window.len() as u64;
-                loop {
-                    let more = reader.read_at(skip, 1024 * 1024);
-                    if more.is_empty() {
-                        break;
-                    }
-                    if let Some(at) = more.iter().position(|&b| b == b'\n') {
-                        skip += at as u64 + 1;
-                        break;
-                    }
-                    skip += more.len() as u64;
-                }
-                position = skip;
-                offset = position;
-                window.clear();
-                window_start = position;
+                total_bytes += skipped;
+                offset += skipped as u64;
+                continue;
+            }
+            let start = offset;
+            offset += n as u64;
+            total_bytes += n;
+            line.pop();
+            let Some(record) = decode_json_object(&line) else {
                 continue;
             };
-
-            let line = &window[cur_rel..newline];
-            let start = position;
-            total_bytes += newline - cur_rel + 1;
-            position = window_start + newline as u64 + 1;
-            offset = position;
-
-            let Some(record) = decode_json_object(line) else {
-                continue;
-            };
-            for msg in adapter.history_messages(&record, &format) {
+            for (part, msg) in adapter.history_messages(&record, &format).into_iter().enumerate() {
                 if msg.text.trim().is_empty() {
                     continue;
                 }
@@ -623,7 +633,9 @@ pub fn read_batch(
                     );
                 }
                 messages.push(WireHistoryMessage {
-                    position: start,
+                    // Preserve byte offsets across incremental reads and distinguish e.g.
+                    // a tool result and a user follow-up sharing one Claude record.
+                    position: start + part as u64,
                     identity,
                     role,
                     kind: kind_str.to_owned(),
@@ -637,6 +649,7 @@ pub fn read_batch(
             }
         }
 
+        drop(records);
         let (prefix, prefix_size, tail, tail_size) = fingerprint(&mut reader, offset);
         let source_size = reader.source_size();
         let modified = reader.modified().to_owned();
@@ -662,9 +675,6 @@ pub fn read_batch(
 
     Ok(HistoryBatch { files, warnings })
 }
-
-#[inline]
-fn break_if_found(_nl: &Option<usize>) {}
 
 /// Fetch a Unicode-codepoint page of a single indexed message directly from its native transcript.
 pub fn read_message(
@@ -700,14 +710,15 @@ pub fn read_message(
     };
 
     let mut reader = SourceReader::open(adapter, path)?;
-    let chunk = reader.read_at(req.position, MAX_LINE_BYTES + 1);
-    let Some(end) = chunk.iter().position(|&b| b == b'\n') else {
+    let start = reader.record_start(req.position)?;
+    let mut line = Vec::new();
+    reader.records(start)?.take(MAX_LINE_BYTES as u64 + 1).read_until(b'\n', &mut line)?;
+    if line.pop() != Some(b'\n') {
         return Err(MachineError::bad_request(
             "This native history record exceeds the read limit",
         ));
-    };
-    let line = &chunk[..end];
-    if let Some(record) = decode_json_object(line) {
+    }
+    if let Some(record) = decode_json_object(&line) {
         for entry in adapter.history_messages(&record, &format) {
             if sha256_hex(entry.text.as_bytes()) == req.content_hash {
                 return Ok(history_message_page(&entry.text, req.offset, req.limit));

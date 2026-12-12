@@ -38,9 +38,25 @@ Attach recurring or one-time **Schedules** to a session from its menu (**Schedul
 - Agents can schedule messages to their own session with the Outpost MCP tool `schedule_task`, for example to check on a build later. These appear in the same list, marked as set up by the session, and you can change or delete them.
 - For terminal sessions, message delivery follows the session's **Type messages from other sessions into the terminal** checkbox. When it is on, messages are typed in when the agent is idle and you are not typing. When it is off, they wait until you choose **Deliver now**.
 
+## Search your conversation history
+
+Open **History search** in the web sidebar, enter a word, error message, or question, and press Enter. **Mixed** combines text and semantic matches. Choose **Keyword** to require every term in the same message, **Exact phrase** for a continuous string, or **Semantic** to search by meaning, including across languages. Filter by machine, agent, or role and sort by relevance or date.
+
+Select a session to see the matching message and nearby turns. If several messages match, choose **View matches** to browse them. Use **Earlier messages** and **Later messages** to follow the conversation, then **Back to match** to return. For long tool output, the viewer starts near the match. Use **Previous part** and **Next part** to read more.
+
+**Open in Chat** takes you to an Outpost-managed session. **Index & settings** lets you check indexing progress and manage the local model without losing your results.
+
 ## Cross-machine history recall (Outpost MCP)
 
-Outpost automatically exposes a built-in `outpost` MCP server to your coding agents. Agents can search indexed transcripts across all of your machines and tools (Claude Code, Codex, Kimi Code, Antigravity CLI, DeepSeek Harness, Pi, and omp) using keyword, semantic, or mixed search and read surrounding turns.
+Outpost automatically exposes a built-in `outpost` MCP server to your coding agents. Agents can search indexed transcripts across all of your machines and tools (Claude Code, Codex, Kimi Code, Antigravity CLI, DeepSeek Harness, Pi, and omp) and read surrounding turns.
+
+Use `keyword` for terms that can appear anywhere in one message and `substring` for a continuous phrase. Both ignore case and can match across indexing boundaries. Set `role` to `user` to find a request or `tool` to find text from a file, command, or log. The default `mixed` mode combines text matches with local semantic search, including for Chinese questions without spaces. If a cross-language search misses, try a phrase in the language of the original conversation.
+
+Follow a match with `read_context` to check later replies and corrections. For example, if `发票预览最后改成了几号端口？` finds the original question, the next turns can contain both the proposed port and its replacement. While semantic indexing is pending, try a short phrase from the original request such as `电子发票`.
+
+For a single ASCII path or identifier containing a digit, path separator, period, or underscore, `mixed` uses text search alone by default. Leave `minSimilarity` unset for automatic filtering of weak semantic matches. Setting it explicitly requests a semantic lookup even for identifiers and uses the supplied raw cosine threshold. Text matches remain eligible regardless of their similarity score.
+
+Outpost indexes up to 1,048,576 characters per message. It splits dense passages into overlapping windows that fit the local model. Long tool results contribute their opening and closing indexed passages to semantic search. Use text search to find details in the middle. Pass a result’s `cursor` and `snippetOffset` as `cursor` and `offset` to `read_message` to read from the match. When `sourceTruncated` is true, the rest can be read while the source machine is online. Native records larger than 8 MiB are skipped with a warning.
 
 ## Logs and webhooks
 

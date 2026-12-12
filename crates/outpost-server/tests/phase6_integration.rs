@@ -1443,3 +1443,345 @@ async fn history_status_config_and_hosted_security_boundaries() {
 
     hosted_hub.close();
 }
+
+#[tokio::test]
+async fn history_search_respects_message_boundaries_and_budgets() {
+    use outpost_protocol::history::{HistoryGroupBy, HistorySort};
+    let dir = TempDir::new().unwrap();
+    let store = HistoryStore::open(&dir.path().join("history.sqlite"), "secret").unwrap();
+    let emb: Arc<dyn Embedder> = Arc::new(FallbackHashEmbedder);
+    let machine = HistoryMachine { id: "m".into(), name: "desktop".into(), host: "local".into() };
+    let source = HistorySource {
+        id: "src".into(),
+        home: "/dev".into(),
+        tool: HarnessId::Claude,
+        native_id: "n".into(),
+        path: "/dev/a".into(),
+        cwd: "/dev".into(),
+        title: "example".into(),
+        size: 0,
+        modified: "1".into(),
+        forked_from: None,
+        managed_session_id: None,
+    };
+    let ids = vec![machine.id.clone()];
+    let ingest = |messages, reset| {
+        let file = HistoryBatchFile {
+            source: source.clone(),
+            checkpoint: make_checkpoint("g", 100),
+            reset,
+            pending: false,
+            messages,
+        };
+        store.ingest_batch(machine.clone(), HistoryBatch { files: vec![file], warnings: vec![] }, true)
+    };
+    let search = |text: &str, mode, role, sort| {
+        store.search(
+            &emb,
+            HistorySearchInput {
+                query: text.into(),
+                mode: Some(mode),
+                role,
+                group_by: Some(HistoryGroupBy::Message),
+                sort,
+                ..Default::default()
+            },
+            ids.clone(),
+        )
+    };
+    let now = "2026-12-01T10:00:00Z";
+    let prompt = |i, text: &str| make_msg(i, &format!("prompt{i}"), HistoryRole::User, "message", text, now);
+    let output =
+        |i, text: &str| make_msg(i, &format!("output{i}"), HistoryRole::Tool, "tool_result", text, now);
+    let phrase = format!("word-a {} word-b", "long".repeat(60));
+    let term = format!("prefix{}tail", "文".repeat(72));
+    let text = format!("word-a elsewhere {}{phrase}{}endmark", "x".repeat(1360), " ".repeat(2000));
+    let mixed = format!("{}{term}", "文".repeat(338));
+    let repeated = "common-needle ".repeat(65000);
+    ingest(
+        vec![
+            prompt(1, &text),
+            prompt(2, &mixed),
+            prompt(3, &term.replace("tail", "different")),
+            prompt(4, "word-a"),
+            prompt(5, "word-b"),
+            prompt(6, "common-needle"),
+            output(7, &repeated),
+            prompt(12, "部署"),
+            prompt(13, "旧部署"),
+            prompt(14, "部署吧"),
+            prompt(15, &format!("{}unicode-offset", "ﬃ".repeat(500))),
+            prompt(16, &format!("{}accent-offset", "e\u{301}".repeat(800))),
+        ],
+        true,
+    )
+    .await
+    .unwrap();
+
+    let cjk = search("部署", HistoryMode::Substring, None, None).await.unwrap();
+    assert_eq!(cjk["results"].as_array().unwrap().len(), 3);
+    let exact = search(&phrase, HistoryMode::Substring, None, None).await.unwrap();
+    let hits = exact["results"].as_array().unwrap();
+    assert_eq!(hits.len(), 1, "a phrase longer than the overlap must survive a boundary");
+    let hit = &hits[0];
+    assert!(hit["text"].as_str().unwrap().contains(&phrase));
+    let offset = hit["snippetOffset"].as_u64().unwrap() as usize;
+    let page =
+        store.read_message(hit["cursor"].as_str().unwrap().into(), offset, 700, ids.clone()).await.unwrap();
+    assert_eq!(page.page["text"], hit["text"]);
+    let words = search("word-a endmark", HistoryMode::Keyword, None, None).await.unwrap();
+    assert_eq!(words["results"].as_array().unwrap().len(), 1);
+    assert_eq!(words["results"][0]["cursor"], hit["cursor"]);
+    let separate = search("word-a 部署", HistoryMode::Keyword, None, None).await.unwrap();
+    assert_eq!(separate["results"], json!([]), "never join terms from different turns");
+    for (needle, offset) in [("unicode-offset", 400), ("accent-offset", 1500)] {
+        let result = search(needle, HistoryMode::Keyword, None, None).await.unwrap();
+        assert_eq!(result["results"][0]["snippetOffset"], offset);
+        assert!(result["results"][0]["text"].as_str().unwrap().ends_with(needle));
+    }
+    let token = search(&term, HistoryMode::Mixed, None, None).await.unwrap();
+    assert_eq!(token["results"].as_array().unwrap().len(), 1, "check the entire token, not only its prefix");
+    let repeated = search("common-needle", HistoryMode::Keyword, None, None).await.unwrap();
+    assert_eq!(repeated["results"].as_array().unwrap().len(), 2);
+    assert_eq!(repeated["results"][0]["role"], "user");
+
+    let large = format!("{}needle-at-center{}", "a".repeat(5000), "b".repeat(5000));
+    ingest(vec![output(8, &large)], true).await.unwrap();
+    let lexical =
+        search("needle-at-center", HistoryMode::Keyword, Some(HistoryRole::Tool), None).await.unwrap();
+    assert_eq!(lexical["results"].as_array().unwrap().len(), 1);
+    assert_eq!(store.coverage(ids.clone()).await.unwrap().pending_chunks, 2);
+    ingest(vec![prompt(9, &large)], false).await.unwrap();
+    let count = store.coverage(ids.clone()).await.unwrap().pending_chunks;
+    assert!(count > 2, "shared chunks in a prompt get full semantic coverage");
+    let (a, b) =
+        tokio::join!(store.embed_pending(&emb, ids.clone(), 32), store.embed_pending(&emb, ids.clone(), 32));
+    assert_eq!((a.unwrap() + b.unwrap()) as u64, count);
+    assert_eq!(store.coverage(ids.clone()).await.unwrap().pending_chunks, 0);
+    ingest(
+        vec![
+            prompt(10, "same words"),
+            make_msg(11, "zz", HistoryRole::User, "message", "same words", "2026-12-01T10:00:00.1Z"),
+        ],
+        true,
+    )
+    .await
+    .unwrap();
+    let newest = search("same words", HistoryMode::Keyword, None, Some(HistorySort::Newest)).await.unwrap();
+    assert_eq!(newest["results"][0]["timestamp"], "2026-12-01T10:00:00.1Z");
+    let filtered = store
+        .search(
+            &emb,
+            HistorySearchInput {
+                query: "same words".into(),
+                mode: Some(HistoryMode::Keyword),
+                after: Some(now.into()),
+                before: Some("2026-12-01T10:00:00.05Z".into()),
+                ..Default::default()
+            },
+            ids.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(filtered["results"][0]["timestamp"], now);
+    assert_eq!(store.coverage(ids.clone()).await.unwrap().searchable_chunks, 1);
+}
+
+#[tokio::test]
+async fn history_upgrade_preserves_vectors_cursors_and_machine_scope() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("history.sqlite");
+    let store = HistoryStore::open(&path, "secret").unwrap();
+    let emb: Arc<dyn Embedder> = Arc::new(FallbackHashEmbedder);
+    let machine = HistoryMachine { id: "m".into(), name: "desktop".into(), host: "local".into() };
+    let ids = vec![machine.id.clone()];
+    let source = HistorySource {
+        id: "src".into(),
+        home: "/dev".into(),
+        tool: HarnessId::Claude,
+        native_id: "n".into(),
+        path: "/dev/a".into(),
+        cwd: "/dev".into(),
+        title: "example".into(),
+        size: 100,
+        modified: "1".into(),
+        forked_from: None,
+        managed_session_id: None,
+    };
+    let now = "2026-12-01T10:00:00Z";
+    let text = format!("{}center-token{}", "a".repeat(4000), "b".repeat(4000));
+    let mut log = make_msg(1, "log", HistoryRole::Tool, "tool_result", &text, now);
+    log.truncated = true;
+    log.total_chars += 20;
+    let prompt = make_msg(2, "prompt", HistoryRole::User, "message", "user first", now);
+    let file = HistoryBatchFile {
+        source: source.clone(),
+        checkpoint: make_checkpoint("g", 100),
+        reset: true,
+        pending: false,
+        messages: vec![log, prompt],
+    };
+    store.ingest_batch(machine, HistoryBatch { files: vec![file], warnings: vec![] }, true).await.unwrap();
+    let query = HistorySearchInput {
+        query: "center-token".into(),
+        mode: Some(HistoryMode::Keyword),
+        ..Default::default()
+    };
+    let before = store.search(&emb, query.clone(), ids.clone()).await.unwrap();
+    let cursor = before["results"][0]["cursor"].as_str().unwrap().to_owned();
+    assert_eq!(store.embed_pending(&emb, ids.clone(), 1).await.unwrap(), 1);
+    drop(store);
+
+    // Reproduce a v1 index where every passage is in the embedding queue.
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "UPDATE settings SET value='1' WHERE key='schema';
+             DROP TRIGGER embedding_inputs_insert;
+             DROP TRIGGER embedding_inputs_delete;
+             DROP VIEW embedding_inputs;
+             DROP TABLE chunk_terms;
+             DROP INDEX document_suffix;
+             CREATE TEMP TABLE old_vectors AS
+             SELECT w.chunk_id, e.embedding FROM embeddings e JOIN embedding_windows w ON w.id=e.chunk_id;
+             DELETE FROM embeddings;
+             INSERT INTO embeddings SELECT * FROM old_vectors;
+             DROP TABLE embedding_windows;
+             INSERT OR IGNORE INTO machine_chunks
+             SELECT 'm', id, 1, 0, 0 FROM chunks;
+             UPDATE machine_chunks SET priority = 0;",
+        )
+        .unwrap();
+        let first: String = conn
+            .query_row(
+                "SELECT c.text FROM machine_chunks mc JOIN chunks c ON c.id=mc.chunk_id WHERE embedded=1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(first, "user first");
+    }
+    let store = HistoryStore::open(&path, "secret").unwrap();
+    let coverage = store.coverage(ids.clone()).await.unwrap();
+    assert_eq!((coverage.embedded_chunks, coverage.pending_chunks), (1, 2));
+    assert_eq!(coverage.truncated_messages, 1);
+    let other = store.coverage(vec!["other".into()]).await.unwrap();
+    assert_eq!((other.searchable_chunks, other.truncated_messages), (0, 0));
+    let after = store.search(&emb, query, ids.clone()).await.unwrap();
+    assert_eq!(after["results"], before["results"]);
+    // Cached vectors without a local model should not block mixed search on a download.
+    let idle: Arc<dyn Embedder> =
+        PriorityEmbedder::new(dir.path().to_owned(), Some(dir.path().join("empty")));
+    let mixed = store
+        .search(&idle, HistorySearchInput { query: "user first".into(), ..Default::default() }, ids.clone())
+        .await
+        .unwrap();
+    idle.close();
+    assert_eq!(mixed["semanticStatus"], "unavailable");
+    assert_eq!(mixed["results"][0]["role"], "user");
+    let page = store.read_message(cursor.clone(), text.len(), 50, ids.clone()).await.unwrap();
+    assert_eq!(page.native.unwrap().position, 1);
+    assert!(store.read_message(cursor, 0, 20, vec!["other".into()]).await.is_err());
+    let cp = store.checkpoints("m".into(), vec![source]).await.unwrap();
+    assert_eq!(cp[0]["checkpoint"]["offset"], 100);
+}
+
+#[tokio::test]
+async fn web_history_search_and_context_follow_the_current_machine_scope() {
+    use outpost_protocol::target::Target;
+
+    let tmp = TempDir::new().unwrap();
+    let dep = Arc::new(Deployment::open_local(tmp.path().to_owned(), None, false, None).unwrap());
+    let owner = Owner::local();
+    let machine = HistoryMachine { id: "m-web".into(), name: "Lab".into(), host: "lab".into() };
+    dep.db
+        .add_target(
+            owner.user_id.clone(),
+            Target::Outbound {
+                id: machine.id.clone(),
+                name: machine.name.clone(),
+                created_at: "2026-12-01T00:00:00Z".into(),
+                environment: None,
+            },
+        )
+        .await
+        .unwrap();
+    let store = HistoryStore::open(&tmp.path().join("history.sqlite"), "seed").unwrap();
+    let ts = "2026-12-01T12:00:00Z";
+    let log = format!("{}构建完成，最终版本 v42", "正在编译。\n".repeat(1000));
+    let file = HistoryBatchFile {
+        source: HistorySource {
+            id: "src-web".into(),
+            home: "/dev".into(),
+            tool: HarnessId::Codex,
+            native_id: "run42".into(),
+            path: "/dev/run42.jsonl".into(),
+            cwd: "/dev/code".into(),
+            title: "Web release".into(),
+            size: 20_000,
+            modified: "1".into(),
+            forked_from: None,
+            managed_session_id: Some("release".into()),
+        },
+        checkpoint: make_checkpoint("g", 20_000),
+        reset: true,
+        pending: false,
+        messages: vec![
+            make_msg(0, "a", HistoryRole::User, "message", "开始吧", ts),
+            make_msg(1, "b", HistoryRole::Tool, "tool_result", &log, ts),
+            make_msg(2, "c", HistoryRole::Assistant, "message", "发布成功", ts),
+        ],
+    };
+    store
+        .ingest_batch(machine.clone(), HistoryBatch { files: vec![file], warnings: vec![] }, true)
+        .await
+        .unwrap();
+    drop(store);
+
+    let state = AppState::new(AppOptions {
+        deployment: dep.clone(),
+        env: HashMap::new(),
+        trust_proxy: TrustProxy::default(),
+        multiplex: false,
+        client_dir: None,
+        start_initial_local_setup: false,
+    })
+    .await
+    .unwrap();
+    let (addr, server) = spawn_server(state.clone()).await;
+    let base = format!("http://{addr}/api/history");
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let post = |path: &str, args: Value| {
+        client.post(format!("{base}/{path}")).header("x-outpost-request", "1").json(&args).send()
+    };
+    let input = json!({"query":"构建完成","mode":"keyword","role":"tool","machine":"m-web"});
+    let unguarded = client.post(format!("{base}/search")).json(&input).send().await.unwrap();
+    assert_eq!(unguarded.status(), StatusCode::FORBIDDEN);
+    let response = post("search", input).await.unwrap().error_for_status().unwrap();
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    let results: Value = response.json().await.unwrap();
+    let hit = &results["results"][0];
+    assert_eq!(hit["title"], "Web release");
+    assert_eq!(hit["matchType"], "text");
+    assert_eq!(hit["outpostSessionId"], "release");
+    assert!(hit["snippetOffset"].as_u64().unwrap() > 0);
+    let anchor = json!({"cursor":hit["cursor"],"maxChars":500});
+    let ctx: Value =
+        post("context", anchor.clone()).await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(ctx["messages"][0]["text"], "开始吧");
+    assert_eq!(ctx["messages"][1]["cursor"], hit["cursor"]);
+    assert_eq!(ctx["messages"][1]["truncated"], true);
+    assert_eq!(ctx["messages"][2]["text"], "发布成功");
+    let page = json!({"cursor":hit["cursor"],"offset":hit["snippetOffset"]});
+    let message: Value =
+        post("message", page.clone()).await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(message["text"], hit["text"]);
+    assert_eq!(post("context", json!({"cursor":"forged"})).await.unwrap().status(), StatusCode::BAD_REQUEST);
+    dep.db.remove_target(owner.user_id, machine.id).await.unwrap();
+    assert_eq!(post("context", anchor).await.unwrap().status(), StatusCode::NOT_FOUND);
+    assert_eq!(post("message", page).await.unwrap().status(), StatusCode::NOT_FOUND);
+    let empty: Value = post("search", json!({"query":"构建完成"})).await.unwrap().json().await.unwrap();
+    assert_eq!(empty["results"], json!([]));
+    state.close().await;
+    server.await.unwrap();
+}

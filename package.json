@@ -1,7 +1,7 @@
 {
   "name": "outpost",
   "private": true,
-  "version": "1.0.9",
+  "version": "1.0.10",
   "type": "module",
   "license": "MIT",
   "scripts": {
@@ -14,6 +14,7 @@
     "lint": "eslint . --max-warnings 0 && prettier --check .",
     "test": "node --import tsx --test 'tests/unit/*.test.ts'",
     "test:rust": "cargo test --workspace --locked",
+    "bench:history": "cargo test --locked -p outpost-server --test history_retrieval -- --include-ignored --nocapture --test-threads=1",
     "test:ui": "playwright test",
     "test:desktop": "cargo test -p outpost-desktop --features all-in-one,ui-tests",
     "test:mobile": "playwright test --config playwright.mobile.config.ts",

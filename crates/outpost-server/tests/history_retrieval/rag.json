@@ -1,0 +1,77 @@
+{
+  "sessions": {
+    "invoices": [
+      ["user", "电子发票的预览服务用哪个端口？"],
+      ["assistant", "测试时先用 `7310`。"],
+      ["user", "这个被本地代理占了，换个空闲的。"],
+      ["assistant", "已经改为 `7312`，重启后验证通过。"]
+    ],
+    "reports": [
+      ["user", "月报预览服务也要换端口吗？"],
+      ["assistant", "月报继续用 `7311`，不受影响。"]
+    ],
+    "log-retention": [
+      ["user", "线上审计日志保留多久？"],
+      ["assistant", "之前的建议是 `30天`。"],
+      ["user", "按新的合规要求调整。"],
+      ["assistant", "最终保留期限已经改成 `90天`。"]
+    ],
+    "timeout": [
+      ["user", "支付回调的 HTTP 超时设置是多少？"],
+      ["assistant", "把等待上限调到了 `4500ms`，避免请求堆积。"]
+    ],
+    "cache": [
+      ["user", "离线地图的缓存目录在哪里？"],
+      ["assistant", "迁移结束了，现在保存在 `/data/maps/tiles`。"]
+    ],
+    "mirror": [
+      ["user", "離線安裝包的鏡像站在哪裡？"],
+      ["assistant", "請使用 `mirror.example.test` 下載。"]
+    ],
+    "search": [
+      ["user", "Which database is used for the full-text search index?"],
+      ["assistant", "The approved embedded engine is `SQLite`."]
+    ],
+    "backups": [
+      ["user", "What time does the nightly database backup start?"],
+      ["assistant", "The scheduler now runs at `02:15 UTC` every night."]
+    ],
+    "artifacts": [
+      ["user", "请检查离线安装包的产物校验记录。"],
+      ["tool", "2026-12-02 11:00:02 [prepare] 创建隔离工作区，读取项目元数据，检查工作区剩余空间。\n2026-12-02 11:00:03 [dependencies] 正在根据锁文件检查本地模块，所有依赖均来自离线缓存。\n2026-12-02 11:00:04 [compile] 正在生成发行版本的静态资源和本地化语言文件。\n2026-12-02 11:00:05 [compile] 过滤单元测试依赖，移除临时调试符号，写入版本清单。\n2026-12-02 11:00:06 [assets] 复制运行时和桌面图标，检查字体授权文件是否存在。\n2026-12-02 11:00:07 [verify] 检查所有清单条目，未发现缺少的资源。\n2026-12-02 11:00:08 [bundle] 压缩发行目录，写入本次构建的时间戳。\n2026-12-02 11:00:09 [smoke] 验证安装和卸载过程，检查用户目录下的配置。\n2026-12-02 11:00:10 [smoke] 离线首次启动通过，未请求任何外部服务。\n2026-12-02 11:00:11 [publish] 上传临时归档，等待制品仓库返回确认。\n2026-12-02 11:00:12 [verify] 下载并计算哈希，结果与本地打包输出一致。\n2026-12-02 11:00:13 [manifest] 校验包里的平台和架构信息，依次核对所有路径和文件权限。\n2026-12-02 11:00:14 [manifest] 已将签名后的校验清单保存到构建记录。\n2026-12-02 11:00:15 [cleanup] 清理构建缓存和本地打包目录，释放本次任务占用的工作区。\n2026-12-02 11:00:16 [done] 最终归档指纹为 `b83e492c`。"]
+    ],
+    "store": [
+      ["user", "应用商店备案编号下来了吗？"],
+      ["assistant", "审核还没有结束，暂时没有收到编号。"]
+    ],
+    "cert": [
+      ["user", "Has the new certificate expiration date been confirmed?"],
+      ["assistant", "The renewed certificate has not arrived yet."]
+    ]
+  },
+  "cases": [
+    {"query": "电子发票", "lookup": true, "expected": ["invoices", "7312"]},
+    {"query": "月报预览", "lookup": true, "expected": ["reports", "7311"]},
+    {"query": "线上审计日志", "lookup": true, "expected": ["log-retention", "90天"]},
+    {"query": "支付回调 HTTP", "lookup": true, "expected": ["timeout", "4500ms"]},
+    {"query": "離線安裝包", "lookup": true, "expected": ["mirror", "mirror.example.test"]},
+    {"query": "最终归档指纹", "lookup": true, "expected": ["artifacts", "b83e492c"]},
+    {"query": "nightly database backup", "lookup": true, "expected": ["backups", "02:15 UTC"]},
+    {"query": "full-text search index", "lookup": true, "expected": ["search", "SQLite"]},
+    {"query": "发票预览最后改成了几号端口？", "expected": ["invoices", "7312"]},
+    {"query": "生产环境的审计记录能保存多长时间？", "expected": ["log-retention", "90天"]},
+    {"query": "支付回调要等多少毫秒才超时？", "expected": ["timeout", "4500ms"]},
+    {"query": "离线地图瓦片缓存到了哪个文件夹？", "expected": ["cache", "/data/maps/tiles"]},
+    {"query": "全文搜索索引用的是什么数据库？", "expected": ["search", "SQLite"]},
+    {"query": "每天夜里几点开始备份数据库？", "expected": ["backups", "02:15 UTC"]},
+    {"query": "When are nightly backups scheduled?", "expected": ["backups", "02:15 UTC"]},
+    {"query": "What database powers full-text search?", "expected": ["search", "SQLite"]},
+    {"query": "Where are the offline map tiles cached?", "expected": ["cache", "/data/maps/tiles"]},
+    {"query": "How long are audit logs kept in production?", "expected": ["log-retention", "90天"]},
+    {"query": "应用商店备案编号", "expected": null},
+    {"query": "新办公室的无线网络叫什么？", "expected": null},
+    {"query": "上次团建去了哪座城市？", "expected": null},
+    {"query": "certificate expiration date", "expected": null},
+    {"query": "Which airport did we fly to?", "expected": null}
+  ]
+}

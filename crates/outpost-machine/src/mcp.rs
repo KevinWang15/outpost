@@ -140,13 +140,13 @@ pub fn with_local_times(reply: Value, tz_name: &str, tz: &TimeZone) -> Value {
     }
 }
 
-/// First (00:00:00.000) or last (23:59:59.999) instant of a `YYYY-MM-DD` calendar day in `tz`.
+/// First or last representable instant of a `YYYY-MM-DD` calendar day in `tz`.
 pub fn local_day_bound(day: &str, tz: &TimeZone, end: bool) -> String {
     let Ok(date) = day.parse::<Date>() else {
         return day.to_owned();
     };
     let dt = if end {
-        date.at(23, 59, 59, 999_000_000)
+        date.at(23, 59, 59, 999_999_999)
     } else {
         date.at(0, 0, 0, 0)
     };

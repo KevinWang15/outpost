@@ -61,8 +61,21 @@ WAL mode, 4 concurrent read-only connections + serialized writer:
 
 ### Server Rebuildable History DB (`<OUTPOST_DATA_DIR>/history/<user_id>.sqlite`)
 Separate WAL database with 4 concurrent readers + single writer:
-- `settings`, `sources`, `documents`, `chunks`, `document_chunks`, `chunks_fts` (FTS5 trigram), `messages`, `embeddings` (static `sqlite-vec 0.1.9` `vec0` cosine), `machine_chunks` (`WITHOUT ROWID` + partial unembedded index).
+- `settings`, `sources`, `documents`, `chunks`, `document_chunks`, `chunks_fts` (FTS5 trigram), `messages`, `embedding_windows`, `embeddings` (static `sqlite-vec 0.1.9` `vec0` cosine), `machine_chunks` (`WITHOUT ROWID` + partial unembedded index).
 - Dedicated compute worker batches up to 32 passages/call via static `ort` (INT8 `multilingual-e5-small`) on Linux/macOS arm64/Windows and `candle` (`accelerate`) on Intel macOS, with `EmbedPriority::High` search queries preempting background backfill.
+- Text search intersects matches at the document level. Semantic indexing uses overlapping windows of up to 512 E5 tokens including the prefix and special tokens. Each `embedding_windows` row maps a vector to a chunk and a character offset. Long tool results contribute their first and last indexed chunks.
+- The v1 upgrade preserves existing vectors as first windows. A background pass checks potentially truncated chunks with the tokenizer and embeds missing windows. The original vectors remain searchable during this pass. New indexes use 64-vector storage blocks to reduce nearest-neighbor selection work. Existing indexes keep their storage layout to avoid copying every vector during upgrade.
+- Mixed search combines text and semantic ranks by reciprocal rank fusion, counting each document once per method. Default semantic filtering uses the leading score and, for a full neighbor pool, separation from the weakest neighbor. A correction for Han passages is calibrated on the bilingual fixture. Explicit `minSimilarity` uses raw cosine instead. Returned similarity always uses raw cosine.
+- The authenticated web endpoints `POST /api/history/search`, `POST /api/history/context` and `POST /api/history/message` call the same `HistoryHub::call` handlers as the MCP tools `search_history`, `read_context` and `read_message`. Both clients use the same signed cursors and machine access checks. Queries and cursors stay in request bodies, and responses use `Cache-Control: no-store`.
+
+#### History retrieval and RAG benchmark
+
+Run `npm run bench:history` with the local multilingual E5 model installed. The benchmark looks in the Outpost model cache under `OUTPOST_DATA_DIR` or `~/.outpost`. Set `OUTPOST_HISTORY_MODEL_DIR` to use a specific revision directory. Each run uses synthetic transcripts and temporary databases. Missing model files fail the full benchmark. Regular `cargo test` runs the text fallback and controlled vector tests offline.
+
+- [Retrieval cases](../crates/outpost-server/tests/history_retrieval/retrieval.json) measure Recall@5, MRR@5, unrelated queries returning hits and p95 search latency. Chinese queries have an independent 80% recall floor and must use semantic search when the model is available.
+- [RAG cases](../crates/outpost-server/tests/history_retrieval/rag.json) compare text fallback and mixed search on the same multi-turn conversations. The benchmark calls the server's MCP handlers for `search_history`, then `read_context` for up to three results, and `read_message` at the snippet offset for truncated hits. It measures how often the expected source and value appear in snippets and expanded context, plus p95 time for the full sequence.
+- A deterministic reader extracts the latest inline code value from an assistant or tool turn in the top conversation. A correct answer requires the value and source to match. Unanswerable questions score separately on abstention. This isolates Outpost's contribution. Agent reasoning and free-form generation quality are outside the benchmark.
+- Chinese and English scores are reported separately. Exact lookups must pass in both modes. Mixed search must recover evidence for at least 80% of Chinese cases and answer at least 75% of Chinese natural-language questions correctly. The cases cover Simplified and Traditional Chinese, mixed technical terms and questions answered in a different language.
 
 ### Machine Operational DB (`~/.outpost/machine.sqlite`)
 WAL mode with OS `File::lock()` (`flock`/`LockFileEx`) for process singletons (`node-runtime`, `outbound`, `system-clipboard`, `software-install`):

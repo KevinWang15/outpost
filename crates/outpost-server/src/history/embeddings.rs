@@ -16,7 +16,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokenizers::{Tokenizer, TruncationParams};
+use tokenizers::{Encoding, Tokenizer, TruncationParams};
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
@@ -221,6 +221,17 @@ pub enum EmbedPriority {
     Background,
 }
 
+pub struct Passage {
+    pub text: String,
+    /// The old index already has the vector for the first 512 tokens.
+    pub reuse_first: bool,
+}
+
+pub struct EmbeddedWindow {
+    pub offset: usize,
+    pub vector: [f32; EMBEDDING_DIM],
+}
+
 pub trait Embedder: Send + Sync {
     fn embed_batch(
         &self,
@@ -228,6 +239,18 @@ pub trait Embedder: Send + Sync {
         priority: EmbedPriority,
         texts: Vec<String>,
     ) -> BoxFuture<'static, ServerResult<Vec<[f32; EMBEDDING_DIM]>>>;
+
+    /// One list per source passage. Embedders without an input limit have one window.
+    fn embed_passages(
+        &self,
+        passages: Vec<Passage>,
+    ) -> BoxFuture<'static, ServerResult<Vec<Vec<EmbeddedWindow>>>> {
+        let texts = passages.into_iter().map(|p| p.text).collect();
+        let batch = self.embed_batch(EmbedKind::Passage, EmbedPriority::Background, texts);
+        Box::pin(async move {
+            Ok(batch.await?.into_iter().map(|vector| vec![EmbeddedWindow { offset: 0, vector }]).collect())
+        })
+    }
 
     fn close(&self) {}
 
@@ -252,10 +275,14 @@ pub trait Embedder: Send + Sync {
     }
 }
 
+enum EmbedInput {
+    Single(EmbedKind, Vec<String>),
+    Index(Vec<Passage>),
+}
+
 struct EmbedJob {
-    kind: EmbedKind,
-    texts: Vec<String>,
-    reply: oneshot::Sender<ServerResult<Vec<[f32; EMBEDDING_DIM]>>>,
+    input: EmbedInput,
+    reply: oneshot::Sender<ServerResult<Vec<Vec<EmbeddedWindow>>>>,
 }
 
 struct QueueInner {
@@ -382,6 +409,36 @@ impl PriorityEmbedder {
 
         Arc::new(Self { queue, shared })
     }
+
+    fn submit(
+        &self,
+        priority: EmbedPriority,
+        input: EmbedInput,
+    ) -> BoxFuture<'static, ServerResult<Vec<Vec<EmbeddedWindow>>>> {
+        let (tx, rx) = oneshot::channel();
+        {
+            let (lock, cv) = &*self.queue;
+            let mut g = lock.lock();
+            if g.closed {
+                return Box::pin(async {
+                    Err(ServerError::service_unavailable(
+                        "Embedding worker is shutting down.",
+                    ))
+                });
+            }
+            let job = EmbedJob { input, reply: tx };
+            match priority {
+                EmbedPriority::High => g.high.push_back(job),
+                EmbedPriority::Background => g.background.push_back(job),
+            }
+            cv.notify_one();
+        }
+        Box::pin(async move {
+            rx.await.map_err(|_| {
+                ServerError::service_unavailable("Embedding worker exited unexpectedly.")
+            })?
+        })
+    }
 }
 
 impl Embedder for PriorityEmbedder {
@@ -394,29 +451,17 @@ impl Embedder for PriorityEmbedder {
         if texts.is_empty() {
             return Box::pin(async { Ok(Vec::new()) });
         }
-        let (tx, rx) = oneshot::channel();
-        {
-            let (lock, cv) = &*self.queue;
-            let mut g = lock.lock();
-            if g.closed {
-                return Box::pin(async {
-                    Err(ServerError::service_unavailable(
-                        "Embedding worker is shutting down.",
-                    ))
-                });
-            }
-            let job = EmbedJob { kind, texts, reply: tx };
-            match priority {
-                EmbedPriority::High => g.high.push_back(job),
-                EmbedPriority::Background => g.background.push_back(job),
-            }
-            cv.notify_one();
-        }
+        let job = self.submit(priority, EmbedInput::Single(kind, texts));
         Box::pin(async move {
-            rx.await.map_err(|_| {
-                ServerError::service_unavailable("Embedding worker exited unexpectedly.")
-            })?
+            Ok(job.await?.into_iter().flatten().map(|w| w.vector).collect())
         })
+    }
+
+    fn embed_passages(
+        &self,
+        passages: Vec<Passage>,
+    ) -> BoxFuture<'static, ServerResult<Vec<Vec<EmbeddedWindow>>>> {
+        self.submit(EmbedPriority::Background, EmbedInput::Index(passages))
     }
 
     fn close(&self) {
@@ -610,12 +655,6 @@ fn run_worker(
             }
         }
 
-        let prefixed: Vec<String> = job
-            .texts
-            .iter()
-            .map(|t| format!("{}{}", job.kind.prefix(), t))
-            .collect();
-
         let Some(eng) = engine.as_mut() else {
             let _ = job.reply.send(Err(ServerError::internal(
                 "Embedding engine failed to initialize.",
@@ -623,7 +662,7 @@ fn run_worker(
             continue;
         };
 
-        let result = eng.embed_prefixed(&prefixed);
+        let result = eng.embed(job.input);
         let _ = job.reply.send(result);
     }
 }
@@ -638,6 +677,66 @@ fn load_tokenizer(model_dir: &Path) -> ServerResult<Tokenizer> {
     // an entire 32-item batch to its single longest passage.
     tokenizer.with_padding(None);
     Ok(tokenizer)
+}
+
+impl LoadedEngine {
+    fn embed(&mut self, input: EmbedInput) -> ServerResult<Vec<Vec<EmbeddedWindow>>> {
+        let (kind, texts) = match &input {
+            EmbedInput::Single(kind, texts) => (*kind, texts.iter().map(String::as_str).collect::<Vec<_>>()),
+            EmbedInput::Index(passages) => {
+                (EmbedKind::Passage, passages.iter().map(|p| p.text.as_str()).collect())
+            }
+        };
+        let prefix = kind.prefix();
+        let prefixed: Vec<_> = texts.iter().map(|text| format!("{prefix}{text}")).collect();
+        let first = self
+            .tokenizer
+            .encode_batch(prefixed, true)
+            .map_err(|e| ServerError::internal(format!("Tokenize failed: {e}")))?;
+        let mut locations = Vec::new();
+        let mut encodings = Vec::new();
+        for (index, mut encoding) in first.into_iter().enumerate() {
+            let mut rest = texts[index];
+            let mut offset = 0;
+            loop {
+                // The tokenizer accounts for the E5 prefix and special tokens.
+                // Restart about 10% before the cut, with a fresh passage prefix.
+                let next = if matches!(input, EmbedInput::Index(_)) && !encoding.get_overflowing().is_empty()
+                {
+                    let step = encoding.len() - encoding.len().div_ceil(10);
+                    let byte = encoding.get_offsets()[step].0.saturating_sub(prefix.len());
+                    if byte == 0 || byte >= rest.len() || !rest.is_char_boundary(byte) {
+                        return Err(ServerError::internal("Invalid tokenizer window boundary."));
+                    }
+                    Some(byte)
+                } else {
+                    None
+                };
+                let reuse = offset == 0 && matches!(&input, EmbedInput::Index(p) if p[index].reuse_first);
+                if !reuse {
+                    encoding.set_overflowing(Vec::new());
+                    locations.push((index, offset));
+                    encodings.push(encoding);
+                }
+                let Some(byte) = next else { break };
+                offset += rest[..byte].chars().count();
+                rest = &rest[byte..];
+                encoding = self
+                    .tokenizer
+                    .encode(format!("{prefix}{rest}"), true)
+                    .map_err(|e| ServerError::internal(format!("Tokenize failed: {e}")))?;
+            }
+        }
+        let vectors = self.embed_encodings(&encodings)?;
+        if vectors.len() != locations.len() {
+            return Err(ServerError::internal("Incomplete history embedding batch."));
+        }
+        let mut result: Vec<Vec<EmbeddedWindow>> = (0..texts.len()).map(|_| Vec::new()).collect();
+        for ((index, offset), vector) in locations.into_iter().zip(vectors) {
+            result[index].push(EmbeddedWindow { offset, vector });
+        }
+        Ok(result)
+    }
 }
 
 /// Group passage indices into length-sorted micro-batches whose `batch * seq_len^2`
@@ -956,9 +1055,22 @@ impl LoadedEngine {
         use ort::session::Session;
 
         let tokenizer = load_tokenizer(model_dir)?;
-        let env = ort::init()
-            .build()
-            .map_err(|e| ServerError::internal(format!("ONNX Runtime init failed: {e}")))?;
+        // ORT permits one environment per process, even after a session
+        // failed to load. Share it across retries and independent engines.
+        static ENV: Mutex<Option<ort::environment::Environment>> = Mutex::new(None);
+        let env = {
+            let mut shared = ENV.lock();
+            match &*shared {
+                Some(env) => env.clone(),
+                None => {
+                    let env = ort::init()
+                        .build()
+                        .map_err(|e| ServerError::internal(format!("ONNX Runtime init failed: {e}")))?;
+                    *shared = Some(env.clone());
+                    env
+                }
+            }
+        };
         let threads = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(2)
@@ -986,15 +1098,11 @@ impl LoadedEngine {
         Ok(Self { session, tokenizer })
     }
 
-    fn embed_prefixed(&mut self, texts: &[String]) -> ServerResult<Vec<[f32; EMBEDDING_DIM]>> {
+    fn embed_encodings(&mut self, inputs: &[Encoding]) -> ServerResult<Vec<[f32; EMBEDDING_DIM]>> {
         use ort::value::Tensor;
 
-        let mut all_out = Vec::with_capacity(texts.len());
-        for chunk in texts.chunks(DEFAULT_EMBED_BATCH_SIZE) {
-            let encodings = self
-                .tokenizer
-                .encode_batch(chunk.to_vec(), true)
-                .map_err(|e| ServerError::internal(format!("Tokenize failed: {e}")))?;
+        let mut all_out = Vec::with_capacity(inputs.len());
+        for encodings in inputs.chunks(DEFAULT_EMBED_BATCH_SIZE) {
             let lengths: Vec<usize> = encodings.iter().map(|e| e.get_ids().len()).collect();
             let mut chunk_out = vec![[0.0f32; EMBEDDING_DIM]; encodings.len()];
 
@@ -1114,15 +1222,11 @@ impl LoadedEngine {
         Ok(Self { model, tokenizer, device })
     }
 
-    fn embed_prefixed(&mut self, texts: &[String]) -> ServerResult<Vec<[f32; EMBEDDING_DIM]>> {
+    fn embed_encodings(&mut self, inputs: &[Encoding]) -> ServerResult<Vec<[f32; EMBEDDING_DIM]>> {
         use candle_core::{DType, Tensor};
 
-        let mut all_out = Vec::with_capacity(texts.len());
-        for chunk in texts.chunks(DEFAULT_EMBED_BATCH_SIZE) {
-            let encodings = self
-                .tokenizer
-                .encode_batch(chunk.to_vec(), true)
-                .map_err(|e| ServerError::internal(format!("Tokenize failed: {e}")))?;
+        let mut all_out = Vec::with_capacity(inputs.len());
+        for encodings in inputs.chunks(DEFAULT_EMBED_BATCH_SIZE) {
             let lengths: Vec<usize> = encodings.iter().map(|e| e.get_ids().len()).collect();
             let mut chunk_out = vec![[0.0f32; EMBEDDING_DIM]; encodings.len()];
 

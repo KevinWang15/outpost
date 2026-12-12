@@ -1,6 +1,8 @@
 import { useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import {
+  ArrowLeft,
   Check,
+  Database,
   ChevronDown,
   CircleDashed,
   ExternalLink,
@@ -29,6 +31,7 @@ import {
   type EmbeddingSourceMode,
 } from '../../shared/history'
 import { Dialog } from '../ui/Dialog'
+import HistorySearch from './HistorySearch'
 import { useWorkspaceHistory, type HistoryController } from './useHistory'
 
 function HistoryDetails({ history, onInteract }: { history: HistoryController; onInteract?: () => void }) {
@@ -189,7 +192,7 @@ function HistoryDetails({ history, onInteract }: { history: HistoryController; o
         <div className="history-overview">
           <div className="history-metrics">
             <span>
-              <strong>{formatChunkCount(status.coverage.searchableChunks)}</strong> searchable chunks
+              <strong>{formatChunkCount(status.coverage.searchableChunks)}</strong> passages for semantic search
             </span>
             <span>
               <strong>{formatChunkCount(status.coverage.embeddedChunks)}</strong> embedded
@@ -485,31 +488,57 @@ export default function HistoryPanel() {
   )
 }
 
-/** Full History search status & settings modal, accessible anytime from the sidebar. */
+/** Keep results mounted while checking indexing progress or changing settings. */
 export function HistoryDialog({ onClose }: { onClose: () => void }) {
   const history = useWorkspaceHistory()
-  const { status, loading, refreshing, refresh } = history
+  const { status, loading, refreshing, refresh, error } = history
+  const [settings, setSettings] = useState(false)
+  const attention = Boolean(error) || historyNeedsAttention(status)
   return (
     <Dialog
       title="History search"
-      description={historySummary(status, loading)}
-      size="large"
       drafts={false}
       className="history-dialog"
       onClose={onClose}
       footer={
         <>
-          <button className="button" disabled={refreshing || loading} onClick={() => void refresh()}>
-            <RefreshCw size={14} className={refreshing ? 'spin' : undefined} />
-            Refresh index
+          <span className={`history-health ${attention ? 'warning' : ''}`}>
+            {attention ? <TriangleAlert size={14} /> : <Database size={14} />}
+            {historySummary(status, loading)}
+          </span>
+          <button className="button small" onClick={() => setSettings(!settings)}>
+            {settings ? (
+              <>
+                <ArrowLeft size={14} />
+                Back to search
+              </>
+            ) : (
+              <>
+                <Settings2 size={14} />
+                Index &amp; settings
+              </>
+            )}
           </button>
-          <button className="button primary" onClick={onClose}>
-            Done
+          <button
+            className="icon-button"
+            aria-label="Refresh history index"
+            title="Refresh index"
+            disabled={refreshing || loading}
+            onClick={() => void refresh()}
+          >
+            <RefreshCw size={15} className={refreshing ? 'spin' : undefined} />
           </button>
         </>
       }
     >
-      <HistoryDetails history={history} />
+      <div className="history-browser" hidden={settings}>
+        <HistorySearch onClose={onClose} />
+      </div>
+      {settings && (
+        <div className="history-settings">
+          <HistoryDetails history={history} />
+        </div>
+      )}
     </Dialog>
   )
 }

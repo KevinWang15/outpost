@@ -2,12 +2,13 @@
 //!
 //! Includes the pure-Rust `codex` adapter speaking `codex app-server` directly
 //! (eliminating the 2.1 MiB Node/JS `codex-acp.js` bundle), plus `antigravity`,
-//! `deepseek`, `kimi`, and `pi` (`--mode rpc` -> ACP).
+//! `deepseek`, `kimi`, `nex`, and `pi` (`--mode rpc` -> ACP).
 
 pub mod antigravity;
 pub mod codex;
 pub mod deepseek;
 pub mod kimi;
+pub mod nex;
 pub mod pi;
 
 use crate::error::{MachineError, MachineResult};
@@ -273,6 +274,12 @@ pub async fn run_agent(state: &StateDir, args: &[String]) -> MachineResult<i32> 
             })?;
             kimi::run_kimi_agent(exe).await
         }
+        "nex" => {
+            let exe = executable.ok_or_else(|| {
+                MachineError::bad_request("Usage: outpost-terminal agent nex <executable>")
+            })?;
+            nex::run_nex_agent(exe).await
+        }
         "pi" => {
             let exe = executable.ok_or_else(|| {
                 MachineError::bad_request("Usage: outpost-terminal agent pi <executable>")
@@ -280,7 +287,7 @@ pub async fn run_agent(state: &StateDir, args: &[String]) -> MachineResult<i32> 
             pi::run_pi_agent(state, exe).await
         }
         _ => Err(MachineError::bad_request(
-            "Unknown agent adapter. Expected: codex, antigravity, deepseek, kimi, or pi.",
+            "Unknown agent adapter. Expected: codex, antigravity, deepseek, kimi, nex, or pi.",
         )),
     }
 }

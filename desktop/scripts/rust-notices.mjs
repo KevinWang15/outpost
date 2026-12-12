@@ -49,7 +49,7 @@ export async function rustNotices(desktop, output) {
       const name = file.includes('lucide') ? 'Lucide-LICENSE' : basename(file)
       await copyFile(file, join(path, name))
     }
-    index.push([label, pkg.license || 'See included license', pkg.repository || pkg.source].join('  '))
+    index.push([label, pkg.license || 'See included license'].join('  '))
   }
   await writeFile(join(output, 'INDEX.txt'), index.sort().join('\n') + '\n')
 }

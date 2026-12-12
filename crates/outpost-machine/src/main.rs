@@ -37,7 +37,7 @@ Usage: outpost COMMAND | DIR [OPTIONS]
   publish FILE [NAME]  share a file with the user of this session
   open URL             open a link on the user's computer
   signal TYPE JSON     send a signal to the user's terminal
-  agent codex | kimi KIMI | deepseek DSH | antigravity AGY | pi PI   ACP adapters for chat
+  agent codex | kimi KIMI | deepseek DSH | antigravity AGY | pi PI | nex NEX   ACP adapters for chat
   --version";
 
 fn main() {

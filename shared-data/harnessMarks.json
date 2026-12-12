@@ -36,5 +36,8 @@
   "opencode": {
     "evenOdd": true,
     "paths": ["M3 2h18v20H3zM7 6v12h10V6z", "M9 11h6v5H9z"]
+  },
+  "nex": {
+    "paths": ["M3 3h4.2l9.6 11.3V3H21v18h-4.2L7.2 9.7V21H3z"]
   }
 }

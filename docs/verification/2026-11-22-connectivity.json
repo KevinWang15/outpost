@@ -1,6 +1,6 @@
 {
   "source": "c91bee59dd1e1ca58783dc31584baae656de5c23",
-  "ociImage": "ghcr.io/kevinwang15/outpost@sha256:149ac95548c389c2aa6533bbc03f50ec47a8a09e2693c2d568ffb356a305c861",
+  "ociImage": "sha256:149ac95548c389c2aa6533bbc03f50ec47a8a09e2693c2d568ffb356a305c861",
   "matrix": [
     {
       "mode": "local",

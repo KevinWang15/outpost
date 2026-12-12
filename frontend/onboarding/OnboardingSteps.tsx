@@ -1,17 +1,6 @@
 // What each onboarding step asks the reader to do. Titles, leads and screenshots live in onboardingContent.ts.
 import { Fragment, type ReactNode } from 'react'
-import {
-  ArrowRight,
-  Cable,
-  CircleCheck,
-  Download,
-  ExternalLink,
-  Info,
-  Monitor,
-  Plus,
-  SquareTerminal,
-  type LucideIcon,
-} from 'lucide-react'
+import { ArrowRight, Cable, CircleCheck, Info, Monitor, Plus, SquareTerminal, type LucideIcon } from 'lucide-react'
 import { harnesses } from '../../shared/harnesses'
 import { machineSetupLabels, type Target } from '../../shared/model'
 import { pagePaths } from '../../shared/pages'
@@ -21,7 +10,6 @@ import { CopyField } from '../ui/CopyField'
 import { Link } from '../ui/Link'
 import { ToolIcon } from '../ui/ToolIcon'
 import {
-  DESKTOP_RELEASES_URL,
   ONBOARDING_SHORTCUTS,
   ONBOARDING_TERMS,
   type OnboardingShortcut,
@@ -84,15 +72,6 @@ function Note({
   )
 }
 
-function ExternalButton({ href, primary, children }: { href: string; primary?: boolean; children: ReactNode }) {
-  return (
-    <a className={primary ? 'button primary' : 'button'} href={href} target="_blank" rel="noopener noreferrer">
-      {children}
-      <ExternalLink size={13} aria-hidden="true" />
-    </a>
-  )
-}
-
 const sentenceList = (items: readonly string[]) =>
   new Intl.ListFormat('en', { style: 'long', type: 'conjunction' }).format(items)
 
@@ -120,61 +99,18 @@ function Welcome() {
   )
 }
 
-function InstallDesktop({ platform }: { platform: Platform }) {
-  const macInstaller: string | undefined = import.meta.env.VITE_OUTPOST_MAC_ARM64_INSTALLER
+function InstallDesktop() {
   return (
     <>
       <Note>
-        {platform === 'other'
-          ? 'Outpost Desktop runs on macOS and Windows, so there is nothing to install on this device. Your sessions open in the Web terminal here. '
-          : 'This step is optional. Every session also opens in the Web terminal, with nothing to install. '}
+        Every session opens in the Web terminal. Installing the app is optional.{' '}
         <Link href={onboardingHref('add-machine')}>Skip to adding a machine</Link>
       </Note>
       <ol className="onboarding-actions">
         <li>
-          <h3>Download the app</h3>
-          <p>
-            {platform === 'other'
-              ? 'For a Mac or a Windows PC, builds are published on GitHub.'
-              : 'Builds for macOS (Apple silicon and Intel) and Windows are published on GitHub.'}
-          </p>
-          <div className="onboarding-controls">
-            {platform === 'mac' && macInstaller ? (
-              <>
-                <a className="button primary" href={macInstaller} download>
-                  <Download size={15} aria-hidden="true" />
-                  Download for Mac (Apple silicon)
-                </a>
-                <ExternalButton href={DESKTOP_RELEASES_URL}>Intel and other builds</ExternalButton>
-              </>
-            ) : (
-              <ExternalButton href={DESKTOP_RELEASES_URL} primary={platform !== 'other'}>
-                <Download size={15} aria-hidden="true" />
-                {platform === 'mac'
-                  ? 'Download for macOS'
-                  : platform === 'windows'
-                    ? 'Download for Windows'
-                    : 'Browse releases'}
-              </ExternalButton>
-            )}
-          </div>
-        </li>
-        <li>
-          <h3>Install it</h3>
-          <p>
-            {platform === 'mac'
-              ? 'Open the download and drag Outpost into your home Applications folder (~/Applications).'
-              : platform === 'windows'
-                ? 'Run the installer.'
-                : 'On macOS, drag Outpost into your home Applications folder (~/Applications). On Windows, run the installer.'}
-          </p>
-          <p className="hint">
-            {platform === 'mac'
-              ? 'Check the release notes for the signing and notarization status of your Mac download.'
-              : platform === 'windows'
-                ? 'Windows may show a SmartScreen prompt when you open the installer.'
-                : 'The Mac release notes list the signing and notarization status. Windows may show a SmartScreen prompt.'}
-          </p>
+          <h3>Install the app</h3>
+          <p>Run the Outpost installer for your platform as your regular user.</p>
+          <p className="hint">Windows may show a SmartScreen prompt when you open the installer.</p>
         </li>
         <li>
           <h3>Open it once</h3>
@@ -270,7 +206,9 @@ function AddMachine({ machines, onDone }: { machines: Target[] | null; onDone: (
             <Cable size={17} aria-hidden="true" />
           </span>
           <h3>{machineSetupLabels.outbound}</h3>
-          <p>Use this when the machine sits behind NAT or a firewall but can reach the Outpost server.</p>
+          <p>
+            Use this when the Outpost server can&apos;t open SSH to the machine, but the machine can reach the server.
+          </p>
           <p className="onboarding-option-how">
             You paste a one-time <code>curl</code> command into a shell on the machine. It then keeps a connection open
             to Outpost.
@@ -421,30 +359,28 @@ function EveryServer() {
         <OnboardingServers />
         <dl className="onboarding-definitions">
           <div>
-            <dt>At work</dt>
+            <dt>On your computer</dt>
             <dd>
-              Run an Outpost server in local mode on your work computer. It reaches every machine your computer can,
-              internal hosts behind the firewall or the VPN included, through your own SSH setup. Nothing is opened to
-              the internet.
+              The Outpost server in local mode, on your own computer. It reaches every machine your computer can,
+              through your own SSH setup. Nothing is opened to the network.
             </dd>
           </div>
           <div>
-            <dt>Everywhere else</dt>
+            <dt>For your team</dt>
             <dd>
-              A hosted Outpost server has a public address. A machine behind any router joins it by dialing out, with{' '}
-              <strong>Run setup on the machine</strong>, and you reach it from anywhere, even from behind another
-              router. From your desk at work, you can have your home workstation work on an open-source project.
+              A hosted Outpost server that your team runs. Everyone signs in with their own account and adds their own
+              machines, over SSH or with <strong>Run setup on the machine</strong>.
             </dd>
           </div>
         </dl>
       </section>
       <section className="onboarding-section" aria-labelledby="onboarding-data-heading">
-        <h2 id="onboarding-data-heading">Work stays at work</h2>
+        <h2 id="onboarding-data-heading">Each server keeps its own data</h2>
         <p>
           Each server knows only its own machines, and servers never talk to each other. Outpost Desktop connects to
-          each one directly and keeps them apart, so your work sessions run through the local server alone. No data from
-          them goes to the public Outpost server. The Outpost tools your agents use stay within their server too:
-          history search and messages to other sessions only see that server&apos;s machines.
+          each one directly and keeps them apart, so a session&apos;s traffic goes through its own server alone. The
+          Outpost tools your agents use stay within their server too: history search and messages to other sessions only
+          see that server&apos;s machines.
         </p>
       </section>
       <section className="onboarding-section" aria-labelledby="onboarding-add-server-heading">
@@ -453,7 +389,7 @@ function EveryServer() {
           <li>
             <h3>Have its address</h3>
             <p>
-              Use the hosted server&apos;s public URL. The server bundled with Outpost runs at{' '}
+              Use the hosted server&apos;s address. The server bundled with Outpost runs at{' '}
               <code>http://127.0.0.1:6620</code>.
             </p>
           </li>
@@ -490,7 +426,7 @@ export function OnboardingStepBody({
     case 'welcome':
       return <Welcome />
     case 'install-desktop':
-      return <InstallDesktop platform={platform} />
+      return <InstallDesktop />
     case 'connect-desktop':
       return <ConnectDesktop onDone={onDone} />
     case 'add-machine':

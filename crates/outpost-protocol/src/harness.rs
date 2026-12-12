@@ -20,10 +20,11 @@ pub enum HarnessId {
     Pi,
     Omp,
     Opencode,
+    Nex,
 }
 
 impl HarnessId {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Claude,
         Self::Codex,
         Self::Kimi,
@@ -32,6 +33,7 @@ impl HarnessId {
         Self::Pi,
         Self::Omp,
         Self::Opencode,
+        Self::Nex,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -44,6 +46,7 @@ impl HarnessId {
             Self::Pi => "pi",
             Self::Omp => "omp",
             Self::Opencode => "opencode",
+            Self::Nex => "nex",
         }
     }
 
@@ -57,6 +60,7 @@ impl HarnessId {
             "pi" => Some(Self::Pi),
             "omp" => Some(Self::Omp),
             "opencode" => Some(Self::Opencode),
+            "nex" => Some(Self::Nex),
             _ => None,
         }
     }
@@ -206,7 +210,11 @@ pub struct StartCommandPreview {
 /// Translate cross-harness reasoning effort synonyms (`none` <-> `off`) to each harness's native spelling.
 pub fn map_reasoning_effort_for_harness(tool: HarnessId, effort: &str) -> &str {
     match tool {
-        HarnessId::Codex | HarnessId::Antigravity if effort.eq_ignore_ascii_case("off") => "none",
+        HarnessId::Codex | HarnessId::Antigravity | HarnessId::Nex
+            if effort.eq_ignore_ascii_case("off") =>
+        {
+            "none"
+        }
         HarnessId::Kimi | HarnessId::Deepseek | HarnessId::Pi | HarnessId::Omp
             if effort.eq_ignore_ascii_case("none") =>
         {
@@ -324,6 +332,10 @@ pub fn preview_start_command(
             }
             HarnessId::Pi => {
                 parts.push("--session-id".into());
+                parts.push(conv.into());
+            }
+            HarnessId::Nex => {
+                parts.push("-r".into());
                 parts.push(conv.into());
             }
             HarnessId::Deepseek => {}

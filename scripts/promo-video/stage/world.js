@@ -1,5 +1,5 @@
 // The persistent 3D world: a grid floor with machines, floating session terminals,
-// the Outpost server, a laptop and a phone, connection beams and particle bursts.
+// the Outpost server, a laptop, a phone and a monitor, connection beams and particle bursts.
 // Every frame sets the state it needs from scratch: no clocks, no tweens.
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
@@ -380,6 +380,34 @@ function phone() {
   return { group, screen, screenGlow }
 }
 
+/** A desktop monitor on a stand, for the web terminal in a browser. */
+function monitor() {
+  const group = new THREE.Group()
+  const shell = new THREE.MeshStandardMaterial({ color: '#c9d3e3', metalness: 0.85, roughness: 0.28 })
+  const frame = new THREE.Mesh(new RoundedBoxGeometry(3.4, 2.15, 0.1, 3, 0.05), shell)
+  frame.position.y = 2.05
+  const screen = new Painted(1280, 800, drawScreen)
+  const display = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.2, 2.0),
+    new THREE.MeshBasicMaterial({ map: screen.texture, toneMapped: false }),
+  )
+  display.position.set(0, 2.05, 0.055)
+  const neck = new THREE.Mesh(new RoundedBoxGeometry(0.32, 1.0, 0.1, 2, 0.04), shell)
+  neck.position.set(0, 0.55, -0.12)
+  const foot = new THREE.Mesh(new RoundedBoxGeometry(1.3, 0.08, 0.8, 2, 0.04), shell)
+  foot.position.set(0, 0.04, -0.05)
+  const screenGlow = glowSprite('#3b82f6', 6)
+  screenGlow.position.set(0, 2.0, 0.4)
+  const shadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(4, 3),
+    new THREE.MeshBasicMaterial({ map: SHADOW, transparent: true, depthWrite: false, opacity: 0.8 }),
+  )
+  shadow.rotation.x = -Math.PI / 2
+  shadow.position.y = 0.005
+  group.add(shadow, foot, neck, frame, display, screenGlow)
+  return { group, screen, screenGlow }
+}
+
 /** Particle bursts whose positions are a pure function of their age. */
 class Sparks {
   constructor(parent, max = 1200) {
@@ -487,8 +515,8 @@ export function createWorld(canvas) {
   })
   const server = hub()
   scene.add(server.group)
-  const devices = { laptop: laptop(), phone: phone() }
-  scene.add(devices.laptop.group, devices.phone.group)
+  const devices = { laptop: laptop(), phone: phone(), monitor: monitor() }
+  scene.add(devices.laptop.group, devices.phone.group, devices.monitor.group)
   const beams = Array.from({ length: 8 }, () => new Beam(scene))
   const sparks = new Sparks(scene)
 

@@ -2,11 +2,10 @@
 
 ## Report a vulnerability
 
-Email [me@ke.wang](mailto:me@ke.wang) with a description, the affected commit,
+Contact the Outpost maintainers privately with a description, the affected commit,
 reproduction steps and expected impact. Use synthetic targets and temporary
 data; keep credentials, private keys and conversation contents out of the
-report. If GitHub private vulnerability reporting is enabled, you can also use
-**Security → Report a vulnerability**.
+report.
 
 Security fixes target the latest release branch.
 
@@ -96,7 +95,7 @@ Protect and back it up like credentials, and run one server per directory.
 ## Remote machine enrollment in v3
 
 See the [accepted connectivity
-design](docs/V3.md) and the [setup and cleanup procedures](docs/guide/02-machines.md#checking-status-and-removing-a-machine).
+design](docs/V3.md) and the [machine setup guide](docs/guide/02-machines.md#choosing-a-connection-method).
 
 - **Connect over SSH.** The local or hosted Outpost instance authenticates to the
   execution account, including through any approved bastion. It supplies the machine
@@ -113,4 +112,4 @@ design](docs/V3.md) and the [setup and cleanup procedures](docs/guide/02-machine
   execution account and connection method. Outpost authorizes each attachment for its
   owner, machine and session. Removing the machine from the server revokes Outpost
   access. Transferring it also requires releasing its local enrollment. Administrators
-  manage SSH access to the Linux account separately. [Installation and removal](docs/ARCHITECTURE.md#installing-and-removing-a-machine)
+  manage SSH access to the Linux account separately. [Removing a machine](docs/guide/02-machines.md#checking-status-and-removing-a-machine)

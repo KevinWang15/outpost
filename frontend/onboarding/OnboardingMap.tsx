@@ -81,7 +81,7 @@ export function OnboardingMap() {
           <Globe size={18} aria-hidden="true" />
           <span>
             <strong>Web terminal</strong>
-            <small>Any browser, phones included</small>
+            <small>Any browser</small>
           </span>
         </div>
         <span className="onboarding-map-merge" aria-hidden="true" />

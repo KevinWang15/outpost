@@ -306,12 +306,14 @@ pub enum SoftwareId {
     Pi,
     #[serde(rename = "omp")]
     Omp,
+    #[serde(rename = "opencode")]
+    Opencode,
     #[serde(rename = "claude-agent-acp")]
     ClaudeAgentAcp,
 }
 
 impl SoftwareId {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Bash,
         Self::OutpostTerminal,
         Self::Claude,
@@ -321,6 +323,7 @@ impl SoftwareId {
         Self::Antigravity,
         Self::Pi,
         Self::Omp,
+        Self::Opencode,
         Self::ClaudeAgentAcp,
     ];
 
@@ -335,6 +338,7 @@ impl SoftwareId {
             HarnessId::Antigravity => Self::Antigravity,
             HarnessId::Pi => Self::Pi,
             HarnessId::Omp => Self::Omp,
+            HarnessId::Opencode => Self::Opencode,
         }
     }
 
@@ -347,6 +351,7 @@ impl SoftwareId {
             Self::Antigravity => Some(HarnessId::Antigravity),
             Self::Pi => Some(HarnessId::Pi),
             Self::Omp => Some(HarnessId::Omp),
+            Self::Opencode => Some(HarnessId::Opencode),
             _ => None,
         }
     }

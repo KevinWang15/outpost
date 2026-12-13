@@ -24,7 +24,7 @@ pub(super) fn harness_provider_apis(tool: &str) -> &'static [&'static str] {
         "kimi" => &["openai-completions", "anthropic"],
         "deepseek" => &["anthropic", "openai-responses", "openai-completions"],
         "antigravity" => &["openai-completions", "gemini"],
-        "pi" | "omp" => &["anthropic", "openai-responses", "openai-completions", "gemini"],
+        "pi" | "omp" | "opencode" => &["anthropic", "openai-responses", "openai-completions", "gemini"],
         _ => &["anthropic", "openai-responses", "openai-completions", "gemini"],
     }
 }
@@ -60,7 +60,7 @@ pub(super) fn provider_compatibility_warning(api: &str, tool: &str, tool_name: &
 }
 
 pub(super) fn provider_requires_model(_api: &str, tool: &str) -> bool {
-    tool == "kimi"
+    matches!(tool, "kimi" | "opencode")
 }
 
 pub(super) fn effective_provider_model<'a>(

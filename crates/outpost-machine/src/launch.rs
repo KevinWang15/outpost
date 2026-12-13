@@ -63,6 +63,8 @@ pub struct ChatServeConfig {
     pub resume: Option<String>,
     pub mcp_servers: Vec<Value>,
     pub instructions: Option<String>,
+    #[serde(default)]
+    pub instructions_configured: bool,
     pub model: Option<String>,
     pub mode: Option<String>,
     pub proxy: Option<String>,
@@ -332,6 +334,7 @@ pub async fn prepare(
         }
     }
 
+    adapter.configure_launch(&mut launch, driver)?;
     Ok(PreparedLaunch { adapter, launch, provider_config })
 }
 
@@ -343,36 +346,6 @@ fn build_posix_launch_script(
     options: &[String],
     provider_config: &ProviderLaunch,
 ) -> String {
-    let mut exports = BTreeMap::new();
-    for (k, v) in adapter.terminal_environment(launch) {
-        exports.insert(k, v);
-    }
-    for (k, v) in &launch.session.config.launch.env {
-        exports.insert(k.clone(), v.clone());
-    }
-    for (k, v) in &launch.session.storage {
-        exports.insert(k.clone(), v.clone());
-    }
-    for (k, v) in binding_env(state, &launch.session, DriverKind::Terminal) {
-        exports.insert(k, v);
-    }
-    for (k, v) in &provider_config.env {
-        exports.insert(k.clone(), v.clone());
-    }
-    const DISPLAY_STRIP: &[&str] = &[
-        "DISPLAY",
-        "XAUTHORITY",
-        "WAYLAND_DISPLAY",
-        "WAYLAND_SOCKET",
-        "XDG_SESSION_TYPE",
-        "GDK_BACKEND",
-    ];
-    let export_pairs: Vec<String> = exports
-        .into_iter()
-        .filter(|(k, _)| !DISPLAY_STRIP.contains(&k.as_str()))
-        .map(|(k, v)| format!("{k}={}", shell_quote(&v)))
-        .collect();
-
     let mut cmd_args = options.to_vec();
     if !launch.conversation.is_empty() {
         cmd_args.extend(adapter.resume(&launch.session, &launch.conversation));
@@ -391,9 +364,6 @@ fn build_posix_launch_script(
     ];
     if !provider_config.unset.is_empty() {
         lines.push(format!("unset -- {}", provider_config.unset.join(" ")));
-    }
-    if !export_pairs.is_empty() {
-        lines.push(format!("export -- {}", export_pairs.join(" ")));
     }
     lines.push(format!(
         "launch_coding_tool() {{\nexec {} {} \"$@\"\n}}",
@@ -541,8 +511,13 @@ pub async fn start_terminal(
         },
     );
     env.insert("PI_FORCE_IMAGE_PROTOCOL".into(), "iterm2".into());
-    for (k, v) in &launch.environment {
-        env.insert(k.clone(), v.clone());
+    // Pass credentials and MCP configuration through the PTY environment only.
+    // Re-exporting them in the shell command would expose them in process listings.
+    env.extend(launch.environment.clone());
+    for (key, value) in adapter.terminal_environment(&launch) {
+        if !session.config.launch.env.contains_key(&key) && !provider_config.env.contains_key(&key) {
+            env.insert(key, value);
+        }
     }
     env.insert("TERM".into(), "xterm-256color".into());
     env.insert("COLORTERM".into(), "truecolor".into());
@@ -562,12 +537,6 @@ pub async fn start_terminal(
 
     #[cfg(windows)]
     let command = {
-        for (k, v) in adapter.terminal_environment(&launch) {
-            env.insert(k, v);
-        }
-        for (k, v) in &provider_config.env {
-            env.insert(k.clone(), v.clone());
-        }
         let path_val = format!(
             "{};{}",
             state.path("bin").to_string_lossy(),
@@ -691,6 +660,7 @@ pub async fn start_chat(state: &StateDir, session: &StoredSession) -> MachineRes
         resume,
         mcp_servers: adapter.chat_servers(&launch).await?,
         instructions: session.config.launch.instructions.clone(),
+        instructions_configured: session.tool == outpost_protocol::harness::HarnessId::Opencode,
         model,
         mode: session.config.launch.mode.clone(),
         proxy: session.config.launch.proxy.clone(),

@@ -95,9 +95,10 @@ WAL mode with OS `File::lock()` (`flock`/`LockFileEx`) for process singletons (`
 
 ## Coding Harnesses & Chat
 
-All 7 harnesses implement `crates/outpost-machine/src/harnesses/mod.rs`: `claude`, `codex`, `kimi`, `deepseek`, `antigravity`, `pi`, and `omp`.
+The coding tools implement `crates/outpost-machine/src/harnesses/mod.rs`: `claude`, `codex`, `kimi`, `deepseek`, `antigravity`, `pi`, `omp`, and `opencode`.
 
 - **ACP Chat (`chat-serve`)**: Native NDJSON JSON-RPC 2.0 ACP v1 host with `ChatJournal` compaction, inline images, and built-in pure-Rust adapters (`agent codex` bridging `codex app-server` ↔ ACP v1, `agent pi`, `agent deepseek`, `agent kimi`, `agent antigravity`).
+- **OpenCode** runs its own `opencode acp` server. A session-scoped terminal plugin reports the active session ID on each prompt and emits OSC 7501 status updates. The history reader opens OpenCode's SQLite store read-only and uses one checkpoint per session. Live replies use an insertion cursor so repeating a prompt cannot return its previous answer.
 - **Cross-interface views**: `ChatTerminal` exposes a chat session in a PTY; `TerminalChat` exposes a terminal session in the chat UI.
 - **Native Activity Log**: Stored in `outpost.sqlite`, queried via `/api/logs/events`, streamed live via native Axum SSE `/api/logs/stream`, and rendered natively in `frontend/logs/ActivityLog.tsx`.
 

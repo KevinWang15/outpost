@@ -1,5 +1,5 @@
 //! Phase 4 end-to-end integration tests:
-//! 1. All 7 harnesses + parallel history catalog, incremental checkpointing & pagination (including DeepSeek Zstd).
+//! 1. Coding harnesses + parallel history catalog, incremental checkpointing & pagination (including DeepSeek Zstd).
 //! 2. `chat-serve` persistent ACP v1 host against `acp-agent-fixture.py` + `ChatTerminal` cross-interface view.
 //! 3. `outpost-terminal agent pi` against `pi-rpc-fixture.py`.
 //! 4. Native Rust `outpost-terminal agent codex` against real `codex app-server` (when `codex` is installed).
@@ -85,7 +85,7 @@ async fn chat_keeps_the_selected_provider_when_the_model_is_also_builtin() {
     let home = tmp.path();
     let state = StateDir::from_path(home.join(".outpost"));
     state.ensure_private().unwrap();
-    for tool in [HarnessId::Pi, HarnessId::Omp, HarnessId::Antigravity] {
+    for tool in [HarnessId::Pi, HarnessId::Omp, HarnessId::Antigravity, HarnessId::Opencode] {
         let adapter = get_harness(tool);
         let storage = adapter.storage(home.to_string_lossy().into_owned());
         let provider = Provider {
@@ -129,8 +129,103 @@ async fn chat_keeps_the_selected_provider_when_the_model_is_also_builtin() {
         } else {
             let config = adapter.provider(&launch, &provider).await.unwrap();
             assert_eq!(config.chat_model, Some(Some("outpost/gpt-4o".into())));
+            if tool == HarnessId::Opencode {
+                use outpost_protocol::harness::DriverKind;
+                let mut chat = launch;
+                chat.environment.extend(config.env);
+                chat.session.config.launch.instructions = Some("Be concise.".into());
+                let mut terminal = chat.clone();
+                adapter.configure_launch(&mut chat, DriverKind::Chat).unwrap();
+                adapter.configure_launch(&mut terminal, DriverKind::Terminal).unwrap();
+                let config = |ctx: &LaunchContext| {
+                    let raw = &ctx.environment["OPENCODE_CONFIG_CONTENT"];
+                    assert!(!raw.contains(&provider.api_key));
+                    serde_json::from_str::<Value>(raw).unwrap()
+                };
+                let native = config(&terminal);
+                assert_eq!(native["mcp"]["outpost"]["command"], json!(["outpost-terminal", "mcp"]));
+                assert_eq!(native["model"], "outpost/gpt-4o");
+                assert!(native["plugin"][0].as_str().unwrap().starts_with("file:"));
+                let acp = config(&chat);
+                assert_eq!(native["instructions"], acp["instructions"]);
+                assert!(acp.get("plugin").is_none() && acp.get("mcp").is_none());
+                assert_eq!(adapter.chat_servers(&chat).await.unwrap()[0]["name"], "outpost");
+            }
         }
     }
+}
+
+#[test]
+fn opencode_history_and_live_replies_share_committed_sqlite_messages() {
+    let tmp = tempfile::tempdir().unwrap();
+    let adapter = get_harness(HarnessId::Opencode);
+    let env = BTreeMap::from([
+        ("XDG_DATA_HOME".into(), tmp.path().to_string_lossy().into_owned()),
+        ("OPENCODE_DB".into(), "alternate.db".into()),
+    ]);
+    let home = adapter.home(&env, None);
+    let db = tmp.path().join("opencode/alternate.db");
+    assert_eq!(Path::new(&home), db);
+    fs::create_dir_all(db.parent().unwrap()).unwrap();
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(r#"
+        PRAGMA journal_mode=WAL;
+        CREATE TABLE session (id TEXT PRIMARY KEY, directory, parent_id, time_created, time_updated);
+        CREATE TABLE message (id TEXT PRIMARY KEY, session_id, time_created, time_updated, data);
+        CREATE TABLE part (id TEXT PRIMARY KEY, session_id, message_id, data);
+        INSERT INTO session VALUES ('ses_test','/work',NULL,1700000000000,1700000000001),
+            ('ses_child','/work','ses_test',1700000000001,1700000000001);
+        INSERT INTO message VALUES
+            ('msg_1','ses_test',1,1,'{"role":"user"}'),
+            ('msg_2','ses_test',2,2,'{"role":"assistant","parentID":"msg_1","finish":"tool-calls","time":{"completed":2}}'),
+            ('msg_3','ses_test',3,3,'{"role":"assistant","parentID":"msg_1","time":{}}');
+        INSERT INTO part VALUES
+            ('b','ses_test','msg_1','{"type":"text","text":" word-b 中文"}'),
+            ('a','ses_test','msg_1','{"type":"text","text":"word-a"}'),
+            ('c','ses_test','msg_1','{"type":"text","synthetic":true,"text":"injected"}'),
+            ('d','ses_test','msg_2','{"type":"reasoning","text":"hidden"}'),
+            ('e','ses_test','msg_2','{"type":"tool","state":{"status":"completed","output":"工具结果"}}'),
+            ('f','ses_test','msg_3','{"type":"text","text":"answer"}');
+    "#).unwrap();
+    let record = sample_session("test", adapter.id(), tmp.path(), adapter.storage(home.clone()));
+    let paths = adapter.history_paths(&db);
+    assert_eq!(paths.len(), 2);
+    let source = HistorySourceRef {
+        tool: adapter.id(),
+        home: home.clone(),
+        path: db.join("ses_test").to_string_lossy().into_owned(),
+    };
+    let batch = |checkpoint| {
+        let item = HistoryBatchItemRequest { source: source.clone(), checkpoint };
+        let mut result = read_batch(std::slice::from_ref(&record), &[item]).unwrap();
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+        result.files.pop().unwrap()
+    };
+    let before = batch(None);
+    assert_eq!(before.source.cwd, "/work");
+    assert_eq!(before.messages.len(), 2);
+    assert_eq!(before.messages[0].text, "word-a word-b 中文");
+    let tool = &before.messages[1];
+    assert_eq!(tool.kind, "tool_result");
+    assert_eq!(tool.turn_id.as_deref(), Some("msg_1"));
+    let request = HistoryReadMessageRequest {
+        source: source.clone(), position: tool.position, offset: 2, limit: 20,
+        content_hash: tool.content_hash.clone(),
+    };
+    assert_eq!(read_message(std::slice::from_ref(&record), &request).unwrap().text, "结果");
+    let live = |offset| adapter.transcript_records(&record, "ses_test", offset).unwrap();
+    assert!(live(0).iter().all(|(_, r)| !adapter.ends_turn(r, "")));
+    conn.execute_batch(r#"UPDATE message SET time_updated=1700000000002,
+        data='{"role":"assistant","parentID":"msg_1","finish":"stop","time":{"completed":4}}' WHERE id='msg_3';"#).unwrap();
+    let after = batch(Some(before.checkpoint));
+    assert!(!after.reset);
+    assert_eq!(after.messages.len(), 1);
+    assert_eq!(after.messages[0].text, "answer");
+    assert!(adapter.ends_turn(&live(0).last().unwrap().1, ""));
+    let offset = adapter.transcript_offset(&record, "ses_test");
+    assert!(live(offset).is_empty());
+    assert!(adapter.history_stat(&db.join("../ses_test"), &db, &Default::default()).is_err());
+    assert!(adapter.history_stat(&tmp.path().join("ses_test"), &db, &Default::default()).is_err());
 }
 
 #[test]
@@ -419,6 +514,7 @@ async fn chat_serve_acp_and_chat_terminal_cross_interface_view() {
         resume: None,
         mcp_servers: vec![],
         instructions: Some("Be concise.".into()),
+        instructions_configured: false,
         model: None,
         mode: None,
         proxy: None,

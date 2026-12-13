@@ -24,7 +24,7 @@ async function populateFixtureHome(home: string, copyGitFrom?: string) {
   await chmod(stateDir, 0o700)
   await mkdir(service, { recursive: true, mode: 0o700 })
   await symlink(terminalBin, join(service, 'outpost-terminal'))
-  for (const tool of ['claude', 'codex', 'kimi', 'dsh', 'agy', 'pi', 'omp']) {
+  for (const tool of ['claude', 'codex', 'kimi', 'dsh', 'agy', 'pi', 'omp', 'opencode']) {
     const dest = join(bin, tool)
     await copyFile(join(fixtures, 'coding-tool-fixture.py'), dest)
     await chmod(dest, 0o700)
@@ -33,6 +33,7 @@ async function populateFixtureHome(home: string, copyGitFrom?: string) {
   await chmod(join(bin, 'pi-rpc-fixture'), 0o700)
   await copyFile(join(fixtures, 'acp-agent-fixture.py'), join(bin, 'acp-agent-fixture'))
   await chmod(join(bin, 'acp-agent-fixture'), 0o700)
+  await copyFile(join(fixtures, 'opencode_store.py'), join(bin, 'opencode_store.py'))
   await copyFile(join(fixtures, 'acp-agent-fixture.py'), join(service, 'claude-agent-acp'))
   await chmod(join(service, 'claude-agent-acp'), 0o700)
   for (const name of ['.bash_profile', '.zprofile']) {

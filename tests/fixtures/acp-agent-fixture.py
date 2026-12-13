@@ -72,6 +72,10 @@ def store(session_id):
 
 
 def history(session_id):
+    if variant == 'opencode':
+        import opencode_store
+
+        return opencode_store.history(session_id)
     path = store(session_id)
     if not path.exists():
         if variant == 'antigravity' and (antigravity_home() / 'conversations' / (session_id + '.db')).exists():
@@ -108,6 +112,10 @@ def history(session_id):
 
 
 def append(session_id, kind, text, cwd):
+    if variant == 'opencode':
+        import opencode_store
+
+        return opencode_store.append(session_id, kind, text)
     path = store(session_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open('a') as stream:
@@ -415,6 +423,11 @@ def handle(message):
         }
     elif method == 'session/new':
         session_id = ('session_' + uuid.uuid4().hex) if variant == 'kimi' else str(uuid.uuid4())
+        if variant == 'opencode':
+            import opencode_store
+
+            session_id = 'ses_' + uuid.uuid4().hex
+            opencode_store.create(session_id, params['cwd'])
         if variant == 'kimi':
             create_kimi(session_id, params['cwd'])
         if variant == 'antigravity':

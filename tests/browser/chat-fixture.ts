@@ -21,10 +21,11 @@ export async function addClaudeTarget(page: Page, name: string) {
 }
 
 /** Create a session from chat's New session dialog. */
-export async function newSession(page: Page, name: string, directory: string, instructions = '') {
+export async function newSession(page: Page, name: string, directory: string, instructions = '', tool?: string) {
   await page.getByRole('button', { name: 'New session' }).last().click()
   const dialog = page.getByRole('dialog', { name: 'New session' })
   await dialog.getByLabel('Name').fill(name)
+  if (tool) await dialog.getByText(tool, { exact: true }).click()
   await dialog.getByRole('combobox', { name: 'Project directory' }).fill(directory)
   if (instructions) await dialog.getByLabel('Instructions').fill(instructions)
   await dialog.getByRole('button', { name: 'Create session' }).click()

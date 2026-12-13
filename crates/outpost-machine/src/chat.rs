@@ -1888,6 +1888,7 @@ async fn run_agent_handshake(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
+    // Some harnesses load the instructions via their native launch configuration.
     let supports_instructions = caps
         .get("sessionCapabilities")
         .and_then(|s| s.get("systemPrompt"))
@@ -1913,7 +1914,7 @@ async fn run_agent_handshake(
         .and_then(|p| p.get("image"))
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let instructions = match (instructions_text, supports_instructions) {
+    let instructions = match (instructions_text, supports_instructions || config.instructions_configured) {
         (None, _) => InstructionsStatus::None,
         (Some(_), true) => InstructionsStatus::Applied,
         (Some(_), false) => InstructionsStatus::Unsupported,
@@ -1956,7 +1957,7 @@ async fn run_agent_handshake(
     }
     lc.insert("mcpServers".into(), Value::Array(filtered_mcp));
     if let Some(text) = instructions_text
-        && supports_instructions
+        && supports_instructions && !config.instructions_configured
     {
         lc.insert(
             "systemPrompt".into(),
@@ -2006,7 +2007,7 @@ async fn run_agent_handshake(
         (sid, modes, opts, false)
     };
 
-    if instructions_text.is_some() && !supports_instructions {
+    if instructions_text.is_some() && !supports_instructions && !config.instructions_configured {
         warnings.push(
             "This coding tool does not support session instructions over ACP; they were not applied."
                 .into(),

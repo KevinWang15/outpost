@@ -364,6 +364,7 @@ pub struct Deliveries {
     drafts: HashSet<u64>,
     last_activity: Option<ActivityState>,
     last_status: Option<DeliveryStatus>,
+    pub(crate) input_ready: bool,
 }
 
 impl Deliveries {
@@ -379,6 +380,7 @@ impl Deliveries {
             drafts: HashSet::new(),
             last_activity: None,
             last_status: None,
+            input_ready: true,
         })
     }
 
@@ -404,7 +406,7 @@ impl Deliveries {
             .items
             .iter()
             .any(|i| i.state == TerminalDeliveryState::Typed);
-        if in_flight || !matches!(activity.state, ActivityState::Idle | ActivityState::Finished) {
+        if !self.input_ready || in_flight || !matches!(activity.state, ActivityState::Idle | ActivityState::Finished) {
             return DeliveryStatus { waiting, reason: Some(DeliveryWaitReason::Busy) };
         }
         let forced = self

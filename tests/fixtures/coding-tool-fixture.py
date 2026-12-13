@@ -59,9 +59,9 @@ if tool == 'pi' and '--mode' in sys.argv and 'rpc' in sys.argv:
     rpc = Path(sys.argv[0]).resolve().parent / 'pi-rpc-fixture'
     os.execve(sys.executable, [sys.executable, str(rpc), *sys.argv[1:]], dict(os.environ))
 
-if tool == 'omp' and sys.argv[1:] == ['acp']:
+if tool in ('omp', 'opencode') and sys.argv[1:] == ['acp']:
     agent = Path(sys.argv[0]).resolve().parent / 'acp-agent-fixture'
-    os.execve(sys.executable, [sys.executable, str(agent)], {**os.environ, 'FIXTURE_ACP_VARIANT': 'omp'})
+    os.execve(sys.executable, [sys.executable, str(agent)], {**os.environ, 'FIXTURE_ACP_VARIANT': tool})
 
 if tool == 'agy' and len(sys.argv) >= 2 and sys.argv[1] == 'acp':
     agent = Path(sys.argv[0]).resolve().parent / 'acp-agent-fixture'
@@ -178,6 +178,18 @@ elif tool == 'pi' and len(native_arguments) >= 2 and native_arguments[0] == '--s
     cli_session_id = native_arguments[1]
     arguments = native_arguments[2:]
     pi_report(cli_session_id)
+elif tool == 'opencode':
+    import opencode_store
+
+    assert 'outpost' in json.loads(os.environ['OPENCODE_CONFIG_CONTENT'])['mcp']
+    if native_arguments[:1] == ['--session']:
+        cli_session_id = native_arguments[1]
+        assert opencode_store.history(cli_session_id) is not None
+        arguments = native_arguments[2:]
+    else:
+        cli_session_id = 'ses_' + uuid.uuid4().hex
+        opencode_store.create(cli_session_id, os.getcwd())
+        arguments = native_arguments
 elif tool == 'omp':
     # omp names a new session itself, or resumes one with --resume.
     store = (
@@ -420,10 +432,21 @@ while True:
         if received(b'background-conversation'):
             start_conversation('background-conversation', 'startup', background=True)
         # With answer-prompts, Enter after text is a prompt the fixture answers.
-        if tool == 'claude' and Path('answer-prompts').exists():
+        if tool in ('claude', 'opencode') and Path('answer-prompts').exists():
             typed += command.decode('utf8', 'replace').replace('\x1b[200~', '').replace('\x1b[201~', '')
             if '\r' in typed:
                 prompt, typed = typed.split('\r', 1)[0], ''
                 if prompt.strip():
-                    answer(prompt)
+                    if tool == 'opencode':
+                        hook = json.loads(os.environ['OUTPOST_OPENCODE_HOOK'])
+                        data = json.dumps({'session_id': cli_session_id, 'hook_event_name': 'UserPromptSubmit'})
+                        subprocess.run(hook, input=data.encode(), timeout=10)
+                        print('\x1b]7501;state=working:app=opencode\x07', end='', flush=True)
+                        opencode_store.append(cli_session_id, 'user', prompt)
+                        opencode_store.append(
+                            cli_session_id, 'assistant', 'Fixture reply to: ' + prompt.splitlines()[-1]
+                        )
+                        print('\x1b]7501;state=done:app=opencode\x07', end='', flush=True)
+                    else:
+                        answer(prompt)
         input_tail = incoming[-(len(b'OUTPOST_KEYS_END') - 1) :]

@@ -647,7 +647,10 @@ pub async fn update_session(
 
     let next_adapter = get_harness(next_tool);
     let storage_key = &next_adapter.definition().storage_key;
-    if tool_changed || next_launch.env.get(storage_key) != current_launch.env.get(storage_key) {
+    let storage_changed = |key: &str| next_launch.env.get(key) != current_launch.env.get(key);
+    if tool_changed || storage_changed(storage_key)
+        || (next_tool == HarnessId::Opencode && storage_changed("XDG_DATA_HOME"))
+    {
         let mut env: BTreeMap<String, String> = std::env::vars().collect();
         for (k, v) in &next_launch.env {
             env.insert(k.clone(), v.clone());
@@ -886,6 +889,7 @@ pub async fn delete_session(state: &StateDir, id: &str) -> MachineResult<()> {
         format!("logs/{id}.log"),
         format!("logs/{id}.chat.log"),
         format!("clipboard/{id}"),
+        format!("integrations/opencode/{id}.md"),
     ] {
         let p = state.path(&rel);
         if p.is_dir() {

@@ -32,5 +32,9 @@
   },
   "omp": {
     "paths": ["M2 5h7l7 12h6v3h-7.7l-7-12H2z", "M14 5h8v3h-8z"]
+  },
+  "opencode": {
+    "evenOdd": true,
+    "paths": ["M3 2h18v20H3zM7 6v12h10V6z", "M9 11h6v5H9z"]
   }
 }

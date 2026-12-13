@@ -175,6 +175,28 @@ export const harnesses = [
       fresh: () => [] as string[],
     },
   },
+  {
+    id: 'opencode',
+    label: 'OpenCode',
+    command: 'opencode',
+    installer: { npm: 'opencode-ai@1.19.6', node: '22.19' },
+    nativeId: '^ses_[A-Za-z0-9_-]{1,124}$',
+    nativeIdHint: 'an OpenCode session ID starting with ses_',
+    selectionOptions: ['--session', '-s', '--continue', '-c', '--fork'],
+    storageKey: 'OPENCODE_DB',
+    storageDirectory: '.local/share/opencode/opencode.db',
+    instructions: ['terminal', 'chat'],
+    servers: ['terminal', 'chat'],
+    terminal: true,
+    imagePaste: 'path',
+    chatAdapter: null,
+    preview: {
+      instructions: null,
+      model: (value: string) => ['--model', value],
+      resume: (id: string) => ['--session', id],
+      fresh: () => [] as string[],
+    },
+  },
 ] as const
 
 export type HarnessId = (typeof harnesses)[number]['id']

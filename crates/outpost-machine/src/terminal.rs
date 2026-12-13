@@ -551,6 +551,12 @@ pub async fn serve_terminal_with_config(
         if child_exited || held_input.is_some() {
             return;
         }
+        // OpenTUI enables bracketed paste during terminal probing, but only
+        // shows its cursor once the prompt accepts input. An earlier paste is lost.
+        if record.tool == HarnessId::Opencode {
+            use outpost_vt::alacritty_terminal::term::TermMode;
+            deliveries.input_ready = term.bracketed_paste() && term.mode().contains(TermMode::SHOW_CURSOR);
+        }
         let mode = current_delivery_mode();
         let outcome = deliveries.tick(
             now_ms(),
@@ -1765,11 +1771,7 @@ fn snapshot_transcript_mark(
     if conversation.is_empty() {
         return None;
     }
-    let offset = adapter
-        .transcript(record, conversation)
-        .and_then(|path| std::fs::symlink_metadata(path).ok())
-        .map(|meta| meta.len())
-        .unwrap_or(0);
+    let offset = adapter.transcript_offset(record, conversation);
     Some(TranscriptMark { conversation: conversation.to_owned(), offset })
 }
 
@@ -1802,34 +1804,11 @@ fn scan_transcript_for_answer(
     offset: u64,
     prompt: &str,
 ) -> TranscriptAnswer {
-    let Some(path) = adapter.transcript(record, conversation) else {
-        return TranscriptAnswer::default();
-    };
-    let Ok(meta) = std::fs::symlink_metadata(&path) else {
-        return TranscriptAnswer::default();
-    };
-    let size = meta.len();
-    if size == offset {
-        return TranscriptAnswer::default();
-    }
-    let format = adapter
-        .history_session(
-            &path,
-            &adapter.store_of(record),
-            &Scan::new(5, 16 * 1024 * 1024),
-            &ScanCache::default(),
-        )
-        .map(|c| c.format)
-        .unwrap_or_default();
-    let start = if offset <= size { offset } else { 0 };
     let mut in_match = false;
     let mut cur_ended = false;
     let mut last_match: Option<TranscriptAnswer> = None;
-    visit_lines(&path, start, |line| {
-        let Some(rec) = line.record else {
-            return true;
-        };
-        for message in adapter.history_messages(&rec, &format) {
+    let mut observe = |rec: &serde_json::Map<String, Value>, format: &str| {
+        for message in adapter.history_messages(rec, format) {
             if message.kind != HistoryMessageKind::Message || message.text.trim().is_empty() {
                 continue;
             }
@@ -1848,14 +1827,45 @@ fn scan_transcript_for_answer(
                 }
             }
         }
-        if in_match && !cur_ended && adapter.ends_turn(&rec, &format) {
+        if in_match && !cur_ended && adapter.ends_turn(rec, format) {
             cur_ended = true;
             if let Some(m) = last_match.as_mut() {
                 m.ended = true;
             }
         }
-        true
-    });
+    };
+    if let Some(records) = adapter.transcript_records(record, conversation, offset) {
+        for (_, rec) in records {
+            observe(&rec, "");
+        }
+    } else {
+        let Some(path) = adapter.transcript(record, conversation) else {
+            return TranscriptAnswer::default();
+        };
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            return TranscriptAnswer::default();
+        };
+        let size = meta.len();
+        if size == offset {
+            return TranscriptAnswer::default();
+        }
+        let format = adapter
+            .history_session(
+                &path,
+                &adapter.store_of(record),
+                &Scan::new(5, 16 * 1024 * 1024),
+                &ScanCache::default(),
+            )
+            .map(|c| c.format)
+            .unwrap_or_default();
+        let start = if offset <= size { offset } else { 0 };
+        visit_lines(&path, start, |line| {
+            if let Some(rec) = line.record {
+                observe(&rec, &format);
+            }
+            true
+        });
+    }
     last_match.unwrap_or_default()
 }
 

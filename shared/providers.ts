@@ -23,6 +23,7 @@ export const harnessProviderApis: Record<HarnessId, readonly ProviderApi[]> = {
   antigravity: ['openai-completions', 'gemini'],
   pi: ['anthropic', 'openai-responses', 'openai-completions', 'gemini'],
   omp: ['anthropic', 'openai-responses', 'openai-completions', 'gemini'],
+  opencode: ['anthropic', 'openai-responses', 'openai-completions', 'gemini'],
 }
 
 export function providerSupportsTool(api: ProviderApi, tool: HarnessId): boolean {
@@ -52,7 +53,7 @@ export function providerCompatibilityWarning(
 
 /** Whether a coding tool requires an explicit model ID to activate a 3rd-party provider. */
 export function providerRequiresModel(_api: ProviderApi, tool: HarnessId): boolean {
-  return tool === 'kimi'
+  return tool === 'kimi' || tool === 'opencode'
 }
 
 /** Effective model ID when a 3rd-party provider is selected: session model overrides provider default. */

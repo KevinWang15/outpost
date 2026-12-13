@@ -10,6 +10,7 @@ pub(super) const HARNESSES: &[(&str, &str, &str)] = &[
     ("antigravity", "Antigravity CLI", "agy"),
     ("pi", "Pi", "pi"),
     ("omp", "omp", "omp"),
+    ("opencode", "OpenCode", "opencode"),
 ];
 
 // Limits of the session settings (shared/schemas.ts); the Outpost server checks every

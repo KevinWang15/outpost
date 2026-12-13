@@ -19,10 +19,11 @@ pub enum HarnessId {
     Antigravity,
     Pi,
     Omp,
+    Opencode,
 }
 
 impl HarnessId {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Claude,
         Self::Codex,
         Self::Kimi,
@@ -30,6 +31,7 @@ impl HarnessId {
         Self::Antigravity,
         Self::Pi,
         Self::Omp,
+        Self::Opencode,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -41,6 +43,7 @@ impl HarnessId {
             Self::Antigravity => "antigravity",
             Self::Pi => "pi",
             Self::Omp => "omp",
+            Self::Opencode => "opencode",
         }
     }
 
@@ -53,6 +56,7 @@ impl HarnessId {
             "antigravity" => Some(Self::Antigravity),
             "pi" => Some(Self::Pi),
             "omp" => Some(Self::Omp),
+            "opencode" => Some(Self::Opencode),
             _ => None,
         }
     }
@@ -244,7 +248,7 @@ pub fn preview_start_command(
     }
     if let Some(m) = model.map(str::trim).filter(|s| !s.is_empty()) {
         match tool {
-            HarnessId::Claude | HarnessId::Kimi | HarnessId::Antigravity | HarnessId::Pi | HarnessId::Omp => {
+            HarnessId::Claude | HarnessId::Kimi | HarnessId::Antigravity | HarnessId::Pi | HarnessId::Omp | HarnessId::Opencode => {
                 parts.push("--model".into());
                 parts.push(m.into());
             }
@@ -268,7 +272,7 @@ pub fn preview_start_command(
                 parts.push("resume".into());
                 parts.push(conv.into());
             }
-            HarnessId::Kimi => {
+            HarnessId::Kimi | HarnessId::Opencode => {
                 parts.push("--session".into());
                 parts.push(conv.into());
             }

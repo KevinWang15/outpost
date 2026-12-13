@@ -48,7 +48,7 @@ Select a session to see the matching message and nearby turns. If several messag
 
 ## Cross-machine history recall (Outpost MCP)
 
-Outpost automatically exposes a built-in `outpost` MCP server to your coding agents. Agents can search indexed transcripts across all of your machines and tools (Claude Code, Codex, Kimi Code, Antigravity CLI, DeepSeek Harness, Pi, and omp) and read surrounding turns.
+Outpost automatically exposes a built-in `outpost` MCP server to your coding agents. Agents can search indexed transcripts across all of your machines and tools (Claude Code, Codex, Kimi Code, Antigravity CLI, DeepSeek Harness, Pi, omp, and OpenCode) and read surrounding turns.
 
 Use `keyword` for terms that can appear anywhere in one message and `substring` for a continuous phrase. Both ignore case and can match across indexing boundaries. Set `role` to `user` to find a request or `tool` to find text from a file, command, or log. The default `mixed` mode combines text matches with local semantic search, including for Chinese questions without spaces. If a cross-language search misses, try a phrase in the language of the original conversation.
 

@@ -40,7 +40,7 @@ Outpost server: ChatHub, which links to chat hosts, channels, deliveries, schedu
         ⇅  the machine connection, as for terminals: a chat stream through the node
 machine: outpost-terminal chat-serve (one per session, persistent)
         ⇅  ACP over stdio
-coding tool's ACP server: claude-agent-acp · codex-acp (bundled) · kimi acp · dsh · agy acp · Pi bridge · omp acp
+coding tool's ACP server: claude-agent-acp · codex-acp (bundled) · kimi acp · dsh · agy acp · Pi bridge · omp acp · opencode acp
         ⇅  the tool's own CLI and native store
 ```
 
@@ -66,6 +66,7 @@ coding tool's ACP server: claude-agent-acp · codex-acp (bundled) · kimi acp ·
 | Antigravity CLI | `agy acp`, through `outpost-terminal agent antigravity` | Antigravity CLI itself |
 | Pi | Outpost's bridge to `pi --mode rpc` (`outpost-terminal agent pi`); Pi has no ACP server | Pi itself (npm) |
 | omp | `omp acp` | omp itself |
+| OpenCode | `opencode acp` | OpenCode itself (npm) |
 
 The Claude adapter depends on Anthropic's proprietary Agent SDK. Outpost does not
 redistribute it. SSH setup can reuse an installed adapter or transfer
@@ -76,7 +77,9 @@ dependencies are Apache-2.0/MIT/BSD JavaScript using only Node built-ins.
 Session instructions (part of the session's configuration) are sent as ACP
 `systemPrompt` in `append` mode. Claude Code, Codex and Antigravity CLI advertise
 it, and so does Outpost's Pi bridge (as `--append-system-prompt`); Kimi,
-DeepSeek and omp do not, and the chat says so. The session's MCP servers
+DeepSeek and omp do not, and the chat says so. OpenCode reads the same
+session instructions file in Chat and Terminal through its per-process
+configuration. The session's MCP servers
 follow Outpost's in `mcpServers` (for Kimi, Outpost's plugin supplies Outpost's
 server, so `mcpServers` carries only the session's); servers by URL only when
 the agent advertises `mcpCapabilities.http`, and otherwise the chat names the

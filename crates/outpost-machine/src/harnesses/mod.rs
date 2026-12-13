@@ -1,6 +1,6 @@
 //! Coding harness adapter trait and registry.
 //!
-//! Each coding tool (`claude`, `codex`, `kimi`, `deepseek`, `antigravity`, `pi`, `omp`)
+//! Each coding tool (`claude`, `codex`, `kimi`, `deepseek`, `antigravity`, `pi`, `omp`, `opencode`)
 //! implements [`Harness`] to own its native conversation IDs, transcript store format, hooks,
 //! MCP server injection, 3rd-party provider wiring, and ACP chat adapter.
 
@@ -9,6 +9,7 @@ pub mod claude;
 pub mod codex;
 pub mod deepseek;
 pub mod kimi;
+pub mod opencode;
 pub mod pi;
 
 use crate::db::StoredSession;
@@ -16,7 +17,7 @@ use crate::error::MachineResult;
 use crate::state::{ensure_private_dir, home_dir, shell_join, write_if_changed, StateDir};
 use crate::stores::{Scan, ScanCache};
 use futures_util::future::BoxFuture;
-use outpost_protocol::harness::{HarnessDef, HarnessId};
+use outpost_protocol::harness::{DriverKind, HarnessDef, HarnessId};
 use outpost_protocol::provider::Provider;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -52,7 +53,7 @@ pub enum HistoryMessageKind {
     Summary,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryMessage {
     pub role: HistoryMessageRole,
     pub text: String,
@@ -182,7 +183,7 @@ pub trait Harness: Send + Sync {
         self.id().valid_native_id(value)
     }
 
-    /// Resolve the native store directory for this harness from `environment` and optional `cwd`.
+    /// Resolve the native store path for this harness from `environment` and optional `cwd`.
     fn home(&self, environment: &BTreeMap<String, String>, cwd: Option<&Path>) -> String {
         let def = self.definition();
         let user_home = environment
@@ -254,12 +255,37 @@ pub trait Harness: Send + Sync {
         None
     }
 
+    /// First unread byte for files, or the last native sequence number for a database.
+    fn transcript_offset(&self, session: &StoredSession, conversation: &str) -> u64 {
+        self.transcript(session, conversation)
+            .and_then(|path| std::fs::symlink_metadata(path).ok())
+            .map(|meta| meta.len())
+            .unwrap_or(0)
+    }
+
+    /// Committed records after a live cursor for non-file transcripts.
+    fn transcript_records(
+        &self,
+        _session: &StoredSession,
+        _conversation: &str,
+        _after: u64,
+    ) -> Option<Vec<(u64, Map<String, Value>)>> {
+        None
+    }
+
     fn hook_payload(&self, _session: &StoredSession, payload: Value) -> Option<Value> {
         Some(payload)
     }
 
     fn history_paths(&self, _home: &Path) -> Vec<PathBuf> {
         Vec::new()
+    }
+
+    /// Validate the source against this configured store before any cached lookup or read.
+    fn history_stat(&self, path: &Path, home: &Path, _cache: &ScanCache) -> MachineResult<(u64, String)> {
+        crate::stores::confined(home, path)?;
+        let meta = std::fs::symlink_metadata(path)?;
+        Ok((meta.len(), crate::stores::file_mtime_ns(&meta)))
     }
 
     fn history_session(
@@ -284,6 +310,11 @@ pub trait Harness: Send + Sync {
 
     fn mcp<'a>(&'a self, _launch: &'a LaunchContext) -> BoxFuture<'a, MachineResult<Vec<String>>> {
         Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// Apply driver-specific configuration after provider environment resolution.
+    fn configure_launch(&self, _launch: &mut LaunchContext, _driver: DriverKind) -> MachineResult<()> {
+        Ok(())
     }
 
     fn settings(&self, _launch: &LaunchContext) -> Vec<String> {
@@ -369,6 +400,7 @@ static DEEPSEEK_ADAPTER: deepseek::DeepSeekHarness = deepseek::DeepSeekHarness;
 static ANTIGRAVITY_ADAPTER: antigravity::AntigravityHarness = antigravity::AntigravityHarness;
 static PI_ADAPTER: pi::PiHarness = pi::PiHarness;
 static OMP_ADAPTER: pi::OmpHarness = pi::OmpHarness;
+static OPENCODE_ADAPTER: opencode::OpenCodeHarness = opencode::OpenCodeHarness;
 
 pub fn get_harness(id: HarnessId) -> &'static dyn Harness {
     match id {
@@ -379,19 +411,12 @@ pub fn get_harness(id: HarnessId) -> &'static dyn Harness {
         HarnessId::Antigravity => &ANTIGRAVITY_ADAPTER,
         HarnessId::Pi => &PI_ADAPTER,
         HarnessId::Omp => &OMP_ADAPTER,
+        HarnessId::Opencode => &OPENCODE_ADAPTER,
     }
 }
 
-pub fn all_harnesses() -> [&'static dyn Harness; 7] {
-    [
-        &CLAUDE_ADAPTER,
-        &CODEX_ADAPTER,
-        &KIMI_ADAPTER,
-        &DEEPSEEK_ADAPTER,
-        &ANTIGRAVITY_ADAPTER,
-        &PI_ADAPTER,
-        &OMP_ADAPTER,
-    ]
+pub fn all_harnesses() -> [&'static dyn Harness; HarnessId::ALL.len()] {
+    HarnessId::ALL.map(get_harness)
 }
 
 /// Format a hook command line for the target OS shell (POSIX `sh` vs Windows `cmd.exe`).

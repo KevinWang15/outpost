@@ -12,12 +12,12 @@ providers' terms. It was last checked against the terms in December 2026.
   Desktop terminal to a machine with Outpost, the SSH bridge puts small
   `claude`, `codex` and other command shims on that shell's `PATH`. Each shim
   starts the installed tool. On an enrolled machine it also adds Outpost's MCP
-  server to Claude Code, Codex, Kimi Code and Antigravity CLI through their own
+  server to Claude Code, Codex, Kimi Code, Antigravity CLI and OpenCode through their own
   options and plugin settings.
 - **Only supported interfaces.** Terminals use each tool's documented flags,
   hooks, plugins, extensions and MCP configuration. Chat uses the Agent Client
   Protocol (ACP). Claude Code and Codex run through their official ACP
-  adapters, and omp through its own ACP mode. Kimi Code, DeepSeek Harness, and
+  adapters. OpenCode and omp run their own ACP servers. Kimi Code, DeepSeek Harness, and
   Antigravity CLI run their own ACP modes behind a small Outpost relay
   that adjusts some messages. For Antigravity CLI it maps the session's
   instructions and MCP server capabilities onto `agy acp`'s own `_meta`

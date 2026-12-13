@@ -11,7 +11,7 @@ use crate::harnesses::{
 use crate::sessions::find_conversation_owner;
 use crate::state::sha256_hex;
 use crate::stores::{
-    confined, decode_json_object, file_mtime_ns, Scan, ScanCache, SearchLimit, MAX_LINE_BYTES,
+    decode_json_object, file_mtime_ns, Scan, ScanCache, SearchLimit, MAX_LINE_BYTES,
 };
 use outpost_protocol::harness::HarnessId;
 use outpost_protocol::history::{
@@ -235,7 +235,7 @@ fn describe(
     cache: &ScanCache,
 ) -> Result<(HistorySource, String), DescribeError> {
     let home_path = Path::new(home);
-    confined(home_path, path).map_err(DescribeError::Other)?;
+    let (size, modified) = adapter.history_stat(path, home_path, cache).map_err(DescribeError::Other)?;
     let path_str = path.to_string_lossy().into_owned();
     let cacheable = is_self_contained_source(adapter.id(), path);
     let cache_key = if cacheable {
@@ -250,11 +250,7 @@ fn describe(
             .ok()
             .and_then(|g| g.get(&cache_key).cloned());
         if let Some(entry) = cached {
-            if let Ok(meta) = fs::symlink_metadata(path)
-                && meta.file_type().is_file()
-                && meta.len() == entry.size
-                && file_mtime_ns(&meta) == entry.modified
-            {
+            if size == entry.size && modified == entry.modified {
                 return Ok((entry.source, entry.format));
             }
             if let Ok(mut g) = describe_cache().lock() {
@@ -275,9 +271,6 @@ fn describe(
                 DescribeError::Other(e)
             }
         })?;
-    let meta = fs::metadata(path).map_err(|e| DescribeError::Other(e.into()))?;
-    let size = meta.len();
-    let modified = file_mtime_ns(&meta);
     let source = HistorySource {
         id: sha256_hex(format!("{}\0{home}\0{path_str}", adapter.id().as_str()).as_bytes()),
         tool: adapter.id(),

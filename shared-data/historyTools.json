@@ -23,7 +23,7 @@
         },
         "tool": {
           "type": "string",
-          "enum": ["claude", "codex", "kimi", "deepseek", "antigravity", "pi", "omp"]
+          "enum": ["claude", "codex", "kimi", "deepseek", "antigravity", "pi", "omp", "opencode"]
         },
         "sessionId": {
           "type": "string",

@@ -142,6 +142,19 @@ impl ConversationTail {
 
     fn refresh(&mut self, conversation: &str) -> bool {
         let switched = self.conversation != conversation;
+        let after = if switched { 0 } else { self.offset };
+        if let Some(records) = self.adapter.transcript_records(&self.record, conversation, after) {
+            if switched {
+                self.messages.clear();
+                self.bytes = 0;
+                self.offset = 0;
+                self.conversation = conversation.to_owned();
+            }
+            for (offset, rec) in records {
+                self.add_record(&rec, offset);
+            }
+            return switched || self.offset != after;
+        }
         if switched || Instant::now() >= self.next_lookup {
             self.path = self.adapter.transcript(&self.record, conversation);
             self.next_lookup = Instant::now()

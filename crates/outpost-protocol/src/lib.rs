@@ -64,7 +64,11 @@ mod tests {
 
     #[test]
     fn harness_registry_and_preview_match_contract() {
-        assert_eq!(harness::harnesses().len(), 7);
+        assert_eq!(harness::harnesses().len(), HarnessId::ALL.len());
+        assert!(HarnessId::Opencode.valid_native_id("ses_d9319cf5cffefrf7W8pDe4fxGR"));
+        assert!(!HarnessId::Opencode.valid_native_id("ses_../escape"));
+        assert!(args_select_session(HarnessId::Opencode, "-s ses_test"));
+        assert_eq!(preview_start_command(HarnessId::Opencode, None, None, "", Some("ses_test")).command, "opencode --session ses_test");
         assert!(HarnessId::Claude.valid_native_id("550e8400-e29b-41d4-a716-446655440000"));
         assert!(!HarnessId::Claude.valid_native_id("not-a-uuid"));
         assert!(HarnessId::Kimi.valid_native_id("session_abc-123"));

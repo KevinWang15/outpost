@@ -89,7 +89,7 @@ pub fn provider_compatibility_warning(api: ProviderApi, tool: HarnessId) -> Opti
 
 /// Whether `tool` requires an explicit model ID to activate a 3rd-party provider.
 pub fn provider_requires_model(_api: ProviderApi, tool: HarnessId) -> bool {
-    tool == HarnessId::Kimi
+    matches!(tool, HarnessId::Kimi | HarnessId::Opencode)
 }
 
 /// Effective model ID when a 3rd-party provider is selected: session model overrides provider default.

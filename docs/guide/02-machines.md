@@ -29,7 +29,7 @@ In local mode, Outpost adds **This computer** on first launch. If you need to ad
 
 Select a machine to view its **Software** panel:
 
-- Outpost inspects the machine's login `PATH` and marks each supported coding tool (**Claude Code**, **Codex**, **Kimi Code**, **Antigravity CLI**, **DeepSeek Harness**, **Pi**, **omp**) as available or missing.
+- Outpost inspects the machine's login `PATH` and marks each supported coding tool (**Claude Code**, **Codex**, **Kimi Code**, **Antigravity CLI**, **DeepSeek Harness**, **Pi**, **omp**, **OpenCode**) as available or missing.
 - Click **Set up** next to any missing tool to install it using its official installer (or offline archives if `OUTPOST_TOOL_ASSET_DIR` is configured on the server).
 - Open **View setup log** to inspect installation output and diagnostics.
 
@@ -51,6 +51,7 @@ The **Providers** panel on a machine's page holds custom model endpoints (such a
 
 - **Add provider** asks for a name, the wire protocol (**Anthropic (Messages)**, **OpenAI (Responses)**, **OpenAI (Chat Completions)**, or **Google Gemini**), base URL, API token, and an optional default model. Check **Skip TLS certificate verification** for endpoints using internal self-signed certificates.
 - API tokens are stored owner-only on the machine (`machine.sqlite`) and are never sent back to browser or desktop clients.
+- OpenCode supports all four protocols. For a custom provider, set the model ID on the provider or session. For a native OpenCode provider, use `provider/model` in the session’s **Model** field.
 - Each session's **Provider** dropdown filters to protocols compatible with its coding tool, and in Outpost Desktop you can open **Manage providers** directly beside the **Provider** field.
 
 ![Adding a Company Gateway provider on Workstation and selecting it for a new Claude Code session](../images/providers.gif)

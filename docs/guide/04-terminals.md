@@ -65,11 +65,11 @@ Press `Ctrl+Shift+F` (`Cmd+F` on macOS) in Outpost Desktop, or `Ctrl+F` (`Cmd+F`
 
 When you run interactive `ssh` from an **Outpost Desktop local shell** (PowerShell, Command Prompt, WSL, zsh, or bash) to a Linux machine that has the Outpost machine service installed, Outpost transparently upgrades that SSH session (connections to hosts without Outpost pass through unchanged).
 
-Running `claude`, `codex`, `kimi`, `agy`, `pi`, or `omp` inside that SSH session automatically gains Outpost Desktop conveniences without creating a managed session first:
+Running `claude`, `codex`, `kimi`, `agy`, `pi`, `omp`, or `opencode` inside that SSH session automatically gains Outpost Desktop conveniences without creating a managed session first:
 
 - **Image paste over SSH**: Paste screenshots with `Ctrl+V` / `Cmd+V` (or **Paste image as file path** from the right-click menu) directly into the remote agent.
 - **Live status badges**: Tab and pane headers display live working, waiting, and turn-finished indicators via OSC 7501.
-- **Outpost MCP**: On enrolled machines, Claude Code, Codex, Kimi Code and Antigravity CLI receive Outpost's built-in history search and machine/session read tools automatically.
+- **Outpost MCP**: On enrolled machines, Claude Code, Codex, Kimi Code, Antigravity CLI and OpenCode receive Outpost's built-in history search and machine/session read tools automatically.
 
 > [!NOTE]
 > To turn the SSH bridge off, set `OUTPOST_DISABLE_SSH_BRIDGE=1` in your shell environment.

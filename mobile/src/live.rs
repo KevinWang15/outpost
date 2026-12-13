@@ -3,12 +3,12 @@
 //! connection cannot write into the next session.
 use crate::{Viewer, account::Account};
 use outpost_client::{
-    Outbox, ServiceEvent,
+    Outbox, ServiceError, ServiceEvent,
     error::Result,
     panes::{Panes, StartPolicy},
-    types::{PaneHost, SessionRef},
+    types::{BoxFuture, PaneHost, SessionRef},
 };
-use outpost_protocol::terminal::Checkpoint;
+use outpost_protocol::{files::SessionFile, terminal::Checkpoint};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio::runtime::Handle;
@@ -42,21 +42,38 @@ impl Status {
 pub struct Screen {
     pub viewer: Viewer,
     restoring: Option<Viewer>,
+    history: Option<u32>,
     pub ready: bool,
 }
 
 impl Screen {
+    pub fn set_history(&mut self, lines: u32) {
+        self.history = Some(lines);
+        self.viewer.set_history(lines as usize);
+        if let Some(restoring) = &mut self.restoring {
+            restoring.set_history(lines as usize);
+        }
+    }
     fn restore(&mut self, part: &Checkpoint) -> std::result::Result<(), String> {
         if matches!(part, Checkpoint::Begin { .. }) {
             self.restoring = Some(Viewer::default());
         }
         let staging = self.restoring.as_mut().ok_or("Missing checkpoint header")?;
-        if staging.checkpoint(part).map_err(|e| e.to_string())? {
+        if staging
+            .checkpoint_with_history(part, self.history.map(|lines| lines as usize))
+            .map_err(|e| e.to_string())?
+        {
             self.viewer = self.restoring.take().expect("completed checkpoint");
             self.ready = true;
         }
         Ok(())
     }
+}
+
+pub enum Transfer {
+    Upload(String),
+    Save(SessionFile, String),
+    Paste(&'static str, Vec<u8>),
 }
 
 pub struct Live {
@@ -68,7 +85,7 @@ pub struct Live {
     pub status: Status,
     pub message: Option<String>,
     pub submitting: bool,
-    pub activity: Option<String>,
+    pub activity: Option<outpost_client::activity::Status>,
 }
 
 impl Drop for Live {
@@ -157,6 +174,61 @@ impl Live {
         self.command(json!({"op":"resume"}));
     }
 
+    pub fn set_history(&self, lines: u32) {
+        self.panes
+            .set_scrollback(outpost_client::types::Scrollback::Lines(lines));
+    }
+    pub fn files(&self) {
+        self.command(json!({"op":"files"}));
+    }
+    pub fn preview(&self, file: &SessionFile) {
+        self.command(json!({"op":"preview","file":file}));
+    }
+    pub fn delete_files(&self, files: &[SessionFile]) {
+        if let [file] = files {
+            self.command(json!({"op":"deleteFile","file":file}));
+        } else if !files.is_empty() {
+            self.command(json!({"op":"deleteFiles","files":files}));
+        }
+    }
+    pub fn cancel_upload(&self) {
+        self.command(json!({"op":"cancelUpload"}));
+    }
+    pub fn deliver(&self) {
+        self.command(json!({"op":"deliver"}));
+    }
+    pub fn draft(&self, active: bool) {
+        self.command(json!({"op":"draft","active":active}));
+    }
+    pub fn transfer(&self, op: Transfer) -> Result<BoxFuture<Result<()>>> {
+        let pane = self
+            .pane
+            .filter(|_| self.can_send())
+            .ok_or_else(|| ServiceError::new("Reconnect before transferring files."))?;
+        Ok(match op {
+            Transfer::Upload(path) => self
+                .panes
+                .handle(json!({"op":"upload","files":[path],"pane":pane})),
+            Transfer::Save(file, path) => self
+                .panes
+                .handle(json!({"op":"saveFile","file":file,"path":path,"pane":pane})),
+            Transfer::Paste(mime, bytes) => {
+                self.panes
+                    .handle_image(pane, bytes.into(), mime.to_owned(), None)
+            }
+        })
+    }
+
+    pub fn clear_screen(&self) {
+        if self.can_send() {
+            self.command(json!({"op":"clear"}));
+        }
+    }
+
+    pub fn observe(&self) {
+        self.command(json!({"op":"observe"}));
+    }
+
     pub fn image(&self, id: &str) {
         self.command(json!({"op":"inlineImage", "id": id}));
     }
@@ -226,7 +298,7 @@ impl Live {
                         }
                     }
                     Some("activity") => {
-                        self.activity = v["activity"]["state"].as_str().map(str::to_owned)
+                        self.activity = serde_json::from_value(v["activity"].clone()).ok()
                     }
                     Some("submitted") => {
                         self.submitting = false;

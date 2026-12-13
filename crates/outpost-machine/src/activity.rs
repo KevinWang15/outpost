@@ -1,10 +1,9 @@
 //! Session turn activity state machine (OSC 7501 + resting activity + seen completions),
 //! persisted atomically in `machine.sqlite:session_activity` & `seen_completions`.
 
-use crate::db::{record_event_best_effort, MachineDb};
+use crate::db::MachineDb;
 use crate::state::{now_iso, sha256_hex, StateDir};
 use outpost_protocol::activity::{ActivityObservation, ActivityState, BlockedKind, SessionActivity};
-use outpost_protocol::machine::MachineEvent;
 use outpost_vt::osc7501::{ProgramStatusReport, ProgramStatusState};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -53,22 +52,10 @@ pub fn same_activity(a: &SessionActivity, b: &SessionActivity) -> bool {
         && a.detail == b.detail
 }
 
-/// Save activity to `machine.sqlite` and append a `MachineEvent::Activity` whenever `state` changes.
+/// Activity and its transition are one SQLite transaction, even on a crash.
 pub fn save_activity(state: &StateDir, session_id: &str, act: &SessionActivity, seen: &[String]) {
-    if let Ok(mut db) = MachineDb::open(state)
-        && let Ok(previous) = db.save_activity(session_id, act, seen)
-        && previous != Some(act.state)
-    {
-        record_event_best_effort(
-            state,
-            MachineEvent::Activity {
-                at: now_iso(),
-                session: session_id.to_owned(),
-                state: act.state,
-                previous,
-                detail: act.detail.clone(),
-            },
-        );
+    if let Ok(mut db) = MachineDb::open(state) {
+        let _ = db.save_activity(session_id, act, seen);
     }
 }
 

@@ -1,8 +1,10 @@
 //! Paint the shared native terminal into a clipped, pannable phone viewport.
-use super::{Bitmap, MUTED, Page, Phone, Status, Tool, Zoom, decode};
+use super::{Bitmap, MUTED, Page, Phone, Status, Tool, decode};
 use crate::replay::IMAGE_ID;
 use crate::viewport::Layout;
+use alacritty_terminal::term::TermMode;
 use gpui::{prelude::*, *};
+use outpost_terminal_view::keys::{accumulate_scroll_steps, encode_mouse_sequence};
 use outpost_terminal_view::paint::{Grid, cell_size};
 use outpost_vt::{colors, inline_image::MAX_CONCURRENT_LOADS};
 
@@ -36,6 +38,50 @@ impl Phone {
             });
         })
         .detach();
+    }
+
+    // Mouse-aware tools get discrete taps and wheel reports only in explicit
+    // key mode. A normal swipe, selection or reading history always stays local.
+    fn mouse_input(&mut self, position: Point<Pixels>, wheel: Option<ScrollDelta>) -> bool {
+        let term = self.screen.viewer.term();
+        let mode = *term.mode();
+        if self.tool != Tool::Keys
+            || !mode.intersects(TermMode::MOUSE_MODE)
+            || term.grid().display_offset() != 0
+        {
+            return false;
+        }
+        let (Some(grid), Some(live)) = (self.grid, self.live.as_ref().filter(|l| l.can_send()))
+        else {
+            return false;
+        };
+        let p = position - grid.origin;
+        let x = (p.x / grid.cell.width).floor() as usize + 1;
+        let y = (p.y / grid.cell.height).floor() as usize + 1;
+        if p.x < px(0.)
+            || p.y < px(0.)
+            || x > self.screen.viewer.columns()
+            || y > self.screen.viewer.rows()
+        {
+            return false;
+        }
+        if let Some(delta) = wheel {
+            let (steps, up) =
+                accumulate_scroll_steps(&mut self.wheel_fraction, delta, grid.cell.height);
+            if steps > 0
+                && let Some(scroll) =
+                    encode_mouse_sequence(mode, if up { 64 } else { 65 }, x, y, false, 0)
+            {
+                live.key(scroll.repeat(steps));
+            }
+        } else if let (Some(mut down), Some(up)) = (
+            encode_mouse_sequence(mode, 0, x, y, false, 0),
+            encode_mouse_sequence(mode, 0, x, y, true, 0),
+        ) {
+            down.extend(up);
+            live.key(down);
+        }
+        true
     }
 
     fn paint_images(&mut self, grid: Grid, w: &mut Window) {
@@ -84,7 +130,8 @@ impl Phone {
             self.grid = None;
             return;
         }
-        let base = cell_size(Zoom::BASE_SIZE, cx.text_system());
+        let points = self.preferences.font_size;
+        let base = cell_size(points, cx.text_system());
         let width = bounds.size.width / base.width;
         let height = bounds.size.height / base.height;
         if w.is_window_active()
@@ -101,8 +148,10 @@ impl Phone {
             scale,
             visible_cols,
             visible_rows,
-        } = self.zoom.layout(&self.screen.viewer, width, height);
-        let font_size = Zoom::BASE_SIZE * scale;
+        } = self
+            .zoom
+            .layout_at(&self.screen.viewer, width, height, points);
+        let font_size = points * scale;
         let cell = size(base.width * scale, base.height * scale);
         if std::mem::take(&mut self.inspection.reveal)
             && let Some(m) = self.inspection.current()
@@ -204,7 +253,9 @@ impl Phone {
             .on_click(cx.listener(|s, e: &ClickEvent, w, cx| match s.tool {
                 Tool::None | Tool::Compose => s.compose(w, cx),
                 Tool::Find => s.dismiss_keyboard(w, cx),
-                Tool::Keys => {}
+                Tool::Keys => {
+                    s.mouse_input(e.position(), None);
+                }
                 Tool::Select => {
                     let Some(grid) = s.grid else { return };
                     let at = e.position() - grid.origin;
@@ -228,6 +279,10 @@ impl Phone {
                 let Some(Grid { cell, .. }) = s.grid else {
                     return;
                 };
+                if s.mouse_input(e.position, Some(e.delta)) {
+                    cx.stop_propagation();
+                    return;
+                }
                 let delta = e.delta.pixel_delta(cell.height);
                 s.viewport
                     .pan(-delta.x / cell.width, -delta.y / cell.height);

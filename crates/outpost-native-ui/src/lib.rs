@@ -1,5 +1,7 @@
 //! Native Outpost appearance shared by the GPUI shells. No session state.
 pub mod agent_mark;
+pub mod image_paste;
+pub const ATTENTION_BELL_WAV: &[u8] = include_bytes!("../assets/attention-bell.wav");
 use gpui::{components::Theme, px, rgb, rgba};
 
 pub fn dark_theme(mono_font: &'static str) -> Theme {

@@ -10,6 +10,7 @@ fn main() {
         gpui_platform::current_headless_renderer,
     );
     test.update(outpost_mobile::ui::init);
+    outpost_mobile::ui::exercise_alerts(&mut test);
     // The last size simulates the area above a landscape phone keyboard.
     for (width, height) in [(390., 750.), (320., 560.), (750., 320.), (700., 228.)] {
         let window = test

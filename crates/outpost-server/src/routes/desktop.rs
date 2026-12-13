@@ -46,6 +46,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/desktop/token", post(exchange_token))
         .route("/api/desktop/account", get(describe_account))
         .route("/api/desktop/events", get(desktop_events_sse))
+        .route("/api/desktop/events/{id}/presented", post(presented))
         .route("/api/desktop/status", get(get_desktop_status))
         .route("/api/desktop/history/retry", post(retry_desktop_history))
         .route("/api/desktop/history/config", put(update_desktop_history_config))
@@ -295,6 +296,8 @@ async fn desktop_events_sse(State(state): State<AppState>, headers: HeaderMap) -
                                 _ => None,
                             };
                             let payload = json!({
+                                "occurrenceId": ev.id,
+                                "blockedKind": detail_str("blockedKind"),
                                 "targetId": machine.id,
                                 "targetName": machine.name,
                                 "sessionId": session.id,
@@ -309,7 +312,8 @@ async fn desktop_events_sse(State(state): State<AppState>, headers: HeaderMap) -
                                 break;
                             }
                         }
-                        Err(RecvError::Lagged(_)) => continue,
+                        // A reconnect must take a fresh snapshot after a dropped page.
+                        Err(RecvError::Lagged(_)) => break,
                         Err(RecvError::Closed) => break,
                     }
                 }
@@ -324,6 +328,18 @@ async fn desktop_events_sse(State(state): State<AppState>, headers: HeaderMap) -
     resp.headers_mut()
         .insert("x-accel-buffering", axum::http::HeaderValue::from_static("no"));
     resp
+}
+
+async fn presented(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    let res: ServerResult<StatusCode> = async {
+        let owner = state.desktop.authorize(&headers)?;
+        if !outpost_protocol::validate::is_base64url_43(&id) {
+            return Err(ServerError::bad_request("Invalid occurrence ID."));
+        }
+        state.activity.presented(owner, id).await?;
+        Ok(StatusCode::NO_CONTENT)
+    }.await;
+    respond(&state, res)
 }
 
 async fn logout_desktop(State(state): State<AppState>, headers: HeaderMap) -> Response {

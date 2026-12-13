@@ -2,14 +2,7 @@ use crate::terminal::{DEFAULT_HISTORY, MAX_HISTORY};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ImagePasteQuality {
-    #[default]
-    Auto,
-    Original,
-    Bandwidth,
-}
+pub use outpost_native_ui::image_paste::ImagePasteQuality;
 
 pub const DEFAULT_FONT_SIZE: f32 = 13.5;
 pub const MIN_FONT_SIZE: f32 = 10.0;

@@ -4,22 +4,22 @@
 
 Open a session on your phone while an agent is working, read its output, answer a question in Chinese, and return to your laptop with the terminal layout intact. The agent keeps running even if the phone loses its connection or the OS closes the app.
 
-The native apps connect to **remote sessions through an existing Outpost server**. The [machine owns the agent and its terminal](V3.md), and the server authorizes access. The phone needs a reachable server address. A desktop server listening only on `127.0.0.1` is local to that computer. Running shells, agents or a server on the phone is outside the first release.
+The native apps connect to **remote sessions through an existing Outpost server**. The [machine owns the agent and its terminal](V3.md), and the server authorizes access. The phone needs a reachable server address. A desktop server listening only on `127.0.0.1` is local to that computer. All releases keep shells, agents and the server off the phone.
 
 ## What works today
 
-The [iOS and Android apps](../mobile/README.md) use one Rust phone UI. Both share the terminal renderer and remote client with Desktop. They support browser sign-in, optional saved logins, session search and creation, live checkpoint restore, reconnect, drafts, explicit terminal keys, search, touch selection, copy and text paste. Preview mode replays compact and 180-column examples offline. See the [build and test guide](../mobile/README.md#verify).
+The [iOS and Android apps](../mobile/README.md) use one Rust phone UI. Both share the terminal renderer and remote client with Desktop. They support browser sign-in, account switching, session search, live checkpoint restore, reconnect, drafts, explicit terminal keys, touch selection, copy and paste. The [remote workspace](../mobile/README.md#remote-workspace) includes session creation, editing and forking, machine profiles, status checks, shared TODOs, image paste, file transfers and terminal preferences. [Foreground alerts](../mobile/README.md#agent-activity) show live agent status, a **Needs you** filter and tappable banners for other sessions. Preview mode replays compact and 180-column examples offline. See the [build and test guide](../mobile/README.md#verify).
 
 The iPhone 18 Pro simulator (iOS 27.2) and ARM64 Android emulator (API 37) both displayed a live machine-owned terminal with a synthetic coding tool. The Android check used a temporary loopback-only test browser for approval. Sign-in, cold-launch restoration and local sign-out were checked on both. Automated tests cover interrupted checkpoints, uncertain delivery, marked text and geometry. Real-device Pinyin, lock and unlock, sustained throughput and network changes still need validation.
 
-A phone takes sizing control when focused. It uses the shared native pane client to report the visible terminal dimensions and lets the running program redraw. Zoom and scroll stay local. Reconnecting never restarts a stopped process. **Start session** and **Create and start** can explicitly launch it. If the server rejects terminal protocol 2, the app names the server that needs updating.
+A phone takes sizing control when focused. It uses the shared native pane client to report the visible terminal dimensions and lets the running program redraw. Zoom and scroll stay local. Reconnecting never restarts a stopped process. Starting, forking or restarting a session is an explicit action. If the server rejects terminal protocol 2, the app names the server that needs updating.
 
 ## What the clients share
 
 | Layer | Responsibility |
 | --- | --- |
 | Terminal and protocol | Reuse the Rust grid, escape sequence handling, scrollback, image placement and [checkpoint restore](../crates/outpost-vt/src/checkpoint.rs). Keep the remote machine responsible for answering terminal queries. |
-| Client | [outpost-client](../crates/outpost-client/src) provides authorization, account API calls, creation, typed events, reconnect policy, flow control and rendering acknowledgements. Shell discovery and local server startup remain on Desktop. |
+| Client | [outpost-client](../crates/outpost-client/src) provides authorization, account API calls, session lifecycle, TODOs, profiles, health, typed events, reconnect policy, flow control and rendering acknowledgements. Shell discovery and local server startup remain on Desktop. |
 | Rendering | Share [draw planning](../crates/outpost-terminal-view/src/lib.rs) and terminal behavior. Use the same grid for display, selection and search. Keep terminal bytes and per-cell work in Rust. |
 | Interface | Start with a session list and one full-screen pane. Design navigation, gestures and keyboard controls for phones. Each OS supplies text input, secure credential storage, file pickers, notifications and lifecycle events. |
 
@@ -52,7 +52,7 @@ Use the [mobile web tests](../tests/browser/mobile) as behavioral references. Ex
 
 ### 4. Ship a private beta · 6–10 weeks
 
-Extend the current single-account login to account switching. Add [Chat and pending approvals](CHAT.md), image paste, published file downloads and history search. Offer [Agent needs you notifications](MOBILE-NOTIFICATIONS.md) for waiting agents and errors, with a separate option for completed turns. Tapping an alert should open the correct account and session. Refresh status on resume even when notifications are disabled.
+Verify account switching, image paste and published file downloads on physical devices. Add [Chat and pending approvals](CHAT.md) and history search. Extend [Agent needs you notifications](MOBILE-NOTIFICATIONS.md) to background delivery, with separate opt-in for completed turns. Tapping an alert should open the correct account and session. Refresh status on resume even when notifications are disabled.
 
 **Pilot the optional push relay.** Use one credential per deployment and opt in per phone and login. Start with APNs on iPhone and FCM on Android with Google services. For [mainland China](MOBILE-NOTIFICATIONS.md#mainland-china-pilot), confirm manufacturer eligibility before integrating JPush. Keep the plain APK available. Verify lock-screen delivery on real devices with the app process absent before advertising background alerts.
 

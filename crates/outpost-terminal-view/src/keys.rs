@@ -1,5 +1,66 @@
 use alacritty_terminal::term::TermMode;
-use gpui::Keystroke;
+use gpui::{Keystroke,Pixels,ScrollDelta};
+
+/// Shared one-based coordinates for SGR and legacy terminal mouse reports.
+pub fn encode_mouse_sequence(
+    mode: TermMode,
+    code: u8,
+    x: usize,
+    y: usize,
+    up: bool,
+    flags: u8,
+) -> Option<Vec<u8>> {
+    if mode.contains(TermMode::SGR_MOUSE) {
+        Some(
+            format!(
+                "\x1b[<{};{x};{y}{}",
+                code + flags,
+                if up { "m" } else { "M" }
+            )
+            .into_bytes(),
+        )
+    } else if x <= 223 && y <= 223 {
+        Some(vec![
+            27,
+            91,
+            77,
+            32 + if up { 3 } else { code } + flags,
+            32 + x as u8,
+            32 + y as u8,
+        ])
+    } else {
+        None
+    }
+}
+
+pub fn accumulate_scroll_steps(
+    remainder: &mut f32,
+    delta: ScrollDelta,
+    cell_height: Pixels,
+) -> (usize, bool) {
+    match delta {
+        ScrollDelta::Lines(p) => {
+            *remainder = 0.0;
+            if p.y.abs() < 0.01 {
+                return (0, true);
+            }
+            ((p.y.abs().ceil() as usize).clamp(1, 60), p.y > 0.0)
+        }
+        ScrollDelta::Pixels(p) => {
+            let rows = f32::from(p.y) / f32::from(cell_height).max(1.0);
+            if rows.abs() < 1e-4 {
+                return (0, true);
+            }
+            if *remainder != 0.0 && remainder.signum() != rows.signum() {
+                *remainder = 0.0;
+            }
+            *remainder += rows;
+            let whole = remainder.trunc() as i32;
+            *remainder -= whole as f32;
+            ((whole.unsigned_abs() as usize).min(60), whole > 0)
+        }
+    }
+}
 
 /// Printable, unmodified text is committed by the platform input method.
 pub fn encode(k: &Keystroke, mode: TermMode) -> Option<Vec<u8>> {

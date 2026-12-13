@@ -2,6 +2,8 @@
 //! outpost-terminal-view. Only the optional UI needs a window system.
 #[cfg(feature = "client")]
 pub mod account;
+#[cfg(feature = "client")]
+pub mod activity;
 pub mod inspection;
 #[cfg(feature = "client")]
 pub mod live;

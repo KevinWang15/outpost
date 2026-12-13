@@ -1,4 +1,9 @@
 #[cfg(any(target_os = "ios", target_os = "macos"))]
+mod alerts;
+#[cfg(target_os = "ios")]
+mod documents;
+
+#[cfg(any(target_os = "ios", target_os = "macos"))]
 fn main() {
     use gpui::{prelude::*, *};
     use outpost_mobile::{
@@ -64,6 +69,13 @@ fn main() {
                                 true
                             },
                             dismiss: dismiss_browser,
+                            settings: alerts::settings,
+                            chime: alerts::chime,
+                            storage: || Some(std::env::temp_dir()),
+                            #[cfg(target_os = "ios")]
+                            document: Some(documents::document),
+                            #[cfg(target_os = "macos")]
+                            document: None,
                         },
                         window,
                         cx,

@@ -527,13 +527,13 @@ async fn hosted_auth_ssh_keygen_pkce_and_desktop_sse_work() {
         .unwrap();
     assert!(String::from_utf8_lossy(&first_chunk).contains("connected"));
 
-    state.activity.record(
-        &Owner { user_id: user_id.clone(), login_id: "background".into() },
-        LogInput::info(LogKind::Agent, "status", "Agent finished")
+    let owner = Owner { user_id: user_id.clone(), login_id: "background".into() };
+    let event = LogInput::info(LogKind::Agent, "status", "Agent finished")
+            .time("2026-12-14T00:00:00.123456Z")
             .machine("m1", "Box")
             .session("s1", "Demo")
-            .detail("state", LogDetailValue::String("finished".into())),
-    );
+            .detail("state", LogDetailValue::String("finished".into()));
+    state.activity.record(&owner, event.clone());
 
     let mut received = String::new();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
@@ -545,6 +545,28 @@ async fn hosted_auth_ssh_keygen_pkce_and_desktop_sse_work() {
     assert!(received.contains("event: activity"), "SSE did not emit activity: {received}");
     assert!(received.contains("\"finished\""), "SSE payload missing state: {received}");
 
+    let payload: serde_json::Value = serde_json::from_str(
+        received.lines().find_map(|line| line.strip_prefix("data: ")).unwrap()
+    ).unwrap();
+    let id = payload["occurrenceId"].as_str().unwrap();
+    assert!(outpost_protocol::validate::is_base64url_43(id));
+    // Replaying the same machine transition cannot generate a second alert.
+    state.activity.record(&owner, event);
+    assert!(tokio::time::timeout(Duration::from_millis(250), sse_stream.next()).await.is_err());
+    let receipt = format!("{base}/api/desktop/events/{id}/presented");
+    let present = || http.post(&receipt).header("x-outpost-request", "1").header("authorization", &bearer);
+    for _ in 0..2 {
+        assert_eq!(present().send().await.unwrap().status(), StatusCode::NO_CONTENT);
+    }
+    let count = || state.deployment.db.read_sync(|db| Ok(db.query_row(
+        "SELECT COUNT(*) FROM desktop_presentations WHERE event_id = ?1", [id],
+        |row| row.get::<_, i64>(0),
+    )?)).unwrap();
+    assert_eq!(count(), 1);
+    assert_eq!(http.post(format!("{base}/api/desktop/events/{}/presented", random_token_b64url()))
+        .header("x-outpost-request", "1").header("authorization",&bearer).send().await.unwrap().status(),
+        StatusCode::NOT_FOUND);
+
     // Revoke desktop login -> subsequent call returns 401.
     let lo = http
         .post(format!("{base}/api/desktop/logout"))
@@ -554,6 +576,8 @@ async fn hosted_auth_ssh_keygen_pkce_and_desktop_sse_work() {
         .await
         .unwrap();
     assert_eq!(lo.status(), StatusCode::NO_CONTENT);
+    assert_eq!(count(), 0);
+    assert_eq!(present().send().await.unwrap().status(), StatusCode::UNAUTHORIZED);
     let after_lo = http
         .get(format!("{base}/api/desktop/account"))
         .header("authorization", &bearer)

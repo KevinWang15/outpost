@@ -716,15 +716,15 @@ impl MachineDb {
         activity: &SessionActivity,
         seen: &[String],
     ) -> MachineResult<Option<ActivityState>> {
-        let previous = self
-            .conn
-            .query_row(
-                "SELECT state FROM session_activity WHERE session_id = ?1",
-                [session_id],
-                |r| r.get::<_, String>(0),
-            )
-            .optional()?
-            .and_then(|s| serde_json::from_str::<ActivityState>(&format!("\"{s}\"")).ok());
+        let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let prior = tx.query_row(
+            "SELECT state, blocked_kind, completion_id FROM session_activity WHERE session_id = ?1",
+            [session_id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, Option<String>>(2)?)),
+        ).optional()?;
+        let previous = prior.as_ref().and_then(|(state, _, _)| {
+            serde_json::from_value::<ActivityState>(serde_json::Value::String(state.clone())).ok()
+        });
 
         let state_s = serde_json::to_string(&activity.state)?;
         let state_s = state_s.trim_matches('"');
@@ -732,7 +732,20 @@ impl MachineDb {
             Some(k) => Some(serde_json::to_string(&k)?.trim_matches('"').to_owned()),
             None => None,
         };
-        let tx = self.conn.transaction()?;
+        // A new reason or turn is actionable even if the broad state did not change.
+        // Avoid flooding the account stream with progress and timestamp updates.
+        if prior.as_ref().is_none_or(|(state, kind, completion)| {
+            state != state_s || kind != &blocked_s || completion != &activity.completion_id
+        }) {
+            Self::insert_event(&tx, &MachineEvent::Activity {
+                at: now_iso(),
+                session: session_id.to_owned(),
+                state: activity.state,
+                previous,
+                blocked_kind: activity.blocked_kind,
+                detail: activity.detail.clone(),
+            })?;
+        }
         tx.execute(
             "INSERT INTO session_activity (session_id, state, blocked_kind, progress, completion_id, detail, observed_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
@@ -879,6 +892,10 @@ impl MachineDb {
     // --------------------------------------------------------------------------------------------
 
     pub fn record_event(&mut self, event: &MachineEvent) -> MachineResult<i64> {
+        Self::insert_event(&self.conn, event)
+    }
+
+    fn insert_event(conn: &Connection, event: &MachineEvent) -> MachineResult<i64> {
         let (kind, time, session_id) = match event {
             MachineEvent::Activity { at, session, .. } => ("activity", at.as_str(), Some(session.as_str())),
             MachineEvent::Started { at, session, .. } => ("started", at.as_str(), Some(session.as_str())),
@@ -888,13 +905,13 @@ impl MachineDb {
             MachineEvent::Exited { at, session, .. } => ("exited", at.as_str(), Some(session.as_str())),
         };
         let payload_json = serde_json::to_string(event)?;
-        self.conn.execute(
+        conn.execute(
             "INSERT INTO machine_events (time, kind, session_id, payload_json) VALUES (?1, ?2, ?3, ?4)",
             params![time, kind, session_id, payload_json],
         )?;
-        let seq = self.conn.last_insert_rowid();
+        let seq = conn.last_insert_rowid();
         if seq % 256 == 0 {
-            let _ = self.conn.execute(
+            let _ = conn.execute(
                 "DELETE FROM machine_events WHERE seq <= ?1",
                 [seq - MAX_RETAINED_EVENTS],
             );
@@ -1117,6 +1134,25 @@ mod tests {
         let (loaded_act, seen) = db.read_activity(&sid).unwrap().unwrap();
         assert_eq!(loaded_act.state, ActivityState::Finished);
         assert_eq!(seen, vec!["c".repeat(64)]);
+
+        // Repeated observations and progress stay quiet. A new completed turn
+        // or blocking reason must survive even within the same broad state.
+        let before = db.latest_event_seq().unwrap();
+        db.save_activity(&sid, &act, &[]).unwrap();
+        let mut next = act.clone();
+        next.completion_id = Some("d".repeat(64));
+        db.save_activity(&sid, &next, &[]).unwrap();
+        next.completion_id = None;
+        next.state = ActivityState::Waiting;
+        next.blocked_kind = Some(BlockedKind::Permission);
+        db.save_activity(&sid, &next, &[]).unwrap();
+        next.progress = Some(42);
+        db.save_activity(&sid, &next, &[]).unwrap();
+        next.blocked_kind = Some(BlockedKind::Question);
+        db.save_activity(&sid, &next, &[]).unwrap();
+        let events = db.read_events(Some(before), 10).unwrap().events;
+        assert_eq!(events.len(), 3);
+        assert!(matches!(events[2], MachineEvent::Activity { blocked_kind: Some(BlockedKind::Question), .. }));
 
         // Events monotonic cursor
         let initial = db.read_events(None, 50).unwrap();

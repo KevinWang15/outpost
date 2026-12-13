@@ -192,6 +192,14 @@ CREATE INDEX IF NOT EXISTS idx_activity_logs_user_seq ON activity_logs(user_id, 
 CREATE INDEX IF NOT EXISTS idx_activity_logs_user_level_seq ON activity_logs(user_id, level, seq DESC);
 CREATE INDEX IF NOT EXISTS idx_activity_logs_user_kind_seq ON activity_logs(user_id, kind, seq DESC);
 
+-- Foreground delivery belongs to one app login. Seeing a banner never changes the terminal.
+CREATE TABLE IF NOT EXISTS desktop_presentations (
+    login_id TEXT NOT NULL REFERENCES desktop_logins(id) ON DELETE CASCADE,
+    event_id TEXT NOT NULL REFERENCES activity_logs(id) ON DELETE CASCADE,
+    PRIMARY KEY (login_id, event_id)
+);
+CREATE INDEX IF NOT EXISTS idx_desktop_presentations_event ON desktop_presentations(event_id);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS activity_logs_fts USING fts5(
     message,
     details_json,

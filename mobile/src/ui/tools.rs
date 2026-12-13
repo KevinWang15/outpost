@@ -30,6 +30,7 @@ impl Phone {
                 _ => {}
             }
             self.inspection = Default::default();
+            self.wheel_fraction = 0.;
             self.tool = tool;
         }
         let focus = match tool {
@@ -191,6 +192,42 @@ impl Phone {
             )
     }
 
+    pub(super) fn shortcut(
+        &mut self,
+        key: &Keystroke,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let m = key.modifiers;
+        if self.page != Page::Terminal
+            || self.job.is_some()
+            || !matches!(self.tool, Tool::None | Tool::Keys)
+            || !(m.platform || (m.control && m.shift))
+        {
+            return false;
+        }
+        match key.key.as_str() {
+            "f" => self.set_tool(Tool::Find, w, cx),
+            "r" => self.reconnect(cx),
+            "p" => self.switch_session(w, cx),
+            "l" if m.shift => {
+                self.open_menu(w, cx);
+                self.open_notes(w, cx);
+            }
+            "w" => self.back(w, cx),
+            "-" | "=" | "+" | "0" => {
+                match key.key.as_str() {
+                    "0" => self.zoom = Zoom::default(),
+                    "-" => self.zoom.adjust(-1.),
+                    _ => self.zoom.adjust(1.),
+                }
+                cx.notify();
+            }
+            _ => return false,
+        }
+        true
+    }
+
     pub(super) fn send_key(&mut self, key: &Keystroke, cx: &mut Context<Self>) {
         let Some(live) = self.live.as_ref().filter(|l| l.can_send()) else {
             return;
@@ -234,6 +271,14 @@ impl Phone {
                 ("⌥→", "alt-right"),
                 ("↵", "enter"),
             ],
+            [
+                ("Home", "home"),
+                ("End", "end"),
+                ("PgUp", "pageup"),
+                ("PgDn", "pagedown"),
+                ("⌫", "backspace"),
+                ("Del", "delete"),
+            ],
         ] {
             let mut line = div().flex().gap(px(5.)).h(px(44.));
             for (label, key) in row {
@@ -247,7 +292,7 @@ impl Phone {
                         .justify_center()
                         .rounded(px(10.))
                         .bg(rgb(BORDER))
-                        .text_size(px(15.))
+                        .text_size(px(if label.len() > 3 { 12. } else { 15. }))
                         .text_color(rgb(if enabled { TEXT } else { MUTED }))
                         .child(label)
                         .when(enabled, |s| {

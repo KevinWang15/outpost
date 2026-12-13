@@ -39,6 +39,18 @@ pub enum ActivityState {
 }
 
 impl ActivityState {
+    pub fn needs_attention(self) -> bool {
+        matches!(self, Self::Waiting | Self::Finished | Self::Error)
+    }
+
+    pub fn status_label(self, reason: Option<BlockedKind>, progress: Option<u8>) -> String {
+        match (self, reason, progress) {
+            (Self::Waiting, Some(kind), _) => kind.label().to_owned(),
+            (Self::Working, _, Some(pct)) => format!("Working · {pct}%"),
+            _ => self.label().to_owned(),
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Working => "Working",
@@ -105,17 +117,7 @@ impl SessionActivity {
     }
 
     pub fn label(&self) -> String {
-        if self.state == ActivityState::Waiting
-            && let Some(kind) = self.blocked_kind
-        {
-            return kind.label().to_string();
-        }
-        if self.state == ActivityState::Working
-            && let Some(pct) = self.progress
-        {
-            return format!("Working · {pct}%");
-        }
-        self.state.label().to_string()
+        self.state.status_label(self.blocked_kind, self.progress)
     }
 
     /// Enforce wire & IPC invariants and bound `detail` to 4096 characters.

@@ -104,35 +104,10 @@ impl Phone {
         );
     }
 
-    pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
-        let Some(account) = self.account.clone() else {
-            return;
-        };
-        self.run(
-            async move { account.catalogue().await },
-            |s, list, _| {
-                s.notice = s.notice.take().or_else(|| list.errors.first().cloned());
-                s.catalogue = list;
-            },
-            cx,
-        )
-    }
-
-    pub(super) fn logout(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.dismiss_keyboard(w, cx);
-        let account = self.account.take();
-        self.page = Page::Welcome;
-        self.job = None;
-        self.notice = None;
-        self.catalogue = Catalogue::default();
-        self.filter.update(cx, |s, cx| s.clear(cx));
-        self.drafts.clear();
-        self.draft = Self::new_editor(true, cx);
-        self.forget_login(account, cx);
-        cx.notify();
-    }
-
     pub(super) fn open(&mut self, choice: SessionChoice, w: &mut Window, cx: &mut Context<Self>) {
+        if self.selected.is_some() {
+            self.leave_terminal(w, cx);
+        }
         self.job = None;
         self.dismiss_keyboard(w, cx);
         self.enter_session(choice, StartPolicy::AttachOnly, cx);
@@ -144,9 +119,11 @@ impl Phone {
         start: StartPolicy,
         cx: &mut Context<Self>,
     ) {
+        self.alerts.activity.dismiss(&choice.id);
         self.page = Page::Terminal;
         self.reset_view();
         self.screen = Screen::default();
+        self.screen.set_history(self.preferences.history);
         let (prior, uncertain) = self.drafts.remove(&choice.id).unwrap_or_default();
         self.draft = Self::new_editor(true, cx);
         self.draft.update(cx, |edit, cx| edit.set_value(prior, cx));
@@ -161,8 +138,8 @@ impl Phone {
         self.attach(StartPolicy::AttachOnly, cx);
     }
 
-    fn attach(&mut self, start: StartPolicy, cx: &mut Context<Self>) {
-        if self.job.is_some() || self.storing {
+    pub(super) fn attach(&mut self, start: StartPolicy, cx: &mut Context<Self>) {
+        if self.job.is_some() {
             return;
         }
         self.notice = None;
@@ -175,7 +152,11 @@ impl Phone {
             return;
         };
         self.run(
-            Live::open(account, choice.session.clone(), start),
+            Live::open(
+                account.with_history(self.preferences.history),
+                choice.session.clone(),
+                start,
+            ),
             |s, (live, events), cx| {
                 s.live = Some(live);
                 s.stream = Some(cx.spawn(async move |this, cx| {
@@ -205,11 +186,48 @@ impl Phone {
     }
 
     fn receive(&mut self, event: ServiceEvent, cx: &mut Context<Self>) {
+        if let ServiceEvent::Preview {
+            id,
+            kind,
+            mime,
+            data,
+            ..
+        } = event
+        {
+            self.preview_ready(id, kind, mime, data, cx);
+            return;
+        }
         if let ServiceEvent::InlineImage { id, mime, data, .. } = event {
             self.decode_inline(id, mime, data, cx);
             return;
         }
         if let ServiceEvent::Json(v) = &event {
+            self.file_event(v);
+            match v["event"].as_str() {
+                Some("browser") => {
+                    self.link = v["url"]
+                        .as_str()
+                        .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
+                        .map(str::to_owned);
+                }
+                Some("deliveries") => {
+                    self.waiting = v["waiting"].as_u64().filter(|n| *n > 0).map(|n| {
+                        let reason = match v["reason"].as_str() {
+                            Some("manual") => " · Manual",
+                            Some("busy") => " · Agent busy",
+                            Some("draft") => " · Draft",
+                            Some("typing") => " · Typing",
+                            _ => "",
+                        };
+                        format!("Deliver waiting message ({n}){reason}")
+                    });
+                }
+                Some("connection") => {
+                    self.waiting = None;
+                    self.draft_active = false;
+                }
+                _ => {}
+            }
             if v["event"] == "inlineImageFailed"
                 && let Some(id) = v["id"].as_str()
             {
@@ -238,15 +256,37 @@ impl Phone {
             }
             self.viewport = Viewport::default();
         }
+        self.sync_draft(cx);
         if output {
             self.output_changed(cx);
         }
     }
 
-    pub(super) fn back(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn sync_draft(&mut self, cx: &App) {
+        let active = !self.draft.read(cx).value().is_empty();
+        if active != self.draft_active
+            && let Some(live) = &self.live
+            && live.status == Status::Online
+        {
+            self.draft_active = active;
+            live.draft(active);
+        }
+    }
+
+    pub(super) fn leave_terminal(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.set_tool(Tool::None, w, cx);
+        self.detach_terminal(cx);
+    }
+
+    pub(super) fn detach_terminal(&mut self, cx: &mut Context<Self>) {
         self.job = None;
         self.stream = None;
+        self.todo = None;
+        self.files = Default::default();
+        self.link = None;
+        self.waiting = None;
+        self.draft_active = false;
+        self.creation = None;
         self.playback = None;
         if let Some(selected) = self.selected.take() {
             let text = self.draft.read(cx).value().to_owned();
@@ -262,6 +302,11 @@ impl Phone {
         self.images.clear();
         self.screen = Screen::default();
         self.notice = None;
+    }
+
+    pub(super) fn back(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.leave_terminal(w, cx);
+        self.alerts.clear_banners();
         self.page = if self.account.is_some() {
             self.refresh(cx);
             Page::Sessions

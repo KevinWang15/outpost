@@ -133,8 +133,7 @@ impl Hub {
             AlertManager::clear_key(key, cx);
             return;
         }
-        let previous = e["previous"].as_str().unwrap_or("");
-        if previous == state {
+        if e["alert"] != true {
             return;
         }
         let prefs = cx
@@ -153,7 +152,7 @@ impl Hub {
             "waiting" => (
                 format!("{name} needs you"),
                 ActivityState::Attention,
-                "Waiting for you",
+                e["label"].as_str().unwrap_or("Waiting for you"),
             ),
             _ => (
                 format!("{name} needs you"),
@@ -170,7 +169,7 @@ impl Hub {
             parts.push(detail);
         }
         let subtitle = parts.join(" · ");
-        let signature = format!("sse:{state}:{}", detail.unwrap_or(""));
+        let signature = format!("sse:{state}:{}", e["occurrenceId"].as_str().or(detail).unwrap_or(""));
         let origin = e["server"].as_str().unwrap_or("").to_owned();
         let target_id = e["targetId"].as_str().unwrap_or("").to_owned();
         let session_id = e["sessionId"].as_str().unwrap_or("").to_owned();

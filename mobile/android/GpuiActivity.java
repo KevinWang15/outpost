@@ -2,7 +2,11 @@ package dev.gpui.mobile;
 
 import android.content.Intent;
 import android.graphics.Rect;
+import android.content.res.AssetFileDescriptor;
+import android.media.AudioAttributes;
+import android.media.MediaPlayer;
 import android.net.Uri;
+import java.io.IOException;
 import android.os.Bundle;
 import android.view.View;
 
@@ -13,6 +17,22 @@ public final class GpuiActivity extends GpuiInputActivity {
 
     private static native void nativeKeyboardInset(float bottom);
     private int lastOverlap;
+    private final Documents documents = new Documents(this);
+
+    public String document(int op, String path) throws Exception {
+        return documents.perform(op, path);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        if (request == Documents.REQUEST) {
+            documents.finish(result == RESULT_OK && data != null ? data.getData() : null);
+        } else super.onActivityResult(request, result, data);
+    }
+
+    @Override protected void onDestroy() {
+        documents.finish(null);
+        super.onDestroy();
+    }
 
     @Override protected void onCreate(Bundle savedState) {
         super.onCreate(savedState);
@@ -28,6 +48,34 @@ public final class GpuiActivity extends GpuiInputActivity {
             if (overlap != lastOverlap && frame.height() > 0) {
                 lastOverlap = overlap;
                 nativeKeyboardInset(overlap / getResources().getDisplayMetrics().density);
+            }
+        });
+    }
+
+    public int foregroundAlerts(int update) {
+        var settings = getPreferences(MODE_PRIVATE);
+        if (update >= 0) settings.edit().putInt("foregroundAlerts", update).apply();
+        return settings.getInt("foregroundAlerts", 0);
+    }
+
+    public void playChime() {
+        runOnUiThread(() -> {
+            if (!hasWindowFocus()) return;
+            MediaPlayer player = new MediaPlayer();
+            try (AssetFileDescriptor wav = getAssets().openFd("attention-bell.wav")) {
+                player.setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
+                player.setDataSource(wav);
+                player.setOnPreparedListener(p -> {
+                    if (hasWindowFocus()) p.start();
+                    else p.release();
+                });
+                player.setOnCompletionListener(MediaPlayer::release);
+                player.setOnErrorListener((p, what, extra) -> { p.release(); return true; });
+                player.prepareAsync();
+            } catch (IOException | RuntimeException error) {
+                player.release();
             }
         });
     }

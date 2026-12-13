@@ -1,8 +1,9 @@
-//! Single-account mobile login. Only completed, explicitly remembered logins
+//! Browser login and remote requests for one account. Only completed, explicitly remembered logins
 //! reach platform storage. Browser state and the verifier stay in memory.
 use futures_util::{StreamExt, stream};
 use outpost_client::{
     ServiceError,
+    activity::{self, Feed, Status},
     api::{self, Call, Credential},
     auth::{self, SessionChoice},
     catalogue::{Target, newest_first, parse_sessions, parse_targets},
@@ -12,7 +13,7 @@ use outpost_client::{
 };
 use std::{
     sync::Arc,
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 pub struct SignIn {
@@ -73,6 +74,7 @@ impl SignIn {
             client: self.client,
             origin: self.origin,
             login: Arc::new(login),
+            scrollback: outpost_protocol::terminal::DEFAULT_SCROLLBACK,
         }))
     }
 }
@@ -82,22 +84,27 @@ pub struct Account {
     client: reqwest::Client,
     origin: String,
     login: Arc<Credential>,
+    scrollback: u32,
 }
 
 #[derive(Default)]
 pub struct Catalogue {
     pub targets: Vec<Target>,
     pub sessions: Vec<SessionChoice>,
+    pub activity: std::collections::HashMap<String, Status>,
     pub errors: Vec<String>,
 }
 
 impl Account {
-    pub fn encoded(&self) -> String {
-        serde_json::json!({"origin":self.origin, "credential":&*self.login}).to_string()
+    pub fn record(&self) -> serde_json::Value {
+        serde_json::json!({"origin":self.origin, "credential":&*self.login})
     }
 
     pub fn restore(encoded: &str) -> Option<Arc<Self>> {
-        let mut value: serde_json::Value = serde_json::from_str(encoded).ok()?;
+        Self::from_record(serde_json::from_str(encoded).ok()?)
+    }
+
+    pub fn from_record(mut value: serde_json::Value) -> Option<Arc<Self>> {
         let origin = auth::server_origin(value["origin"].as_str()?).ok()?;
         let login: Credential = serde_json::from_value(value["credential"].take()).ok()?;
         if !login.valid_at(now_ms()) {
@@ -107,7 +114,25 @@ impl Account {
             client: api::client().ok()?,
             origin,
             login: Arc::new(login),
+            scrollback: outpost_protocol::terminal::DEFAULT_SCROLLBACK,
         }))
+    }
+
+    pub fn with_history(&self, lines: u32) -> Arc<Self> {
+        Arc::new(Self {
+            scrollback: lines,
+            ..self.clone()
+        })
+    }
+    pub fn same_account(&self, other: &Self) -> bool {
+        self.origin == other.origin && self.login.account.id == other.login.account.id
+    }
+    pub fn owns_key(&self, key: &str) -> bool {
+        serde_json::from_str::<[String; 4]>(key)
+            .is_ok_and(|[server, id, _, _]| self.origin == server && self.login.account.id == id)
+    }
+    pub fn valid(&self) -> bool {
+        self.login.valid_at(now_ms())
     }
 
     pub fn name(&self) -> &str {
@@ -122,11 +147,46 @@ impl Account {
         self.request(Call::post("/logout")).await.map(drop)
     }
 
-    async fn request(&self, call: Call) -> Result<Option<serde_json::Value>> {
+    pub(crate) async fn request(&self, call: Call) -> Result<Option<serde_json::Value>> {
         if self.login.expires_at <= now_ms() {
             return Err(ServiceError::new("Your sign-in expired. Sign in again."));
         }
         api::send(&self.client, &self.origin, Some(&self.login.token), &call).await
+    }
+
+    pub fn remote(&self, session: &SessionRef) -> Result<outpost_client::session::RemoteSession> {
+        if !self.owns_session(session) {
+            return Err(ServiceError::new(
+                "Sign in to the account that owns this session.",
+            ));
+        }
+        outpost_client::session::RemoteSession::new(&session.target_id, &session.session_id)
+    }
+
+    pub fn session_key(&self, change: &activity::Change) -> String {
+        change.session(&self.origin, &self.login.account.id).key()
+    }
+
+    pub async fn watch(&self, tx: async_channel::Sender<Feed>) {
+        let expires =
+            Duration::from_millis(self.login.expires_at.saturating_sub(now_ms()).max(0) as u64);
+        let watch = activity::watch(&self.client, &self.origin, &self.login.token, |event| {
+            let tx = tx.clone();
+            async move { tx.send(event).await.is_ok() }
+        });
+        tokio::select! {
+            _ = watch => {}
+            _ = tx.closed() => {}
+            _ = tokio::time::sleep(expires) => {}
+        }
+    }
+
+    /// Rendering a foreground banner is independent of acknowledging a completion.
+    pub async fn presented(&self, id: &str) -> Result<()> {
+        let path = format!("/events/{}/presented", api::encode(id));
+        self.request(Call::post(path).timeout(Duration::from_secs(4)))
+            .await
+            .map(drop)
     }
 
     pub async fn catalogue(&self) -> Result<Catalogue> {
@@ -144,10 +204,16 @@ impl Account {
         let mut list = Catalogue::default();
         while let Some((machine, result)) = requests.next().await {
             match result {
-                Ok(rows) => list.sessions.extend(
-                    rows.into_iter()
-                        .map(|row| row.choice(&self.origin, &self.login.account.id, &machine)),
-                ),
+                Ok(rows) => {
+                    for row in rows {
+                        let status = row.activity.as_ref().map(Status::from);
+                        let choice = row.choice(&self.origin, &self.login.account.id, &machine);
+                        if let Some(status) = status {
+                            list.activity.insert(choice.id.clone(), status);
+                        }
+                        list.sessions.push(choice);
+                    }
+                }
                 Err(error) => list.errors.push(format!("{machine} · {error}")),
             }
         }
@@ -157,23 +223,8 @@ impl Account {
         Ok(list)
     }
 
-    pub async fn tools(
-        &self,
-        machine: &Target,
-    ) -> Result<Vec<outpost_protocol::harness::HarnessId>> {
-        let options =
-            creation::parse_options(self.request(creation::options_call(&machine.id)?).await?)?;
-        let tools: Vec<_> = options
-            .tools
-            .iter()
-            .filter_map(|id| outpost_protocol::harness::HarnessId::from_str_id(id))
-            .collect();
-        if tools.is_empty() {
-            return Err(ServiceError::new(
-                "No coding tools available. Install a tool on this machine first.",
-            ));
-        }
-        Ok(tools)
+    pub async fn options(&self, machine: &Target) -> Result<creation::Options> {
+        creation::parse_options(self.request(creation::options_call(&machine.id)?).await?)
     }
 
     pub async fn create(
@@ -185,6 +236,12 @@ impl Account {
         let call = creation::create_call(&machine.id, &input, &request_id)?;
         let session = creation::created(&machine.id, self.request(call).await)?;
         Ok(session.choice(&self.origin, &self.login.account.id, &machine.name))
+    }
+}
+
+impl outpost_client::profiles::ProfileHost for Account {
+    async fn send_profile(&self, call: Call) -> Result<Option<serde_json::Value>> {
+        self.request(call).await
     }
 }
 
@@ -205,7 +262,7 @@ impl PaneHost for Account {
         })
     }
     fn scrollback(&self) -> Scrollback {
-        Scrollback::Lines(outpost_protocol::terminal::DEFAULT_SCROLLBACK)
+        Scrollback::Lines(self.scrollback)
     }
     fn known_tool(&self, _: &str) -> Option<String> {
         None
@@ -217,6 +274,51 @@ impl PaneHost for Account {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn account_watch_stops_when_the_foreground_receiver_goes_away() {
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+        api::install_tls();
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", server.local_addr().unwrap());
+        let account = Account::restore(
+            &serde_json::json!({
+                "origin": origin, "credential": {
+                    "account":{"id":"me","name":"Test","email":null},
+                    "token": format!("op_app_{}",auth::random_proof()), "expiresAt":now_ms()+60_000
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let (tx, rx) = async_channel::bounded(4);
+        let watch = tokio::spawn(async move { account.watch(tx).await });
+        tokio::time::timeout(Duration::from_secs(4), async {
+            let (mut socket,_) = server.accept().await.unwrap();
+            let mut request=Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(socket.read_u8().await.unwrap());
+            }
+            let request=String::from_utf8(request).unwrap().to_ascii_lowercase();
+            assert!(request.starts_with("get /api/desktop/events "));
+            assert!(request.contains("authorization: bearer op_app_"));
+            let event=serde_json::json!({
+                "targetId":"one","targetName":"Studio","sessionId":"demo","sessionName":"测试",
+                "state":"waiting","blockedKind":"auth","time":"2026-12-13T07:01:00Z"
+            });
+            socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\nevent: activity\ndata: {event}\n\n").as_bytes()).await.unwrap();
+            assert!(matches!(rx.recv().await.unwrap(),Feed::Connected));
+            let Feed::Change{change,..}=rx.recv().await.unwrap() else {panic!("expected status")};
+            assert_eq!(change.status.label(),"Needs sign-in");
+            assert_eq!(change.session_name,"测试");
+            drop(rx);
+            // Keep the socket idle and open. Closing the UI must interrupt the read.
+            watch.await.unwrap();
+        }).await.unwrap();
+    }
+
     #[test]
     fn saved_login_checks_origin_token_account_and_expiry_before_use() {
         api::install_tls();
@@ -226,7 +328,10 @@ mod tests {
                 "token": format!("op_app_{}",auth::random_proof()), "expiresAt": now_ms()+60000 }
         });
         let login = Account::restore(&data.to_string()).unwrap();
-        assert_eq!(Account::restore(&login.encoded()).unwrap().name(), "Local");
+        assert_eq!(
+            Account::from_record(login.record()).unwrap().name(),
+            "Local"
+        );
         for path in [
             "/origin",
             "/credential/token",

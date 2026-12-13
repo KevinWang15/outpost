@@ -345,7 +345,7 @@ impl MachineEventLog {
         };
 
         let input = match event {
-            MachineEvent::Activity { at, session, state, previous, detail } => {
+            MachineEvent::Activity { at, session, state, previous, blocked_kind, detail } => {
                 let sname = self.session_name(ctx, key, &session).await;
                 let desc = match state {
                     ActivityState::Working => "is working".to_owned(),
@@ -378,11 +378,14 @@ impl MachineEventLog {
                         "detail",
                         detail.map(LogDetailValue::String).unwrap_or(LogDetailValue::Null),
                     );
-                inp.level = if state == ActivityState::Error {
-                    LogLevel::Error
-                } else {
-                    LogLevel::Info
-                };
+                if let Some(kind) = blocked_kind {
+                    let value = match kind {
+                        outpost_protocol::activity::BlockedKind::Permission => "permission",
+                        outpost_protocol::activity::BlockedKind::Question => "question",
+                        outpost_protocol::activity::BlockedKind::Auth => "auth",
+                    };
+                    inp = inp.detail("blockedKind", LogDetailValue::String(value.into()));
+                }
                 inp
             }
             MachineEvent::Started { at, session, driver } => {

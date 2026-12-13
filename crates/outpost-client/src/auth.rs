@@ -207,6 +207,7 @@ pub struct ListedSession {
     pub title: String,
     pub detail: String,
     pub tool: String,
+    pub activity: Option<outpost_protocol::activity::SessionActivity>,
     #[serde(default, deserialize_with = "present")]
     pub last_used_at: Option<f64>,
     #[serde(default, deserialize_with = "present")]
@@ -223,6 +224,7 @@ impl ListedSession {
             && text(&self.title, 512)
             && js_length(&self.detail) <= 4096
             && is_harness_id(&self.tool)
+            && self.activity.as_ref().is_none_or(|a| a.clone().validated().is_ok())
             && self.last_used_at.is_none_or(|at| at.is_finite() && at >= 0.)
             && self.last_activity_at.is_none_or(|at| at.is_finite() && at >= 0.)
     }

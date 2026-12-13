@@ -1,5 +1,6 @@
 //! The commands that are not a pane's: trust answers, links and
 //! sign-in, opening sessions, preferences, and the session and proxy forms.
+use outpost_client::profiles::ProfileHost;
 use super::{
     Accounts,
     api,
@@ -417,7 +418,7 @@ impl Accounts {
             Command::Proxies(command) => self.list_proxies(&command).await?,
             Command::SaveProxy(command) => {
                 let server = self.session_server(&command.origin, &command.account_id)?;
-                let saved = server.save_proxy(&command.target, command.form.clone(), command.id.as_deref()).await?;
+                let saved = server.profiles().save_proxy(&command.target, command.form.clone(), command.id.as_deref()).await?;
                 let mut event = command.scope();
                 merge(&mut event, json!({ "id": saved.id, "added": command.id.is_none() }));
                 self.outbox.emit("proxySaved", event);
@@ -425,12 +426,12 @@ impl Accounts {
             }
             Command::RemoveProxy(command) => {
                 let server = self.session_server(&command.origin, &command.account_id)?;
-                server.remove_proxy(&command.target, command.id()?).await?;
+                server.profiles().remove_proxy(&command.target, command.id()?).await?;
                 self.list_proxies(&command).await?;
             }
             Command::TestProxy(command) => {
                 let server = self.session_server(&command.origin, &command.account_id)?;
-                let message = server.test_proxy(&command.target, command.id()?).await?;
+                let message = server.profiles().test_proxy(&command.target, command.id()?).await?;
                 let mut event = command.scope();
                 merge(&mut event, json!({ "id": command.id, "message": message }));
                 self.outbox.emit("proxyTested", event);
@@ -438,7 +439,7 @@ impl Accounts {
             Command::Providers(command) => self.list_providers(&command).await?,
             Command::SaveProvider(command) => {
                 let server = self.session_server(&command.origin, &command.account_id)?;
-                let saved = server.save_provider(&command.target, command.form.clone(), command.id.as_deref()).await?;
+                let saved = server.profiles().save_provider(&command.target, command.form.clone(), command.id.as_deref()).await?;
                 let mut event = command.scope();
                 merge(&mut event, json!({ "id": saved.id, "added": command.id.is_none() }));
                 self.outbox.emit("providerSaved", event);
@@ -447,7 +448,7 @@ impl Accounts {
             Command::RemoveProvider(command) => {
                 let server = self.session_server(&command.origin, &command.account_id)?;
                 let id = command.id.as_deref().ok_or_else(|| ServiceError::new("Choose a provider."))?;
-                server.remove_provider(&command.target, id).await?;
+                server.profiles().remove_provider(&command.target, id).await?;
                 self.list_providers(&command).await?;
             }
             Command::HistoryRetry { origin } => {
@@ -792,7 +793,7 @@ impl Accounts {
     /// Send the machine's proxies, as Manage proxies lists them.
     async fn list_proxies(&self, command: &ProxyCommand) -> Result<()> {
         let server = self.session_server(&command.origin, &command.account_id)?;
-        let (proxies, defaults) = server.proxies(&command.target).await?;
+        let (proxies, defaults) = server.profiles().proxies(&command.target).await?;
         let mut event = command.scope();
         merge(&mut event, json!({ "proxies": proxies, "defaults": defaults }));
         self.outbox.emit("proxies", event);
@@ -802,7 +803,7 @@ impl Accounts {
     /// Send the machine's 3rd-party providers, as Manage providers lists them.
     async fn list_providers(&self, command: &ProxyCommand) -> Result<()> {
         let server = self.session_server(&command.origin, &command.account_id)?;
-        let providers = server.providers(&command.target).await?;
+        let providers = server.profiles().providers(&command.target).await?;
         let mut event = command.scope();
         merge(&mut event, json!({ "providers": providers }));
         self.outbox.emit("providers", event);

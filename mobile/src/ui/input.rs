@@ -37,11 +37,20 @@ impl Phone {
                     "Try typing here"
                 })
         });
-        cx.observe(&editor, |_, _, cx| cx.notify()).detach();
+        cx.observe(&editor, |s, _, cx| {
+            s.sync_draft(cx);
+            cx.notify()
+        })
+        .detach();
         editor
     }
 
     pub fn compose(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.viewport.at_live_end()
+            && let Some(live) = &self.live
+        {
+            live.observe();
+        }
         self.set_tool(Tool::Compose, w, cx);
     }
 

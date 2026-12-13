@@ -5652,7 +5652,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-util",
- "webp",
  "windows-sys 0.61.2",
  "wry",
 ]
@@ -5704,12 +5703,14 @@ version = "1.0.12"
 dependencies = [
  "alacritty_terminal",
  "async-channel",
+ "cc",
  "futures-util",
  "gpui",
  "gpui_ios",
  "gpui_platform",
  "image",
  "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
  "objc2-ui-kit",
  "outpost-client",
  "outpost-native-ui",
@@ -5718,6 +5719,7 @@ dependencies = [
  "outpost-vt",
  "reqwest 0.12.28",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 
@@ -5725,9 +5727,14 @@ dependencies = [
 name = "outpost-native-ui"
 version = "1.0.12"
 dependencies = [
+ "anyhow",
  "gpui",
+ "image",
+ "outpost-protocol",
  "serde",
  "serde_json",
+ "tempfile",
+ "webp",
 ]
 
 [[package]]

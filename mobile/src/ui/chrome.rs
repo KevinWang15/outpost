@@ -43,13 +43,13 @@ impl Phone {
                     .to_owned()
             })
             .unwrap_or_else(|| if short { "Preview" } else { "Terminal" }.into());
+        let activity = self
+            .live
+            .as_ref()
+            .and_then(|live| live.activity)
+            .map(super::sessions::activity_label);
         let status = match self.live.as_ref().map(|l| l.status) {
-            Some(Status::Online) => match self.live.as_ref().and_then(|l| l.activity.as_deref()) {
-                Some("running") => "Working",
-                Some("blocked") => "Needs input",
-                Some("finished") => "Finished",
-                _ => "Connected",
-            },
+            Some(Status::Online) => activity.as_deref().unwrap_or("Connected"),
             Some(Status::Closed) => "Disconnected",
             Some(Status::Stopped) => "Stopped",
             Some(Status::UpdateRequired) => "Disconnected",
@@ -77,6 +77,11 @@ impl Phone {
             .child(self.button("back", LucideIcon::ChevronLeft, "Go back", Self::back, cx))
             .child(
                 div()
+                    .id("terminal-title")
+                    .when(!preview, |d| {
+                        d.aria_label("Switch session")
+                            .on_click(cx.listener(|s, _, w, cx| s.switch_session(w, cx)))
+                    })
                     .flex()
                     .flex_col()
                     .min_w_0()
@@ -119,10 +124,10 @@ impl Phone {
             .when(preview, |s| s.child(self.width_switch(cx)))
             .when(!preview, |s| {
                 s.child(self.button(
-                    "reconnect",
-                    LucideIcon::RefreshCw,
-                    "Reconnect",
-                    |s, _, cx| s.reconnect(cx),
+                    "session-menu",
+                    LucideIcon::Ellipsis,
+                    "Session actions",
+                    Self::open_menu,
                     cx,
                 ))
             })
@@ -299,6 +304,9 @@ impl Phone {
                     "Jump to latest output",
                     |s, _, cx| {
                         s.viewport = Viewport::default();
+                        if let Some(live) = &s.live {
+                            live.observe();
+                        }
                         cx.notify();
                     },
                     cx,

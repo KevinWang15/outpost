@@ -147,8 +147,27 @@ impl Default for Viewer {
 impl Viewer {
     /// Apply one part to a fresh off-screen viewer. Only publish it on true.
     pub fn checkpoint(&mut self, part: &Checkpoint) -> Result<bool, CheckpointError> {
+        self.checkpoint_with_history(part, None)
+    }
+
+    pub fn set_history(&mut self, lines: usize) {
+        self.term.set_options(Config {
+            scrolling_history: lines,
+            ..Config::default()
+        });
+    }
+
+    pub fn checkpoint_with_history(
+        &mut self,
+        part: &Checkpoint,
+        lines: Option<usize>,
+    ) -> Result<bool, CheckpointError> {
+        let mut config = Config::default();
+        if let Some(lines) = lines {
+            config.scrolling_history = lines;
+        }
         self.stream
-            .apply_checkpoint(&mut self.term, part, Config::default(), VoidListener)
+            .apply_checkpoint(&mut self.term, part, config, VoidListener)
     }
 
     pub fn geometry(&mut self, cols: u16, rows: u16) {

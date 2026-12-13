@@ -10,6 +10,7 @@ use gpui_mobile::{
 use outpost_mobile::ui::{self, Phone, PlatformEvent, PlatformHooks};
 use std::{ffi::c_void, sync::OnceLock};
 
+static STORAGE: OnceLock<std::path::PathBuf> = OnceLock::new();
 static EVENTS: OnceLock<async_channel::Sender<PlatformEvent>> = OnceLock::new();
 
 // On Android 15+ the app draws edge to edge. A virtual keyboard covers part
@@ -34,6 +35,9 @@ fn android_main(app: android_activity::AndroidApp) {
     );
     jni::install_panic_hook();
     outpost_client::api::install_tls();
+    if let Some(path) = app.internal_data_path() {
+        let _ = STORAGE.set(path);
+    }
     jni::init_platform(&app);
     let platform = jni::shared_platform().expect("initialize Android platform");
     let (tx, rx) = async_channel::bounded(32);
@@ -70,6 +74,10 @@ fn android_main(app: android_activity::AndroidApp) {
                 login_store: Some(store),
                 open: |url, _| url_launcher::launch_url(url).unwrap_or(false),
                 dismiss: || {},
+                settings,
+                chime: play_chime,
+                storage: || STORAGE.get().cloned(),
+                document: Some(document),
             };
             cx.open_window(WindowOptions::default(), |w, cx| {
                 cx.new(|cx| Phone::start(rx, platform, w, cx))
@@ -77,6 +85,68 @@ fn android_main(app: android_activity::AndroidApp) {
             .expect("open Android terminal");
             cx.activate(true);
         });
+}
+
+fn settings(update: Option<u16>) -> u16 {
+    use ::jni::{jni_sig, jni_str, objects::JValue};
+    jni::with_env(|env| {
+        let activity = jni::activity(env)?;
+        let bits = update.map(i32::from).unwrap_or(-1);
+        env.call_method(
+            &activity,
+            jni_str!("foregroundAlerts"),
+            jni_sig!("(I)I"),
+            &[JValue::Int(bits)],
+        )
+        .and_then(|v| v.i())
+        .map(|v| v as u16)
+        .map_err(|error| {
+            env.exception_clear();
+            error.to_string()
+        })
+    })
+    .unwrap_or_default()
+}
+
+fn play_chime() {
+    use ::jni::{jni_sig, jni_str};
+    let _ = jni::with_env(|env| {
+        let activity = jni::activity(env)?;
+        env.call_method(&activity, jni_str!("playChime"), jni_sig!("()V"), &[])
+            .map(|_| ())
+            .map_err(|error| {
+                env.exception_clear();
+                error.to_string()
+            })
+    });
+}
+
+fn document(op: ui::Document, path: String, cx: &mut gpui::App) -> ui::DocumentTask {
+    use ::jni::{jni_sig, jni_str, objects::JValue};
+    cx.background_executor().spawn(async move {
+        jni::with_env(|env| {
+            let activity = jni::activity(env)?;
+            let name = env.new_string(path).map_err(|e| e.to_string())?;
+            let item = env
+                .call_method(
+                    &activity,
+                    jni_str!("document"),
+                    jni_sig!("(ILjava/lang/String;)Ljava/lang/String;"),
+                    &[JValue::Int(op as i32), JValue::Object(&name)],
+                )
+                .and_then(|v| v.l())
+                .map_err(|_| {
+                    env.exception_clear();
+                    if op == ui::Document::Clipboard {
+                        "Copy a supported image and try again."
+                    } else {
+                        "Couldn’t access this file. Check storage space and permissions."
+                    }
+                    .to_owned()
+                })?;
+            Ok((!item.is_null()).then(|| jni::get_string(env, &item)))
+        })
+    })
 }
 
 fn store(

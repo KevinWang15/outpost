@@ -119,6 +119,7 @@ pub struct DesktopSession {
     pub title: String,
     pub detail: String,
     pub tool: HarnessId,
+    pub activity: crate::activity::SessionActivity,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(type = "number | null"))]
     pub last_used_at: Option<u64>,

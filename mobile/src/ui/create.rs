@@ -1,22 +1,206 @@
-//! Compact creation form. Server options and idempotent requests are shared
-//! with Desktop. A machine change never reuses another machine's tool list.
-use super::*;
-use gpui::components::input;
-use outpost_client::{auth::random_uuid, catalogue::Target};
-use outpost_native_ui::agent_mark::AgentMark;
-use outpost_protocol::{harness::HarnessId, session::SessionInput};
+//! New, edit and fork use one form. A mutation freezes its inputs until the
+//! server answers. Retrying an unchanged creation reuses its request id.
+use super::{controls::*, *};
+use gpui::components::{input, text_box};
+use outpost_client::{
+    ServiceError,
+    auth::random_uuid,
+    catalogue::Target,
+    creation::{self, Options},
+    error::Result,
+    session::{self, Details},
+};
+use outpost_protocol::{
+    harness::{HarnessId, preview_start_command},
+    session::{DeliveryMode, ForkInput, LaunchSettings, SessionInput, SessionSettings},
+};
 
-pub(super) struct Form {
-    name: Entity<InputState>,
-    folder: Entity<InputState>,
-    machine: Target,
-    choosing: bool,
-    tools: Vec<HarnessId>,
-    selected: Option<HarnessId>,
-    pending: Option<(String, SessionInput, String)>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    New,
+    Edit,
+    Fork,
 }
 
+pub(super) struct Form {
+    mode: Mode,
+    machine: Target,
+    source: Option<Details>,
+    json: Option<Entity<TextBoxState>>,
+    options: Option<Options>,
+    name: Entity<InputState>,
+    folder: Entity<InputState>,
+    branch: Entity<InputState>,
+    suggested: String,
+    directories: Option<session::Suggestions>,
+    create_directory: bool,
+    selected: Option<HarnessId>,
+    launch: Launch,
+    advanced: bool,
+    choosing: bool,
+    pending: Option<(String, SessionInput, String)>,
+    saving: bool,
+}
+
+/// Less frequent launch settings stay collapsed. JSON fields use the exact
+/// typed maps in the protocol, so saving a rename preserves every option.
+struct Launch {
+    instructions: Entity<TextBoxState>,
+    model: Entity<InputState>,
+    mode: Entity<InputState>,
+    args: Entity<InputState>,
+    env: Entity<TextBoxState>,
+    servers: Entity<TextBoxState>,
+    proxy: Option<String>,
+    provider: Option<String>,
+    conversation: Entity<InputState>,
+    delivery: DeliveryMode,
+}
+fn optional(s: &str) -> Option<String> {
+    let s = s.trim();
+    (!s.is_empty()).then(|| s.to_owned())
+}
+impl Launch {
+    fn new(baseline: Option<&SessionSettings>, edit: bool, cx: &mut Context<Phone>) -> Self {
+        let v = baseline.map(|s| s.launch.clone()).unwrap_or_default();
+        let conversation = baseline
+            .filter(|_| edit)
+            .and_then(|s| s.conversation.as_deref())
+            .unwrap_or_default();
+        let args = field("Extra arguments", &v.args, 65536, cx);
+        cx.observe(&args, |_, _, cx| cx.notify()).detach();
+        let launch = Self {
+            instructions: multiline(
+                "Instructions",
+                v.instructions.as_deref().unwrap_or_default(),
+                32000,
+                4,
+                cx,
+            ),
+            model: field(
+                "Tool default",
+                v.model.as_deref().unwrap_or_default(),
+                1024,
+                cx,
+            ),
+            mode: field(
+                "Tool default",
+                v.mode.as_deref().unwrap_or_default(),
+                1024,
+                cx,
+            ),
+            args,
+            env: multiline(
+                "{}",
+                &serde_json::to_string_pretty(&v.env).unwrap(),
+                1024 * 1024,
+                3,
+                cx,
+            ),
+            servers: multiline(
+                "{}",
+                &serde_json::to_string_pretty(&v.mcp_servers).unwrap(),
+                1024 * 1024,
+                4,
+                cx,
+            ),
+            proxy: v.proxy,
+            provider: v.provider,
+            conversation: field("New conversation", conversation, 4096, cx),
+            delivery: baseline.map(|s| s.delivery).unwrap_or_default(),
+        };
+        for input in [&launch.model, &launch.conversation] {
+            cx.observe(input, |_, _, cx| cx.notify()).detach();
+        }
+        cx.observe(&launch.instructions, |_, _, cx| cx.notify())
+            .detach();
+        launch
+    }
+
+    fn settings(&self, cx: &App) -> Result<LaunchSettings> {
+        Ok(LaunchSettings {
+            instructions: optional(self.instructions.read(cx).value()),
+            model: optional(self.model.read(cx).value()),
+            mode: optional(self.mode.read(cx).value()),
+            args: self.args.read(cx).value().to_owned(),
+            env: serde_json::from_str(
+                &optional(self.env.read(cx).value()).unwrap_or_else(|| "{}".into()),
+            )
+            .map_err(|e| ServiceError::new(format!("Invalid environment JSON. {e}")))?,
+            mcp_servers: serde_json::from_str(
+                &optional(self.servers.read(cx).value()).unwrap_or_else(|| "{}".into()),
+            )
+            .map_err(|e| ServiceError::new(format!("Invalid MCP JSON. {e}")))?,
+            proxy: self.proxy.clone(),
+            provider: self.provider.clone(),
+        })
+    }
+}
 impl Form {
+    fn new(
+        mode: Mode,
+        machine: Target,
+        source: Option<Details>,
+        taken: &[String],
+        cx: &mut Context<Phone>,
+    ) -> Self {
+        let settings = source
+            .as_ref()
+            .map(|d| SessionSettings::from_session(&d.session));
+        let mut name = settings
+            .as_ref()
+            .map(|s| s.name.clone())
+            .unwrap_or_default();
+        if mode == Mode::Fork {
+            name = session::fork_name(&name, taken)
+        }
+        let suggested = settings
+            .as_ref()
+            .map(|s| s.root_dir.clone())
+            .unwrap_or_default();
+        let branch = field("Use the same directory", "", 256, cx);
+        cx.observe(&branch, |s, _, cx| {
+            if let Some(form) = &mut s.creation
+                && form.mode == Mode::Fork
+                && let Some(src) = &form.source
+            {
+                let branch = form.branch.read(cx).value().trim();
+                let root = &src.session.root_dir;
+                let next = if branch.is_empty() {
+                    root.clone()
+                } else {
+                    session::worktree_path(root, branch)
+                };
+                if form.folder.read(cx).value() == form.suggested {
+                    form.folder
+                        .update(cx, |f, cx| f.set_value_silent(next.clone(), cx));
+                }
+                form.suggested = next;
+                cx.notify();
+            }
+        })
+        .detach();
+        Self {
+            mode,
+            machine,
+            source,
+            json: None,
+            options: None,
+            name: field("Session name", &name, 80, cx),
+            folder: field("~/workspace", &suggested, 4096, cx),
+            branch,
+            suggested,
+            directories: None,
+            create_directory: false,
+            selected: settings.as_ref().map(|s| s.tool),
+            launch: Launch::new(settings.as_ref(), mode == Mode::Edit, cx),
+            advanced: false,
+            choosing: false,
+            pending: None,
+            saving: false,
+        }
+    }
+
     fn request_id(&mut self, input: &SessionInput) -> String {
         if let Some((target, prior, id)) = &self.pending
             && *target == self.machine.id
@@ -28,45 +212,35 @@ impl Form {
         self.pending = Some((self.machine.id.clone(), input.clone(), id.clone()));
         id
     }
-}
 
-fn label(text: &'static str) -> impl IntoElement {
-    div()
-        .text_size(px(14.))
-        .text_color(rgb(MUTED))
-        .mt(px(18.))
-        .mb(px(8.))
-        .child(text)
+    fn settings(&self, cx: &App) -> Result<SessionSettings> {
+        if let Some(source) = &self.json {
+            return session::parse_session_source(source.read(cx).value());
+        }
+        let settings = SessionSettings {
+            name: self.name.read(cx).value().trim().to_owned(),
+            root_dir: self.folder.read(cx).value().trim().to_owned(),
+            tool: self
+                .selected
+                .ok_or_else(|| ServiceError::new("Choose a coding tool."))?,
+            conversation: optional(self.launch.conversation.read(cx).value()),
+            delivery: self.launch.delivery,
+            launch: self.launch.settings(cx)?,
+        };
+        settings.validate()?;
+        Ok(settings)
+    }
 }
 
 impl Phone {
     pub(super) fn begin_creation(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(machine) = self.catalogue.targets.first().cloned() else {
-            if self.job.is_none() {
-                self.notice = Some("Connect a machine to this server first.".into());
-                cx.notify();
-            }
+            self.notice = Some("Connect a machine to this server first.".into());
+            cx.notify();
             return;
         };
         self.dismiss_keyboard(w, cx);
-        let mut field = |hint: &'static str, limit| {
-            cx.new(|cx| {
-                InputState::new(cx)
-                    .size(ComponentSize::Xl)
-                    .placeholder(hint)
-                    .max_length(limit)
-                    .clearable(true)
-            })
-        };
-        self.creation = Some(Form {
-            name: field("Session name", 80),
-            folder: field("~/workspace", 4096),
-            machine: machine.clone(),
-            choosing: false,
-            tools: vec![],
-            selected: None,
-            pending: None,
-        });
+        self.creation = Some(Form::new(Mode::New, machine.clone(), None, &[], cx));
         self.page = Page::New;
         self.choose_machine(machine, cx);
     }
@@ -75,28 +249,134 @@ impl Phone {
         let (Some(account), Some(form)) = (self.account.clone(), &mut self.creation) else {
             return;
         };
+        form.saving = false;
+        if form.machine != machine {
+            form.launch.proxy = None;
+            form.launch.provider = None;
+            form.selected = None;
+            form.create_directory = false;
+            form.directories = None;
+            form.pending = None;
+        }
         form.machine = machine.clone();
         form.choosing = false;
-        form.tools.clear();
-        form.selected = None;
+        form.options = None;
         self.run(
-            async move { account.tools(&machine).await },
-            |s, tools, _| {
+            async move { account.options(&machine).await },
+            |s, options, _| {
                 if let Some(form) = &mut s.creation {
-                    form.selected = tools.first().copied();
-                    form.tools = tools;
+                    if form.selected.is_none() {
+                        form.selected = options
+                            .tools
+                            .first()
+                            .and_then(|id| HarnessId::from_str_id(id));
+                    }
+                    form.options = Some(options);
                 }
             },
             cx,
         );
     }
 
+    pub(super) fn edit_session(&mut self, fork: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let Some((account, remote)) = self.remote_session() else {
+            return;
+        };
+        let selected = self.selected.as_ref().unwrap();
+        let machine = Target {
+            id: selected.session.target_id.clone(),
+            name: selected.machine.clone().unwrap_or_default(),
+        };
+        self.dismiss_keyboard(w, cx);
+        self.page = Page::New;
+        self.run(
+            async move { session::details(account.request(remote.get()).await?) },
+            move |s, details, cx| {
+                let taken = s
+                    .catalogue
+                    .sessions
+                    .iter()
+                    .filter(|c| c.session.target_id == machine.id)
+                    .map(|c| {
+                        c.title
+                            .strip_suffix(&format!(" · {}", machine.name))
+                            .unwrap_or(&c.title)
+                            .to_owned()
+                    })
+                    .collect::<Vec<_>>();
+                let mode = if fork { Mode::Fork } else { Mode::Edit };
+                s.creation = Some(Form::new(mode, machine.clone(), Some(details), &taken, cx));
+                s.choose_machine(machine, cx);
+            },
+            cx,
+        );
+    }
+
     pub(super) fn cancel_creation(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.job.is_some() && self.creation.as_ref().is_some_and(|f| f.pending.is_some()) {
+        if self.job.is_some() && self.creation.as_ref().is_some_and(|f| f.saving) {
             return;
         }
+        self.dismiss_keyboard(w, cx);
+        self.job = None;
         self.creation = None;
-        self.back(w, cx);
+        self.notice = None;
+        self.page = if self.selected.is_some() {
+            Page::Menu
+        } else {
+            Page::Sessions
+        };
+        cx.notify();
+    }
+    fn directories(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let (Some(account), Some(f)) = (self.account.clone(), &mut self.creation) else {
+            return;
+        };
+        f.saving = false;
+        let prefix = f.folder.read(cx).value().to_owned();
+        let target = f.machine.id.clone();
+        self.dismiss_keyboard(w, cx);
+        self.run(
+            async move {
+                session::directories(
+                    account
+                        .request(session::directories_call(&target, &prefix)?)
+                        .await?,
+                )
+            },
+            |s, items, _| {
+                if let Some(form) = &mut s.creation {
+                    form.directories = Some(items);
+                }
+            },
+            cx,
+        )
+    }
+
+    fn toggle_source(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_keyboard(w, cx);
+        let Some(form) = &mut self.creation else {
+            return;
+        };
+        self.notice = None;
+        match form.settings(cx) {
+            Err(error) => self.notice = Some(error.message),
+            Ok(settings) if form.json.is_none() => {
+                let source =
+                    serde_json::to_string_pretty(&settings).expect("session settings serialize");
+                form.json = Some(multiline("Session JSON", &source, 1024 * 1024, 12, cx));
+            }
+            Ok(settings) => {
+                form.name
+                    .update(cx, |f, cx| f.set_value_silent(settings.name.clone(), cx));
+                form.folder.update(cx, |f, cx| {
+                    f.set_value_silent(settings.root_dir.clone(), cx)
+                });
+                form.selected = Some(settings.tool);
+                form.launch = Launch::new(Some(&settings), true, cx);
+                form.json = None;
+            }
+        }
+        cx.notify();
     }
 
     fn submit_creation(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -104,239 +384,117 @@ impl Phone {
             return;
         }
         self.dismiss_keyboard(w, cx);
-        let (Some(account), Some(form)) = (self.account.clone(), &mut self.creation) else {
-            return;
-        };
-        let Some(tool) = form.selected else { return };
-        let input = SessionInput {
-            name: form.name.read(cx).value().trim().to_owned(),
-            root_dir: form.folder.read(cx).value().trim().to_owned(),
-            tool,
-            create_directory: None,
-            instructions: None,
-            model: None,
-            mode: None,
-            mcp_servers: None,
-            args: None,
-            env: None,
-            proxy: None,
-            provider: None,
-            fork: None,
-        };
-        if let Err(err) = input.validate() {
-            self.notice = Some(err.to_string());
+        if let Err(err) = self.submit_form(cx) {
+            self.notice = Some(err.message);
             cx.notify();
-            return;
         }
-        let id = form.request_id(&input);
-        let machine = form.machine.clone();
-        self.run(
-            async move { account.create(machine, input, id).await },
-            |s, choice, cx| {
-                s.creation = None;
-                s.enter_session(choice, StartPolicy::StartIfStopped, cx);
-            },
-            cx,
-        );
     }
-
-    pub(super) fn new_session(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let form = self.creation.as_ref().expect("creation page has a form");
-        let busy = self.job.is_some();
-        let pending = busy && form.pending.is_some() && form.selected.is_some();
-        let enabled = !busy && form.selected.is_some() && !form.choosing;
-        let mut machines = div()
-            .flex()
-            .flex_col()
-            .rounded(px(14.))
-            .overflow_hidden()
-            .bg(rgb(BORDER));
-        let expand = self.catalogue.targets.len() > 1;
-        for (i, machine) in self.catalogue.targets.iter().enumerate() {
-            if !form.choosing && machine != &form.machine {
-                continue;
-            }
-            let target = machine.clone();
-            machines = machines.child(
-                div()
-                    .id(("machine", i))
-                    .flex()
-                    .items_center()
-                    .h(px(50.))
-                    .px(px(14.))
-                    .gap(px(12.))
-                    .child(
-                        lucide_icon(LucideIcon::Server)
-                            .size(px(18.))
-                            .color(rgb(MUTED)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(target.name.clone()),
-                    )
-                    .when(expand, |s| {
-                        s.child(
-                            lucide_icon(if form.choosing {
-                                LucideIcon::ChevronRight
-                            } else {
-                                LucideIcon::ChevronDown
-                            })
-                            .size(px(18.))
-                            .color(rgb(MUTED)),
-                        )
-                    })
-                    .when(expand && !pending, |s| {
-                        s.on_click(cx.listener(move |s, _, w, cx| {
-                            s.dismiss_keyboard(w, cx);
-                            if let Some(form) = &mut s.creation {
-                                if form.choosing {
-                                    s.choose_machine(target.clone(), cx)
-                                } else {
-                                    form.choosing = true;
-                                    cx.notify()
-                                }
-                            }
-                        }))
-                    }),
-            );
-        }
-        let mut tools = div().flex().flex_col().gap(px(6.));
-        for &tool in &form.tools {
-            let chosen = Some(tool) == form.selected;
-            tools = tools.child(
-                div()
-                    .id(tool.as_str())
-                    .aria_selected(chosen)
-                    .h(px(52.))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .px(px(14.))
-                    .rounded(px(13.))
-                    .border_1()
-                    .border_color(rgb(if chosen { MUTED } else { BORDER }))
-                    .bg(rgb(if chosen { BORDER } else { PANEL }))
-                    .when_some(AgentMark::get(Some(tool.as_str())), |s, mark| {
-                        s.child(mark.icon(22.))
-                    })
-                    .child(div().flex_1().child(tool.label()))
-                    .when(chosen, |s| {
-                        s.child(
-                            lucide_icon(LucideIcon::Check)
-                                .size(px(18.))
-                                .color(rgb(WHITE)),
-                        )
-                    })
-                    .when(!pending, |s| {
-                        s.on_click(cx.listener(move |s, _, w, cx| {
-                            s.dismiss_keyboard(w, cx);
-                            if let Some(form) = &mut s.creation {
-                                form.selected = Some(tool);
-                                cx.notify()
-                            }
-                        }))
-                    }),
-            );
-        }
-        let body = div()
-            .flex()
-            .flex_col()
-            .px(px(22.))
-            .pb(px(18.))
-            .flex_shrink_0()
-            .child(label("Machine"))
-            .child(machines)
-            .child(label("Name"))
-            .child(input(&form.name).w_full())
-            .child(label("Working directory"))
-            .child(input(&form.folder).w_full())
-            .child(label("Coding tool"))
-            .child(tools)
-            .when(busy && !pending, |s| s.child("Checking installed tools…"))
-            .when(!busy && form.tools.is_empty(), |s| {
-                s.child(
-                    div()
-                        .id("retry-tools")
-                        .h(px(44.))
-                        .child("Try again")
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            if let Some(form) = &s.creation {
-                                s.choose_machine(form.machine.clone(), cx)
-                            }
-                        })),
-                )
-            });
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .text_size(px(16.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .px(px(6.))
-                    .h(px(62.))
-                    .flex_shrink_0()
-                    .border_b_1()
-                    .border_color(rgb(BORDER))
-                    .child(self.button(
-                        "cancel",
-                        LucideIcon::ChevronLeft,
-                        "Cancel",
-                        Self::cancel_creation,
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_center()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(18.))
-                            .child("New session"),
-                    )
-                    .child(self.button(
-                        "dismiss",
-                        LucideIcon::KeyboardOff,
-                        "Dismiss keyboard",
-                        |s, w, cx| s.dismiss_keyboard(w, cx),
-                        cx,
-                    )),
-            )
-            .when_some(self.notice.clone(), |s, msg| s.child(self.banner(msg, cx)))
-            .child(
-                div()
-                    .id("creation")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(body),
-            )
-            .child(
-                div()
-                    .id("create-session")
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .mx(px(22.))
-                    .my(px(12.))
-                    .h(px(52.))
-                    .flex_shrink_0()
-                    .rounded(px(14.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .bg(rgb(if enabled { WHITE } else { BORDER }))
-                    .text_color(rgb(if enabled { BLACK } else { MUTED }))
-                    .child(if pending {
-                        "Creating…"
+    fn submit_form(&mut self, cx: &mut Context<Self>) -> Result<()> {
+        let Some(account) = self.account.clone() else {
+            return Ok(());
+        };
+        let Some(form) = &mut self.creation else {
+            return Ok(());
+        };
+        let settings = form.settings(cx)?;
+        if form.mode == Mode::Edit {
+            let src = &form.source.as_ref().unwrap().session;
+            let Some(delta) =
+                SessionSettings::from_session(src).diff(&settings, src.config.revision)
+            else {
+                self.creation = None;
+                self.page = Page::Terminal;
+                cx.notify();
+                return Ok(());
+            };
+            let remote = account.remote(&self.selected.as_ref().unwrap().session)?;
+            let call = remote.update(&delta)?;
+            form.saving = true;
+            self.run(
+                async move { session::saved(account.request(call).await?) },
+                |s, saved, _| {
+                    if let Some(selected) = &mut s.selected {
+                        selected.title = saved.name;
+                        selected.tool = saved.tool;
+                        selected.detail = saved.root_dir;
+                    }
+                    s.creation = None;
+                    s.page = if saved.restart {
+                        Page::Confirm(Confirm::Restart)
                     } else {
-                        "Create and start"
-                    })
-                    .when(enabled, |s| {
-                        s.on_click(cx.listener(|s, _, w, cx| s.submit_creation(w, cx)))
-                    }),
-            )
+                        Page::Terminal
+                    };
+                },
+                cx,
+            );
+        } else {
+            let fork = form.source.as_ref().map(|d| ForkInput {
+                session: d.session.id.clone(),
+                branch: optional(form.branch.read(cx).value()),
+            });
+            let input = creation::session_input(
+                settings.name,
+                settings.root_dir,
+                settings.tool,
+                settings.launch,
+                form.create_directory,
+                fork,
+            );
+            input.validate()?;
+            let id = form.request_id(&input);
+            let machine = form.machine.clone();
+            form.saving = true;
+            self.run(
+                async move { account.create(machine, input, id).await },
+                |s, choice, cx| {
+                    if s.selected.is_some() {
+                        s.detach_terminal(cx);
+                    }
+                    s.creation = None;
+                    s.enter_session(choice, StartPolicy::StartIfStopped, cx);
+                },
+                cx,
+            );
+        }
+        Ok(())
     }
+}
+
+mod view;
+
+#[cfg(all(feature = "ui-tests", target_os = "macos"))]
+pub(super) fn example(cx: &mut Context<Phone>) -> Form {
+    let machine = Target {
+        id: "box-0".into(),
+        name: "Studio".into(),
+    };
+    let mut form = Form::new(Mode::New, machine, None, &[], cx);
+    form.name
+        .update(cx, |n, cx| n.set_value_silent("Release checks", cx));
+    form.folder
+        .update(cx, |f, cx| f.set_value_silent("~/dev/outpost", cx));
+    let options = serde_json::json!({
+        "tools": ["codex", "claude"],
+        "missing": [],
+        "proxies": [],
+        "providers": []
+    });
+    form.options = Some(creation::parse_options(Some(options)).unwrap());
+    form.selected = HarnessId::from_str_id("codex");
+    let settings = form.settings(cx).unwrap();
+    assert_eq!(settings.name, "Release checks");
+    let input = creation::session_input(
+        settings.name,
+        settings.root_dir,
+        settings.tool,
+        settings.launch,
+        false,
+        None,
+    );
+    let key = form.request_id(&input);
+    assert_eq!(key, form.request_id(&input));
+    let mut next = input.clone();
+    next.create_directory = Some(true);
+    assert_ne!(key, form.request_id(&next));
+    form
 }

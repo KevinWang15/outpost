@@ -9,3 +9,10 @@ publish = false
 gpui = { workspace = true, features = ["components"] }
 serde.workspace = true
 serde_json.workspace = true
+anyhow.workspace = true
+image.workspace = true
+outpost-protocol.workspace = true
+webp = { version = "0.3", default-features = false }
+
+[dev-dependencies]
+tempfile.workspace = true

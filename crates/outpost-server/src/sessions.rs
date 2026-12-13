@@ -707,6 +707,8 @@ pub fn desktop_session_view(session: &Session, target: &Target) -> DesktopSessio
         title: format!("{} · {}", session.name, target.name()),
         detail,
         tool: session.tool,
+        // The list needs status, never arbitrary tool messages.
+        activity: outpost_protocol::activity::SessionActivity { detail: None, ..session.activity.clone() },
         last_used_at: last_used,
         last_activity_at: last_activity,
         pending_prompts: session.pending_prompts,

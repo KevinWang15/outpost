@@ -24,11 +24,15 @@ impl Zoom {
 
     /// The available space is measured in cells of the unscaled terminal font.
     pub fn layout(&mut self, viewer: &Viewer, width: f32, height: f32) -> Layout {
+        self.layout_at(viewer, width, height, Self::BASE_SIZE)
+    }
+
+    pub fn layout_at(&mut self, viewer: &Viewer, width: f32, height: f32, points: f32) -> Layout {
         let cols = viewer.columns() as f32;
         let rows = viewer.rows() as f32;
         let fit = (width / cols).min(height / rows).min(1.);
-        self.extra = self.extra.min(Self::MAX_SIZE - fit * Self::BASE_SIZE);
-        let scale = fit + self.extra / Self::BASE_SIZE;
+        self.extra = self.extra.min(Self::MAX_SIZE - fit * points);
+        let scale = fit + self.extra / points;
         // Keep an exact fit from losing its last row to floating-point rounding.
         let visible = |space: f32, cells: f32| {
             let count = space / scale;
@@ -54,6 +58,10 @@ pub struct Viewport {
 }
 
 impl Viewport {
+    pub fn at_live_end(&self) -> bool {
+        !self.scrolled_up
+    }
+
     /// Center a search result without forcing a resize or scrolling past the grid.
     pub fn reveal(&mut self, col: usize, row: i32, width: f32, height: f32) {
         self.left = (col as f32 - width / 2.).floor();

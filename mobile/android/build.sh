@@ -35,6 +35,7 @@ mkdir -p "$work"
 stage="$(mktemp -d "$work/package.XXXXXX")"
 trap 'python3 -c "import shutil,sys;shutil.rmtree(sys.argv[1])" "$stage"' EXIT
 mkdir -p "$stage"/{classes,res/drawable-nodpi,res/values,assets/fonts} "$stage/lib/$abi"
+cp crates/outpost-native-ui/assets/attention-bell.wav "$stage/assets/"
 # The renderer needs CBDT glyphs on devices with COLRv1 system emoji.
 cp "$platform/example/android/gradle/app/src/main/assets/fonts/NotoColorEmoji.ttf" "$stage/assets/fonts/"
 cp "$src/NotoColorEmoji-OFL.txt" "$stage/assets/fonts/"

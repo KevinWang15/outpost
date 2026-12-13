@@ -9,13 +9,39 @@ Use the same release on the phone, server and machine. The phone, desktop and br
 **Server update needed** identifies a protocol mismatch before the server contacts the machine. Update the server and machine service, restart existing terminal processes when their work is saved, then tap **Try again**.
 
 1. Enter the server address. Use HTTPS with a trusted certificate. An HTTP loopback address works for local development. On a physical phone, `localhost` refers to the phone.
-2. Choose **Stay signed in** if desired. Approve the request in your browser and return to Outpost. A saved login uses iOS Keychain or an Android Keystore key and private encrypted app storage. The default is memory only. Signing out clears local access and requests server revocation.
-3. Open a session or tap **+** to choose a machine, enter a name and an existing working directory, and select an installed tool. **Create and start** launches the new session. Existing stopped sessions require **Start session**.
-4. The active terminal reflows to the available space at 10.125 pt when you open it, rotate or show the keyboard. Pinch or tap **−** and **+** to zoom locally, then swipe to pan or read history. Tap the dimensions to fit the full grid again. The down arrow returns to live output without changing zoom.
+2. Choose **Stay signed in** if desired. Approve the request in your browser and return to Outpost. A saved login uses iOS Keychain or an Android Keystore key and private encrypted app storage. The default is memory only. Signing out removes the current account on this phone and requests server revocation. Other logins remain available.
+3. Open a session or tap **+** to choose a machine, name the session, browse or enter the working directory and select an installed tool. Enable **Create folder if missing** to make a new directory. **Create and start** launches the new session. Existing stopped sessions require **Start session**.
+4. The active terminal reflows to the available space at a default of 10.125 pt when you open it, rotate or show the keyboard. Pinch or tap **−** and **+** to zoom locally, then swipe to pan or read history. Tap the dimensions to fit the full grid again. The down arrow returns to live output without changing zoom.
 5. Tap the terminal or **Compose** to open the keyboard and write a local draft. Use the paste button to insert clipboard text. Dismiss the keyboard to keep the draft, or tap the send arrow to submit. Check the screen before resending any unconfirmed submission.
 6. Use the search icon to navigate matches. The copy icon opens selection mode. Tap a word, then a second word to extend the range. Copy the selection or the displayed grid. The terminal key strip and its hardware shortcuts send input immediately.
 
-Drafts survive rotation, backgrounding and navigation between sessions while the app process lives. Signing out or ending the process discards them. App controls use the neutral Desktop palette. Terminal programs retain their original ANSI colors.
+Drafts survive rotation, backgrounding and navigation between sessions while the app process lives. Signing out discards drafts for that account. Ending the app process discards all drafts. App controls use the neutral Desktop palette. Terminal programs retain their original ANSI colors.
+
+## Remote workspace
+
+Tap the account at the bottom of **Sessions** to add or switch accounts, check **Server status**, manage a remote machine’s **Providers and proxies**, or change device settings. **Terminal preferences** controls text size, scrollback and clipboard image quality.
+
+Tap the terminal title to switch sessions. The phone shows one full-screen pane at a time. Switching detaches the viewer and leaves the remote process running. The **…** menu opens **Session actions**.
+
+| Task | On the phone |
+| --- | --- |
+| Change how the tool starts | Choose **Edit session** or **Fork session**. **Launch settings** covers the conversation, delivery mode, provider, proxy, model, instructions, arguments, environment and MCP configuration. Editing also supports session JSON. |
+| Prepare prompts | Open **Session TODO** to edit the scratch pad and pending prompts. **Add to draft** inserts a prompt in the composer. Review it before sending. Save edits to share them with other viewers. |
+| Send an attachment | In **Session files**, choose **Upload file and paste path** or **Paste clipboard image**. The picker stages a private copy. The app uses Desktop’s compression settings for clipboard images. |
+| Receive a file | Tap a shared file to preview it or **Save to device**. Text previews are bounded and show Markdown and HTML as source. Save PDFs and other unsupported formats to open them in a device app. |
+| Recover a connection | **Reconnect** reattaches to the existing process. Clearing shared output, stopping the tool and restarting it require confirmation and affect other viewers. |
+
+Use the terminal key strip for direct input, including arrows, paging, Escape and control keys. In key mode, programs that enable terminal mouse reporting can receive taps and wheel events. The composer keeps input local until you send it.
+
+The apps are remote clients. Shells, coding tools and Outpost services run on the connected computers. Desktop owns local service management, direct SSH connections and window layouts.
+
+## Agent activity
+
+Open **Sessions** to see who is working, waiting for an answer, approval or sign-in, finished or in error. **Needs you** filters the list to waits, errors and unread completions. The count and foreground alerts cover the selected account. Search narrows the selected list. Progress percentages appear when the agent reports them.
+
+While a terminal is open, another session needing input or reporting an error gets a six-second banner over the header. Tap its title to switch sessions with your draft preserved. Dismissing the banner leaves the request pending. Tap the bell in **Sessions** to mute foreground alerts or enable finished-turn alerts and the desktop chime. The latter two start off. Settings stay on this device.
+
+The app stops monitoring the account when backgrounded. It refreshes the catalogue silently on return. These features use your Outpost server directly, including with a temporary login. The [optional push relay](../docs/MOBILE-NOTIFICATIONS.md) for background delivery is still a proposal.
 
 ## One Rust workspace
 
@@ -24,13 +50,13 @@ Start at the repository root. Native applications inherit the workspace version 
 | Component | Responsibility |
 | --- | --- |
 | [outpost-protocol](../crates/outpost-protocol/src/terminal.rs) and [outpost-vt](../crates/outpost-vt/src) | Wire messages, validation, VT engine, checkpoints, image placement |
-| [outpost-client](../crates/outpost-client/src) | Browser authorization, catalogue, creation and launch, ordered sockets, retries, rendering acknowledgements, remote files |
-| [outpost-terminal-view](../crates/outpost-terminal-view/src) | Stream decoding, grid, search and drawing plans. The optional `paint` feature adds GPUI glyphs, cursors, images and keyboard encoding. |
-| [outpost-native-ui](../crates/outpost-native-ui/src) | Desktop theme and agent marks |
+| [outpost-client](../crates/outpost-client/src) | Browser authorization, catalogue, account activity stream, session lifecycle and TODO, machine profiles, server health, ordered sockets, retries, rendering acknowledgements and remote files |
+| [outpost-terminal-view](../crates/outpost-terminal-view/src) | Stream decoding, grid, search and drawing plans. The optional `paint` feature adds GPUI glyphs, cursors, images and keyboard and mouse encoding. |
+| [outpost-native-ui](../crates/outpost-native-ui/src) | Desktop theme, agent marks, image compression and notification sound |
 | [Desktop](../desktop/native) | Desktop workspace, saved accounts, local shells, SSH and server lifecycle |
 | [outpost-mobile](src) | Viewport, replay, selection and search models. `client` adds account and live session state. `ui` adds both phones' GPUI screens, input and gestures. |
-| [iOS](ios) | Rust executable, native browser handoff, Keychain and app bundle. Also supports a Mac preview window. |
-| [Android](android) | ARM64 Rust library, NativeActivity, IME occlusion, browser intent and Keystore. Two small [re-exports](android/compat) map the package names used by the pinned gpui-mobile backend to the workspace GPUI and WGPU crates. |
+| [iOS](ios) | Rust executable, native browser handoff, Keychain, document picker, clipboard and app bundle. Also supports a Mac preview window. |
+| [Android](android) | ARM64 Rust library, NativeActivity, IME occlusion, browser intent, system document picker, clipboard and Keystore. Two small [re-exports](android/compat) map the package names used by the pinned gpui-mobile backend to the workspace GPUI and WGPU crates. |
 
 ## Run on an Apple Silicon Mac
 
@@ -93,4 +119,12 @@ OUTPOST_TEST_SCREENSHOTS="$PWD/target/mobile-checks" \
   cargo test --locked -p outpost-mobile --features ui-tests --test renderer
 ```
 
-The manual CI **mobile** suite runs portable tests and builds both iOS bundles and the Android APK. On both platforms, check 42- and 180-column replay, Unicode and inline images, Pinyin composition, keyboard occlusion, rotation, copy and paste, a stopped session and a live reconnect. Verify on physical hardware before distribution. The [roadmap](../docs/MOBILE-APPS-ROADMAP.md) tracks beta and release work.
+The manual CI **mobile** suite runs portable tests and builds both iOS bundles and the Android APK. On both platforms, check 42- and 180-column replay, Unicode and inline images, Pinyin composition, keyboard occlusion, rotation, copy and paste, a stopped session and a live reconnect. Before distribution, run the following checks on each device family with a disposable remote session.
+
+- Keep a draft open, change sessions and accounts, then return. Check sign-out and cold launch with one temporary and one remembered login.
+- Browse a folder, create and fork a session, edit its launch settings and cancel a restart. Check the terminal on Desktop after reconnecting.
+- Edit a TODO on Desktop while it is open on the phone. Check for a conflict before saving. Confirm that **Add to draft** does not submit a prompt.
+- Cancel the system picker, upload a file, paste a screenshot and save a published file. Check file contents and verify that only the intended remote terminal receives a path.
+- Trigger a request in a second session. Verify the banner opens that session, then background and resume the app. Check that old events are not replayed.
+
+The [roadmap](../docs/MOBILE-APPS-ROADMAP.md) tracks beta and release work.

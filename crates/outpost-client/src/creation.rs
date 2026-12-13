@@ -6,9 +6,10 @@ use crate::{
     types::{HARNESS_COUNT, is_harness_id},
 };
 use outpost_protocol::{
+    harness::HarnessId,
     provider::{MAX_PROVIDERS, ProviderApi, is_provider_id},
     proxy::{MAX_PROXIES, is_proxy_id},
-    session::SessionInput,
+    session::{ForkInput, LaunchSettings, SessionInput},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -18,9 +19,9 @@ use serde_json::{Value, json};
 pub struct Options {
     pub tools: Vec<String>,
     pub missing: Vec<String>,
-    proxies: Vec<ProxyChoice>,
+    pub proxies: Vec<ProxyChoice>,
     #[serde(default)]
-    providers: Vec<ProviderChoice>,
+    pub providers: Vec<ProviderChoice>,
     #[serde(default)]
     broken_tools: Vec<Value>,
     #[serde(default)]
@@ -28,18 +29,18 @@ pub struct Options {
 }
 
 #[derive(Debug, Deserialize)]
-struct ProxyChoice {
-    id: String,
-    name: String,
+pub struct ProxyChoice {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Debug, Deserialize)]
-struct ProviderChoice {
-    id: String,
-    name: String,
-    api: String,
+pub struct ProviderChoice {
+    pub id: String,
+    pub name: String,
+    pub api: String,
     #[serde(default)]
-    model: Option<String>,
+    pub model: Option<String>,
 }
 
 pub fn target_path(target_id: &str) -> Result<String> {
@@ -105,6 +106,32 @@ impl Options {
         })
     }
 }
+/// Preserve machine-specific launch settings through creation and fork.
+pub fn session_input(
+    name: String,
+    root_dir: String,
+    tool: HarnessId,
+    launch: LaunchSettings,
+    create_directory: bool,
+    fork: Option<ForkInput>,
+) -> SessionInput {
+    SessionInput {
+        name,
+        root_dir,
+        tool,
+        create_directory: Some(create_directory),
+        instructions: launch.instructions,
+        model: launch.model,
+        mode: launch.mode,
+        mcp_servers: (!launch.mcp_servers.is_empty()).then_some(launch.mcp_servers),
+        args: (!launch.args.is_empty()).then_some(launch.args),
+        env: (!launch.env.is_empty()).then_some(launch.env),
+        proxy: launch.proxy,
+        provider: launch.provider,
+        fork,
+    }
+}
+
 pub fn create_call(target_id: &str, input: &SessionInput, request_id: &str) -> Result<Call> {
     input.validate()?;
     let path = format!("{}/sessions", target_path(target_id)?);

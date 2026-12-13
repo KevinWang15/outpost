@@ -45,6 +45,38 @@ impl LogInput {
         }
     }
 
+    fn into_event(self, user_id: &str) -> LogEvent {
+        let time = self.time.unwrap_or_else(now_iso);
+        // A machine persists the transition timestamp. Replaying its cursor must
+        // produce the same ID, even if the machine or session was renamed.
+        let id = if self.kind == LogKind::Agent && self.event_type == "status" {
+            let key = serde_json::to_vec(&(
+                user_id,
+                self.machine.as_ref().map(|m| &m.id),
+                self.session.as_ref().map(|s| &s.id),
+                &time,
+                self.details.get("state"),
+                self.details.get("blockedKind"),
+            ))
+            .expect("activity key serializes");
+            crate::db::sha256_b64url(&key)
+        } else {
+            Uuid::new_v4().to_string()
+        };
+        LogEvent {
+            seq: None,
+            id,
+            time,
+            level: self.level,
+            kind: self.kind,
+            event_type: self.event_type,
+            message: self.message,
+            machine: self.machine,
+            session: self.session,
+            details: self.details,
+        }
+    }
+
     pub fn level(mut self, level: LogLevel) -> Self {
         self.level = level;
         self
@@ -221,6 +253,27 @@ impl ActivityBus {
         *self.webhook_sink.lock() = Some(sink);
     }
 
+    /// A receipt belongs to one authenticated app login, independently of
+    /// reading a turn or responding to the agent. Repeated receipts are safe.
+    pub async fn presented(&self, owner: Owner, id: String) -> ServerResult<()> {
+        self.db.write(move |conn| {
+            let found: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM activity_logs a JOIN desktop_logins l ON l.user_id = a.user_id
+                 WHERE a.user_id = ?1 AND l.id = ?2 AND a.id = ?3 AND a.kind = 'agent' AND a.event_type = 'status'
+                   AND json_extract(a.details_json, '$.state') IN ('waiting', 'finished', 'error'))",
+                params![owner.user_id, owner.login_id, id], |r| r.get(0),
+            )?;
+            if !found {
+                return Err(crate::error::ServerError::not_found("Activity unavailable."));
+            }
+            conn.execute(
+                "INSERT OR IGNORE INTO desktop_presentations (login_id, event_id) VALUES (?1, ?2)",
+                params![owner.login_id, id],
+            )?;
+            Ok(())
+        }).await
+    }
+
     pub fn subscribe(&self, user_id: &str) -> broadcast::Receiver<LogEvent> {
         self.channels
             .entry(user_id.to_owned())
@@ -238,18 +291,7 @@ impl ActivityBus {
     pub fn record_except(&self, owner: &Owner, input: LogInput, except_webhook: Option<String>) {
         let owner_clone = owner.clone();
         let user_id = owner.user_id.clone();
-        let mut event = LogEvent {
-            seq: None,
-            id: Uuid::new_v4().to_string(),
-            time: input.time.unwrap_or_else(now_iso),
-            level: input.level,
-            kind: input.kind,
-            event_type: input.event_type,
-            message: input.message,
-            machine: input.machine,
-            session: input.session,
-            details: input.details,
-        };
+        let mut event = input.into_event(&user_id);
         let db = self.db.clone();
         let tx = self.channels.get(&user_id).map(|entry| entry.value().clone());
         let sink = self.webhook_sink.lock().clone();
@@ -271,15 +313,18 @@ impl ActivityBus {
 
             let inserted_seq = db
                 .write(move |conn| {
-                    conn.execute(
+                    let changed = conn.execute(
                         "INSERT INTO activity_logs
                          (id, user_id, time, level, kind, event_type, message, machine_id, machine_name, session_id, session_name, details_json)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) ON CONFLICT(id) DO NOTHING",
                         params![
                             id, uid, time, level, kind, etype, msg, m_id, m_name, s_id, s_name,
                             details_json
                         ],
                     )?;
+                    if changed == 0 {
+                        return Ok(None);
+                    }
                     let seq = conn.last_insert_rowid();
                     if seq % 256 == 0 {
                         conn.execute(
@@ -290,11 +335,12 @@ impl ActivityBus {
                             params![uid, MAX_ACTIVITY_LOGS_PER_USER as i64],
                         )?;
                     }
-                    Ok(seq)
+                    Ok(Some(seq))
                 })
                 .await;
 
             if let Ok(seq) = inserted_seq {
+                let Some(seq) = seq else { return };
                 event.seq = Some(seq);
             }
             if let Some(sink) = sink {
@@ -309,18 +355,7 @@ impl ActivityBus {
     /// Synchronous persistence helper primarily used in tests when an immediate read follows.
     pub async fn record_sync(&self, owner: &Owner, input: LogInput) -> ServerResult<LogEvent> {
         let user_id = owner.user_id.clone();
-        let mut event = LogEvent {
-            seq: None,
-            id: Uuid::new_v4().to_string(),
-            time: input.time.unwrap_or_else(now_iso),
-            level: input.level,
-            kind: input.kind,
-            event_type: input.event_type,
-            message: input.message,
-            machine: input.machine,
-            session: input.session,
-            details: input.details,
-        };
+        let mut event = input.into_event(&user_id);
         let details_json =
             serde_json::to_string(&event.details).unwrap_or_else(|_| "{}".to_owned());
         let id = event.id.clone();

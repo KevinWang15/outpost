@@ -106,6 +106,8 @@ pub enum MachineEvent {
         session: String,
         state: ActivityState,
         previous: Option<ActivityState>,
+        #[serde(rename = "blockedKind", skip_serializing_if = "Option::is_none")]
+        blocked_kind: Option<crate::activity::BlockedKind>,
         detail: Option<String>,
     },
     Started {

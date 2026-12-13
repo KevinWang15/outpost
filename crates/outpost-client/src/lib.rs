@@ -1,10 +1,14 @@
 //! Shared Outpost client. No windows, credentials on disk, local shells or server lifecycle.
+pub mod activity;
 pub mod api;
 pub mod auth;
 pub mod catalogue;
 pub mod creation;
 pub mod error;
+pub mod health;
 pub mod panes;
+pub mod profiles;
+pub mod session;
 pub mod types;
 
 use bytes::Bytes;
@@ -26,7 +30,12 @@ pub enum ServiceCommand {
     /// Resize a remote terminal pane.
     Resize { pane: u64, cols: u16, rows: u16 },
     /// Paste a clipboard image (raw image bytes) — zero JSON/base64.
-    Image { pane: u64, data: Bytes, mime: String, mode: Option<String> },
+    Image {
+        pane: u64,
+        data: Bytes,
+        mime: String,
+        mode: Option<String>,
+    },
     /// Low-frequency control/account/form commands (`{op, ...}`).
     Json(Value),
 }
@@ -51,9 +60,20 @@ pub enum ServiceEvent {
     /// Rendering barrier awaiting `ServiceCommand::Ack`.
     Barrier { pane: u64, seq: u64 },
     /// Inline terminal image payload — zero base64.
-    InlineImage { pane: u64, id: String, mime: String, data: Bytes },
+    InlineImage {
+        pane: u64,
+        id: String,
+        mime: String,
+        data: Bytes,
+    },
     /// Session file preview payload — zero base64.
-    Preview { pane: u64, id: String, kind: PreviewKind, mime: String, data: Bytes },
+    Preview {
+        pane: u64,
+        id: String,
+        kind: PreviewKind,
+        mime: String,
+        data: Bytes,
+    },
     /// Low-frequency control/account/form/status events (`{event, ...}`).
     Json(Value),
 }
@@ -98,7 +118,11 @@ pub struct Outbox {
 
 impl Outbox {
     pub fn new(events: async_channel::Sender<ServiceEvent>) -> Self {
-        Self { events, closing: Arc::new(AtomicBool::new(false)), ids: Arc::new(AtomicU64::new(0)) }
+        Self {
+            events,
+            closing: Arc::new(AtomicBool::new(false)),
+            ids: Arc::new(AtomicU64::new(0)),
+        }
     }
     /// Send a typed [`ServiceEvent`] to the app. Nothing is sent once it is quitting.
     pub fn send(&self, event: ServiceEvent) {

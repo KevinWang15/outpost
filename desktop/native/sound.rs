@@ -2,7 +2,7 @@
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-static ATTENTION_BELL_WAV: &[u8] = include_bytes!("assets/attention-bell.wav");
+use outpost_native_ui::ATTENTION_BELL_WAV;
 static LAST_CHIME: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 
 /// Minimum gap between consecutive attention chimes so simultaneous alerts

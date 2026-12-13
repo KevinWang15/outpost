@@ -1,6 +1,47 @@
-//! Keep sign-in and sign-out ordered with respect to platform storage.
-//! Never restore a saved session after a newer navigation or sign-out.
-use super::*;
+//! One active account and foreground subscription. Unremembered logins
+//! stay in memory. The platform receives a single atomic secure-store update.
+use super::{controls::*, *};
+
+#[derive(Default)]
+pub(super) struct Logins(Vec<(Arc<Account>, bool)>);
+impl Logins {
+    pub(super) fn select(&mut self, account: Arc<Account>, remember: bool) {
+        self.remove(&account);
+        self.0.insert(0, (account, remember));
+    }
+    fn remove(&mut self, account: &Account) {
+        self.0.retain(|(a, _)| !a.same_account(account));
+    }
+    fn stored(&self) -> LoginOperation {
+        let mut saved = self
+            .0
+            .iter()
+            .filter(|(a, keep)| *keep && a.valid())
+            .map(|(a, _)| a.record());
+        let Some(mut active) = saved.next() else {
+            return LoginOperation::Clear;
+        };
+        active["others"] = saved.collect::<Vec<_>>().into();
+        LoginOperation::Write(active.to_string())
+    }
+    fn restore(data: &str) -> Self {
+        let mut records = Self::default();
+        let Ok(mut active) = serde_json::from_str::<serde_json::Value>(data) else {
+            return records;
+        };
+        if let Some(serde_json::Value::Array(others)) =
+            active.get_mut("others").map(serde_json::Value::take)
+        {
+            for a in others.into_iter().rev().filter_map(Account::from_record) {
+                records.select(a, true);
+            }
+        }
+        if let Some(a) = Account::from_record(active) {
+            records.select(a, true);
+        }
+        records
+    }
+}
 
 impl Phone {
     fn store(&self, op: LoginOperation, cx: &mut App) -> LoginTask {
@@ -9,94 +50,96 @@ impl Phone {
             .map_or_else(|| Task::ready(Ok(None)), |start| start(op, cx))
     }
 
-    fn enter_account(&mut self, account: Arc<Account>, cx: &mut Context<Self>) {
-        self.address.update(cx, |field, cx| {
-            field.set_value_silent(account.server().to_owned(), cx)
-        });
-        self.account = Some(account);
-        self.page = Page::Sessions;
-        self.refresh(cx);
+    fn enter_account(&mut self, cx: &mut Context<Self>) {
+        self.job = None;
+        self.signing_in = None;
+        self.notice = None;
+        let preferences = self.alerts.activity.preferences;
+        self.alerts = Default::default();
+        self.alerts.activity.preferences = preferences;
+        self.catalogue = Catalogue::default();
+        self.filter.update(cx, |field, cx| field.clear(cx));
+        self.account = self.logins.0.first().map(|(a, _)| a.clone());
+        self.remember = self.logins.0.first().is_some_and(|(_, keep)| *keep);
+        self.page = if let Some(account) = &self.account {
+            self.address.update(cx, |field, cx| {
+                field.set_value_silent(account.server().to_owned(), cx)
+            });
+            Page::Sessions
+        } else {
+            Page::Welcome
+        };
+        self.watch_activity(cx);
+        cx.notify();
     }
-
     pub(super) fn restore_login(&mut self, cx: &mut Context<Self>) {
         let read = self.store(LoginOperation::Read, cx);
         self.storing = true;
         cx.spawn(async move |this, cx| {
             let value = read.await;
-            let _ =
-                this.update(cx, |s, cx| {
-                    s.storing = false;
-                    match value {
-                        Ok(Some(data)) => {
-                            if let Some(account) = Account::restore(&data) {
-                                s.remember = true;
-                                s.enter_account(account, cx);
-                            } else {
-                                s.forget_login(None, cx);
-                                s.notice = Some("Sign-in expired. Connect again.".into());
-                            }
+            let _ = this.update(cx, |s, cx| {
+                s.storing = false;
+                match value {
+                    Ok(Some(data)) => {
+                        s.logins = Logins::restore(&data);
+                        s.enter_account(cx);
+                        if s.account.is_none() {
+                            s.persist_logins(cx);
+                            s.notice = Some("Sign-in expired. Connect again.".into());
                         }
-                        Ok(None) => {}
-                        Err(()) => s.notice = Some(
-                            "Couldn’t read the saved login. Unlock your phone or sign in again."
-                                .into(),
-                        ),
                     }
-                    cx.notify();
-                });
+                    Ok(None) => {}
+                    Err(()) => {
+                        s.notice = Some(
+                            "Couldn’t read saved logins. Unlock your phone or sign in again."
+                                .into(),
+                        )
+                    }
+                }
+                cx.notify();
+            });
         })
         .detach();
     }
-
-    pub(super) fn save_login(&mut self, account: Arc<Account>, cx: &mut Context<Self>) {
-        let op = if self.remember {
-            LoginOperation::Write(account.encoded())
-        } else {
-            LoginOperation::Clear
-        };
-        let saved = self.store(op, cx);
+    fn persist_logins(&mut self, cx: &mut Context<Self>) {
+        let saved = self.store(self.logins.stored(), cx);
         self.storing = true;
         cx.spawn(async move |this, cx| {
             let result = saved.await;
             let _ = this.update(cx, |s, cx| {
                 s.storing = false;
-                s.enter_account(account, cx);
                 if result.is_err() {
-                    s.notice = Some(
-                        if s.remember {
-                            "Couldn’t save this login. Sign in again next time."
-                        } else {
-                            "Couldn’t remove the previous saved login."
-                        }
-                        .into(),
-                    );
+                    s.notice = Some("Couldn’t update saved accounts. Check device storage.".into());
                 }
                 cx.notify();
             });
         })
         .detach();
     }
-
-    pub(super) fn forget_login(&mut self, account: Option<Arc<Account>>, cx: &mut Context<Self>) {
-        self.remember = false;
-        self.storing = true;
-        let cleared = self.store(LoginOperation::Clear, cx);
-        // Remove local access even if the server can't be reached to revoke the token.
-        let revoke = account
-            .map(|account| super::connection::CLIENT.spawn(async move { account.logout().await }));
+    pub(super) fn save_login(&mut self, account: Arc<Account>, cx: &mut Context<Self>) {
+        if self.storing {
+            return;
+        }
+        self.logins.select(account, self.remember);
+        self.enter_account(cx);
+        self.persist_logins(cx);
+    }
+    fn logout(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.storing {
+            return;
+        }
+        self.dismiss_keyboard(w, cx);
+        let Some(account) = self.account.take() else {
+            return;
+        };
+        self.logins.remove(&account);
+        self.drafts.retain(|key, _| !account.owns_key(key));
+        self.draft = Self::new_editor(true, cx);
+        self.enter_account(cx);
+        self.persist_logins(cx);
+        let revoke = connection::CLIENT.spawn(async move { account.logout().await });
         cx.spawn(async move |this, cx| {
-            let deleted = cleared.await.is_ok();
-            let _ = this.update(cx, |s, cx| {
-                s.storing = false;
-                if !deleted {
-                    s.notice =
-                        Some("Couldn’t delete the saved login. Check device storage.".into());
-                }
-                cx.notify();
-            });
-            if let Some(revoke) = revoke
-                && !matches!(revoke.await, Ok(Ok(())))
-            {
+            if !matches!(revoke.await, Ok(Ok(()))) {
                 let _ = this.update(cx, |s, cx| {
                     if s.page == Page::Welcome && s.notice.is_none() && s.signing_in.is_none() {
                         s.notice =
@@ -107,5 +150,182 @@ impl Phone {
             }
         })
         .detach();
+    }
+    pub(super) fn cancel_add_account(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.storing {
+            return;
+        }
+        self.dismiss_keyboard(w, cx);
+        self.job = None;
+        self.signing_in = None;
+        self.notice = None;
+        self.page = Page::Accounts;
+        self.remember = self.logins.0.first().is_some_and(|(_, keep)| *keep);
+        cx.notify();
+    }
+    pub(super) fn accounts_view(&self, cx: &mut Context<Self>) -> Div {
+        let mut list = group();
+        for (i, (account, remember)) in self.logins.0.iter().enumerate() {
+            let a = account.clone();
+            let remember = *remember;
+            let selected = self.account.as_ref().is_some_and(|v| v.same_account(&a));
+            list = list.child(
+                div()
+                    .id(("account", i))
+                    .h(px(70.))
+                    .flex()
+                    .items_center()
+                    .px(px(14.))
+                    .gap(px(14.))
+                    .aria_selected(selected)
+                    .child(
+                        lucide_icon(LucideIcon::Server)
+                            .size(px(20.))
+                            .color(rgb(MUTED)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().truncate().child(a.name().to_owned()))
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .mt(px(4.))
+                                    .text_color(rgb(MUTED))
+                                    .truncate()
+                                    .child(a.server().to_owned()),
+                            ),
+                    )
+                    .when(selected, |d| {
+                        d.child(
+                            lucide_icon(LucideIcon::Check)
+                                .size(px(18.))
+                                .color(rgb(TEXT)),
+                        )
+                    })
+                    .when(!self.storing, |d| {
+                        d.on_click(cx.listener(move |s, _, w, cx| {
+                            if selected {
+                                s.close_settings(w, cx)
+                            } else {
+                                s.remember = remember;
+                                s.save_login(a.clone(), cx)
+                            }
+                        }))
+                    }),
+            );
+        }
+        let body = div()
+            .child(section("Accounts"))
+            .child(
+                list.child(row("add-account", LucideIcon::Plus, "Add account").when(
+                    !self.storing,
+                    |d| {
+                        d.on_click(cx.listener(|s, _, _, cx| {
+                            s.remember = false;
+                            s.address.update(cx, |a, cx| a.set_value_silent("", cx));
+                            s.page = Page::Welcome;
+                            s.notice = None;
+                            cx.notify();
+                        }))
+                    },
+                )),
+            )
+            .child(hint("Live alerts follow the selected account."))
+            .child(section("Remote machines"))
+            .child(
+                group()
+                    .child(
+                        row("health", LucideIcon::Activity, "Server status")
+                            .child(chevron())
+                            .on_click(cx.listener(|s, _, _, cx| s.load_health(None, false, cx))),
+                    )
+                    .when(!self.catalogue.targets.is_empty(), |d| {
+                        d.child(
+                            row("profiles", LucideIcon::Network, "Providers and proxies")
+                                .child(chevron())
+                                .on_click(cx.listener(|s, _, _, cx| s.manage_profiles(cx))),
+                        )
+                    }),
+            )
+            .child(section("On this device"))
+            .child(
+                group()
+                    .child(
+                        row(
+                            "preferences",
+                            LucideIcon::SquareTerminal,
+                            "Terminal preferences",
+                        )
+                        .child(chevron())
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.page = Page::Preferences;
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        row("alerts", LucideIcon::Bell, "In-app alerts")
+                            .child(chevron())
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.page = Page::Alerts {
+                                    from_accounts: true,
+                                };
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(
+                group().mt(px(20.)).child(
+                    row("logout", LucideIcon::LogOut, "Sign out of current account")
+                        .when(!self.storing, |d| {
+                            d.on_click(cx.listener(|s, _, w, cx| s.logout(w, cx)))
+                        }),
+                ),
+            );
+        self.panel("Accounts and settings", Self::close_settings, cx)
+            .child(scroll("accounts-view", body))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Account, Arc, LoginOperation, Logins};
+    fn account(origin: &str, id: &str) -> Arc<Account> {
+        let record = serde_json::json!({
+            "origin": origin,
+            "credential": {
+                "account": {"id": id, "name": id, "email": null},
+                "token": format!("op_app_{}", outpost_client::auth::random_proof()),
+                "expiresAt": 4102444800000_i64
+            }
+        });
+        Account::restore(&record.to_string()).unwrap()
+    }
+    #[test]
+    fn secrets_only_persist_by_opt_in_and_sign_out_is_scoped() {
+        outpost_client::api::install_tls();
+        let a = account("https://a.example", "one");
+        let b = account("https://b.example", "one");
+        let c = account("https://a.example", "temporary");
+        let mut list = Logins::default();
+        list.select(a.clone(), true);
+        list.select(b.clone(), true);
+        list.select(c.clone(), false);
+        let LoginOperation::Write(data) = list.stored() else {
+            panic!()
+        };
+        assert!(!data.contains("temporary"));
+        let mut list = Logins::restore(&data);
+        assert_eq!(list.0.len(), 2);
+        assert!(list.0[0].0.same_account(&b));
+        list.select(a.clone(), true);
+        assert_eq!(list.0.len(), 2);
+        list.remove(&a);
+        assert!(list.0[0].0.same_account(&b));
+        let key = serde_json::json!(["https://a.example", "one", "box", "session"]).to_string();
+        assert!(a.owns_key(&key) && !b.owns_key(&key) && !c.owns_key(&key));
+        list.remove(&b);
+        assert!(matches!(list.stored(), LoginOperation::Clear));
     }
 }

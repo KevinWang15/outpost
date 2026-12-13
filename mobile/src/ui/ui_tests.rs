@@ -1,0 +1,320 @@
+//! Offline Metal interaction tests for the actual phone list, settings and banner.
+use super::*;
+use crate::activity::Alert;
+use outpost_client::{activity::Status, auth::ListedSession};
+use outpost_protocol::activity::{ActivityState::*, BlockedKind::*};
+use serde_json::json;
+
+fn catalogue(w: &mut Window, cx: &mut Context<Phone>) -> Phone {
+    let mut phone = Phone::empty(w, cx);
+    phone.page = Page::Sessions;
+    let origin = "https://terminal.example";
+    phone.account = Account::restore(
+        &json!({"origin":origin,"credential":{
+            "account":{"id":"demo","name":"Workspace","email":null},
+            "token":format!("op_app_{}",outpost_client::auth::random_proof()),
+            "expiresAt":4102444800000_i64
+        }})
+        .to_string(),
+    );
+    phone.logins.select(phone.account.clone().unwrap(), true);
+    phone
+        .catalogue
+        .targets
+        .push(outpost_client::catalogue::Target {
+            id: "box-0".into(),
+            name: "Studio".into(),
+        });
+    let rows = [
+        ("Release checks", "codex", "Studio", Working, None, Some(68)),
+        (
+            "Refactor API client",
+            "claude",
+            "Studio",
+            Waiting,
+            Some(Permission),
+            None,
+        ),
+        (
+            "iOS keyboard",
+            "codex",
+            "MacBook Pro",
+            Waiting,
+            Some(Question),
+            None,
+        ),
+        ("Search indexing", "claude", "Linux", Finished, None, None),
+        ("Build pipeline", "codex", "Linux", Error, None, None),
+        ("Update docs", "codex", "Studio", Idle, None, None),
+    ];
+    for (i, (title, tool, machine, state, blocked_kind, progress)) in rows.into_iter().enumerate() {
+        let choice = ListedSession {
+            session_id: format!("session-{i}"),
+            target_id: format!("box-{i}"),
+            title: format!("{title} · {machine}"),
+            tool: tool.into(),
+            detail: String::new(),
+            last_used_at: None,
+            last_activity_at: None,
+            pending_prompts: if i == 0 { 2 } else { 0 },
+            activity: None,
+        }
+        .choice(origin, "demo", machine);
+        phone.alerts.activity.statuses.insert(
+            choice.id.clone(),
+            Status {
+                state,
+                blocked_kind,
+                progress,
+            },
+        );
+        phone.catalogue.sessions.push(choice);
+    }
+    phone
+}
+
+pub fn exercise_alerts(test: &mut HeadlessAppContext) {
+    outpost_client::api::install_tls();
+    for width in [390., 320.] {
+        let window = test
+            .open_window(size(px(width), px(844.)), |w, cx| {
+                cx.new(|cx| catalogue(w, cx))
+            })
+            .unwrap();
+        let draw = |test: &mut HeadlessAppContext, name: &str| {
+            test.run_until_parked();
+            test.update_window(window.into(), |_, w, cx| w.draw(cx).clear(cx))
+                .unwrap();
+            let frame = test.capture_screenshot(window.into()).unwrap();
+            if let Some(path) = std::env::var_os("OUTPOST_TEST_SCREENSHOTS") {
+                frame
+                    .save(std::path::PathBuf::from(path).join(format!("phone-{width}-{name}.png")))
+                    .unwrap();
+            }
+            frame
+        };
+        let tap = |test: &mut HeadlessAppContext, x, y| {
+            test.update_window(window.into(), |_, w, cx| {
+                for phase in [TouchPhase::Started, TouchPhase::Ended] {
+                    w.dispatch_event(
+                        PlatformInput::Touch(TouchEvent {
+                            id: TouchId(1),
+                            phase,
+                            position: point(px(x), px(y)),
+                            ..Default::default()
+                        }),
+                        cx,
+                    );
+                }
+            })
+            .unwrap();
+        };
+        let full = draw(test, "sessions");
+        tap(test, 95., 806.);
+        draw(test, "accounts");
+        test.update_window(window.into(), |root, _, cx| {
+            root.downcast::<Phone>().unwrap().update(cx, |s, cx| {
+                assert!(s.page == Page::Accounts);
+                s.page = Page::Preferences;
+                cx.notify();
+            });
+        })
+        .unwrap();
+        draw(test, "preferences");
+        tap(test, 42., 133.);
+        draw(test, "preferences-small");
+        test.update_window(window.into(), |root, _, cx| {
+            root.downcast::<Phone>().unwrap().update(cx, |s, cx| {
+                assert_eq!(s.preferences.font_size, 8.);
+                s.preferences = Default::default();
+                s.page = Page::New;
+                s.creation = Some(create::example(cx));
+                cx.notify();
+            });
+        })
+        .unwrap();
+        draw(test, "new-session");
+        tap(test, 29., 32.);
+        draw(test, "back-list");
+        tap(test, 129., 150.);
+        assert!(draw(test, "needs-you") != full);
+        test.update_window(window.into(), |root, _, cx| {
+            assert!(
+                root.downcast::<Phone>()
+                    .unwrap()
+                    .read(cx)
+                    .alerts
+                    .activity
+                    .needs_only
+            );
+        })
+        .unwrap();
+        tap(test, width - 126., 38.);
+        draw(test, "alerts");
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Phone>().unwrap().update(cx, |s, cx| {
+                assert!(matches!(
+                    s.page,
+                    Page::Alerts {
+                        from_accounts: false
+                    }
+                ));
+                s.preview(w, cx);
+                s.page = Page::Terminal;
+                s.selected = Some(s.catalogue.sessions[0].clone());
+                s.draft
+                    .update(cx, |editor, cx| editor.set_value("Keep this draft", cx));
+                // Disable networking in this fixture. Tapping still follows normal navigation.
+                s.account = None;
+            });
+        })
+        .unwrap();
+        draw(test, "terminal");
+        tap(test, 76., 27.);
+        draw(test, "switch");
+        test.update_window(window.into(), |root, _, cx| {
+            assert!(root.downcast::<Phone>().unwrap().read(cx).page == Page::Switch);
+        })
+        .unwrap();
+        tap(test, 26., 30.);
+        draw(test, "after-switch");
+        tap(test, width - 32., 30.);
+        draw(test, "menu");
+        test.update_window(window.into(), |root, _, cx| {
+            root.downcast::<Phone>().unwrap().update(cx, |s, cx| {
+                assert!(s.page == Page::Menu);
+                let notes = outpost_protocol::session::SessionTodo {
+                    scratchpad: "Release notes\nCheck the mobile builds before tagging.".into(),
+                    prompts: [
+                        "Run the integration tests on both platforms.",
+                        "Summarize the changes in Chinese.",
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, text)| outpost_protocol::session::SessionTodoPrompt {
+                        id: format!("p{i}"),
+                        text: text.into(),
+                    })
+                    .collect(),
+                    updated_at: None,
+                };
+                s.todo = Some(todo::Notes::new(notes, cx));
+                s.page = Page::Todo;
+                cx.notify();
+            });
+        })
+        .unwrap();
+        draw(test, "todo");
+        tap(test, 28., 26.);
+        draw(test, "return-menu");
+        test.update_window(window.into(), |root, _, cx| {
+            root.downcast::<Phone>().unwrap().update(cx, |s, cx| {
+                assert!(s.page == Page::Menu && s.todo.is_none());
+                s.platform = Some(PlatformHooks {
+                    login_store: None,
+                    open: |_, _| false,
+                    dismiss: || {},
+                    settings: |_| 0,
+                    chime: || {},
+                    storage: || None,
+                    document: Some(|_, _, _| Task::ready(Ok(None))),
+                });
+                s.page = Page::Files;
+                let data: Vec<_> = [
+                    (
+                        "build-report.md",
+                        "application/octet-stream",
+                        "published",
+                        3240,
+                    ),
+                    ("terminal.png", "image/png", "published", 321745),
+                    (
+                        "release.zip",
+                        "application/octet-stream",
+                        "received",
+                        12300415,
+                    ),
+                ]
+                .into_iter()
+                .enumerate()
+                .map(|(i, (name, mime, source, size))| {
+                    json!({
+                        "name": name, "mediaType": mime, "source": source, "size": size,
+                        "id": format!("{i:032x}"), "createdAt": "2026-12-13T00:00:00Z"
+                    })
+                })
+                .collect();
+                s.file_event(&json!({"event":"files","files":data}));
+                assert_eq!(s.files.list.as_ref().unwrap().len(), 3);
+                cx.notify();
+            });
+        })
+        .unwrap();
+        draw(test, "files");
+        test.update_window(window.into(), |root, _, cx| {
+            root.downcast::<Phone>().unwrap().update(cx, |s, cx| {
+                let file = s.files.list.as_ref().unwrap()[0].clone();
+                s.view_file(file.clone(), cx);
+                s.preview_ready(
+                    file.id,
+                    outpost_protocol::files::PreviewKind::Text,
+                    "text/plain".into(),
+                    b"All builds passed.",
+                    cx,
+                );
+            });
+        })
+        .unwrap();
+        draw(test, "file-view");
+        tap(test, 26., 26.);
+        draw(test, "back-files");
+        tap(test, 26., 26.);
+        draw(test, "back-menu");
+        tap(test, 26., 26.);
+        test.update_window(window.into(), |root, _, cx| {
+            let phone = root.downcast::<Phone>().unwrap();
+            let s = phone.read(cx);
+            assert!(s.page == Page::Terminal);
+            assert_eq!(s.draft.read(cx).value(), "Keep this draft");
+        })
+        .unwrap();
+        let before = draw(test, "before-alert");
+        test.update_window(window.into(), |root, _, cx| {
+            root.downcast::<Phone>().unwrap().update(cx, |s, cx| {
+                let key = s.catalogue.sessions[1].id.clone();
+                let status = s.alerts.activity.statuses[&key];
+                s.alerts.activity.transition(
+                    Alert {
+                        key,
+                        title: "Refactor API client".into(),
+                        machine: "Studio".into(),
+                        status,
+                        occurrence: None,
+                    },
+                    1,
+                    crate::activity::Presentation::Banner,
+                );
+                cx.notify();
+            });
+        })
+        .unwrap();
+        let after = draw(test, "banner");
+        let scale = after.width() as f32 / width;
+        assert!(before != after);
+        assert!(
+            after
+                .enumerate_pixels()
+                .all(|(x, y, p)| y as f32 / scale < 62. || before.get_pixel(x, y) == p),
+            "a banner must not move the terminal"
+        );
+        tap(test, 135., 38.);
+        test.update_window(window.into(), |root, _, cx| {
+            let phone = root.downcast::<Phone>().unwrap();
+            let s = phone.read(cx);
+            assert_eq!(s.selected.as_ref().unwrap().id, s.catalogue.sessions[1].id);
+            assert_eq!(s.drafts[&s.catalogue.sessions[0].id].0, "Keep this draft");
+            assert!(s.alerts.activity.current().is_none());
+        })
+        .unwrap();
+    }
+}

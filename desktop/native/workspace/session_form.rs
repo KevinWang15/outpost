@@ -165,52 +165,7 @@ const FORK_DESCRIPTION: &str =
     "A new session with the same machine, coding tool, directory and launch settings, and a fresh conversation.";
 const FORK_BRANCH_HINT: &str = "Leave it empty to work in the same directory. A branch gives the fork its own Git worktree, from the source directory's current commit; uncommitted changes stay in the source.";
 
-/// A fork's suggested name, as the web suggests it (`forkName` in shared/sessionSettings.ts):
-/// `name (fork)`, then `name (fork 2)`, … until no session in `taken` has it, ignoring case.
-pub(super) fn fork_name(name: &str, taken: &[String]) -> String {
-    let used: Vec<String> = taken.iter().map(|t| t.to_lowercase()).collect();
-    (1..)
-        .map(|n| {
-            let suffix = if n == 1 { " (fork)".to_owned() } else { format!(" (fork {n})") };
-            let base: String = name.chars().take(80 - suffix.chars().count()).collect();
-            format!("{}{suffix}", base.trim_end())
-        })
-        .find(|candidate| !used.contains(&candidate.to_lowercase()))
-        .unwrap()
-}
-
-/// A fork's suggested worktree, as the web suggests it (`worktreePath`): the source
-/// directory with the branch in dash case after it.
-pub(super) fn worktree_path(root: &str, branch: &str) -> String {
-    let chars: Vec<char> = branch.trim().chars().collect();
-    let mut split = String::new();
-    for (i, &c) in chars.iter().enumerate() {
-        if i > 0 && c.is_ascii_uppercase() {
-            let before = chars[i - 1];
-            if before.is_ascii_lowercase()
-                || before.is_ascii_digit()
-                || (before.is_ascii_uppercase() && chars.get(i + 1).is_some_and(|n| n.is_ascii_lowercase()))
-            {
-                split.push('-');
-            }
-        }
-        split.push(c);
-    }
-    let mut suffix = String::new();
-    for c in split.to_lowercase().chars() {
-        if c.is_alphanumeric() {
-            suffix.push(c);
-        } else if !suffix.ends_with('-') {
-            suffix.push('-');
-        }
-    }
-    let suffix = suffix.trim_matches('-');
-    if suffix.is_empty() {
-        return String::new();
-    }
-    let root = root.trim_end_matches('/');
-    format!("{}-{suffix}", if root.is_empty() { "/" } else { root })
-}
+pub(super) use outpost_client::session::{fork_name, worktree_path};
 
 /// A field an error named, with what it held then: the mark lasts until it changes.
 pub(super) struct FieldError {

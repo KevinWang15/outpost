@@ -1,14 +1,30 @@
 //! Phone navigation, terminal chrome and replay controls. The platform only
 //! launches this view and forwards browser callbacks.
+mod alert_settings;
+mod alerts;
 mod chrome;
 mod connection;
+mod controls;
 mod create;
+mod files;
+mod health;
 mod home;
 mod input;
 mod login;
+mod menu;
+mod todo;
+mod transfer;
+use menu::Confirm;
+mod preferences;
+mod profiles;
+mod sessions;
 mod terminal;
 mod tools;
+#[cfg(all(feature = "ui-tests", target_os = "macos"))]
+mod ui_tests;
 use tools::Tool;
+#[cfg(all(feature = "ui-tests", target_os = "macos"))]
+pub use ui_tests::exercise_alerts;
 
 use crate::{
     account::{Account, Catalogue, SignIn},
@@ -47,7 +63,17 @@ pub fn init(cx: &mut App) {
 enum Page {
     Welcome,
     Sessions,
+    Alerts { from_accounts: bool },
+    Accounts,
+    Preferences,
+    Profiles,
+    Health,
     New,
+    Menu,
+    Switch,
+    Files,
+    Todo,
+    Confirm(Confirm),
     Preview,
     Terminal,
 }
@@ -60,11 +86,25 @@ pub enum LoginOperation {
 }
 pub type LoginTask = Task<Result<Option<String>, ()>>;
 
+/// System pickers stage copies in a private directory for the lifetime of a transfer.
+#[repr(i32)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Document {
+    Import = 0,
+    Export = 1,
+    Clipboard = 2,
+}
+pub type DocumentTask = Task<Result<Option<String>, String>>;
+
 #[derive(Clone, Copy)]
 pub struct PlatformHooks {
     pub login_store: Option<fn(LoginOperation, &mut App) -> LoginTask>,
     pub open: fn(&str, &mut App) -> bool,
     pub dismiss: fn(),
+    pub settings: fn(Option<u16>) -> u16,
+    pub chime: fn(),
+    pub storage: fn() -> Option<std::path::PathBuf>,
+    pub document: Option<fn(Document, String, &mut App) -> DocumentTask>,
 }
 
 /// Events arriving on a platform thread. Insets are in logical pixels and
@@ -83,9 +123,20 @@ pub struct Phone {
     address: Entity<TextBoxState>,
     filter: Entity<InputState>,
     account: Option<Arc<Account>>,
+    logins: login::Logins,
     signing_in: Option<SignIn>,
     catalogue: Catalogue,
+    foreground: bool,
+    alerts: alerts::Foreground,
     creation: Option<create::Form>,
+    todo: Option<todo::Notes>,
+    files: files::Browser,
+    preferences: preferences::TerminalPreferences,
+    profiles: Option<profiles::Manager>,
+    health: Option<outpost_client::health::ServerHealth>,
+    waiting: Option<String>,
+    link: Option<String>,
+    draft_active: bool,
     selected: Option<SessionChoice>,
     job: Option<Task<()>>,
     notice: Option<String>,
@@ -103,6 +154,7 @@ pub struct Phone {
     focus: FocusHandle,
     draft: Entity<TextBoxState>,
     drafts: HashMap<String, (String, bool)>,
+    wheel_fraction: f32,
     interrupted_scroll: Option<(Point<Pixels>, std::time::Instant)>,
     tool: Tool,
     inspection: crate::inspection::Inspection,
@@ -139,6 +191,9 @@ impl Phone {
         .detach();
         let mut phone = Self::empty(window, cx);
         phone.platform = Some(platform);
+        let bits = (platform.settings)(None);
+        phone.alerts.activity.preferences = crate::activity::Preferences::load(bits as u8);
+        phone.preferences = preferences::TerminalPreferences::load(bits);
         phone.restore_login(cx);
         phone
     }
@@ -154,15 +209,17 @@ impl Phone {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         cx.observe_window_activation(window, |s, w, cx| {
-            if w.is_window_active() {
+            s.foreground = w.is_window_active();
+            if s.foreground {
+                s.watch_activity(cx);
                 if let Some(live) = &s.live {
                     live.resume();
-                } else if s.page == Page::Sessions && s.job.is_none() {
-                    s.refresh(cx);
                 }
-            } else if let Some(live) = &mut s.live {
-                // A backgrounded phone may not get another paint before suspension.
-                live.blur();
+            } else {
+                s.alerts.pause();
+                if let Some(live) = &mut s.live {
+                    live.blur();
+                }
             }
             cx.notify();
         })
@@ -211,9 +268,20 @@ impl Phone {
             address,
             filter,
             account: None,
+            logins: Default::default(),
             signing_in: None,
             catalogue: Catalogue::default(),
+            foreground: window.is_window_active(),
+            alerts: Default::default(),
             creation: None,
+            todo: None,
+            files: Default::default(),
+            preferences: Default::default(),
+            profiles: None,
+            health: None,
+            waiting: None,
+            link: None,
+            draft_active: false,
             selected: None,
             job: None,
             notice: None,
@@ -235,6 +303,7 @@ impl Phone {
             focus,
             draft,
             drafts: HashMap::new(),
+            wheel_fraction: 0.,
             interrupted_scroll: None,
             tool: Tool::None,
             inspection: Default::default(),
@@ -312,12 +381,29 @@ impl Render for Phone {
             .pb(edges.bottom)
             .text_color(rgb(TEXT))
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
-                if s.tool == Tool::Keys && e.keystroke.key != "escape" {
+                if s.shortcut(&e.keystroke, w, cx) {
+                    cx.stop_propagation();
+                } else if s.tool == Tool::Keys && e.keystroke.key != "escape" {
                     s.send_key(&e.keystroke, cx);
                     cx.stop_propagation();
                 } else if e.keystroke.key == "escape" {
                     if s.tool != Tool::None {
                         s.set_tool(Tool::None, w, cx);
+                    } else if s.page == Page::Welcome && s.account.is_some() {
+                        s.cancel_add_account(w, cx);
+                    } else if s.page == Page::Health {
+                        s.close_health(w, cx);
+                    } else if s.page == Page::Profiles {
+                        s.close_profiles(w, cx);
+                    } else if s.page == Page::Preferences {
+                        s.close_preferences(w, cx);
+                    } else if matches!(s.page, Page::Alerts { .. } | Page::Accounts) {
+                        s.close_settings(w, cx);
+                    } else if matches!(
+                        s.page,
+                        Page::Menu | Page::Switch | Page::Files | Page::Todo | Page::Confirm(_)
+                    ) {
+                        s.close_panel(w, cx);
                     } else if s.page == Page::New {
                         s.cancel_creation(w, cx);
                     } else if s.page == Page::Terminal || s.page == Page::Preview {
@@ -331,7 +417,17 @@ impl Render for Phone {
         match self.page {
             Page::Welcome => root.child(self.welcome(height, cx)),
             Page::Sessions => root.child(self.sessions(cx)),
+            Page::Alerts { .. } => root.child(self.alert_settings(cx)),
+            Page::Accounts => root.child(self.accounts_view(cx)),
+            Page::Health => root.child(self.health_view(cx)),
+            Page::Profiles => root.child(self.profiles_view(cx)),
+            Page::Preferences => root.child(self.terminal_preferences(cx)),
             Page::New => root.child(self.new_session(cx)),
+            Page::Switch => root.child(self.switch_view(cx)),
+            Page::Files => root.child(self.file_view(w, cx)),
+            Page::Menu => root.child(self.session_menu(cx)),
+            Page::Todo => root.child(self.notes_view(cx)),
+            Page::Confirm(action) => root.child(self.confirmation(action, cx)),
             Page::Preview | Page::Terminal => {
                 let action = self
                     .live
@@ -342,10 +438,59 @@ impl Render for Phone {
                     .notice
                     .clone()
                     .or_else(|| self.live.as_ref()?.message.clone());
-                root.bg(rgb(PANEL))
+                root.relative()
+                    .bg(rgb(PANEL))
                     .when(self.tool == Tool::Find, |s| s.child(self.search_bar(cx)))
                     .when(self.tool != Tool::Find && !compact, |s| {
                         s.child(self.header(w.viewport_size().width - edges.left - edges.right, cx))
+                    })
+                    .when_some(self.waiting.clone(), |d, label| {
+                        d.child(
+                            controls::row("deliver", LucideIcon::Send, label)
+                                .bg(rgb(BORDER))
+                                .on_click(cx.listener(|s, _, _, _| {
+                                    if let Some(live) = &s.live {
+                                        live.deliver()
+                                    }
+                                })),
+                        )
+                    })
+                    .when_some(self.link.clone(), |d, url| {
+                        d.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .bg(rgb(BORDER))
+                                .child(
+                                    controls::row(
+                                        "open-link",
+                                        LucideIcon::ExternalLink,
+                                        url.clone(),
+                                    )
+                                    .flex_1()
+                                    .min_w_0()
+                                    .on_click(cx.listener(
+                                        move |s, _, _, cx| {
+                                            if let Some(platform) = s.platform
+                                                && (platform.open)(&url, cx)
+                                            {
+                                                s.link = None;
+                                                cx.notify();
+                                            }
+                                        },
+                                    )),
+                                )
+                                .child(self.button(
+                                    "dismiss-url",
+                                    LucideIcon::X,
+                                    "Dismiss link",
+                                    |s, _, cx| {
+                                        s.link = None;
+                                        cx.notify()
+                                    },
+                                    cx,
+                                )),
+                        )
                     })
                     .when_some(message, |s, msg| s.child(self.banner(msg, cx)))
                     .when(self.screen.ready || action.is_none(), |s| {
@@ -390,6 +535,7 @@ impl Render for Phone {
                             )
                         },
                     )
+                    .children(self.alert_banner(edges.top, edges.left, edges.right, w, cx))
             }
         }
     }

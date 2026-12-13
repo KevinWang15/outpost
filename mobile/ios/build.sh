@@ -17,6 +17,9 @@ export PATH="$(dirname "$rustc"):$PATH"
 if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode.app ]]; then
     export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 fi
+# A shell can export the Command Line Tools macOS SDK. Let rustc select
+# the SDK for each target, including host-side build scripts.
+unset SDKROOT
 xcrun --sdk "$sdk" --show-sdk-path >/dev/null
 export IPHONEOS_DEPLOYMENT_TARGET=15.0
 metadata="$(cargo metadata --no-deps --locked --format-version 1)"

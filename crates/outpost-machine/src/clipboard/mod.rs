@@ -5,6 +5,8 @@
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::run_with_pasteboard;
 #[cfg(windows)]
 mod windows;
 

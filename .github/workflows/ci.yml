@@ -72,6 +72,10 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y xvfb xclip
       - name: Run native Rust clipboard round-trip test
+        if: runner.os != 'macOS'
         env:
           OUTPOST_TEST_SYSTEM_CLIPBOARD: '1'
         run: cargo test -p outpost-machine --locked --test core_integration clipboard -- --nocapture
+      - name: Run cross-process AppKit clipboard round-trip test
+        if: runner.os == 'macOS'
+        run: cargo test -p outpost-machine --locked --test macos_clipboard

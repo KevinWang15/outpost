@@ -53,6 +53,13 @@ fn main() {
         .enable_all()
         .build()
         .expect("build tokio runtime");
+    #[cfg(target_os = "macos")]
+    if matches!(std::env::args().nth(1).as_deref(), Some("serve" | "ssh-wrap")) {
+        return outpost_machine::clipboard::run_with_pasteboard(
+            objc2_app_kit::NSPasteboard::generalPasteboard,
+            || rt.block_on(async_main()),
+        );
+    }
     rt.block_on(async_main());
 }
 

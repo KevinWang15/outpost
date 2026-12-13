@@ -8,6 +8,11 @@ license.workspace = true
 name = "outpost-terminal"
 path = "src/main.rs"
 
+# AppKit needs the process main thread, which libtest reserves for itself.
+[[test]]
+name = "macos_clipboard"
+harness = false
+
 [dependencies]
 anyhow.workspace = true
 base64.workspace = true

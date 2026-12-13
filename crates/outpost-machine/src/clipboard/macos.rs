@@ -6,14 +6,39 @@ use crate::error::{MachineError, MachineResult};
 use crate::inline_images::TerminalImage;
 use crate::state::StateDir;
 use image::ImageFormat;
-use objc2::rc::Retained;
-use objc2::{define_class, msg_send, AllocAnyThread, DefinedClass, ProtocolType};
+use objc2::rc::{autoreleasepool, Retained};
+use objc2::{define_class, msg_send, AllocAnyThread, DefinedClass};
 use objc2_app_kit::{NSPasteboard, NSPasteboardItem, NSPasteboardItemDataProvider};
 use objc2_foundation::{NSArray, NSData, NSDate, NSObject, NSObjectProtocol, NSRunLoop, NSString};
 use std::io::Cursor;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
+use tokio::sync::{mpsc, oneshot};
+
+type PasteJob = Box<dyn FnOnce(&NSPasteboard) + Send>;
+static MAIN_THREAD: OnceLock<mpsc::WeakUnboundedSender<PasteJob>> = OnceLock::new();
+
+/// AppKit delivers cross-process pasteboard requests on the process main thread.
+/// Keep that thread available for clipboard jobs while Tokio drives the PTY and
+/// acknowledges the paste key. With no paste in flight the receiver sleeps.
+pub fn run_with_pasteboard(
+    board: impl Fn() -> Retained<NSPasteboard>,
+    run: impl FnOnce() + Send,
+) {
+    let (tx, mut rx) = mpsc::unbounded_channel::<PasteJob>();
+    MAIN_THREAD.set(tx.downgrade()).expect("pasteboard already started");
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            run();
+            // Drop the only long-lived sender, waking the main thread on shutdown.
+            drop(tx);
+        });
+        while let Some(job) = rx.blocking_recv() {
+            autoreleasepool(|_| job(&board()));
+        }
+    });
+}
 
 struct ProviderIvars {
     png: Vec<u8>,
@@ -82,16 +107,20 @@ impl MacClipboard {
         image: &TerminalImage,
         send_key: Box<dyn FnOnce() -> MachineResult<()> + Send>,
     ) -> MachineResult<bool> {
+        let Some(main) = MAIN_THREAD.get().and_then(|tx| tx.upgrade()) else {
+            // A library host without a main-thread dispatcher can only paste paths.
+            return Ok(false);
+        };
         let _lock = self.state.lock("system-clipboard", Duration::from_secs(0)).await?;
         let img_clone = image.clone();
         let closed = self.closed.clone();
 
-        tokio::task::spawn_blocking(move || {
+        let paste = move |board: &NSPasteboard| {
             let png = ensure_png(&img_clone)?;
             let tiff = encode_tiff_from_png(&png)?;
             let was_read = Arc::new(AtomicBool::new(false));
-            let provider = OutpostImageProvider::new(png.clone(), tiff.clone(), was_read.clone());
-            let item = unsafe { NSPasteboardItem::new() };
+            let provider = OutpostImageProvider::new(png, tiff, was_read.clone());
+            let item = NSPasteboardItem::new();
 
             let png_type = NSString::from_str("public.png");
             let tiff_type = NSString::from_str("public.tiff");
@@ -102,7 +131,6 @@ impl MacClipboard {
                 return Err(MachineError::internal("Could not register macOS clipboard provider."));
             }
 
-            let board = NSPasteboard::generalPasteboard();
             board.clearContents();
             let item_obj: Retained<objc2::runtime::ProtocolObject<dyn objc2_app_kit::NSPasteboardWriting>> =
                 objc2::runtime::ProtocolObject::from_retained(item.clone());
@@ -112,11 +140,12 @@ impl MacClipboard {
             }
             let initial_change = board.changeCount();
 
-            send_key()?;
+            let sent = send_key();
 
             let deadline = Instant::now() + Duration::from_secs(8);
             let run_loop = NSRunLoop::currentRunLoop();
-            while !was_read.load(Ordering::SeqCst)
+            while sent.is_ok()
+                && !was_read.load(Ordering::SeqCst)
                 && !closed.load(Ordering::SeqCst)
                 && board.changeCount() == initial_change
                 && Instant::now() < deadline
@@ -126,15 +155,23 @@ impl MacClipboard {
             }
 
             if board.changeCount() == initial_change {
-                let png_data = NSData::with_bytes(&png);
-                let tiff_data = NSData::with_bytes(&tiff);
+                let png_data = NSData::with_bytes(&provider.ivars().png);
+                let tiff_data = NSData::with_bytes(&provider.ivars().tiff);
                 let _ = item.setData_forType(&png_data, &png_type);
                 let _ = item.setData_forType(&tiff_data, &tiff_type);
             }
+            sent?;
             Ok(was_read.load(Ordering::SeqCst))
-        })
-        .await
-        .map_err(|e| MachineError::internal(e.to_string()))?
+        };
+
+        let (reply, result) = oneshot::channel();
+        let stopped = || MachineError::internal("The clipboard service stopped.");
+        main.send(Box::new(move |board| {
+            let _ = reply.send(paste(board));
+        }))
+        .map_err(|_| stopped())?;
+        drop(main);
+        result.await.map_err(|_| stopped())?
     }
 
     pub fn close(&self) {

@@ -1,6 +1,6 @@
 # Mobile apps roadmap for Android and iOS
 
-**Development roadmap · 13 December 2026**
+**Development roadmap · 14 December 2026**
 
 Open a session on your phone while an agent is working, read its output, answer a question in Chinese, and return to your laptop with the terminal layout intact. The agent keeps running even if the phone loses its connection or the OS closes the app.
 
@@ -53,6 +53,8 @@ Use the [mobile web tests](../tests/browser/mobile) as behavioral references. Ex
 ### 4. Ship a private beta · 6–10 weeks
 
 Extend the current single-account login to account switching. Add [Chat and pending approvals](CHAT.md), image paste, published file downloads and history search. Offer [Agent needs you notifications](MOBILE-NOTIFICATIONS.md) for waiting agents and errors, with a separate option for completed turns. Tapping an alert should open the correct account and session. Refresh status on resume even when notifications are disabled.
+
+**Pilot the optional push relay.** Use one credential per deployment and opt in per phone and login. Start with APNs on iPhone and FCM on Android with Google services. For [mainland China](MOBILE-NOTIFICATIONS.md#mainland-china-pilot), confirm manufacturer eligibility before integrating JPush. Keep the plain APK available. Verify lock-screen delivery on real devices with the app process absent before advertising background alerts.
 
 **Test a complete handoff.** Start work on Desktop, approve a request from a phone, save a published file and find the conversation again after restarting the app. Verify that signing out or revoking access prevents an old notification from reopening the session.
 

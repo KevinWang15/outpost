@@ -9,7 +9,8 @@ use std::net::Ipv4Addr;
 pub const MAX_PROXIES: usize = 32;
 pub const MAX_NO_PROXY_ENTRIES: usize = 64;
 pub const DEFAULT_NO_PROXY: [&str; 3] = ["localhost", "127.0.0.1", "::1"];
-pub const PROXY_TEST_URL: &str = "http://captive.apple.com/hotspot-detect.html";
+// HTTPS makes reqwest open a CONNECT tunnel through the session listener.
+pub const PROXY_TEST_URL: &str = "https://captive.apple.com/hotspot-detect.html";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]

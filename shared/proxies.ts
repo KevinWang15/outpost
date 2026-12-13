@@ -60,7 +60,7 @@ export const proxyInputSchema = Type.Object(
 export type ProxyInput = Static<typeof proxyInputSchema>
 
 /** The page a proxy test fetches, as a coding tool would through its session proxy. */
-export const proxyTestUrl = 'http://captive.apple.com/hotspot-detect.html'
+export const proxyTestUrl = 'https://captive.apple.com/hotspot-detect.html'
 
 /** A test that reached the page: in how long, and whether No proxy sent it direct. */
 export interface ProxyTestResult {

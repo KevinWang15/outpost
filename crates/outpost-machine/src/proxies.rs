@@ -171,3 +171,45 @@ pub async fn test_proxy(
     listener.close();
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use outpost_protocol::proxy::ProxyType;
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn default_proxy_test_opens_a_connect_tunnel() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = StateDir::from_path(tmp.path().join(".outpost"));
+        let upstream = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let proxy = Proxy {
+            id: "a".repeat(32),
+            name: "Test".into(),
+            kind: ProxyType::Http,
+            host: "127.0.0.1".into(),
+            port: upstream.local_addr().unwrap().port(),
+            username: None,
+            password: None,
+            tls: false,
+            skip_tls_verify: false,
+            no_proxy: vec![],
+        };
+        MachineDb::open(&state).unwrap().upsert_proxy(&proxy).unwrap();
+
+        // Stop at the upstream handshake so the test never needs to contact Apple.
+        let handshake = async {
+            let (stream, _) = upstream.accept().await.unwrap();
+            let mut line = String::new();
+            BufReader::new(stream).read_line(&mut line).await.unwrap();
+            line
+        };
+        tokio::select! {
+            line = handshake => assert_eq!(line, "CONNECT captive.apple.com:443 HTTP/1.1\r\n"),
+            result = test_proxy(&state, &proxy.id, None) => {
+                panic!("Proxy test finished before opening a tunnel: {result:?}");
+            }
+        }
+    }
+}

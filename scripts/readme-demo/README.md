@@ -13,7 +13,7 @@ npx playwright install chromium
 npm run docs:demo
 ```
 
-The command writes seventeen looping GIFs to `docs/images/`. The README and the in-app guide share some of them; `desktop-agents`, `desktop-history`, `desktop-files`, `desktop-upload`, `desktop-todo`, `desktop-delegate`, `proxy`, `providers`, and `phone` appear in the README, and `desktop-find`, `shared-files`, and `activity` only in the guide. Leave loopback ports 3128, 4197, and 4198 free. The proxy scene runs a stand-in proxy on 3128 that answers Outpost's proxy test itself. To use an installed Google Chrome instead of Playwright Chromium, set `OUTPOST_DEMO_BROWSER=chrome`.
+The command writes seventeen looping GIFs to `docs/images/`. The README and the in-app guide share some of them; `desktop-agents`, `desktop-history`, `desktop-files`, `desktop-upload`, `desktop-todo`, `desktop-delegate`, `proxy`, `providers`, and `phone` appear in the README, and `desktop-find`, `shared-files`, and `activity` only in the guide. Leave loopback ports 4197 and 4198 free. The proxy scene uses a simulated test response so it can run offline. To use an installed Google Chrome instead of Playwright Chromium, set `OUTPOST_DEMO_BROWSER=chrome`.
 
 ## Update one section
 

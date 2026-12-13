@@ -1,6 +1,6 @@
-import { createServer, type Server } from 'node:net'
 import { userInfo } from 'node:os'
 import { devices, type Page, type WebSocketRoute } from '@playwright/test'
+import { proxyTestUrl, type ProxyTestResult } from '../../shared/proxies'
 import { test, expect } from '../../tests/browser/fixtures'
 import { restoreEmptyTerminal } from '../../tests/browser/terminal-fixture'
 import { record } from './record'
@@ -182,60 +182,43 @@ test('activity', async ({ page }, info) => {
   })
 })
 
-// A proxy on this computer, like a corporate proxy client at localhost:3128. It
-// answers Outpost's test page itself, so recording needs no internet.
-async function localProxy(): Promise<Server> {
-  const proxy = createServer(client => {
-    client.once('data', data => {
-      const target = data.toString().split(' ')[1] ?? ''
-      if (!target.startsWith('captive.apple.com:')) return client.end('HTTP/1.1 403 Forbidden\r\n\r\n')
-      client.write('HTTP/1.1 200 Connection established\r\n\r\n')
-      const body = '<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>'
-      client.once('data', () => client.end(`HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\n\r\n${body}`))
-    })
-  })
-  await new Promise<void>((resolve, reject) => proxy.once('error', reject).listen(3128, '127.0.0.1', resolve))
-  return proxy
-}
-
 test('proxy', async ({ page }, info) => {
-  const proxy = await localProxy()
-  try {
-    await page.setViewportSize({ width: 1320, height: 740 })
-    await workspace(page, ['API review'])
-    const panel = page.getByRole('region', { name: 'Proxies' })
-    await record(page, info, async (click, point) => {
-      await click(panel.getByRole('button', { name: 'Add proxy' }))
-      const dialog = page.getByRole('dialog', { name: 'Add a proxy' })
-      const field = async (label: string, value: string) => {
-        const input = dialog.getByLabel(label, { exact: true })
-        await click(input)
-        await input.fill('')
-        await input.pressSequentially(value, { delay: 40 })
-      }
-      await field('Name', 'Office')
-      await field('Host', 'localhost')
-      await field('Port', '3128')
-      await click(dialog.getByRole('button', { name: 'Add proxy' }))
-      await expect(panel).toContainText('http://localhost:3128')
-      await click(panel.getByRole('button', { name: 'Test' }))
-      await expect(page.getByText(/Reached captive\.apple\.com through Office/)).toBeVisible()
-      await page.waitForTimeout(900)
-      await click(page.getByRole('button', { name: 'New session' }).first())
-      const create = page.getByRole('dialog', { name: 'New session' })
-      const name = create.getByLabel('Name', { exact: true })
-      await click(name)
-      await name.pressSequentially('Upgrade dependencies', { delay: 35 })
-      // Choose from the list without opening it: a headless browser draws an
-      // open list detached from its field.
-      const choice = create.getByLabel('Proxy')
-      await point(choice)
-      await choice.selectOption({ label: 'Office' })
-      await expect(create).toContainText('reaches the network through this proxy')
-    })
-  } finally {
-    proxy.close()
-  }
+  // Keep the recording offline without serving a fake TLS certificate for Apple.
+  await page.route('**/api/targets/*/proxies/*/test', route =>
+    route.fulfill({ json: { url: proxyTestUrl, milliseconds: 80, direct: false } satisfies ProxyTestResult }),
+  )
+  await page.setViewportSize({ width: 1320, height: 740 })
+  await workspace(page, ['API review'])
+  const panel = page.getByRole('region', { name: 'Proxies' })
+  await record(page, info, async (click, point) => {
+    await click(panel.getByRole('button', { name: 'Add proxy' }))
+    const dialog = page.getByRole('dialog', { name: 'Add a proxy' })
+    const field = async (label: string, value: string) => {
+      const input = dialog.getByLabel(label, { exact: true })
+      await click(input)
+      await input.fill('')
+      await input.pressSequentially(value, { delay: 40 })
+    }
+    await field('Name', 'Office')
+    await field('Host', 'localhost')
+    await field('Port', '3128')
+    await click(dialog.getByRole('button', { name: 'Add proxy' }))
+    await expect(panel).toContainText('http://localhost:3128')
+    await click(panel.getByRole('button', { name: 'Test' }))
+    await expect(page.getByText(/Reached captive\.apple\.com through Office/)).toBeVisible()
+    await page.waitForTimeout(900)
+    await click(page.getByRole('button', { name: 'New session' }).first())
+    const create = page.getByRole('dialog', { name: 'New session' })
+    const name = create.getByLabel('Name', { exact: true })
+    await click(name)
+    await name.pressSequentially('Upgrade dependencies', { delay: 35 })
+    // Choose from the list without opening it: a headless browser draws an
+    // open list detached from its field.
+    const choice = create.getByLabel('Proxy')
+    await point(choice)
+    await choice.selectOption({ label: 'Office' })
+    await expect(create).toContainText('reaches the network through this proxy')
+  })
 })
 
 test('providers', async ({ page }, info) => {

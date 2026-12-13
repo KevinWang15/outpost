@@ -1583,7 +1583,7 @@ async fn manage_proxies_on_one_server_account() {
                     Reply::Json(200, json!({ "message": "Reached captive.apple.com through Office in 80 ms" }))
                 }
                 ("POST", _) => {
-                    let message = "Could not reach captive.apple.com:80 through Home: connect ECONNREFUSED.";
+                    let message = "Could not reach captive.apple.com:443 through Home: connect ECONNREFUSED.";
                     Reply::Json(502, json!({ "message": message }))
                 }
                 _ => Reply::Empty(404),

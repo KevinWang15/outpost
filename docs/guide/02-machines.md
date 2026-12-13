@@ -39,7 +39,7 @@ The **Proxies** panel on a machine's page holds proxies for that machine's sessi
 
 - **Add proxy** asks for a name, the type (**HTTP (CONNECT)** or **SOCKS5**), host, port and an optional username and password. An HTTP proxy can be reached over TLS, and **Skip verifying the proxy's certificate** accepts one with a self-signed certificate. **No proxy for** lists hosts, domains (`.example.com`) and IPv4 ranges (`10.0.0.0/8`) that sessions reach directly.
 - Proxies are stored on the machine in `~/.outpost/proxies.json`, readable only by its account. Editing leaves the password field empty: leave it empty to keep the stored password.
-- **Test** checks the proxy the way a session uses it: Outpost opens a session's CONNECT listener on the machine and runs `curl --proxytunnel` with only the proxy variables a coding tool gets, fetching `http://captive.apple.com/hotspot-detect.html`. It passes when the page says Success and reports how long it took. A proxy that shows its own sign-in page fails. The test needs `curl` on the machine.
+- **Test** fetches `https://captive.apple.com/hotspot-detect.html` through the same CONNECT tunnel a session uses. It checks for Apple's Success page and reports how long the request took. If **No proxy for** matches `captive.apple.com`, Outpost reports that it reached the page directly.
 - A proxy that a session uses cannot be removed. Change those sessions first.
 - In Outpost Desktop, choose **Manage proxies** beside the **Proxy** field of New session or Edit session. It manages the proxies of the form's machine, on the server the form uses, and names both. A proxy you add there is chosen when you go back to the form.
 

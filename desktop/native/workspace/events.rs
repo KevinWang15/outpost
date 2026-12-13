@@ -424,6 +424,7 @@ impl Workspace {
                                     p.status.clear();
                                     p.retry_inline_images(cx);
                                 } else {
+                                    p.preparing_image = None;
                                     p.activity.clear();
                                     p.activity_blocked_kind = None;
                                     p.activity_progress = None;

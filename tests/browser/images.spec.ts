@@ -408,3 +408,45 @@ test('an uploaded page and Markdown file preview in the session file viewer', as
   const loaded = page.frames().find(f => f.url().includes('/api/file-views/'))!
   expect(await loaded.evaluate(() => [self.origin, document.querySelector('base')?.target])).toEqual(['null', '_blank'])
 })
+
+test('image quality persists and Auto prepares a smaller copy before the upload limit is checked', async ({ page }) => {
+  const session = await openSession(page)
+  const quality = async () => {
+    await page.locator('.xterm-screen').click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Image paste quality' }).hover()
+  }
+  await quality()
+  await expect(page.getByRole('menuitemradio', { name: 'Auto' })).toBeChecked()
+  await page.getByRole('menuitemradio', { name: 'Original' }).click()
+  await page.reload()
+  await expect(page.getByRole('status', { name: 'Connected', exact: true })).toBeVisible()
+  await quality()
+  await expect(page.getByRole('menuitemradio', { name: 'Original' })).toBeChecked()
+  await page.getByRole('menuitemradio', { name: 'Original' }).click()
+  // Pad a valid PNG past the wire limit. Use the path action to inspect the
+  // machine-side copy without writing to the system pasteboard.
+  await page.evaluate(
+    pixels => {
+      const blob = new Blob([new Uint8Array(pixels), new Uint8Array(16 * 1024 * 1024)], { type: 'image/png' })
+      Object.defineProperty(navigator.clipboard, 'read', {
+        value: async () => [new ClipboardItem({ 'image/png': blob })],
+      })
+    },
+    [...bytes],
+  )
+  const paste = async () => {
+    await page.locator('.xterm-screen').click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Paste image as file path' }).click()
+  }
+  await paste()
+  await expect(page.getByRole('status').filter({ hasText: 'original exceeds' })).toBeVisible()
+  await quality()
+  await page.getByRole('menuitemradio', { name: 'Auto' }).click()
+  await paste()
+  const capture = () => readFile(join(session.rootDir, 'input.bin'), 'utf8').catch(() => '')
+  await expect.poll(capture).toContain('.png')
+  const path = (await capture()).replaceAll('\x1b[200~', '').replaceAll('\x1b[201~', '')
+  const saved = await readFile(path)
+  expect(saved.length).toBeLessThan(65536)
+  expect(saved.subarray(0, 24)).toEqual(bytes.subarray(0, 24))
+})

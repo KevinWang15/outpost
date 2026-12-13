@@ -632,3 +632,62 @@ test('an empty file uploads as one empty chunk', async t => {
   socket.message({ type: 'result', id: commit.id, ok: true, file: { ...storedFile, size: 0 }, path: '/f/empty.txt' })
   assert.equal((await uploaded).path, '/f/empty.txt')
 })
+
+test('image uploads pipeline four ordered writes and paste only after every acknowledgement', async t => {
+  const { client, socket } = setup(t)
+  readyForImages(socket)
+  const bytes = Buffer.alloc(4 * terminalFileChunk + 7, 0xa5)
+  const pasted = client.pasteImage(new File([bytes], 'large.png', { type: 'image/png' }))
+  const writes = () => socket.requests().filter(m => m.type === 'image-write')
+  const ack = (i: number) => socket.message({ type: 'result', id: writes()[i].id, ok: true })
+  const pastes = () => socket.requests().filter(m => m.type === 'image-paste')
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.deepEqual(
+    writes().map(m => m.offset),
+    [0, 65536, 131072, 196608],
+  )
+  assert.ok(client.input('during upload'))
+  ack(2)
+  ack(0)
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.deepEqual(Buffer.concat(writes().map(m => Buffer.from(m.chunk, 'base64'))), bytes)
+  ack(4)
+  ack(1)
+  await settle()
+  assert.equal(pastes().length, 0)
+  ack(3)
+  await settle()
+  assert.equal(pastes().length, 1)
+  socket.message({ type: 'result', id: pastes()[0].id, ok: true })
+  assert.equal(await pasted, 'attachment')
+})
+
+test('a rejected pipelined image chunk stops the upload without pasting', async t => {
+  const { client, socket } = setup(t)
+  readyForImages(socket)
+  const file = new File([Buffer.alloc(5 * terminalFileChunk)], 'large.png', { type: 'image/png' })
+  const pasted = client.pasteImage(file)
+  await new Promise<void>(resolve => setImmediate(resolve))
+  const writes = socket.requests().filter(m => m.type === 'image-write')
+  socket.message({ type: 'result', id: writes[3].id, ok: false, message: 'Invalid image chunk.' })
+  for (const { id } of writes.slice(0, 3)) socket.message({ type: 'result', id, ok: true })
+  await assert.rejects(pasted, /Invalid image chunk/)
+  assert.equal(socket.requests().filter(m => m.type === 'image-write').length, 4)
+  assert.ok(!socket.requests().some(m => m.type === 'image-paste'))
+})
+
+test('reconnecting during image preparation never uploads to another attachment', async t => {
+  const { client, socket } = setup(t)
+  readyForImages(socket)
+  let release!: (file: File) => void
+  const work = new Promise<File>(resolve => {
+    release = resolve
+  })
+  const pending = client.pasteImage(screenshot(), 'attachment', () => work)
+  client.reconnect()
+  const replacement = FakeSocket.instances.at(-1)!
+  readyForImages(replacement)
+  release(screenshot())
+  await assert.rejects(pending)
+  for (const wire of [socket, replacement]) assert.ok(!wire.requests().some(m => m.type === 'image-write'))
+})

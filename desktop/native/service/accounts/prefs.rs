@@ -1,6 +1,7 @@
 //! Terminal preferences: font size, sound, scrollback and the local
 //! shell. Presentation only; credentials, terminal content and drafts are never kept.
 use super::json_store::JsonStore;
+use crate::prefs::ImagePasteQuality;
 use crate::service::{ServiceError, error::Result, types::Scrollback};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -30,6 +31,7 @@ pub enum NotificationLevel {
 pub struct Preferences {
     pub font_size: f64,
     pub sound: bool,
+    pub image_paste_quality: ImagePasteQuality,
     pub notifications: NotificationLevel,
     pub scrollback_lines: u32,
     pub unlimited_scrollback: bool,
@@ -42,6 +44,7 @@ impl Default for Preferences {
         Self {
             font_size: 13.5,
             sound: true,
+            image_paste_quality: ImagePasteQuality::Auto,
             notifications: NotificationLevel::Persistent,
             scrollback_lines: 10_000,
             unlimited_scrollback: false,
@@ -144,6 +147,7 @@ mod tests {
             Preferences {
                 font_size: 15.,
                 sound: false,
+                image_paste_quality: ImagePasteQuality::Auto,
                 notifications: NotificationLevel::Persistent,
                 scrollback_lines: 25000,
                 unlimited_scrollback: true,

@@ -1,8 +1,9 @@
 import type { ImagePasteMode } from '../../shared/terminalFiles'
 import * as ContextMenu from '@radix-ui/react-context-menu'
 import { useEffect, useRef, useState, type ReactElement } from 'react'
-import { Check, ClipboardPaste, Copy, Eraser, ImagePlus, Search, TextSelect } from 'lucide-react'
+import { Check, ChevronRight, ClipboardPaste, Copy, Eraser, ImagePlus, Search, TextSelect } from 'lucide-react'
 import { isApple, isMac } from '../browser'
+import { imageQuality, imageQualities, setImageQuality } from './imagePaste'
 import { clearScreenShortcut } from './shortcuts'
 
 interface Props {
@@ -131,6 +132,32 @@ export default function TerminalContextMenu({ children, connected, actions, cont
           <ContextMenu.Item className="menu-item" disabled={!connected} onSelect={() => actions.pasteImage('path')}>
             <ClipboardPaste size={15} aria-hidden="true" /> Paste image as file path…
           </ContextMenu.Item>
+          <ContextMenu.Sub>
+            <ContextMenu.SubTrigger className="menu-item">
+              <ImagePlus size={15} /> Image paste quality
+              <ChevronRight style={{ marginLeft: 'auto' }} size={15} />
+            </ContextMenu.SubTrigger>
+            <ContextMenu.Portal>
+              <ContextMenu.SubContent
+                aria-label="Image paste quality"
+                className="menu terminal-menu"
+                collisionPadding={8}
+              >
+                <ContextMenu.RadioGroup value={imageQuality()} onValueChange={setImageQuality}>
+                  {Object.entries(imageQualities).map(([value, label]) => (
+                    <ContextMenu.RadioItem key={value} className="menu-item" value={value}>
+                      <span className="terminal-menu-check">
+                        <ContextMenu.ItemIndicator>
+                          <Check size={15} />
+                        </ContextMenu.ItemIndicator>
+                      </span>
+                      {label}
+                    </ContextMenu.RadioItem>
+                  ))}
+                </ContextMenu.RadioGroup>
+              </ContextMenu.SubContent>
+            </ContextMenu.Portal>
+          </ContextMenu.Sub>
           <ContextMenu.Item
             className="menu-item"
             onSelect={() => {

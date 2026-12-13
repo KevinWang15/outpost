@@ -91,7 +91,7 @@ impl Pane {
             }
             return;
         }
-        self.paste_image_or_text(&item, false, is_held, cx);
+        self.paste_image_or_text(item, false, is_held, cx);
     }
 
     pub fn paste_image_path(&mut self, cx: &mut Context<Self>) {
@@ -99,27 +99,44 @@ impl Pane {
             return;
         }
         let item = cx.read_from_clipboard().unwrap_or(ClipboardItem { entries: Vec::new() });
-        self.paste_image_or_text(&item, true, false, cx);
+        self.paste_image_or_text(item, true, false, cx);
     }
 
     fn paste_image_or_text(
         &mut self,
-        item: &ClipboardItem,
+        mut item: ClipboardItem,
         as_path: bool,
         is_held: bool,
         cx: &mut Context<Self>,
     ) {
-        match crate::clipboard_image::read(item) {
-            Ok(Some((mime, bytes))) => {
+        match crate::clipboard_image::capture(&mut item) {
+            Ok(Some(source)) => {
                 if is_held {
                     return;
                 }
-                if self.server.is_some() {
-                    cx.emit(PaneNotice::sticky("Uploading image…"));
-                    self.send_image(bytes.into_owned(), mime.to_owned(), as_path);
-                } else {
-                    self.start_ssh_image_paste(mime, bytes.into_owned(), as_path, cx);
+                if self.preparing_image.is_some() || self.ssh_bridge.has_transfer() {
+                    return cx.emit(PasteError("Wait for the previous image to finish.".into()));
                 }
+                if self.connection != super::ConnectionState::Connected {
+                    return cx.emit(PasteError("Connect the terminal before attaching an image.".into()));
+                }
+                let quality = self.image_paste_quality;
+                let remote = !self.server.as_deref().is_some_and(crate::service::accounts::is_local_server_origin);
+                if !source.needs_worker() {
+                    return self.finish_image(source.prepare(quality, remote), as_path, cx);
+                }
+                let ssh_session = self.ssh_bridge.session().map(str::to_owned);
+                let work = cx.background_spawn(async move { source.prepare(quality, remote) });
+                self.preparing_image = Some(cx.spawn(async move |pane, cx| {
+                    let result = work.await;
+                    let _ = pane.update(cx, |pane, cx| {
+                        pane.preparing_image = None;
+                        if pane.ssh_bridge.session() != ssh_session.as_deref() {
+                            return cx.emit(PasteError("The SSH session changed during image paste.".into()));
+                        }
+                        pane.finish_image(result, as_path, cx);
+                    });
+                }));
             }
             Ok(None) if as_path => cx.emit(PasteError("Copy an image first.".into())),
             Ok(None) => {
@@ -127,6 +144,22 @@ impl Pane {
                     self.paste(text, cx);
                 }
             }
+            Err(error) => cx.emit(PasteError(error.to_string())),
+        }
+    }
+
+    fn finish_image(
+        &mut self,
+        result: anyhow::Result<(&'static str, Vec<u8>)>,
+        as_path: bool,
+        cx: &mut Context<Self>,
+    ) {
+        match result {
+            Ok((mime, bytes)) if self.server.is_some() => {
+                cx.emit(PaneNotice::sticky("Uploading image…"));
+                self.send_image(bytes, mime.to_owned(), as_path);
+            }
+            Ok((mime, bytes)) => self.start_ssh_image_paste(mime, bytes, as_path, cx),
             Err(error) => cx.emit(PasteError(error.to_string())),
         }
     }

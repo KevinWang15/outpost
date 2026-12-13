@@ -54,6 +54,7 @@ impl PaneHost for Host {
 struct Script {
     expire_first: bool,
     interrupt_first_read: bool,
+    hold_image_writes: bool,
 }
 
 #[derive(Default)]
@@ -227,6 +228,7 @@ async fn serve(listener: TcpListener, script: Script, state: Arc<Mutex<ServerSta
                             stored["source"] = "uploaded".into();
                             Some(ok(json!({"file": stored, "path": format!("/uploads/{name}")})))
                         }
+                        "image-write" if script.hold_image_writes => None,
                         "image-write" | "file-write" | "file-remove" | "file-cancel" | "paste" | "send"
                         | "clear" | "ping" => Some(ok(json!({}))),
                         _ => None,
@@ -628,6 +630,30 @@ async fn a_pasted_image_is_uploaded_then_pasted() {
         .unwrap()
         .unwrap_err();
     assert_eq!(refused.message, "Only PNG, JPEG, GIF, and WebP images can be pasted.");
+}
+
+#[tokio::test]
+async fn image_upload_pipelines_four_chunks_and_waits_for_all_replies() {
+    let mut h = Harness::new(Script { hold_image_writes: true, ..Default::default() }).await;
+    let pane = h.open().await;
+    let upload = h.image(pane, vec![0; 4 * 65536 + 1], "image/png", "attachment");
+    for count in [4, 5] {
+        tokio::time::timeout(WAIT, async {
+            while h.sent("image-write").len() < count {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.unwrap();
+        h.sync(pane, &format!("typing-{count}")).await;
+        let writes = h.sent("image-write");
+        assert_eq!(writes.len(), count);
+        assert!(h.sent("image-paste").is_empty());
+        for i in if count == 4 { vec![2, 0] } else { vec![1, 4, 3] } {
+            assert_eq!(writes[i]["offset"], i * 65536);
+            h.push(json!({"type":"result", "id":writes[i]["id"], "ok":true}));
+        }
+    }
+    tokio::time::timeout(WAIT, upload).await.unwrap().unwrap().unwrap();
+    assert_eq!(h.sent("image-paste").len(), 1);
 }
 
 #[tokio::test]

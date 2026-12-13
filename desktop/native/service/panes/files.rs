@@ -466,12 +466,21 @@ pub async fn paste_image(
     }
     let transfer = uuid();
     let guard = Some(Guard { attempt, error: "The terminal changed during image upload." });
+    // Requests enter the socket in offset order. Keep a bounded window open,
+    // and wait for every acknowledgement before sending the paste key.
+    let mut pending = FuturesOrdered::new();
     for (offset, length) in chunks(bytes.len() as u64) {
         abort.check()?;
         let chunk = &bytes[offset as usize..offset as usize + length];
         let message = json!({ "type": "image-write", "transfer": transfer, "mime": mime, "size": bytes.len(),
             "offset": offset, "chunk": STANDARD.encode(chunk) });
-        link.request(message, guard, REQUEST_TIMEOUT).await?.check("Image upload failed.")?;
+        pending.push_back(link.request(message, guard, REQUEST_TIMEOUT));
+        if pending.len() >= UPLOAD_WINDOW {
+            pending.next().await.expect("a chunk in flight")?.check("Image upload failed.")?;
+        }
+    }
+    while let Some(reply) = pending.next().await {
+        reply?.check("Image upload failed.")?;
     }
     abort.check()?;
     let guard =

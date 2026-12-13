@@ -694,7 +694,7 @@ async fn quitting_while_a_login_saves_finishes_it_and_queued_preference_writes()
     for font_size in [12, 14, 16, 18] {
         h.send(json!({
             "op": "prefs", "fontSize": font_size, "sound": false, "localShell": null,
-            "scrollbackLines": 25000, "unlimitedScrollback": true,
+            "scrollbackLines": 25000, "unlimitedScrollback": true, "imagePasteQuality": "bandwidth",
         }));
     }
     h.quit().await;
@@ -702,6 +702,7 @@ async fn quitting_while_a_login_saves_finishes_it_and_queued_preference_writes()
     let prefs = read(&dir.path().join("preferences.json"));
     assert_eq!(prefs["fontSize"].as_f64(), Some(18.));
     assert_eq!(prefs["sound"], false);
+    assert_eq!(prefs["imagePasteQuality"], "bandwidth");
     assert_eq!(prefs["scrollbackLines"], 25000);
     assert_eq!(prefs["unlimitedScrollback"], true);
     assert_eq!(prefs["localShell"], Value::Null);

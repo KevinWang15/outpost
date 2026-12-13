@@ -2,6 +2,15 @@ use crate::terminal::{DEFAULT_HISTORY, MAX_HISTORY};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ImagePasteQuality {
+    #[default]
+    Auto,
+    Original,
+    Bandwidth,
+}
+
 pub const DEFAULT_FONT_SIZE: f32 = 13.5;
 pub const MIN_FONT_SIZE: f32 = 10.0;
 pub const MAX_FONT_SIZE: f32 = 28.0;
@@ -55,6 +64,7 @@ pub struct ShellProfile {
 pub struct Preferences {
     pub font_size: f32,
     pub sound: bool,
+    pub image_paste_quality: ImagePasteQuality,
     pub notifications: NotificationLevel,
     pub local_shell: Option<String>,
     pub scrollback_lines: usize,
@@ -67,6 +77,7 @@ impl Default for Preferences {
         Self {
             font_size: DEFAULT_FONT_SIZE,
             sound: true,
+            image_paste_quality: ImagePasteQuality::Auto,
             notifications: NotificationLevel::Persistent,
             local_shell: None,
             scrollback_lines: DEFAULT_HISTORY,
@@ -83,6 +94,8 @@ struct WirePreferences {
     font_size: Option<f32>,
     #[serde(default)]
     sound: Option<bool>,
+    #[serde(default)]
+    image_paste_quality: ImagePasteQuality,
     #[serde(default)]
     notifications: Option<NotificationLevel>,
     #[serde(default)]
@@ -106,6 +119,7 @@ impl Preferences {
                 .filter(|v| v.is_finite())
                 .map_or(DEFAULT_FONT_SIZE, |v| v.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE)),
             sound: wire.sound.unwrap_or(true),
+            image_paste_quality: wire.image_paste_quality,
             notifications: wire.notifications.unwrap_or_default(),
             local_shell: wire.local_shell.filter(|s| !s.is_empty()),
             scrollback_lines: wire
@@ -121,6 +135,7 @@ impl Preferences {
             "op": "prefs",
             "fontSize": self.font_size,
             "sound": self.sound,
+            "imagePasteQuality": self.image_paste_quality,
             "notifications": self.notifications,
             "localShell": self.local_shell,
             "scrollbackLines": self.scrollback_lines,
@@ -146,6 +161,7 @@ impl Preferences {
             "event": "prefs",
             "fontSize": self.font_size,
             "sound": self.sound,
+            "imagePasteQuality": self.image_paste_quality,
             "notifications": self.notifications,
             "localShell": self.local_shell,
             "scrollbackLines": self.scrollback_lines,
@@ -173,6 +189,7 @@ impl Preferences {
     pub fn is_custom(&self) -> bool {
         (self.font_size - DEFAULT_FONT_SIZE).abs() > 0.01
             || !self.sound
+            || self.image_paste_quality != ImagePasteQuality::Auto
             || self.notifications != NotificationLevel::Persistent
             || self.unlimited_scrollback
             || self.scrollback_lines != DEFAULT_HISTORY
@@ -181,6 +198,7 @@ impl Preferences {
     pub fn reset_terminal_defaults(&mut self) {
         self.font_size = DEFAULT_FONT_SIZE;
         self.sound = true;
+        self.image_paste_quality = ImagePasteQuality::Auto;
         self.notifications = NotificationLevel::Persistent;
         self.scrollback_lines = DEFAULT_HISTORY;
         self.unlimited_scrollback = false;

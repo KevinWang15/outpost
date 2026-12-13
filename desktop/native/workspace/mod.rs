@@ -801,6 +801,7 @@ impl Workspace {
         let history = self.prefs.history();
         p.update(cx, |p, _| {
             p.sound = sound;
+            p.image_paste_quality = self.prefs.image_paste_quality;
             p.set_scrollback(history);
         });
         self.watch(id, &p, w, cx);
@@ -1622,6 +1623,7 @@ impl Workspace {
                 p.set_scrollback(history);
                 p.font_size = font_size;
                 p.sound = sound;
+                p.image_paste_quality = self.prefs.image_paste_quality;
                 cx.notify()
             })
         }

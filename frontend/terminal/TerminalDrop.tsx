@@ -4,7 +4,7 @@
 // dropped file lives on this computer, so there is no path of its own to paste.
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { ImagePlus, Upload, X } from 'lucide-react'
-import { imageProblem } from '../../shared/images'
+import { pasteProblem } from './imagePaste'
 import { uploadProblem, type UploadProgress } from '../../shared/terminal/uploads'
 import { fileSize } from '../files/sessionFiles'
 import type { DroppedFiles } from './clipboard'
@@ -41,7 +41,7 @@ export function DropMenu({
   const count = drop.files.length + drop.folders.length
   const where = machine ?? 'the machine'
   const reason = blocked(drop, connected, uploading)
-  const image = count === 1 && drop.files.length === 1 && !imageProblem(drop.files[0]) ? drop.files[0] : null
+  const image = count === 1 && drop.files.length === 1 && !pasteProblem(drop.files[0]) ? drop.files[0] : null
   const total = drop.files.reduce((sum, file) => sum + file.size, 0)
   return (
     <DropdownMenu.Root open modal={false} onOpenChange={open => !open && onClose()}>

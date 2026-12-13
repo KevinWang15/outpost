@@ -60,6 +60,8 @@ enum Command {
         sound: bool,
         #[serde(default)]
         notifications: NotificationLevel,
+        #[serde(default)]
+        image_paste_quality: crate::prefs::ImagePasteQuality,
         scrollback_lines: f64,
         unlimited_scrollback: bool,
         local_shell: Option<String>,
@@ -285,11 +287,11 @@ impl Accounts {
             }
             Command::Reopen { session, slot, window } => self.reopen(&session, slot, window).await?,
             Command::OpenSession(request) => self.open_session(request).await?,
-            Command::Prefs { font_size, sound, notifications, scrollback_lines: lines, unlimited_scrollback, local_shell } => {
+            Command::Prefs { font_size, sound, notifications, image_paste_quality, scrollback_lines: lines, unlimited_scrollback, local_shell } => {
                 let scrollback_lines =
                     scrollback_lines(lines).ok_or_else(|| ServiceError::new("Invalid terminal preferences."))?;
                 let prefs =
-                    Preferences { font_size, sound, notifications, scrollback_lines, unlimited_scrollback, local_shell };
+                    Preferences { font_size, sound, notifications, image_paste_quality, scrollback_lines, unlimited_scrollback, local_shell };
                 self.prefs.set(prefs).await?;
                 self.panes().set_scrollback(self.prefs.scrollback());
                 self.emit_prefs();

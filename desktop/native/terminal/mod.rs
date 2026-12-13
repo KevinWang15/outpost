@@ -150,6 +150,8 @@ pub struct Pane {
     pub sending: bool,
     pub restoring: bool,
     pub sound: bool,
+    pub image_paste_quality: crate::prefs::ImagePasteQuality,
+    pub preparing_image: Option<Task<()>>,
     pub server: Option<String>,
     /// Dropped files on their way to this session's machine.
     pub upload: Option<UploadProgress>,
@@ -368,6 +370,7 @@ impl Pane {
         );
         pane.update(cx, |next, _| {
             next.sound = self.sound;
+            next.image_paste_quality = self.image_paste_quality;
             next.set_scrollback(self.scrollback);
         });
         Ok(pane)
@@ -439,6 +442,8 @@ impl Pane {
             sending: false,
             restoring: false,
             sound: true,
+            image_paste_quality: Default::default(),
+            preparing_image: None,
             server: None,
             upload: None,
             session_key: None,
@@ -522,6 +527,7 @@ impl Pane {
         }
         // Reset transient pane state to match a freshly opened remote pane,
         // and resync measured size + focus before the service mints a fresh launch.
+        self.preparing_image = None;
         self.connection = ConnectionState::Connecting;
         self.restoring = true;
         self.status = "Connecting…".into();

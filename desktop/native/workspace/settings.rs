@@ -1,5 +1,5 @@
 use super::*;
-use crate::prefs::{DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE};
+use crate::prefs::{ImagePasteQuality, DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE};
 
 const FONT_STEP: f32 = 0.5;
 const SCROLLBACK_PRESETS: [usize; 4] = [5_000, 10_000, 50_000, 100_000];
@@ -623,7 +623,32 @@ impl Workspace {
             );
         }
 
-        let shell_and_history_card = settings_card()
+        let (selected, description) = match self.prefs.image_paste_quality {
+            ImagePasteQuality::Auto => ("auto", "Keep screenshots lossless when possible and shrink oversized images."),
+            ImagePasteQuality::Original => ("original", "Keep original quality. Images over 16 MiB cannot be pasted."),
+            ImagePasteQuality::Bandwidth => ("bandwidth", "Compress large images to reduce upload time on slower connections."),
+        };
+        let quality = segmented_control("settings-image-paste-quality", selected)
+            .size(ComponentSize::Sm)
+            .item(SegmentedItem::new("auto", "Auto"))
+            .item(SegmentedItem::new("original", "Original"))
+            .item(SegmentedItem::new("bandwidth", "Optimized for bandwidth"))
+            .on_change(cx.listener(|s, value: &SharedString, _, cx| {
+                s.prefs.image_paste_quality = match value.as_ref() {
+                    "original" => ImagePasteQuality::Original,
+                    "bandwidth" => ImagePasteQuality::Bandwidth,
+                    _ => ImagePasteQuality::Auto,
+                };
+                s.message.clear();
+                s.settings(cx);
+            }));
+        let terminal_card = settings_card()
+            .child(
+                col().p(px(16.)).gap(px(12.)).items_start()
+                    .child(setting_copy("Image paste quality", description))
+                    .child(quality),
+            )
+            .child(card_divider())
             .when(!profiles.is_empty(), |c| {
                 c.child(
                     col()
@@ -872,9 +897,9 @@ impl Workspace {
             .child(appearance_card)
             .child(settings_section_header(
                 LucideIcon::Terminal,
-                "SHELL & SCROLLBACK",
+                "TERMINAL",
             ))
-            .child(shell_and_history_card)
+            .child(terminal_card)
             .child(settings_section_header(
                 LucideIcon::Keyboard,
                 "KEYBOARD SHORTCUTS",

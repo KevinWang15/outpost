@@ -1017,9 +1017,11 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         ws.update(cx, |s, cx| {
             s.show(Page::Settings, w, cx);
             s.prefs.unlimited_scrollback = true;
+            s.prefs.image_paste_quality = crate::prefs::ImagePasteQuality::Bandwidth;
             s.settings(cx);
             let pane = s.active().unwrap();
             pane.update(cx, |p, cx| {
+                assert_eq!(p.image_paste_quality, crate::prefs::ImagePasteQuality::Bandwidth);
                 p.reset(40, 8);
                 p.feed(b"FIRST-RETAINED-ROW\r\n", cx);
                 p.feed(&b"row\r\n".repeat(25_000), cx);
@@ -1049,6 +1051,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
                 );
             });
             s.reset_terminal_settings(cx);
+            assert_eq!(pane.read(cx).image_paste_quality, crate::prefs::ImagePasteQuality::Auto);
             assert!(!s.prefs.is_custom());
             assert_eq!(s.prefs.history(), crate::terminal::DEFAULT_HISTORY);
         })
@@ -1810,6 +1813,24 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         );
     }
     assert!(commands.try_recv().is_err());
+
+    // Larger images go through the background encoder before the bridge sees them.
+    test.update_window(remote_window.into(), |root, _, cx| {
+        let mut large = screenshot.to_vec();
+        large.resize(2 << 20, 0);
+        let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, large);
+        cx.write_to_clipboard(ClipboardItem::new_image(&image));
+        let pane = root.downcast::<Workspace>().unwrap().read(cx).active().unwrap();
+        pane.update(cx, |p, cx| p.paste_image_path(cx));
+        assert!(commands.try_recv().is_err());
+    })?;
+    test.run_until_parked();
+    let compressed = commands.try_recv()?;
+    assert_eq!(compressed["op"], "image");
+    assert_eq!(compressed["mode"], "path");
+    assert_eq!(compressed["mime"], "image/webp");
+    let bytes = STANDARD.decode(compressed["data"].as_str().unwrap())?;
+    assert_eq!(image::load_from_memory(&bytes)?.to_rgba8(), image::load_from_memory(screenshot)?.to_rgba8());
 
     // Exercise clipboard copy/paste shortcuts, bracketed paste normalization,
     // left-to-right & right-to-left copy-on-select, and right-click context menu in mouse mode.

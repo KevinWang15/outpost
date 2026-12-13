@@ -640,11 +640,16 @@ export class TerminalSocket {
     if (problem) throw new Error(problem)
     const transfer = crypto.randomUUID()
     const socket = this.socket
+    const pending: Promise<void>[] = []
+    let failed: Error | undefined
     for (let offset = 0; offset < file.size; offset += terminalFileChunk) {
       const bytes = new Uint8Array(await file.slice(offset, offset + terminalFileChunk).arrayBuffer())
       signal.throwIfAborted()
+      if (failed) throw failed
       if (!socket || this.socket !== socket) throw new Error('The terminal changed during image upload.')
-      const reply = await this.request({
+      // Send in offset order. Handle errors immediately, even when a later
+      // chunk is rejected before the oldest one has been acknowledged.
+      const reply = this.request({
         type: 'image-write',
         id: crypto.randomUUID(),
         transfer,
@@ -652,9 +657,19 @@ export class TerminalSocket {
         size: file.size,
         offset,
         chunk: base64(bytes),
-      })
-      if (!reply.ok) throw new Error(reply.message || 'Image upload failed.')
+      }).then(
+        result => {
+          if (!result.ok) failed ??= new Error(result.message || 'Image upload failed.')
+        },
+        (error: Error) => {
+          failed ??= error
+        },
+      )
+      pending.push(reply)
+      if (pending.length >= uploadWindow) await pending.shift()
     }
+    await Promise.all(pending)
+    if (failed) throw failed
     return transfer
   }
 
@@ -712,7 +727,11 @@ export class TerminalSocket {
   }
 
   /** Upload independently of interactive input, then paste into this attachment only. */
-  async pasteImage(file: File, mode: ImagePasteMode = 'attachment'): Promise<ImagePasteMode> {
+  async pasteImage(
+    file: File,
+    mode: ImagePasteMode = 'attachment',
+    prepare?: (file: File, signal: AbortSignal) => Promise<File>,
+  ): Promise<ImagePasteMode> {
     if (!this.connected) throw new Error('Connect the terminal before attaching an image.')
     if (this.upload) throw new Error('Wait for the previous image to finish.')
     const socket = this.socket
@@ -723,6 +742,11 @@ export class TerminalSocket {
       150_000,
     )
     try {
+      if (prepare) {
+        file = await prepare(file, controller.signal)
+        controller.signal.throwIfAborted()
+        if (!this.connected || this.socket !== socket) throw new Error('The terminal changed during image upload.')
+      }
       const transfer = await this.uploadOnSocket(file, controller.signal)
       controller.signal.throwIfAborted()
       if (!this.connected || this.socket !== socket)

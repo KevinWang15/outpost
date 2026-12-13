@@ -317,6 +317,7 @@ impl Workspace {
         let history = self.prefs.history();
         p.update(cx, |p, _| {
             p.sound = sound;
+            p.image_paste_quality = self.prefs.image_paste_quality;
             p.set_scrollback(history);
         });
         self.watch(id, &p, w, cx);

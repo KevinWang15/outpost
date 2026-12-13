@@ -4,7 +4,7 @@ import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { attachInlineImages } from './inlineImages'
 import type { ViewedImage } from '../files/ImageViewer'
-import { imageProblem } from '../../shared/images'
+import { pasteProblem, prepareImage } from './imagePaste'
 import { OPEN_SESSION_OSC, parseOpenSessionOscData } from '../../shared/openSessionSignal'
 import { pagePaths } from '../../shared/pages'
 import { browserUrl } from '../../shared/signals'
@@ -320,12 +320,12 @@ export class TerminalSession {
     if (this.disposed) return
     if (this.imageBusy) return this.notice('An image is already being attached. Please wait.', true)
     if (!this.connection.connected) return this.notice('Connect the terminal before attaching an image.')
-    const problem = imageProblem(file)
+    const problem = pasteProblem(file)
     if (problem) return this.notice(problem)
     this.imageBusy = true
     this.notice('Uploading image…', true)
     try {
-      const pasted = await this.connection.pasteImage(file, mode)
+      const pasted = await this.connection.pasteImage(file, mode, prepareImage)
       this.notice(pasted === 'path' ? 'Image path pasted' : 'Image attached')
     } catch (error) {
       this.notice((error as Error).message)

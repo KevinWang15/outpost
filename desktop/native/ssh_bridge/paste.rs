@@ -39,6 +39,10 @@ pub struct SshBridgePane {
 }
 
 impl SshBridgePane {
+    pub fn session(&self) -> Option<&str> {
+        self.session_nonce.as_deref()
+    }
+
     pub fn is_active(&self) -> bool {
         self.session_nonce.is_some()
     }

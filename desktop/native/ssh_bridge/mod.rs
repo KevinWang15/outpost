@@ -497,6 +497,7 @@ pub fn build_local_command(shell: &str, args: &[String], dir: &Path) -> CommandB
     let local_command = || {
         let mut command = CommandBuilder::new(shell);
         command.cwd(dir);
+        command.env_remove("NO_COLOR");
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
         // Codex selects direct PNG graphics when a Kitty window is advertised.

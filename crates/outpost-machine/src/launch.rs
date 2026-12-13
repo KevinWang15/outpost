@@ -469,6 +469,18 @@ where
     )))
 }
 
+/// A non-interactive launcher may disable colors for its own output. Only an
+/// explicit session setting should disable them in an Outpost terminal.
+pub(crate) fn configure_terminal_colors(
+    env: &mut BTreeMap<String, String>,
+    explicit_no_color: bool,
+) {
+    env.insert("COLORTERM".into(), "truecolor".into());
+    if !explicit_no_color {
+        env.remove("NO_COLOR");
+    }
+}
+
 pub async fn start_terminal(
     state: &StateDir,
     session: &StoredSession,
@@ -520,7 +532,7 @@ pub async fn start_terminal(
         }
     }
     env.insert("TERM".into(), "xterm-256color".into());
-    env.insert("COLORTERM".into(), "truecolor".into());
+    configure_terminal_colors(&mut env, session.config.launch.env.contains_key("NO_COLOR"));
 
     #[cfg(unix)]
     let command = {
@@ -680,4 +692,21 @@ pub async fn start_chat(state: &StateDir, session: &StoredSession) -> MachineRes
         "The chat could not start",
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terminal_drops_inherited_no_color_but_keeps_session_opt_out() {
+        let mut env = BTreeMap::from([("NO_COLOR".into(), "1".into())]);
+        configure_terminal_colors(&mut env, false);
+        assert!(!env.contains_key("NO_COLOR"));
+        assert_eq!(env["COLORTERM"], "truecolor");
+
+        env.insert("NO_COLOR".into(), "1".into());
+        configure_terminal_colors(&mut env, true);
+        assert_eq!(env["NO_COLOR"], "1");
+    }
 }

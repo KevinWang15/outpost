@@ -255,7 +255,7 @@ pub async fn prepare_ssh_wrap_launch(
     env.insert("PATH".into(), clean_path.to_owned());
     env.insert("OUTPOST_SSH_WRAP_ACTIVE".into(), adapter.id().as_str().to_owned());
     env.entry("TERM".into()).or_insert_with(|| "xterm-256color".into());
-    env.insert("COLORTERM".into(), "truecolor".into());
+    crate::launch::configure_terminal_colors(&mut env, false);
 
     let mut argv = user_args.to_vec();
     if enrolled {
@@ -315,6 +315,7 @@ pub fn run_ssh_shell(state: &StateDir, initial_cwd: &Path) -> MachineResult<i32>
     }
 
     install_ssh_helpers(state)?;
+    env.remove("NO_COLOR");
     let init_dir = ssh_init_dir(state);
     let bin_dir = ssh_bin_dir(state);
     for (rel, content) in build_shell_init_files(&state.executable_path(), &bin_dir) {

@@ -131,6 +131,6 @@ Outpost Desktop signs in to several servers and keeps them apart. A local server
 
 ## Run or contribute to Outpost
 
-[Run a server from source or host one for a team](docs/HOSTING.md) · [Development setup](CONTRIBUTING.md) · [Record the demos](scripts/readme-demo/README.md) · [Architecture](docs/ARCHITECTURE.md) · [Security](SECURITY.md)
+[Run a server from source or host one for a team](docs/HOSTING.md) · [Development setup](CONTRIBUTING.md) · [Record the demos](scripts/readme-demo/README.md) · [Architecture](docs/ARCHITECTURE.md) · [Mobile apps roadmap](docs/MOBILE-APPS-ROADMAP.md) · [Security](SECURITY.md)
 
 [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

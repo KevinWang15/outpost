@@ -4,11 +4,11 @@ use crate::activity::ActivityState;
 use crate::error::ErrorDetails;
 use crate::files::SessionFile;
 use crate::harness::DriverKind;
-use crate::terminal::Scrollback;
+use crate::terminal::{Scrollback, TerminalAttachment};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const MACHINE_PROTOCOL_VERSION: u32 = 1;
+pub const MACHINE_PROTOCOL_VERSION: u32 = 2;
 /// Magic banner written by `outpost-terminal node` before its first frame (skips login-shell noise).
 pub const NODE_MAGIC: &[u8] = b"\0OUTPOST-NODE-1\0";
 /// Per-stream sliding flow-control window (4 MiB).
@@ -144,13 +144,12 @@ pub struct AgentCall {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TerminalStreamArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scrollback: Option<Scrollback>,
     pub session: String,
-    pub cols: u16,
-    pub rows: u16,
+    pub attachment: TerminalAttachment,
     pub start: bool,
 }
 

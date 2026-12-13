@@ -169,7 +169,7 @@ mod macos {
         control(
             &mut viewer,
             json!({"type":"attach", "protocol":TERMINAL_PROTOCOL_VERSION,
-                                   "cols":80, "rows":24}),
+                   "attachment":{"mode":"control", "cols":80, "rows":24}}),
         )
         .await;
         for format in ["public.png", "public.tiff"] {

@@ -2,6 +2,8 @@
 //! authoritative `HeadlessTerm`, OSC 7501 activity, message delivery queue, native clipboard,
 //! loopback proxy tunnel, inline image store, and multi-viewer Checkpoint v1 streaming.
 
+mod layout;
+
 use crate::activity::{is_user_input, TerminalActivity};
 use crate::clipboard::{configure_clipboard_env, paste_terminal_image, TerminalClipboard};
 use crate::db::{record_event_best_effort, MachineDb, StoredSession, TranscriptMark};
@@ -28,13 +30,13 @@ use outpost_protocol::harness::{DriverKind, HarnessId, HarnessImagePaste};
 use outpost_protocol::machine::MachineEvent;
 use outpost_protocol::terminal::{
     valid_terminal_size, ImagePasteDelivery, ImagePasteMode, Scrollback, MAX_INPUT_MESSAGE_BYTES,
-    TERMINAL_PROTOCOL_VERSION,
+    TerminalAttachment, TERMINAL_PROTOCOL_VERSION,
 };
 use outpost_protocol::validate::{is_hex_lower, is_key_id};
 use outpost_vt::headless::{scrollback_to_lines, HeadlessTerm, DEFAULT_HISTORY};
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 use serde_json::{json, Value};
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -170,9 +172,6 @@ impl ConnWriter {
 }
 
 struct ViewerState {
-    cols: u16,
-    rows: u16,
-    active: bool,
     scrollback: Option<Scrollback>,
     images: TerminalImages,
     uploads: TerminalUploads,
@@ -454,10 +453,8 @@ pub async fn serve_terminal_with_config(
     let restoring_count = Arc::new(AtomicUsize::new(0));
     let mut next_conn_id: u64 = 1;
     let mut conns: HashMap<u64, ConnState> = HashMap::new();
-    // Ordered list of viewer IDs (most recently activated/attached at back).
-    let mut viewer_order: VecDeque<u64> = VecDeque::new();
+    let mut layout = layout::Layout::default();
     let mut viewers: HashMap<u64, ViewerState> = HashMap::new();
-    let mut controller: Option<u64> = None;
     let mut pending_signals: HashMap<String, PendingSignal> = HashMap::new();
 
     let mut held_input: Option<Vec<Vec<u8>>> = None;
@@ -497,14 +494,6 @@ pub async fn serve_terminal_with_config(
                 broadcast_viewers(pkt, conns, viewers);
             }
         };
-
-    let active_viewer_id = |order: &VecDeque<u64>, viewers: &HashMap<u64, ViewerState>| -> Option<u64> {
-        order
-            .iter()
-            .rev()
-            .copied()
-            .find(|id| viewers.get(id).is_some_and(|v| v.active))
-    };
 
     let resize_term = |cols: u16,
                        rows: u16,
@@ -914,25 +903,9 @@ pub async fn serve_terminal_with_config(
                             v.images.close();
                             v.uploads.close();
                         }
-                        viewer_order.retain(|&id| id != conn_id);
                         deliveries.set_draft(conn_id, false);
-                        if controller == Some(conn_id) {
-                            let next_ctrl = active_viewer_id(&viewer_order, &viewers)
-                                .or_else(|| viewer_order.back().copied());
-                            controller = next_ctrl;
-                            if let Some(cid) = next_ctrl
-                                && let Some(v) = viewers.get(&cid)
-                            {
-                                resize_term(
-                                    v.cols,
-                                    v.rows,
-                                    child_exited,
-                                    &mut term,
-                                    &mut pty_master,
-                                    &conns,
-                                    &viewers,
-                                );
-                            }
+                        if let Some((cols, rows)) = layout.detach(conn_id) {
+                            resize_term(cols, rows, child_exited, &mut term, &mut pty_master, &conns, &viewers);
                         }
                     }
                     LoopMsg::Frame(conn_id, frame) => {
@@ -1172,8 +1145,7 @@ pub async fn serve_terminal_with_config(
                                     }
                                 }
                                 "signal" => {
-                                    let target = active_viewer_id(&viewer_order, &viewers)
-                                        .or_else(|| viewer_order.back().copied());
+                                    let target = layout.signal_target();
                                     let Some(target_id) = target else {
                                         if let Some(c) = conns.get_mut(&conn_id) {
                                             c.writer.send_control(&json!({
@@ -1213,8 +1185,7 @@ pub async fn serve_terminal_with_config(
 
                         // Handle viewer `attach`.
                         if msg_type == "attach" && !attached {
-                            let proto = message.get("protocol").and_then(Value::as_u64).unwrap_or(0) as u32;
-                            if proto != TERMINAL_PROTOCOL_VERSION {
+                            if message["protocol"].as_u64() != Some(u64::from(TERMINAL_PROTOCOL_VERSION)) {
                                 if let Some(c) = conns.get_mut(&conn_id) {
                                     c.writer.send_control(&json!({
                                         "type": "error",
@@ -1224,15 +1195,15 @@ pub async fn serve_terminal_with_config(
                                 }
                                 continue;
                             }
-                            let cols = message.get("cols").and_then(Value::as_u64).unwrap_or(0) as u16;
-                            let rows = message.get("rows").and_then(Value::as_u64).unwrap_or(0) as u16;
-                            if !valid_terminal_size(cols, rows) {
+                            let Some(attachment) = serde_json::from_value::<TerminalAttachment>(message["attachment"].clone())
+                                .ok().filter(|a| a.is_valid())
+                            else {
                                 if let Some(c) = conns.get_mut(&conn_id) {
-                                    c.writer.send_control(&json!({ "type": "error", "message": "Invalid terminal size" }));
+                                    c.writer.send_control(&json!({ "type": "error", "message": "Invalid terminal attachment" }));
                                     c.writer.end();
                                 }
                                 continue;
-                            }
+                            };
                             let scrollback: Option<Scrollback> = match message.get("scrollback") {
                                 None | Some(Value::Null) => None,
                                 Some(v) => match serde_json::from_value::<Scrollback>(v.clone()) {
@@ -1258,16 +1229,8 @@ pub async fn serve_terminal_with_config(
                                 continue;
                             }
 
-                            if controller.is_none() {
-                                resize_term(
-                                    cols,
-                                    rows,
-                                    child_exited,
-                                    &mut term,
-                                    &mut pty_master,
-                                    &conns,
-                                    &viewers,
-                                );
+                            if let Some((cols, rows)) = layout.attach(conn_id, attachment) {
+                                resize_term(cols, rows, child_exited, &mut term, &mut pty_master, &conns, &viewers);
                             }
                             term.ensure_scrollback(scrollback);
                             let checkpoint_parts = term.capture_checkpoint(scrollback);
@@ -1297,19 +1260,12 @@ pub async fn serve_terminal_with_config(
                             viewers.insert(
                                 conn_id,
                                 ViewerState {
-                                    cols,
-                                    rows,
-                                    active: false,
                                     scrollback,
                                     images: TerminalImages::default(),
                                     uploads: TerminalUploads::new(state.clone(), record.id.clone()),
                                     file_reads: 0,
                                 },
                             );
-                            viewer_order.push_back(conn_id);
-                            if controller.is_none() {
-                                controller = Some(conn_id);
-                            }
                             continue;
                         }
 
@@ -1397,63 +1353,16 @@ pub async fn serve_terminal_with_config(
                                     term.set_scrollback(max_lines);
                                 }
                             }
-                            "resize" => {
-                                let cols = message.get("cols").and_then(Value::as_u64).unwrap_or(0) as u16;
-                                let rows = message.get("rows").and_then(Value::as_u64).unwrap_or(0) as u16;
-                                if valid_terminal_size(cols, rows) {
-                                    if let Some(v) = viewers.get_mut(&conn_id) {
-                                        v.cols = cols;
-                                        v.rows = rows;
-                                    }
-                                    if controller == Some(conn_id) {
-                                        resize_term(
-                                            cols,
-                                            rows,
-                                            child_exited,
-                                            &mut term,
-                                            &mut pty_master,
-                                            &conns,
-                                            &viewers,
-                                        );
-                                    }
-                                }
-                            }
-                            "focus" => {
-                                if let Some(active) = message.get("active").and_then(Value::as_bool) {
-                                    let dims = viewers.get_mut(&conn_id).map(|v| {
-                                        v.active = active;
-                                        (v.cols, v.rows)
-                                    });
-                                    if active {
-                                        viewer_order.retain(|&id| id != conn_id);
-                                        viewer_order.push_back(conn_id);
-                                        controller = Some(conn_id);
-                                        if let Some((cols, rows)) = dims {
-                                            resize_term(
-                                                cols,
-                                                rows,
-                                                child_exited,
-                                                &mut term,
-                                                &mut pty_master,
-                                                &conns,
-                                                &viewers,
-                                            );
-                                        }
-                                    } else if controller == Some(conn_id) {
-                                        let next = active_viewer_id(&viewer_order, &viewers).unwrap_or(conn_id);
-                                        controller = Some(next);
-                                        if let Some(v) = viewers.get(&next) {
-                                            resize_term(
-                                                v.cols,
-                                                v.rows,
-                                                child_exited,
-                                                &mut term,
-                                                &mut pty_master,
-                                                &conns,
-                                                &viewers,
-                                            );
-                                        }
-                                    }
+                            "resize" | "focus" => {
+                                let size = if msg_type == "focus" {
+                                    message["active"].as_bool().and_then(|active| layout.focus(conn_id, active))
+                                } else {
+                                    let dimension = |v: &Value| u16::try_from(v.as_u64()?).ok();
+                                    dimension(&message["cols"]).zip(dimension(&message["rows"]))
+                                        .and_then(|(cols, rows)| layout.resize(conn_id, cols, rows))
+                                };
+                                if let Some((cols, rows)) = size {
+                                    resize_term(cols, rows, child_exited, &mut term, &mut pty_master, &conns, &viewers);
                                 }
                             }
                             "send" | "paste" => {

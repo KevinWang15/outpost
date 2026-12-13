@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.outpost.android">
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <application android:theme="@style/Outpost" android:label="Outpost"
+                 android:icon="@drawable/outpost" android:allowBackup="false">
+        <activity android:name="dev.gpui.mobile.GpuiActivity" android:exported="true"
+                  android:launchMode="singleTask" android:windowSoftInputMode="adjustResize"
+                  android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|density">
+            <meta-data android:name="android.app.lib_name" android:value="outpost_android"/>
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="outpost" android:host="login"/>
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

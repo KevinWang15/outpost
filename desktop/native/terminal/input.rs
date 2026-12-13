@@ -1,5 +1,6 @@
 use super::{Pane, PaneMenu, PaneNotice, PasteError, scrollbar::ScrollbarDrag};
-use crate::{colors, keys};
+use crate::colors;
+use outpost_terminal_view::keys;
 use alacritty_terminal::{
     grid::{Dimensions, Scroll},
     index::{Column, Line, Point as CellPoint, Side},
@@ -424,7 +425,7 @@ impl Pane {
         if cell
             .hyperlink()
             .is_some_and(|link| link.uri().starts_with(super::inline_image::TILE_SCHEME))
-            || (self.inline_images.seen
+            || (self.stream.has_images()
                 && super::inline_image::image_tile_at(&self.term, point.line, point.column.0)
                     .is_some())
         {

@@ -175,6 +175,7 @@ def installed(binary, env):
         launch.check_returncode()
     assert healthy() and b'<html' in get('/').lower()
     if os.name == 'nt':
+
         def listener():
             return int(
                 subprocess.check_output(
@@ -187,6 +188,7 @@ def installed(binary, env):
                 )
             )
     else:
+
         def listener():
             cmd = ['lsof', '-nP', '-tiTCP:6620', '-sTCP:LISTEN'] if sys.platform == 'darwin' else ['fuser', '6620/tcp']
             return int(subprocess.check_output(cmd, stderr=subprocess.DEVNULL))

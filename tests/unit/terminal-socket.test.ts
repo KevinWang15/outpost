@@ -112,6 +112,12 @@ test('closing an unmeasured pane prevents a late measurement from starting a ses
   assert.equal(FakeSocket.instances.length, 0)
 })
 
+test('web sockets explicitly control the terminal grid on protocol 2', t => {
+  const { socket } = setup(t)
+  assert.equal(socket.url.searchParams.get('mode'), 'control')
+  assert.equal(socket.url.searchParams.get('protocol'), '2')
+})
+
 test('large restoration batches acknowledgements and preserves their exact byte count', t => {
   const { socket } = setup(t)
   socket.ready()

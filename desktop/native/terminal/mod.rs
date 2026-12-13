@@ -6,10 +6,11 @@ mod render;
 mod scrollbar;
 mod search;
 
+use outpost_client::panes::StartPolicy;
 pub use outpost_protocol::osc::OpenSessionRequest as PaneOpenSession;
 use outpost_protocol::terminal::Checkpoint;
 use outpost_vt::{
-    CheckpointApplier, dropped_paths,
+    dropped_paths,
     osc7501::{self, Osc7501Event, Osc7501Scanner, ProgramStatusReport, ProgramStatusState},
     osc7770::{Osc7770Event, Osc7770Scanner},
 };
@@ -26,13 +27,16 @@ use alacritty_terminal::{
     grid::{Dimensions, Scroll},
     index::{Column, Line, Point as CellPoint, Side},
     selection::{Selection, SelectionType},
-    term::{Config, Term, TermMode, cell::Flags},
-    vte::ansi::{Processor, Rgb},
+    term::{Config, Term, TermMode},
+    vte::ansi::Rgb,
 };
 use anyhow::Result;
 use bytes::Bytes;
 use gpui::*;
-use render::terminal_font;
+use outpost_terminal_view::{
+    paint::cell_size,
+    stream::{SizeHint, Source, TerminalStream},
+};
 use scrollbar::ScrollbarState;
 use search::SearchState;
 use serde_json::json;
@@ -56,31 +60,7 @@ fn next_usage_seq() -> u64 {
     USAGE_SEQ.fetch_add(1, Ordering::Relaxed)
 }
 
-pub const FAMILY: &str = if cfg!(target_os = "macos") {
-    "Menlo"
-} else if cfg!(windows) {
-    "Consolas"
-} else {
-    "DejaVu Sans Mono"
-};
-
-#[derive(Clone, Copy, Debug)]
-struct SizeHint {
-    cols: u16,
-    rows: u16,
-}
-
-impl Dimensions for SizeHint {
-    fn total_lines(&self) -> usize {
-        self.rows as usize
-    }
-    fn screen_lines(&self) -> usize {
-        self.rows as usize
-    }
-    fn columns(&self) -> usize {
-        self.cols as usize
-    }
-}
+pub use outpost_terminal_view::paint::FAMILY;
 
 #[derive(Clone, Default)]
 struct Events(Rc<RefCell<Vec<AnsiEvent>>>);
@@ -122,7 +102,7 @@ pub enum ConnectionState {
 
 pub struct Pane {
     term: Term<Events>,
-    parser: Processor,
+    stream: TerminalStream,
     events: Events,
     transport: Transport,
     pub focus: FocusHandle,
@@ -175,7 +155,6 @@ pub struct Pane {
     scrollbar: ScrollbarState,
     osc_scanner: Osc7770Scanner,
     osc7501_scanner: Osc7501Scanner,
-    checkpoint: CheckpointApplier,
     inline_images: inline_image::InlineImages,
     kitty_images: kitty_image::Images,
     /// A plain press on an inline image: releasing it there opens the viewer.
@@ -414,7 +393,7 @@ impl Pane {
         };
         Self {
             term: Term::new(config, &SizeHint { cols: 2, rows: 2 }, events.clone()),
-            parser: Default::default(),
+            stream: TerminalStream::default(),
             events,
             transport,
             focus,
@@ -466,7 +445,6 @@ impl Pane {
             scrollbar: ScrollbarState::default(),
             osc_scanner: Osc7770Scanner::new(crate::ssh_bridge::is_enabled()),
             osc7501_scanner: Osc7501Scanner::default(),
-            checkpoint: CheckpointApplier::default(),
             inline_images: Default::default(),
             kitty_images: Default::default(),
             image_press: None,
@@ -553,7 +531,7 @@ impl Pane {
             self.send_resize(cols, rows);
         }
         self.command("focus", json!({"active": self.active}));
-        self.command("reconnect", json!({}));
+        self.command("reconnect", json!({ "start": StartPolicy::StartIfStopped }));
         cx.emit(PaneChanged);
         cx.notify();
     }
@@ -705,28 +683,11 @@ impl Pane {
             (None, Vec::new())
         };
         let feed_bytes = filtered_7501.as_deref().unwrap_or(after_7770);
-        for segment in self.inline_images.scanner.scan(feed_bytes) {
-            match segment {
-                inline_image::Segment::Bytes(bytes) => self.parser.advance(&mut self.term, &bytes),
-                inline_image::Segment::Place(placement) if !local => {
-                    // A synchronized update holds its output back until it ends.
-                    // Apply the buffered cursor movement before positioning an image.
-                    if self.parser.sync_bytes_count() > 0 {
-                        self.parser.stop_sync(&mut self.term);
-                    }
-                    self.place_image(&placement);
-                }
-                inline_image::Segment::Place(_) => {}
-                inline_image::Segment::Remove(remove) if !local => {
-                    if self.parser.sync_bytes_count() > 0 {
-                        self.parser.stop_sync(&mut self.term);
-                    }
-                    self.remove_images(&remove);
-                }
-                inline_image::Segment::Remove(_) => {}
-                inline_image::Segment::Kitty(frame) => self.kitty_image(&frame, cx),
-            }
-        }
+        let source = if local { Source::Local } else { Source::Remote };
+        let images = &mut self.kitty_images;
+        self.stream.feed(&mut self.term, feed_bytes, source, |term, frame| {
+            Self::kitty_image(images, term, frame, cx);
+        });
         if self.search.active {
             self.search.dirty = true;
         }
@@ -865,15 +826,7 @@ impl Pane {
             scrolling_history: self.scrollback,
             ..Default::default()
         };
-        let events = self.events.clone();
-        if self
-            .checkpoint
-            .apply(part, &mut self.term, &mut self.parser, config, || events)
-            .is_ok()
-        {
-            if self.checkpoint.seen_inline_images() {
-                self.inline_images.seen = true;
-            }
+        if self.stream.apply_checkpoint(&mut self.term, part, config, self.events.clone()).is_ok() {
             // Discard VT query/title/bell side effects synthesized during historical restore.
             self.events.0.borrow_mut().clear();
             if self.search.active {
@@ -896,9 +849,7 @@ impl Pane {
         self.scrollbar = ScrollbarState::default();
         self.osc_scanner.reset();
         self.osc7501_scanner.reset();
-        self.checkpoint.reset();
-        self.inline_images.scanner.reset();
-        self.inline_images.seen = false;
+        self.stream = TerminalStream::default();
         self.inline_images.generation = self.inline_images.generation.wrapping_add(1);
         self.kitty_images.clear();
         self.inline_images
@@ -914,7 +865,6 @@ impl Pane {
             &SizeHint { cols, rows },
             self.events.clone(),
         );
-        self.parser = Default::default();
         if self.search.active {
             self.search.matches.clear();
             self.search.current = None;
@@ -1085,19 +1035,15 @@ impl Pane {
         self.paste(dropped_paths::dropped_text(style, paths), cx);
     }
 
+    pub fn bracketed_paste(&self) -> bool {
+        self.term.mode().contains(TermMode::BRACKETED_PASTE)
+    }
+
     pub fn paste(&mut self, text: String, cx: &mut Context<Self>) {
         if text.is_empty() {
             return;
         }
-        let text = text
-            .replace('\x1b', "")
-            .replace("\r\n", "\r")
-            .replace('\n', "\r");
-        let input = if self.term.mode().contains(TermMode::BRACKETED_PASTE) {
-            format!("\x1b[200~{text}\x1b[201~")
-        } else {
-            text
-        };
+        let input = outpost_protocol::terminal::paste_input(&text, self.bracketed_paste());
         let bytes = input.into_bytes();
         if bytes.len() > 1024 * 1024 {
             cx.emit(PasteError(
@@ -1173,20 +1119,14 @@ impl Pane {
 
     pub(super) fn layout(&mut self, b: Bounds<Pixels>, cx: &mut Context<Self>) {
         self.bounds = b;
-        let ts = cx.text_system();
-        let id = ts.resolve_font(&terminal_font(Flags::empty()));
-        let cw = ts
-            .advance(id, px(self.font_size), 'M')
-            .map(|a| a.width)
-            .unwrap_or(px(self.font_size * 0.61));
-        self.cell = size(cw, px((self.font_size * 1.24).ceil()));
+        self.cell = cell_size(self.font_size, cx.text_system());
         let usable_w = (b.size.width - px(PANE_RIGHT_MARGIN)).max(px(0.));
-        let cols = (usable_w / cw).floor();
-        let rows = (b.size.height / self.cell.height).floor();
-        if !cols.is_finite() || !rows.is_finite() || cols < 2. || rows < 2. {
+        let Some(dims) = outpost_terminal_view::grid_size(
+            usable_w / self.cell.width,
+            b.size.height / self.cell.height,
+        ) else {
             return;
-        }
-        let dims = (cols.min(400.) as u16, rows.min(200.) as u16);
+        };
         if self.desired == Some(dims) {
             return;
         }
@@ -1254,31 +1194,19 @@ impl Pane {
         .detach();
     }
 
-    /// Apply a placement as the machine did. iTerm2 images advance the cursor;
-    /// Kitty previews preserve it.
-    fn place_image(&mut self, placement: &inline_image::Placement) {
-        inline_image::place_image_on_term(&mut self.term, placement);
-        self.inline_images.seen = true;
-    }
-
-    fn remove_images(&mut self, remove: &inline_image::Remove) {
-        if !self.inline_images.seen {
-            return;
-        }
-        inline_image::remove_images_from_term(&mut self.term, remove);
-    }
-
-    fn kitty_image(&mut self, frame: &[u8], cx: &mut Context<Self>) {
-        if self.parser.sync_bytes_count() > 0 {
-            self.parser.stop_sync(&mut self.term);
-        }
-        let cursor = self.term.grid().cursor.point;
+    fn kitty_image(
+        images: &mut kitty_image::Images,
+        term: &Term<Events>,
+        frame: &[u8],
+        cx: &mut Context<Self>,
+    ) {
+        let cursor = term.grid().cursor.point;
         let position = kitty_image::Position {
             col: cursor.column.0,
             row: cursor.line.0.max(0) as usize,
-            alternate: self.term.mode().contains(TermMode::ALT_SCREEN),
+            alternate: term.mode().contains(TermMode::ALT_SCREEN),
         };
-        let Some(work) = self.kitty_images.feed(frame, position) else {
+        let Some(work) = images.feed(frame, position) else {
             return;
         };
         let decoded = cx.background_spawn(async move {
@@ -1305,7 +1233,7 @@ impl Pane {
                 inline_image::Loaded::Ready { .. } | inline_image::Loaded::Failed { permanent: true }
             )
         });
-        if self.inline_images.seen || self.inline_images.images.len() != before {
+        if self.stream.has_images() || self.inline_images.images.len() != before {
             cx.notify();
         }
     }
@@ -1427,7 +1355,7 @@ impl Pane {
 
     /// The loaded inline image under a cell, as the viewer opens it.
     fn inline_image_at(&self, point: CellPoint) -> Option<inline_image::OpenInlineImage> {
-        if !self.inline_images.seen {
+        if !self.stream.has_images() {
             return None;
         }
         let tile = inline_image::image_tile_at(&self.term, point.line, point.column.0)?;

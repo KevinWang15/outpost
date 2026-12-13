@@ -747,12 +747,20 @@ mod tests {
             for col in 0..10 {
                 let left = snapped_cell_bounds(origin, cell, 0, col, 1, scale);
                 let right = snapped_cell_bounds(origin, cell, 0, col + 1, 1, scale);
-                assert_eq!(left.right(), right.left(), "horizontal seam at scale {scale} col {col}");
+                assert_eq!(
+                    left.right(),
+                    right.left(),
+                    "horizontal seam at scale {scale} col {col}"
+                );
             }
             for row in 0..5 {
                 let top = snapped_cell_bounds(origin, cell, row, 0, 1, scale);
                 let bottom = snapped_cell_bounds(origin, cell, row + 1, 0, 1, scale);
-                assert_eq!(top.bottom(), bottom.top(), "vertical seam at scale {scale} row {row}");
+                assert_eq!(
+                    top.bottom(),
+                    bottom.top(),
+                    "vertical seam at scale {scale} row {row}"
+                );
             }
         }
     }
@@ -776,11 +784,17 @@ mod tests {
         assert_eq!(upper_left_three.len(), 2);
         assert_eq!(full.len(), 1);
         // ▐ in col 1 joins ▛ in col 2 with zero horizontal gap.
-        assert_eq!(right_half[0].bounds.right(), upper_left_three[0].bounds.left());
+        assert_eq!(
+            right_half[0].bounds.right(),
+            upper_left_three[0].bounds.left()
+        );
         // ▛ top half in col 2 joins █ in col 3 with zero horizontal gap.
         assert_eq!(upper_left_three[0].bounds.right(), full[0].bounds.left());
         // ▛ bottom-left in row 0 joins █ in row 1 with zero vertical gap.
-        assert_eq!(upper_left_three[1].bounds.bottom(), below_full[0].bounds.top());
+        assert_eq!(
+            upper_left_three[1].bounds.bottom(),
+            below_full[0].bounds.top()
+        );
     }
 
     #[test]
@@ -792,7 +806,10 @@ mod tests {
                 Bounds::new(point(px(0.), px(0.)), size(px(8.), px(16.))),
                 1.0,
             );
-            assert!(!pieces.is_empty(), "block element U+{cp:04X} produced no rects");
+            assert!(
+                !pieces.is_empty(),
+                "block element U+{cp:04X} produced no rects"
+            );
         }
         for cp in 0x2500..=0x257F {
             let ch = char::from_u32(cp).unwrap();

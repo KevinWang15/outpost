@@ -1,7 +1,7 @@
-// Terminal protocol between clients (web terminal and desktop app) and the
+// Terminal protocol between clients (web, desktop and mobile) and the
 // broker. Binary WebSocket frames carry raw terminal bytes; text frames carry
 // these JSON messages. See docs/ARCHITECTURE.md → "Terminal protocol".
-import type { Scrollback } from './terminalService'
+import { terminalService, type Scrollback } from './terminalService'
 import type {
   FileCancel,
   FileCommit,
@@ -20,7 +20,7 @@ import type { Checkpoint } from '../frontend/types/generated/Checkpoint'
 // Clients send ?protocol=<version>. The server accepts only its own version and
 // closes others with `outdated`. Only the current protocol is supported;
 // a stale terminal page must reload after a breaking server update.
-export const protocolVersion = 1
+export const protocolVersion = terminalService.protocol
 export const maxInputMessage = 64 * 1024
 // Interactive input queue. Files use bounded transfer requests on the attachment.
 export const maxInputQueue = 2 * 1024 * 1024

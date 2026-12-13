@@ -1,8 +1,7 @@
 //! Server accounts and everything the app does with them: first-use trust, browser
 //! sign-in and saved logins, the session catalogue and Recent sessions, preferences
 //! and local shells, links, and the session and proxy forms.
-mod api;
-mod auth;
+use outpost_client::{api, auth};
 mod catalogue;
 mod commands;
 mod events;
@@ -21,7 +20,7 @@ mod trust;
 
 use super::{
     Outbox, ServiceError,
-    panes::Panes,
+    panes::{Panes, StartPolicy},
     store,
     types::{BoxFuture, DesktopLaunch, PaneHost, RecentEntry, Scrollback, SessionRef},
 };
@@ -68,7 +67,7 @@ impl PaneSet for Panes {
         Panes::session(self, pane)
     }
     fn reconnect(&self, pane: u64) {
-        Panes::reconnect(self, pane)
+        Panes::reconnect(self, pane, StartPolicy::StartIfStopped)
     }
     fn set_scrollback(&self, scrollback: Scrollback) {
         Panes::set_scrollback(self, scrollback)
@@ -85,7 +84,7 @@ impl PaneSet for Panes {
         window: Option<u64>,
         slot: Option<u64>,
     ) -> Pin<Box<dyn Future<Output = Result<(), ServiceError>> + Send + '_>> {
-        Box::pin(Panes::attach(self, launch, window, slot))
+        Box::pin(Panes::attach(self, launch, StartPolicy::StartIfStopped, window, slot))
     }
 }
 

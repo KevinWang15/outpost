@@ -5,6 +5,11 @@
 !.cargo/config.toml
 !crates/
 !crates/**
+!mobile/Cargo.toml
+!mobile/android/**
+!mobile/ios/main.rs
+!mobile/src/**
+!mobile/tests/**
 !shared-data/
 !shared-data/**
 !desktop/Cargo.toml

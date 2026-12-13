@@ -894,7 +894,13 @@ async fn verify_session_messaging(
         state.chat.refresh_for(&owner).await.unwrap();
         // Deliberately start after refresh to exercise a stale driver in inventory.
         let terminal = if via == DeliveryVia::Terminal {
-            let stream = sessions.attach(&ctx, &peer.id, 80, 24, true, None, None).await.unwrap();
+            let args = outpost_protocol::machine::TerminalStreamArgs {
+                session: peer.id.clone(),
+                attachment: outpost_protocol::terminal::TerminalAttachment::Control { cols: 80, rows: 24 },
+                start: true,
+                scrollback: None,
+            };
+            let stream = sessions.attach(&ctx, &args, None).await.unwrap();
             tokio::time::timeout(Duration::from_secs(5), async {
                 while !work_dir.join("heartbeat.json").exists() {
                     tokio::time::sleep(Duration::from_millis(25)).await;

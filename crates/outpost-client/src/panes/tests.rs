@@ -1,16 +1,19 @@
-//! Panes against a fake Outpost server's terminal WebSocket (Protocol v1 + Checkpoint v1):
+//! Panes against a fake Outpost server's terminal WebSocket (Protocol v2 + Checkpoint v1):
 //! terminal restore, zero-copy binary input/output and resizes, focus and completion observation,
 //! recovery after a dropped connection, opening a session again, previews and saves,
 //! clipboard images, uploads, and reconnecting with a fresh launch.
-use super::Panes;
-use crate::service::{
+use super::{
+    Panes,
+    StartPolicy::{AttachOnly, StartIfStopped},
+};
+use crate::{
     Outbox, ServiceError, ServiceEvent,
     types::{BoxFuture, DesktopLaunch, PaneHost, RecentEntry, Scrollback, SessionRef},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
-use outpost_protocol::terminal::Checkpoint;
+use outpost_protocol::terminal::{Checkpoint, TERMINAL_PROTOCOL_VERSION};
 use outpost_vt::HeadlessTerm;
 use serde_json::{Value, json};
 use std::{
@@ -52,6 +55,9 @@ impl PaneHost for Host {
 /// How the fake server treats a connection.
 #[derive(Clone, Default)]
 struct Script {
+    reject_protocol: bool,
+    drop_mid_restore: bool,
+    drop_mid_send: bool,
     expire_first: bool,
     interrupt_first_read: bool,
     hold_image_writes: bool,
@@ -111,10 +117,13 @@ async fn serve(listener: TcpListener, script: Script, state: Arc<Mutex<ServerSta
                     ));
                     Ok(response)
                 };
-            let Ok(mut socket) = tokio_tungstenite::accept_hdr_async(stream, callback).await else { return };
+            let Ok(mut socket) = tokio_tungstenite::accept_hdr_async(stream, callback).await else {
+                return;
+            };
             let (uri, origin) = request.unwrap();
             let query: HashMap<String, String> =
                 url::Url::parse(&format!("http://x{uri}")).unwrap().query_pairs().into_owned().collect();
+            let outdated = script.reject_protocol;
             let (control, mut controls) = mpsc::unbounded_channel();
             let (count, reconnect) = {
                 let mut state = state.lock().unwrap();
@@ -123,6 +132,12 @@ async fn serve(listener: TcpListener, script: Script, state: Arc<Mutex<ServerSta
                 (state.connections.len(), state.on_reconnect.clone())
             };
             let send = |value: Value| Message::text(value.to_string());
+            if outdated {
+                let _ = socket.send(send(json!({"type": "closed", "reason": "outdated",
+                    "message": "Outpost was updated. Reload this terminal to reconnect."}))).await;
+                let _ = socket.close(None).await;
+                return;
+            }
             if script.expire_first && count == 1 {
                 let closed = json!({"type": "closed", "reason": "expired",
                     "message": "This connection expired. Click Connect in Outpost to open a new terminal."});
@@ -135,6 +150,9 @@ async fn serve(listener: TcpListener, script: Script, state: Arc<Mutex<ServerSta
                 "target": {"id": "machine", "name": "Test machine"}});
             let _ = socket.send(send(hello)).await;
             for part in checkpoint_v1() {
+                if script.drop_mid_restore && count == 1 && matches!(part, Checkpoint::End { .. }) {
+                    return;
+                }
                 let _ = socket.send(send(json!({"type": "restore", "checkpoint": part}))).await;
             }
             if count > 1
@@ -163,6 +181,9 @@ async fn serve(listener: TcpListener, script: Script, state: Arc<Mutex<ServerSta
                 let reply = {
                     let mut state = state.lock().unwrap();
                     state.received.push(message.clone());
+                    if script.drop_mid_send && message["type"] == "send" {
+                        return;
+                    }
                     let id = message["id"].clone();
                     let ok = |extra: Value| {
                         let mut reply = json!({"type": "result", "id": id, "ok": true});
@@ -373,7 +394,7 @@ impl Harness {
     }
 
     async fn open(&mut self) -> u64 {
-        self.panes.attach(self.launch("fixture.grant", "one"), Some(1), None).await.unwrap();
+        self.panes.attach(self.launch("fixture.grant", "one"), StartIfStopped, Some(1), None).await.unwrap();
         let pane = self.named("opened").await["pane"].as_u64().unwrap();
         self.resize(pane, 137, 41);
         self.connected().await;
@@ -401,7 +422,7 @@ impl Harness {
 #[tokio::test]
 async fn a_pane_restores_its_terminal_and_carries_input_and_resizes() {
     let mut h = Harness::new(Script::default()).await;
-    h.panes.attach(h.launch("fixture.grant", "one"), Some(1), None).await.unwrap();
+    h.panes.attach(h.launch("fixture.grant", "one"), StartIfStopped, Some(1), None).await.unwrap();
     let opened = h.named("opened").await;
     let pane = opened["pane"].as_u64().unwrap();
     assert_eq!(opened["title"], "Fixture");
@@ -437,7 +458,8 @@ async fn a_pane_restores_its_terminal_and_carries_input_and_resizes() {
             (field("token"), field("start"), field("scrollback")),
             (Some("fixture.grant"), Some("1"), Some("10000"))
         );
-        assert_eq!(field("protocol"), Some("1"));
+        assert_eq!(query["protocol"], TERMINAL_PROTOCOL_VERSION.to_string());
+        assert_eq!(field("mode"), Some("control"));
         assert_eq!(origin.as_deref(), Some(h.origin.as_str()));
     }
     let remembered = h.host.remembered.lock().unwrap().clone();
@@ -459,7 +481,11 @@ async fn a_pane_restores_its_terminal_and_carries_input_and_resizes() {
 
     h.command(pane, "submit", json!({"text": "hello"})).await.unwrap().unwrap();
     assert_eq!(h.named("submitted").await["text"], "hello");
-    assert_eq!(h.sent("send")[0]["data"], "hello");
+    assert_eq!(h.sent("send")[0]["data"], "hello\r");
+    let text = "你好\r\n🦀";
+    h.command(pane, "submit", json!({"text": text, "bracketed": true})).await.unwrap().unwrap();
+    assert_eq!(h.named("submitted").await["text"], text);
+    assert_eq!(h.sent("send")[1]["data"], "\x1b[200~你好\r🦀\x1b[201~\r");
     h.command(pane, "draft", json!({"active": true}));
     h.command(pane, "deliver", json!({}));
     h.sync(pane, "drafted").await;
@@ -518,7 +544,7 @@ async fn focus_and_clicks_acknowledge_only_the_completion_the_person_saw() {
 async fn opening_a_session_again_keeps_its_pane() {
     let mut h = Harness::new(Script::default()).await;
     let pane = h.open().await;
-    h.panes.attach(h.launch("fixture.grant", "one"), Some(1), Some(41)).await.unwrap();
+    h.panes.attach(h.launch("fixture.grant", "one"), StartIfStopped, Some(1), Some(41)).await.unwrap();
     let reopened = h.named("reopened").await;
     assert_eq!((reopened["slot"].as_u64(), reopened["window"].as_u64()), (Some(41), Some(1)));
     assert_eq!(h.named("select").await["pane"], pane);
@@ -526,15 +552,17 @@ async fn opening_a_session_again_keeps_its_pane() {
     assert_eq!(h.sent("activate")[0]["token"], "fixture.grant");
 
     h.server().grant = "renewed.grant".into();
-    let attach = h.panes.attach(h.launch("renewed.grant", "two"), Some(1), None);
+    let attach = h.panes.attach(h.launch("renewed.grant", "two"), AttachOnly, Some(1), None);
     attach.await.unwrap();
     assert_eq!(h.connected().await["pane"], pane);
     assert_eq!(h.server().connections.len(), 2);
     assert_eq!(h.server().connections[1].0["token"], "renewed.grant");
+    assert_eq!(h.server().connections[1].0["start"], "0", "use the new attachment's policy");
     h.sync(pane, "renewed-login").await;
 
     h.server().grant = "other.grant".into();
-    let refused = h.panes.attach(h.launch("renewed.grant", "two"), Some(1), None).await.unwrap_err();
+    let refused =
+        h.panes.attach(h.launch("renewed.grant", "two"), AttachOnly, Some(1), None).await.unwrap_err();
     assert_eq!(refused.message, "Could not accept this launch ticket. Use Connect in Outpost again.");
 
     h.panes.remove_account(&|_| false);
@@ -692,7 +720,7 @@ async fn dropped_files_are_uploaded_then_their_paths_pasted() {
 #[tokio::test]
 async fn reconnect_mints_a_fresh_launch_after_expiry_and_a_failed_launch() {
     let mut h = Harness::new(Script { expire_first: true, ..Default::default() }).await;
-    h.panes.attach(h.launch("fresh.launch_1", "one"), None, None).await.unwrap();
+    h.panes.attach(h.launch("fresh.launch_1", "one"), StartIfStopped, None, None).await.unwrap();
     let pane = h.named("opened").await["pane"].as_u64().unwrap();
     h.resize(pane, 80, 24);
     let expired = h.event(|e| e["event"] == "connection" && e["state"]["reason"] == "expired").await;
@@ -702,12 +730,12 @@ async fn reconnect_mints_a_fresh_launch_after_expiry_and_a_failed_launch() {
         Err(ServiceError::new("Server temporarily unavailable.")),
         Ok(h.launch("fresh.launch_3", "one")),
     ]);
-    h.command(pane, "reconnect", json!({}));
+    h.command(pane, "reconnect", json!({"start": StartIfStopped}));
     let failed = h
         .event(|e| e["event"] == "connection" && e["state"]["message"] == "Server temporarily unavailable.")
         .await;
     assert_eq!((failed["pane"].as_u64(), failed["state"]["kind"].as_str()), (Some(pane), Some("closed")));
-    h.command(pane, "reconnect", json!({}));
+    h.command(pane, "reconnect", json!({"start": StartIfStopped}));
     h.connected().await;
     let tokens: Vec<_> = h.server().connections.iter().map(|(query, _)| query["token"].clone()).collect();
     assert_eq!(tokens, ["fresh.launch_1", "fresh.launch_3"]);
@@ -774,4 +802,106 @@ async fn inline_image_failures_distinguish_transient_and_permanent_errors() {
         }
         _ => unreachable!(),
     }
+}
+
+#[tokio::test]
+async fn phone_reflows_after_a_partial_restore_and_never_replays_a_submit() {
+    let mut h = Harness::new(Script {
+        drop_mid_restore: true,
+        drop_mid_send: true,
+        ..Script::default()
+    })
+    .await;
+    h.panes.attach(h.launch("fixture.grant", "one"), AttachOnly, None, None).await.unwrap();
+    let pane = h.named("opened").await["pane"].as_u64().unwrap();
+    h.resize(pane, 51, 41);
+    h.connected().await;
+    assert_eq!(h.checkpoints.iter().filter(|p| matches!(p, Checkpoint::Begin { .. })).count(), 2);
+    assert_eq!(h.checkpoints.iter().filter(|p| matches!(p, Checkpoint::End { .. })).count(), 1);
+    h.resize(pane, 51, 23);
+    h.command(pane, "focus", json!({"active": true})).await.unwrap().unwrap();
+    let text = "你好\n🦀";
+    let error = h.command(pane, "submit", json!({"text": text})).await.unwrap().unwrap_err();
+    assert!(error.message.contains("before Outpost confirmed"), "{error}");
+    h.connected().await;
+    assert_eq!(h.sent("send").len(), 1);
+    assert_eq!(h.sent("send")[0]["data"], "你好\r🦀\r");
+    assert!(h.sent("resize").iter().any(|v| v["cols"] == 51 && v["rows"] == 23));
+    assert!(h.sent("focus").iter().any(|v| v["active"] == true));
+    let server = h.server();
+    assert_eq!(server.connections.len(), 3);
+    for (index, (query, _)) in server.connections.iter().enumerate() {
+        assert_eq!(query["protocol"], TERMINAL_PROTOCOL_VERSION.to_string());
+        assert_eq!(query["mode"], "control");
+        assert_eq!(query["start"], "0");
+        assert_eq!(query["cols"], "51");
+        assert_eq!(query["rows"], if index == 2 { "23" } else { "41" });
+    }
+    h.panes.close_all();
+}
+
+#[tokio::test]
+async fn an_old_server_cannot_silently_downgrade_a_phone_attachment() {
+    let mut h = Harness::new(Script {
+        reject_protocol: true,
+        ..Default::default()
+    })
+    .await;
+    h.panes.attach(h.launch("fixture.grant", "one"), AttachOnly, None, None).await.unwrap();
+    let pane = h.named("opened").await["pane"].as_u64().unwrap();
+    h.resize(pane, 51, 41);
+    h.event(|e| e["state"]["reason"] == "outdated").await;
+    assert_eq!(h.server().connections.len(), 1);
+    h.host.launches.lock().unwrap().push_back(Ok(h.launch("fixture.refresh", "one")));
+    h.panes.reconnect(pane, AttachOnly);
+    h.event(|e| e["state"]["reason"] == "outdated").await;
+    let server = h.server();
+    assert_eq!(server.connections.len(), 2);
+    for (query, _) in &server.connections {
+        assert_eq!(query["protocol"], TERMINAL_PROTOCOL_VERSION.to_string());
+        assert_eq!(query["mode"], "control");
+        assert_eq!(query["start"], "0");
+        assert_eq!(query["cols"], "51");
+        assert_eq!(query["rows"], "41");
+    }
+}
+
+#[tokio::test]
+async fn phone_creation_starts_once_even_if_the_first_restore_is_interrupted() {
+    let mut h = Harness::new(Script { drop_mid_restore: true, ..Default::default() }).await;
+    h.panes.attach(h.launch("fixture.grant", "one"), StartIfStopped, None, None).await.unwrap();
+    let pane = h.named("opened").await["pane"].as_u64().unwrap();
+    h.resize(pane, 51, 41);
+    h.connected().await;
+    let server = h.server();
+    let starts: Vec<_> = server.connections.iter().map(|(query, _)| query["start"].as_str()).collect();
+    assert_eq!(starts, ["1", "0"]);
+    h.panes.close_all();
+}
+
+#[tokio::test]
+async fn phone_starts_only_on_the_explicit_attempt() {
+    let mut h = Harness::new(Script::default()).await;
+    h.panes.attach(h.launch("fixture.first", "one"), AttachOnly, None, None).await.unwrap();
+    let pane = h.named("opened").await["pane"].as_u64().unwrap();
+    h.resize(pane, 51, 41);
+    h.connected().await;
+    h.host.launches.lock().unwrap().extend([
+        Ok(h.launch("fixture.start", "one")),
+        Ok(h.launch("fixture.refresh", "one")),
+    ]);
+    h.panes.reconnect(pane, StartIfStopped);
+    h.connected().await;
+    h.panes.reconnect(pane, AttachOnly);
+    h.connected().await;
+    let server = h.server();
+    let starts: Vec<_> = server.connections.iter().map(|(query, _)| query["start"].as_str()).collect();
+    assert_eq!(starts, ["0", "1", "0"]);
+    assert!(
+        server
+            .connections
+            .iter()
+            .all(|(q, _)| q["mode"] == "control" && q["cols"] == "51" && q["rows"] == "41")
+    );
+    h.panes.close_all();
 }

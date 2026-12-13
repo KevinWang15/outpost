@@ -1,0 +1,49 @@
+[package]
+name = "outpost-mobile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# The default library can be built and tested without a window system or an SDK.
+[features]
+client = ["dep:outpost-client", "dep:tokio", "dep:async-channel", "dep:serde_json", "dep:reqwest", "dep:futures-util"]
+ui = ["client", "dep:outpost-native-ui", "dep:gpui", "outpost-terminal-view/paint"]
+ios = ["ui", "dep:objc2", "dep:objc2-ui-kit", "dep:gpui_platform", "dep:gpui_ios"]
+ui-tests = ["ios", "gpui_platform/test-support"]
+
+[dependencies]
+alacritty_terminal.workspace = true
+outpost-native-ui = { workspace = true, optional = true }
+outpost-client = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+async-channel = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+futures-util = { workspace = true, optional = true }
+outpost-protocol.workspace = true
+outpost-terminal-view.workspace = true
+outpost-vt.workspace = true
+gpui = { workspace = true, optional = true, features = ["components", "lucide"] }
+
+[target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
+gpui_platform = { workspace = true, optional = true, features = ["runtime_shaders", "font-kit"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+gpui_ios = { workspace = true, optional = true }
+objc2 = { version = "0.6", optional = true }
+objc2-ui-kit = { version = "0.3", optional = true, default-features = false, features = ["UIApplication", "UIScene", "UIWindowScene", "UIWindow", "UIViewController", "block2"] }
+
+[[bin]]
+name = "outpost-ios"
+path = "ios/main.rs"
+required-features = ["ios"]
+
+[dev-dependencies]
+image.workspace = true
+
+[[test]]
+name = "renderer"
+path = "tests/renderer.rs"
+harness = false
+required-features = ["ui-tests"]

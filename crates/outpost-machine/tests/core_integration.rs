@@ -19,7 +19,7 @@ use outpost_machine::state::{now_iso, StateDir};
 use outpost_machine::terminal::serve_terminal_with_config;
 use outpost_protocol::frame::{Frame, FrameKind};
 use outpost_protocol::harness::HarnessId;
-use outpost_protocol::machine::{MachineMessage, StreamKind, NODE_MAGIC};
+use outpost_protocol::machine::{MachineMessage, StreamKind, MACHINE_PROTOCOL_VERSION, NODE_MAGIC};
 use outpost_protocol::session::{DeliveryMode, LaunchSettings, SessionConfig};
 use outpost_protocol::terminal::{Checkpoint, TERMINAL_PROTOCOL_VERSION};
 use outpost_vt::checkpoint::restore_checkpoint;
@@ -156,8 +156,7 @@ async fn pty_serve_checkpoint_restore_osc7501_files_and_orphan_exit() {
         serde_json::to_vec(&json!({
             "type": "attach",
             "protocol": TERMINAL_PROTOCOL_VERSION,
-            "cols": 80,
-            "rows": 24
+            "attachment": {"mode": "control", "cols": 80, "rows": 24}
         }))
         .unwrap(),
     )))
@@ -359,7 +358,7 @@ async fn node_mux_rpcs_streaming_files_and_reverse_agent_call() {
     let hello_frame = srv_rd.next().await.unwrap().unwrap();
     assert_eq!(hello_frame.kind, FrameKind::Control);
     let hello: MachineMessage = serde_json::from_slice(&hello_frame.payload).unwrap();
-    assert!(matches!(hello, MachineMessage::Hello { protocol: 1, .. }));
+    assert!(matches!(hello, MachineMessage::Hello { protocol: MACHINE_PROTOCOL_VERSION, .. }));
 
     // 2. Call `sessions.list` RPC.
     srv_wr

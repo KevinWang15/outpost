@@ -10,7 +10,7 @@ use super::{
         preview_kind_of, preview_limit_of, shell_word, upload_problem, uuid,
     },
 };
-use crate::service::{ServiceError, ServiceEvent};
+use crate::{ServiceError, ServiceEvent};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bytes::Bytes;
 use futures_util::{

@@ -7,59 +7,65 @@ access. Connectivity changes follow the [accepted v3 design](docs/V3.md). Compon
 boundaries and wire messages are documented in the [architecture reference](docs/ARCHITECTURE.md). Changes to sessions,
 drivers, hooks or harness adapters keep the behaviour in [Conversation tracking](docs/CONVERSATIONS.md).
 
-Keep one current implementation and schema: remove
-obsolete paths when replacing a feature instead of adding migration readers,
-aliases or compatibility modes. Version checks reject stale inputs; update the
-shared contracts and callers together. Supported OS/browser/terminal-engine handling is
-part of the current platform contract.
+Outpost is unshipped and has one user. Keep one current implementation and
+schema. Change shared contracts and callers together, reject stale inputs,
+and redeploy outdated servers and machine services. Remove obsolete paths
+when replacing a feature. Skip migration readers, aliases and compatibility
+modes. Supported OS, browser and terminal engine differences are part of the
+current platform contract.
 
 The web home is Machines. Keep session actions attached to the machine that owns
 the session. Chat has its own address and uses the same machine-owned sessions.
 
 ## Local setup
 
-Use Node.js 24+, npm 11+, an OpenSSH client, and Python 3 with
+Use stable Rust, Node.js 24+, npm 11+, an OpenSSH client, and Python 3 with
 [ruff](https://docs.astral.sh/ruff/) (`pipx install ruff` or `uv tool install ruff`)
 for the test fixtures that stand in for coding tools.
 
 ```sh
 ONNXRUNTIME_NODE_INSTALL=skip npm ci
-npm run build:terminal
+cargo build --locked -p outpost-machine
 npm run dev
 ```
 
 Open http://127.0.0.1:5173. Vite forwards `/api` to the API on
-`127.0.0.1:3000`, which restarts on changes to `backend/`. Changes to `machine/`
-take effect after `npm run build:terminal` and installing the build on a machine. Use `OUTPOST_DATA_DIR` for a separate development store, and a
+`127.0.0.1:3000`. Restart `npm run dev` after changing Rust server code.
+Rebuild `outpost-machine` after changing the agent host. Use `OUTPOST_DATA_DIR`
+for a separate development store, and a
 different one for hosted work (`OUTPOST_MODE=hosted` in `.env`). Without mail
 credentials, hosted development shows verification links in the UI.
 
 ## Layout
 
-| Directory | Language | Runs on |
-| --- | --- | --- |
-| `backend/` | TypeScript | Outpost server |
-| `frontend/` | React + SCSS | Browser |
-| `shared/` | TypeScript | Server, frontend and desktop contracts |
-| `machine/` | TypeScript + bundled Bun | Linux machines, installed executable (Outpost machine service) |
-| `desktop/` | Rust + GPUI | Your computer (macOS, Windows) |
+The [Cargo workspace](Cargo.toml) shares one version and lockfile across the native products.
 
-Code in `machine/` runs in Bun on machines and in Node in its tests: use Node's
-APIs (Bun implements them), except in the terminal service's PTY handling.
+| Directory | Package or tool | Responsibility |
+| --- | --- | --- |
+| `crates/outpost-server/` | `outpost-server` | Server and session broker |
+| `crates/outpost-machine/` | `outpost-machine` | Machine service and CLI, built as `outpost-terminal` |
+| `crates/outpost-protocol/` | `outpost-protocol` | Wire types and validation |
+| `crates/outpost-vt/` | `outpost-vt` | Terminal engine, graphics and checkpoint codec |
+| `crates/outpost-client/` | `outpost-client` | Remote account API, session creation and terminal connections |
+| `crates/outpost-native-ui/` | `outpost-native-ui` | Native theme and coding tool icons |
+| `crates/outpost-terminal-view/` | `outpost-terminal-view` | Native viewer, drawing plan and optional GPUI painter |
+| `desktop/` | `outpost-desktop` | Desktop and All-in-One |
+| [`mobile/`](mobile/README.md) | `outpost-mobile` and `outpost-android` | Shared phone app, iOS and Android launchers and Mac preview |
+| `frontend/` and `shared/` | React, Vite and TypeScript | Browser and web contracts |
 
 Formatting is automatic: `npm run format` runs Prettier on TypeScript, SCSS and
 JSON and ruff on the Python test fixtures; `npm run lint` and
-`npm run lint:python` check it. Contracts between the server and the machine
-are tested in `tests/unit/contracts.test.ts`; extend it when you add one.
+`npm run lint:python` check it. Update Rust wire types and generated frontend bindings together.
 
 ## Checks
 
 ```sh
 npm run check             # lint (incl. ruff), typecheck, build, unit and machine tests
-npm run test:integration  # persistent PTYs; the SSH test also needs Docker
+cargo build --locked -p outpost-server -p outpost-machine  # browser fixtures
 npx playwright install chromium webkit
 npm run test:ui           # browser tests against a real local backend
-npm run test:mobile       # Android Chromium, iPhone WebKit and iPad WebKit
+npm run test:mobile       # browser tests on emulated phones and iPads
+cargo test --locked --lib -p outpost-mobile -p outpost-client -p outpost-terminal-view --features outpost-mobile/client
 ```
 
 Integration and browser tests use disposable homes with fixture coding tools
@@ -68,7 +74,8 @@ SSH known hosts or provider credentials. Existing browser assertions inspect
 xterm DOM text, so Playwright disables WebGL to exercise the fallback renderer.
 Native GPU behavior and OS integration require checks on the supported systems.
 
-On Linux, build the musl binary with `npm run build:terminal -- x64-musl` and the boot fixtures with `docker build -t outpost-openrc-test -f tests/fixtures/OpenRC.Dockerfile tests/fixtures` and `docker build -t outpost-systemd-test -f tests/fixtures/Systemd.Dockerfile tests/fixtures`. Set `OUTPOST_OPENRC_TEST_IMAGE=outpost-openrc-test` and `OUTPOST_SYSTEMD_TEST_IMAGE=outpost-systemd-test` when running the integration suite to verify outbound setup by an account without administrator rights, boot-time reconnection from its crontab or systemd user service, and their removal. The systemd fixture runs privileged, with host networking and SSH on port 2222.
+The [CI workflow](.github/workflows/ci.yml) includes the Linux musl build and boot fixtures.
+The [phone guide](mobile/README.md) covers iOS and Android builds, local development and native renderer checks.
 
 When implementing v3 connectivity, verify SSH setup and reattachment through a bastion
 with target egress blocked. Exercise outbound enrollment with inbound access blocked,
@@ -82,21 +89,20 @@ Run these commands from the repository root.
 
 ```sh
 ONNXRUNTIME_NODE_INSTALL=skip npm ci
-npm --prefix desktop run dev
+cargo run --locked -p outpost-desktop
 ```
 
 `npm run test:desktop` exercises V3 session restore and reconnect against a
-loopback fixture and runs the Rust tests. `npm --prefix desktop run test:ui`
+loopback fixture and runs the Rust tests. `cargo test --locked -p outpost-desktop --features ui-tests --test workspace`
 opens a headless GPUI workspace, runs a real local shell and moves a live pane
 to a second window. Set `OUTPOST_DESKTOP_DATA_DIR` to use a separate profile.
 Set `OUTPOST_TEST_SCREENSHOTS` to an existing directory to save UI test frames.
 
-`npm --prefix desktop run package` builds an installer for the host platform
+`node desktop/scripts/package.mjs` builds an installer for the host platform
 and architecture in `desktop/release`. macOS uses the system packaging
 tools. Windows uses NSIS (`MAKENSIS` may point to its executable).
-The desktop workflow builds Apple silicon, Intel Mac and Windows x64 on
-separate runners. Bump the version in `desktop/Cargo.toml` before publishing a
-new release; the installers and the release tag take it from there.
+The desktop and phone packages inherit `workspace.package.version` from the root
+`Cargo.toml`. Keep it in sync with the web package version.
 
 ## Outpost machine service
 
@@ -110,26 +116,23 @@ without administrator rights.
 
 For a self-hosted release, `OUTPOST_TERMINAL_RELEASE_BASE` can point to an HTTPS
 directory containing the version-matched executables and their `SHA256SUMS`.
-Publish four Linux builds and two macOS builds. Local and SSH setup receive the
+Publish x64 and ARM64 builds for Linux, macOS and Windows. Local and SSH setup receive the
 matching executable from the server. Outbound setup downloads it from the server.
 Every method verifies the checksum and service version before installing.
 For a bundled Apple silicon installer, set `VITE_OUTPOST_MAC_ARM64_INSTALLER` at web
 build time to its public download path.
 
-Build the machine binary with `npm run build:terminal`; integration and browser tests use
-it too, since each simulated machine is its own account with its own `~/.outpost`. Use
-`npm run build:terminal -- arm64-glibc` (or `x64-musl`, `arm64-musl`) for other
-targets. The build pins Bun; the resulting executable embeds its runtime.
+Build the machine binary with `cargo build --locked -p outpost-machine`. The
+[release workflow](.github/workflows/release.yml) lists the target triples and
+packages all six executables. The wire protocol version lives in
+[`outpost-protocol`](crates/outpost-protocol/src/machine.rs).
 
-The manual **Release Outpost** workflow builds all eight machine executables, bundles them into the local server installers, and publishes them alongside Desktop and bundled Outpost. Bump the machine version in `shared/terminalService.ts` when issuing a new service build. The server fetches executables and `SHA256SUMS` from the exact Outpost tag selected by `shared/outpostRelease.ts`.
-
-`shared/terminalState.ts` defines checkpoint wire types, while
-`shared/terminalCheckpoint.ts` is the sole adapter to xterm internals. Keep the
-headless and browser buffer layouts aligned, and bump its schema/protocol when
-they change. Checkpoint restoration transfers cells and modes without replaying
-escape sequences. Any upgrade must preserve scrollback, wrapping, wide/combined
-characters, alternate buffers, saved cursors, links, margins, palettes and input
-modes, and keep live output ordered after the snapshot.
+[Checkpoint messages](crates/outpost-protocol/src/terminal.rs) are restored by
+[the Rust VT codec](crates/outpost-vt/src/checkpoint.rs) and
+[the browser adapter](frontend/terminal/checkpointV1.ts).
+Any upgrade must preserve scrollback, wrapping, wide and combining characters,
+alternate buffers, saved cursors, links, margins, palettes and input modes.
+Apply live output only after restoring the snapshot.
 
 ## Pull requests
 

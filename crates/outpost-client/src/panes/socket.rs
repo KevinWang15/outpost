@@ -2,14 +2,14 @@
 //! attempts and their reconnect policy, acknowledgements and backpressure, the
 //! health probe, coalesced input and resizes, and requests with their results.
 use super::{
-    Answer, Guard, Input, Pane, Request,
+    Answer, Guard, Input, Pane, Request, StartPolicy,
     protocol::{
         CloseReason, ConnectionState, MAX_INPUT_MESSAGE, MAX_INPUT_QUEUE, MAX_MESSAGE, PROTOCOL_VERSION,
         REQUEST_TIMEOUT, Reply, Server, parse_server, policy, random, uuid,
     },
     rendering::Done,
 };
-use crate::service::{
+use crate::{
     ServiceError,
     types::{DesktopLaunch, Scrollback},
 };
@@ -93,7 +93,7 @@ pub struct Socket {
     stopped: bool,
     waiting_for_size: bool,
     started: bool,
-    allow_start: bool,
+    start: StartPolicy,
     ready: bool,
     ready_at: Option<Instant>,
     received_at: Instant,
@@ -134,7 +134,7 @@ pub async fn answer(
 }
 
 impl Socket {
-    pub fn new(launch: &DesktopLaunch) -> Self {
+    pub fn new(launch: &DesktopLaunch, start: StartPolicy) -> Self {
         Self {
             origin: launch.session.server.clone(),
             token: launch.token.clone(),
@@ -144,7 +144,7 @@ impl Socket {
             stopped: false,
             waiting_for_size: false,
             started: false,
-            allow_start: true,
+            start,
             ready: false,
             ready_at: None,
             received_at: Instant::now(),
@@ -221,16 +221,18 @@ impl Pane {
         }
         self.socket.started = true;
         self.socket.waiting_for_size = self.size.is_none();
-        let Some((cols, rows)) = self.size else { return };
+        if self.socket.waiting_for_size {
+            return;
+        }
         self.socket.retry_at = None;
         self.detach();
         self.on_activity(None);
-        let Some(url) = self.terminal_url(cols, rows) else {
+        // Consume start permission only after sizing. A dropped connection may
+        // have missed the exit notification and must never restart the tool.
+        let start = std::mem::take(&mut self.socket.start);
+        let Some(url) = self.terminal_url(start) else {
             return self.fail("Invalid URL".into());
         };
-        // Only a person opening or reconnecting a terminal may start an exited tool.
-        // A dropped connection may have missed the original exit notification.
-        self.socket.allow_start = false;
         let id = self.next_serial();
         let (frames, outgoing) = mpsc::unbounded_channel();
         let buffered = Arc::new(AtomicUsize::new(0));
@@ -268,7 +270,7 @@ impl Pane {
         self.on_state(state);
     }
 
-    fn terminal_url(&self, cols: u16, rows: u16) -> Option<String> {
+    fn terminal_url(&self, start: StartPolicy) -> Option<String> {
         let mut url = url::Url::parse(&self.socket.origin).ok()?.join("/api/terminal").ok()?;
         let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
         url.set_scheme(scheme).ok()?;
@@ -276,15 +278,22 @@ impl Pane {
             let mut query = url.query_pairs_mut();
             query.clear().append_pair("token", &self.socket.token);
             match self.socket.scrollback {
-                Some(Scrollback::Lines(lines)) => drop(query.append_pair("scrollback", &lines.to_string())),
-                Some(Scrollback::Unlimited) => drop(query.append_pair("scrollback", "unlimited")),
+                Some(Scrollback::Lines(lines)) => {
+                    query.append_pair("scrollback", &lines.to_string());
+                }
+                Some(Scrollback::Unlimited) => {
+                    query.append_pair("scrollback", "unlimited");
+                }
                 None => {}
             }
             query
-                .append_pair("cols", &cols.to_string())
-                .append_pair("rows", &rows.to_string())
                 .append_pair("protocol", &PROTOCOL_VERSION.to_string())
-                .append_pair("start", if self.socket.allow_start { "1" } else { "0" });
+                .append_pair("start", if start == StartPolicy::StartIfStopped { "1" } else { "0" });
+            let (cols, rows) = self.size?;
+            query
+                .append_pair("mode", "control")
+                .append_pair("cols", &cols.to_string())
+                .append_pair("rows", &rows.to_string());
         }
         Some(url.into())
     }
@@ -458,7 +467,9 @@ impl Pane {
 
     fn flush_resize(&mut self) {
         self.socket.resize_at = None;
-        let Some(next) = self.socket.pending_resize.take() else { return };
+        let Some(next) = self.socket.pending_resize.take() else {
+            return;
+        };
         if !self.socket.connected() || self.socket.requested_size == Some(next) {
             return;
         }
@@ -620,7 +631,9 @@ impl Pane {
     }
 
     fn acknowledge_bytes(&mut self) {
-        let Some(wire) = self.socket.wire.as_mut() else { return };
+        let Some(wire) = self.socket.wire.as_mut() else {
+            return;
+        };
         wire.ack_at = None;
         let bytes = std::mem::take(&mut wire.acknowledged);
         wire.last_ack = Some(Instant::now());
@@ -664,8 +677,7 @@ impl Pane {
         if let Some(size) = self.size {
             self.resize(size);
         }
-        let active = self.socket.active;
-        self.send(json!({ "type": "focus", "active": active }));
+        self.send(json!({ "type": "focus", "active": self.socket.active }));
         if self.socket.drafting {
             self.send(json!({ "type": "draft", "active": true }));
         }

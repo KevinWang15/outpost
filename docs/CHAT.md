@@ -268,8 +268,9 @@ Uploads are buffered (at most two at a time per account) before they are stored.
   chat or the next message starts it again and the conversation continues.
 - Terminal arguments (`args`) do not apply to chat; the agent's mode and
   model are chosen in the chat instead.
-- Server-side Web Push is not implemented. Phones use the
-  web app; there is no native mobile app.
+- Server-side Web Push is not implemented. The [native mobile apps](../mobile/README.md)
+  currently support terminal sessions. [Agent needs you notifications](MOBILE-NOTIFICATIONS.md)
+  are proposed for the mobile beta.
 - A prompt whose host restarted before confirming it is reported as possibly not
   run; Outpost cannot tell whether the old process started it. A message typed in
   a session's chat is never resent automatically: if its confirmation is lost the

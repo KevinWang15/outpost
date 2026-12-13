@@ -323,7 +323,7 @@ impl Harness {
 
     /// Quit as the service does: stop, then let started commands finish their writes.
     async fn quit(self) {
-        self.outbox.closing.store(true, Ordering::SeqCst);
+        self.outbox.close();
         self.accounts.shutdown().await;
         self.tasks.close();
         self.tasks.wait().await;

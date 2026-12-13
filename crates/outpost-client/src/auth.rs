@@ -1,8 +1,6 @@
-//! What Outpost Desktop accepts from links, servers and its own files about sign-in
-//! and sessions (the server's side is shared/desktopAuth.ts and shared/serverOrigin.ts):
-//! server addresses, app links, logins, session lists and terminal launches, each
-//! checked before the app uses it.
-use crate::service::{
+//! Validate server addresses, app links, logins, session lists and terminal
+//! launch grants before a native client uses them.
+use crate::{
     ServiceError,
     error::Result,
     panes::valid_terminal_token,
@@ -53,7 +51,9 @@ pub fn valid_uuid(value: &str) -> bool {
 }
 
 /// An optional field that, when present, holds a value: `null` is refused.
-pub fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> std::result::Result<Option<T>, D::Error> {
+pub fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> std::result::Result<Option<T>, D::Error> {
     T::deserialize(d).map(Some)
 }
 
@@ -117,7 +117,8 @@ pub fn parse_entry(value: &str) -> Result<Entry> {
         return Err(invalid());
     }
     let url = url::Url::parse(value).map_err(|_| ServiceError::new("Invalid URL"))?;
-    let pairs: Vec<(String, String)> = url.query_pairs().map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
+    let pairs: Vec<(String, String)> =
+        url.query_pairs().map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
     let get = |key: &str| pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
     let (account_id, target_id, session_id) = (get("account"), get("target"), get("session"));
     let valid = |id: &Option<String>| id.as_deref().is_some_and(valid_id);
@@ -143,7 +144,8 @@ pub fn parse_entry(value: &str) -> Result<Entry> {
     let Some(account_id) = account_id else {
         return Ok(Entry::server(server));
     };
-    let session = target_id.zip(session_id).map(|(target_id, session_id)| EntrySession { target_id, session_id });
+    let session =
+        target_id.zip(session_id).map(|(target_id, session_id)| EntrySession { target_id, session_id });
     Ok(Entry { server, account_id: Some(account_id), session })
 }
 
@@ -288,8 +290,7 @@ struct LaunchResponse {
 /// A server's grant to attach a session's terminal, checked before the terminal gets
 /// its scoped credential (`parseDesktopLaunch`).
 pub fn parse_launch(value: Option<Value>) -> Result<DesktopLaunch> {
-    const OUTDATED: &str =
-        "Update Outpost Desktop and your Outpost server together, then use Connect → Outpost Desktop again.";
+    const OUTDATED: &str = "Update the Outpost app and server to the same version, then reconnect.";
     let data: LaunchResponse = parse(value, OUTDATED)?;
     let login = data.login_id.strip_prefix("desktop:");
     if !(login.is_some_and(|id| id.len() == 36 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
@@ -393,10 +394,16 @@ mod tests {
         );
         assert_eq!(
             parse_entry(&format!("outpost://server/?origin={origin}&account=a1")).unwrap(),
-            Entry { server: "https://outpost.example.com".into(), account_id: Some("a1".into()), session: None }
+            Entry {
+                server: "https://outpost.example.com".into(),
+                account_id: Some("a1".into()),
+                session: None
+            }
         );
         assert_eq!(
-            parse_entry(&format!("outpost://server?origin={origin}&account=a1&target=m&session=s")).unwrap().session,
+            parse_entry(&format!("outpost://server?origin={origin}&account=a1&target=m&session=s"))
+                .unwrap()
+                .session,
             Some(EntrySession { target_id: "m".into(), session_id: "s".into() })
         );
         for value in [
@@ -421,12 +428,20 @@ mod tests {
     #[test]
     fn sign_in_callbacks_carry_a_state_and_a_code_or_denial() {
         let (state, code) = ("s".repeat(43), "c".repeat(43));
-        assert_eq!(parse_login_callback(&format!("outpost://login/{state}/{code}")).unwrap(), (state.clone(), code));
+        assert_eq!(
+            parse_login_callback(&format!("outpost://login/{state}/{code}")).unwrap(),
+            (state.clone(), code)
+        );
         assert_eq!(parse_login_callback(&format!("outpost://login/{state}/denied")).unwrap().1, "denied");
-        for value in
-            [format!("outpost://login/{state}/short"), format!("outpost://login/{state}"), "outpost://login/".into()]
-        {
-            assert_eq!(parse_login_callback(&value).unwrap_err().message, "Invalid Outpost sign-in callback.");
+        for value in [
+            format!("outpost://login/{state}/short"),
+            format!("outpost://login/{state}"),
+            "outpost://login/".into(),
+        ] {
+            assert_eq!(
+                parse_login_callback(&value).unwrap_err().message,
+                "Invalid Outpost sign-in callback."
+            );
         }
     }
 
@@ -446,14 +461,20 @@ mod tests {
         ] {
             let mut bad = launch.clone();
             bad[field] = value;
-            assert!(parse_launch(Some(bad)).unwrap_err().message.starts_with("Update Outpost Desktop"), "{field}");
+            assert!(
+                parse_launch(Some(bad)).unwrap_err().message.starts_with("Update the Outpost app"),
+                "{field}"
+            );
         }
         assert!(parse_launch(None).is_err());
 
         let login: Login =
-            serde_json::from_value(json!({"account":{"id":"a","name":"N","email":null},"expiresAt":5})).unwrap();
+            serde_json::from_value(json!({"account":{"id":"a","name":"N","email":null},"expiresAt":5}))
+                .unwrap();
         assert!(login.valid());
-        assert!(serde_json::from_value::<Login>(json!({"account":{"id":"a","name":"N"},"expiresAt":5})).is_err());
+        assert!(
+            serde_json::from_value::<Login>(json!({"account":{"id":"a","name":"N"},"expiresAt":5})).is_err()
+        );
         assert!(valid_app_token(&format!("op_app_{}", "a".repeat(43))));
         assert!(!valid_app_token(&format!("op_app_{}", "a".repeat(42))));
     }

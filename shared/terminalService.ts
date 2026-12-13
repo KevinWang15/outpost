@@ -1,7 +1,9 @@
+import { outpostVersion } from './outpostRelease'
+
 /** Release and protocol contract shared by the server, renderer and target binary. */
 export const terminalService = {
-  version: '1.0.11',
-  protocol: 1,
+  version: outpostVersion,
+  protocol: 2,
   scrollback: 10_000,
   maxCols: 400,
   maxRows: 200,

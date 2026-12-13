@@ -15,7 +15,7 @@ use outpost_protocol::chat::CHAT_HOST_PROTOCOL_VERSION;
 use outpost_protocol::frame::Frame;
 use outpost_protocol::harness::DriverKind;
 use outpost_protocol::machine::{ChatStreamArgs, TerminalStreamArgs};
-use outpost_protocol::terminal::{valid_terminal_size, TERMINAL_PROTOCOL_VERSION};
+use outpost_protocol::terminal::TERMINAL_PROTOCOL_VERSION;
 use std::io;
 use std::pin::Pin;
 use std::task::{Context, Poll};
@@ -79,11 +79,10 @@ pub async fn open_terminal_view(
     state: &StateDir,
     args: &TerminalStreamArgs,
 ) -> MachineResult<OpenedSessionView> {
-    if !valid_terminal_size(args.cols, args.rows)
-        || args.scrollback.is_some_and(|s| !s.is_valid())
-    {
+    if !args.attachment.is_valid() || args.scrollback.is_some_and(|s| !s.is_valid()) {
         return Err(MachineError::bad_request("Invalid session attachment."));
     }
+    let (cols, rows) = args.attachment.initial_size();
     let _sess_lock = state
         .lock(&format!("session-{}", args.session), Duration::from_secs(60))
         .await?;
@@ -113,7 +112,7 @@ pub async fn open_terminal_view(
                 ));
             }
             if record.tool.supports_terminal() {
-                start_terminal(state, &record, args.cols, args.rows, args.scrollback).await?;
+                start_terminal(state, &record, cols, rows, args.scrollback).await?;
                 DriverKind::Terminal
             } else {
                 start_chat(state, &record).await?;
@@ -124,7 +123,8 @@ pub async fn open_terminal_view(
     touch_session(state, &record.id).await?;
 
     if driver == DriverKind::Chat {
-        let duplex = spawn_chat_terminal(state.clone(), record.id.clone(), args.cols, args.rows).await?;
+        // A chat bridge owns a new virtual grid. There is no shared PTY to resize.
+        let duplex = spawn_chat_terminal(state.clone(), record.id.clone(), cols, rows).await?;
         return Ok(OpenedSessionView { record, stream: SessionStream::Virtual(duplex) });
     }
 
@@ -136,8 +136,7 @@ pub async fn open_terminal_view(
     let attach = serde_json::json!({
         "type": "attach",
         "protocol": TERMINAL_PROTOCOL_VERSION,
-        "cols": args.cols,
-        "rows": args.rows,
+        "attachment": args.attachment,
         "scrollback": args.scrollback,
     });
     let frame = Frame::control(Bytes::from(serde_json::to_vec(&attach)?)).encode();

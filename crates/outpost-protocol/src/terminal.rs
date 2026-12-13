@@ -1,10 +1,5 @@
-//! Clean Terminal WebSocket v1 protocol and Checkpoint v1 wire format.
-//!
-//! Binary WebSocket frames carry raw PTY bytes; JSON text frames carry `ClientMessage` / `ServerMessage`.
-//! Clean-slate improvements over legacy protocol v21:
-//! - No `strictImagePaste` capability flag (all Rust machines support strict image paste natively).
-//! - Single unambiguous `delivery` field on `image-paste` results.
-//! - Native Checkpoint v1 (metadata + sanitized VT redraw chunks) replacing xterm 6.0 packed cells.
+//! Terminal WebSocket v2 and Checkpoint v1.
+//! Binary frames carry PTY bytes. Text frames carry client and server messages.
 
 use crate::activity::SessionActivity;
 use crate::files::{
@@ -16,7 +11,37 @@ use crate::validate::{is_hex_lower, is_key_id};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const TERMINAL_PROTOCOL_VERSION: u32 = 1;
+pub const TERMINAL_PROTOCOL_VERSION: u32 = 2;
+
+/// Grid ownership is independent of input. Both modes can type and receive output.
+/// Only a control attachment supplies dimensions or participates in focus handoff.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "lowercase", deny_unknown_fields)]
+pub enum TerminalAttachment {
+    Control { cols: u16, rows: u16 },
+    Follow,
+}
+
+impl TerminalAttachment {
+    pub fn is_valid(self) -> bool {
+        match self {
+            Self::Control { cols, rows } => valid_terminal_size(cols, rows),
+            Self::Follow => true,
+        }
+    }
+
+    /// Used only to create a PTY or a private virtual grid.
+    pub fn initial_size(self) -> (u16, u16) {
+        match self {
+            Self::Control { cols, rows } => (cols, rows),
+            Self::Follow => COMPACT_TERMINAL_SIZE,
+        }
+    }
+}
+
+/// Initial grid for a follower without measured dimensions or a private chat bridge.
+pub const COMPACT_TERMINAL_SIZE: (u16, u16) = (42, 24);
+
 pub const CHECKPOINT_VERSION: u8 = 1;
 pub const MAX_CHECKPOINT_CHUNK_BYTES: usize = 64 * 1024;
 pub const DEFAULT_SCROLLBACK: u32 = 10_000;
@@ -34,6 +59,13 @@ pub const WAKE_PROBE_MS: u64 = 5_000;
 pub const RETRY_MAX_MS: u64 = 30_000;
 pub const STABLE_MS: u64 = 30_000;
 pub const OUTPUT_STALL_MS: u64 = 60_000;
+
+/// Encode a native editor's text for the current PTY mode. Strip embedded
+/// escape sequences' introducers before adding our own paste delimiters.
+pub fn paste_input(text: &str, bracketed: bool) -> String {
+    let text = text.replace('\x1b', "").replace("\r\n", "\r").replace('\n', "\r");
+    if bracketed { format!("\x1b[200~{text}\x1b[201~") } else { text }
+}
 
 pub fn valid_terminal_size(cols: u16, rows: u16) -> bool {
     (2..=MAX_TERMINAL_COLS).contains(&cols) && (2..=MAX_TERMINAL_ROWS).contains(&rows)

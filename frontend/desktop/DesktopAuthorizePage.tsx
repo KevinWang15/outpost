@@ -17,7 +17,7 @@ export default function DesktopAuthorizePage({ requestId }: { requestId: string 
   const mismatch = expectedAccount !== null && expectedAccount !== (user?.id ?? 'local')
   const problem = requestValid
     ? error || (mismatch ? 'Sign in with the same account as the website that opened the app.' : '')
-    : 'Start sign-in from Outpost Desktop to connect this server.'
+    : 'Start sign-in from the Outpost app to connect this server.'
   useEffect(() => {
     const controller = new AbortController()
     if (!requestValid) return
@@ -43,7 +43,7 @@ export default function DesktopAuthorizePage({ requestId }: { requestId: string 
       setResult({ callback, allowed: allow })
       window.location.assign(callback)
     } catch (problem) {
-      showError(allow ? 'Could not connect Outpost Desktop' : 'Could not cancel the sign-in', problem)
+      showError(allow ? 'Could not connect the Outpost app' : 'Could not cancel the sign-in', problem)
     } finally {
       setBusy(false)
     }
@@ -53,7 +53,7 @@ export default function DesktopAuthorizePage({ requestId }: { requestId: string 
       <div className="auth-card">
         <img src="/outpost.svg" alt="Outpost" width="54" height="54" />
         <h1>
-          {result ? (result.allowed ? 'App access approved.' : 'Sign-in cancelled.') : 'Connect Outpost Desktop?'}
+          {result ? (result.allowed ? 'App access approved.' : 'Sign-in cancelled.') : 'Connect the Outpost app?'}
         </h1>
         {result ? (
           <>
@@ -62,7 +62,7 @@ export default function DesktopAuthorizePage({ requestId }: { requestId: string 
               {result.allowed ? 'Return to the app to browse and open your sessions.' : 'No app access was granted.'}
             </p>
             <a className="button" href={result.callback}>
-              Return to Outpost Desktop
+              Return to Outpost
             </a>
             <p className="hint">You can close this browser tab.</p>
           </>
@@ -79,7 +79,7 @@ export default function DesktopAuthorizePage({ requestId }: { requestId: string 
               sign out in the app at any time.
             </p>
             <p>
-              <ShieldCheck size={18} /> Only approve this if you started sign-in in Outpost Desktop.
+              <ShieldCheck size={18} /> Only approve this if you started sign-in in the Outpost app.
             </p>
             {user && (
               <button

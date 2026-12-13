@@ -1580,7 +1580,7 @@ impl Workspace {
                         p.update(cx, |p, _| {
                             if !p.sending {
                                 p.sending = true;
-                                p.command("submit", json!({"text":msg}))
+                                p.command("submit", json!({"text":msg, "bracketed": p.bracketed_paste()}))
                             }
                         });
                     } else {

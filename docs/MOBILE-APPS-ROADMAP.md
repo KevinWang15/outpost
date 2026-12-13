@@ -1,30 +1,26 @@
 # Mobile apps roadmap for Android and iOS
 
-**Proposed roadmap · 13 December 2026**
+**Development roadmap · 13 December 2026**
 
 Open a session on your phone while an agent is working, read its output, answer a question in Chinese, and return to your laptop with the terminal layout intact. The agent keeps running even if the phone loses its connection or the OS closes the app.
 
-The first native apps will connect to **remote sessions through an existing Outpost server**. The [machine owns the agent and its terminal](V3.md), and the server authorizes access. The phone needs a reachable server address. A desktop server listening only on `127.0.0.1` is local to that computer. Running shells, agents or a server on the phone is outside the first release.
+The native apps connect to **remote sessions through an existing Outpost server**. The [machine owns the agent and its terminal](V3.md), and the server authorizes access. The phone needs a reachable server address. A desktop server listening only on `127.0.0.1` is local to that computer. Running shells, agents or a server on the phone is outside the first release.
 
 ## What works today
 
-At Outpost commit `c30fc7b`, [outpost-protocol](../crates/outpost-protocol) and [outpost-vt](../crates/outpost-vt) built unchanged for both ARM64 device targets, including the [vendored Alacritty engine](../crates/alacritty_terminal). The builds produced Android ELF and iOS Mach-O object files inside Rust libraries. App linking, rendering, networking and input still need device testing.
+The [iOS and Android apps](../mobile/README.md) use one Rust phone UI. Both share the terminal renderer and remote client with Desktop. They support browser sign-in, optional saved logins, session search and creation, live checkpoint restore, reconnect, drafts, explicit terminal keys, search, touch selection, copy and text paste. Preview mode replays compact and 180-column examples offline. See the [build and test guide](../mobile/README.md#verify).
 
-To repeat the library builds, run these commands at the repository root with Rust 1.99.1.
+The iPhone 18 Pro simulator (iOS 27.2) and ARM64 Android emulator (API 37) both displayed a live machine-owned terminal with a synthetic coding tool. The Android check used a temporary loopback-only test browser for approval. Sign-in, cold-launch restoration and local sign-out were checked on both. Automated tests cover interrupted checkpoints, uncertain delivery, marked text and geometry. Real-device Pinyin, lock and unlock, sustained throughput and network changes still need validation.
 
-```sh
-rustup target add aarch64-linux-android aarch64-apple-ios
-cargo build --locked --lib -p outpost-protocol -p outpost-vt --target aarch64-linux-android
-cargo build --locked --lib -p outpost-protocol -p outpost-vt --target aarch64-apple-ios
-```
+A phone takes sizing control when focused. It uses the shared native pane client to report the visible terminal dimensions and lets the running program redraw. Zoom and scroll stay local. Reconnecting never restarts a stopped process. **Start session** and **Create and start** can explicitly launch it. If the server rejects terminal protocol 2, the app names the server that needs updating.
 
-## What to share
+## What the clients share
 
-| Layer | Plan |
+| Layer | Responsibility |
 | --- | --- |
 | Terminal and protocol | Reuse the Rust grid, escape sequence handling, scrollback, image placement and [checkpoint restore](../crates/outpost-vt/src/checkpoint.rs). Keep the remote machine responsible for answering terminal queries. |
-| Client | Extract the remote parts of [Desktop's session service](../desktop/native/service/mod.rs) into a shared Rust crate as the first mobile client needs them. Keep the typed command and event channels, reconnect policy, flow control and rendering acknowledgements. Leave local shell discovery and local server startup on Desktop. |
-| Rendering | Share [draw planning](../desktop/native/terminal/render.rs) and terminal behavior. Use the same grid for display, selection and search. Keep terminal bytes and per-cell work in Rust. |
+| Client | [outpost-client](../crates/outpost-client/src) provides authorization, account API calls, creation, typed events, reconnect policy, flow control and rendering acknowledgements. Shell discovery and local server startup remain on Desktop. |
+| Rendering | Share [draw planning](../crates/outpost-terminal-view/src/lib.rs) and terminal behavior. Use the same grid for display, selection and search. Keep terminal bytes and per-cell work in Rust. |
 | Interface | Start with a session list and one full-screen pane. Design navigation, gestures and keyboard controls for phones. Each OS supplies text input, secure credential storage, file pickers, notifications and lifecycle events. |
 
 ## Milestones
@@ -33,7 +29,7 @@ Estimates are cumulative for one experienced engineer with access to both device
 
 ### 1. Prove the renderer on both phones · 3–7 days
 
-The [pinned GPUI fork](../desktop/Cargo.toml) includes an iOS backend and simulator example. It has no Android backend. Try adapting the Android implementation from [gpui-mobile](https://github.com/itsbalamurali/gpui-mobile/blob/391d8b5bf9803020cf6eba09c5d0758d21fd17f5/Cargo.toml), which targets `gpui-pre` and `gpui-pre-wgpu` 0.3.12. Its platform interfaces look similar, but compatibility with our fork remains unverified.
+The [pinned GPUI fork](../Cargo.toml) supplies iOS. Android uses [gpui-mobile](https://github.com/itsbalamurali/gpui-mobile/blob/391d8b5bf9803020cf6eba09c5d0758d21fd17f5/Cargo.toml) with [two package re-exports](../mobile/android/compat) so both link to the same GPUI revision. Both development apps build and run. The next checks need physical devices.
 
 Replay one recorded terminal stream on an Android phone and an iPhone. Compare both screens with Desktop for cursor position, Chinese character widths, emoji, box drawing and inline images. Open the keyboard, rotate the device and resume after locking it.
 
@@ -51,12 +47,12 @@ Use the [mobile web tests](../tests/browser/mobile) as behavioral references. Ex
 
 - **Compose `你好` with Pinyin.** Keep intermediate keystrokes local. Selecting a candidate must keep the draft open. Send a multiline prompt containing Chinese and emoji exactly once. Test hardware keyboards, Ctrl, Alt, Esc, Tab and arrow keys.
 - **Scroll, select, copy and paste by touch.** Verify that a swipe in scrollback sends no input and that a terminal application requesting mouse events receives the intended gestures.
-- **Open a 180-column desktop session on a narrow phone.** Preserve its geometry while viewing. Request [terminal control](../crates/outpost-machine/src/terminal.rs) only when the user chooses to interact. Return control to Desktop and verify the original dimensions.
+- **Open a wide desktop session on a narrow phone.** Check that the program redraws at the phone’s size. Rotate, show the keyboard and verify the settled grid after each change. Return [terminal control](../crates/outpost-machine/src/terminal/layout.rs) to Desktop and verify the original dimensions.
 - **Switch between Wi-Fi and cellular, lock the phone and terminate the app.** Reattach after the agent has produced more output. Verify that another viewer remains usable throughout.
 
 ### 4. Ship a private beta · 6–10 weeks
 
-Support browser sign-in, secure token storage, account switching, session creation and resume. Add [Chat and pending approvals](CHAT.md), image paste, published file downloads and history search. Deliver optional push notifications for completed turns without relying on a background WebSocket. Tapping a notification should open the correct account and session. Refresh status on resume even when notifications are disabled.
+Extend the current single-account login to account switching. Add [Chat and pending approvals](CHAT.md), image paste, published file downloads and history search. Offer [Agent needs you notifications](MOBILE-NOTIFICATIONS.md) for waiting agents and errors, with a separate option for completed turns. Tapping an alert should open the correct account and session. Refresh status on resume even when notifications are disabled.
 
 **Test a complete handoff.** Start work on Desktop, approve a request from a phone, save a published file and find the conversation again after restarting the app. Verify that signing out or revoking access prevents an old notification from reopening the session.
 
@@ -64,4 +60,4 @@ Support browser sign-in, secure token storage, account switching, session creati
 
 Run signed builds on both platforms. Test accessibility, memory use during long scrollback and large transfers, battery use while idle, sustained output and recovery after OS termination. Compare the same workloads on a lower-end Android phone and an iPhone. Record the device models, OS versions and results before setting release thresholds.
 
-Add both Rust target builds to CI and run the shared client tests against Desktop as well as mobile. Require a real-device pass on both platforms before publishing. The existing `npm run test:mobile` suite covers the web app only.
+The manual mobile CI suite builds both targets. Keep shared client and Desktop regression tests green. Require a real-device pass on both platforms before publishing. The existing `npm run test:mobile` suite covers the web app only.

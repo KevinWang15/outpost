@@ -2,7 +2,7 @@
 
 Outpost runs persistent AI coding sessions across local, SSH, WSL, and outbound NAT-traversal machines, accessible from a web workspace and a native GPUI desktop application.
 
-The entire runtime stack—server (`outpost-server`), machine service (`outpost-terminal`), shared VT engine (`outpost-vt`), wire protocols (`outpost-protocol`), and desktop/All-in-One applications (`outpost-desktop`, `outpost-all-in-one`)—is written in **Rust** (`edition = "2024"`, unified Cargo workspace version `1.0.0`). Node.js and Vite are used strictly at build time for the browser React 19 SPA (`frontend/`) and Playwright E2E testing; **zero Node.js or Bun runtime exists in production**.
+The server, machine service, shared terminal engine and native applications live in [one Rust workspace](../Cargo.toml). Packages inherit the workspace version and use one Cargo lockfile. The [iOS and Android apps](../mobile/README.md) share a Rust phone interface and use Desktop’s remote client and terminal renderer. Node.js and Vite build the browser React SPA and run frontend tests.
 
 ---
 
@@ -21,10 +21,14 @@ The entire runtime stack—server (`outpost-server`), machine service (`outpost-
 | --- | --- |
 | `crates/alacritty_terminal` | Vendored `alacritty_terminal 0.26` with minimal read-only state getters for exact Checkpoint v1 capture. |
 | `crates/outpost-protocol` | Wire DTOs (`#[serde(deny_unknown_fields)]`), validators, 5-byte binary frame codec (`bytes::Bytes`), multiplexed node protocol, OSC 7770/7502/SSH-bridge codecs, `ChatJournal`, IANA cron (`jiff`), mentions, and `ts-rs` TypeScript bindings. |
-| `crates/outpost-vt` | Shared headless VT engine (`HeadlessTerm`), OSC 7501/7770/7502 & Kitty graphics scanners, and **Checkpoint v1** streaming VT capture/restore consumed by both `outpost-desktop` and Web `xterm.js`. |
+| `crates/outpost-vt` | Shared headless VT engine (`HeadlessTerm`), OSC 7501/7770/7502 & Kitty graphics scanners, and **Checkpoint v1** streaming VT capture/restore consumed by native viewers and Web `xterm.js`. |
+| [`crates/outpost-client`](../crates/outpost-client/src) | Platform-neutral account API, browser sign-in, session creation, typed terminal events and socket state machines shared by Desktop and both phones. |
+| [`crates/outpost-native-ui`](../crates/outpost-native-ui/src) | Shared GPUI theme and agent marks. |
+| [`crates/outpost-terminal-view`](../crates/outpost-terminal-view/src) | Ordered VT and image updates, a remote viewer and drawing instructions for native terminal clients. Its optional `paint` feature provides the shared GPUI painter. |
 | `crates/outpost-machine` | Single binary `outpost-terminal` (symlinked as `outpost`): `machine.sqlite` (WAL), multiplexed `node` daemon, persistent PTY daemon (`serve`), ACP chat host (`chat-serve`), native `agent codex` (`codex app-server` ↔ ACP v1) + 4 agent adapters, 7 coding harnesses, Rayon parallel history scanner, loopback proxy tunnel, Rustls TLS CA bundler, native OS clipboards (`x11rb`/AppKit/Win32), SSH bridge (`ssh-shell`/`ssh-wrap`), stdio MCP server, and CLI/TUI. |
 | `crates/outpost-server` | Multi-threaded Axum/Tower HTTP+WS server with `rust-embed` SPA assets (`--features embed-client`), `outpost.sqlite` (WAL), `history.sqlite` (WAL + FTS5 trigram + static `sqlite-vec` + batched `ort`/`candle` embeddings), Local & Hosted deployments, SSH/WSL/Local/Outbound transports, Terminal Broker, SQLite Chat Hub, Native Activity Log + SSRF-safe webhooks, and `--supervise-local` mode for All-in-One. |
 | `desktop/` | `outpost-desktop` (GPUI native terminal workspace using zero-copy typed `ServiceCommand`/`ServiceEvent` channels) and `outpost-all-in-one` (spawns sibling `outpost-server --supervise-local` detached with zero shell/Node runtime). |
+| [`mobile/`](../mobile/README.md) | `outpost-mobile` provides the phone viewport, account, live terminal and shared GPUI screens. The iPhone executable and Android NativeActivity supply platform lifecycle, keyboard insets, browser callbacks and credential storage. |
 | `shared-data/` | Static JSON tables embedded in Rust via `include_str!` and imported by Vite (`harnesses.json`, `harnessMarks.json`, `filePreviews.json`, `historyTools.json`, `pages.json`, `chatAgents.json`). |
 | `frontend/` | React 19 + TypeScript + Vite + SCSS SPA, including `frontend/terminal/checkpointV1.ts` and native React `frontend/logs/ActivityLog.tsx`. |
 
@@ -85,8 +89,8 @@ WAL mode with OS `File::lock()` (`flock`/`LockFileEx`) for process singletons (`
 
 ## Terminal Data Path & Protocols
 
-1. **Multiplexed Machine Link**: One connection per `(userId, targetId)` over SSH `ControlMaster` stdio, local stdio, WSL stdio, or inbound WSS `/api/machine/connect`, framed with zero-copy 5-byte `C`/`D` headers and a `4 MiB` per-stream credit window.
-2. **Terminal Broker (`/api/terminal?protocol=1`)**: Binary WebSocket frames map directly to `I`/`O` PTY streams with 256 KiB/128 KiB output backpressure; JSON text frames carry control messages (`ready`, `checkpoint`, `resize`, `focus`, `clear`, `image-paste`, `file-write`, `signal`).
+1. **Multiplexed Machine Link (v2)**: One connection per `(userId, targetId)` over SSH `ControlMaster` stdio, local stdio, WSL stdio, or inbound WSS `/api/machine/connect`, framed with zero-copy 5-byte `C`/`D` headers and a `4 MiB` per-stream credit window.
+2. **Terminal Broker** uses `/api/terminal?protocol=2` with a required attachment mode. A `control` viewer supplies `cols` and `rows`. A `follow` viewer supplies neither. The broker validates the request before redeeming the ticket and passes the typed `TerminalAttachment` through the machine stream and local socket. Only control viewers enter the PTY's focus and resize order. Both modes can send input and receive output. Desktop, browser and mobile terminals use control mode. Phone clients measure the grid before opening the socket, including on first launch. Their explicit start policy keeps stopped sessions stopped until the user chooses to start one. An existing PTY keeps its last grid even when every controller disconnects. Binary WebSocket frames map to `I`/`O` streams with 256 KiB/128 KiB output backpressure. JSON frames carry control messages.
 3. **Checkpoint v1**: `outpost-vt::capture_checkpoint` emits structured metadata plus `<= 64 KiB` sanitized VT redraw chunks (`phase: 'begin' | 'data' | 'end'`), applied identically by `outpost-vt::CheckpointApplier` (Desktop) and `frontend/terminal/checkpointV1.ts` (Web `xterm.js`).
 4. **Native OS Clipboards**: Pure Rust on all three OSes—`x11rb` against private `Xvfb` on Linux (zero `python3-gi`/`gtk3`), `objc2-app-kit` `NSPasteboardItemDataProvider` on macOS, and Win32 delayed-rendering `WM_RENDERFORMAT` (`CF_DIB` + `"PNG"`) on Windows.
 5. **Streaming Session & Channel Files**: 256 MiB HTTP uploads/downloads stream directly between Axum `Body` and `MachineStream` (`64 KiB` chunks), keeping server RSS overhead flat.

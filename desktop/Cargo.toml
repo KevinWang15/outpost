@@ -37,11 +37,14 @@ required-features = ["all-in-one"]
 embed-resource = "3"
 
 [dependencies]
-outpost-protocol = { path = "../crates/outpost-protocol" }
-outpost-vt = { path = "../crates/outpost-vt" }
+outpost-client.workspace = true
+outpost-native-ui.workspace = true
+outpost-terminal-view = { workspace = true, features = ["paint"] }
+outpost-protocol.workspace = true
+outpost-vt.workspace = true
 bytes = { workspace = true }
-gpui = { git = "https://github.com/KevinWang15/gpui", rev = "e1b2c731904efeebf203625d07a64853c7291138", default-features = false, features = ["components", "lucide"] }
-gpui_platform = { git = "https://github.com/KevinWang15/gpui", rev = "e1b2c731904efeebf203625d07a64853c7291138", default-features = false, features = ["font-kit", "wayland", "x11"] }
+gpui = { workspace = true, features = ["components", "lucide"] }
+gpui_platform = { workspace = true, features = ["font-kit", "wayland", "x11"] }
 alacritty_terminal = { workspace = true }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "tiff", "bmp"] }
@@ -56,16 +59,12 @@ getrandom = "0.3"
 tokio = { version = "1.48", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "net", "io-util"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls-native-roots", "http2"] }
-tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
-sha2 = "0.10"
-url = "2"
-rustls = { version = "0.23", default-features = false, features = ["ring"] }
 tempfile = "3"
 webp = { version = "0.3", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-gpui_apple = { git = "https://github.com/KevinWang15/gpui", rev = "e1b2c731904efeebf203625d07a64853c7291138", features = ["font-kit"] }
+gpui_apple = { workspace = true, features = ["font-kit"] }
 
 # The system's web view, for HTML and PDF previews (the `web_view` cfg in build.rs).
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]

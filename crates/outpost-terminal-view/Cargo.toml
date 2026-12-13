@@ -1,0 +1,16 @@
+[package]
+name = "outpost-terminal-view"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+paint = ["dep:gpui", "dep:image", "dep:anyhow"]
+
+[dependencies]
+alacritty_terminal.workspace = true
+outpost-vt.workspace = true
+outpost-protocol.workspace = true
+gpui = { workspace = true, optional = true }
+anyhow = { workspace = true, optional = true }
+image = { workspace = true, optional = true }

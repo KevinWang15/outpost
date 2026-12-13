@@ -1,5 +1,5 @@
-//! The Terminal WebSocket v1 protocol between a pane and its server, backed by `outpost-protocol`.
-use crate::service::ServiceError;
+//! The Terminal WebSocket v2 protocol between a pane and its server, backed by `outpost-protocol`.
+use crate::ServiceError;
 pub use outpost_protocol::{
     files::{
         MAX_IMAGE_BYTES, MAX_SAFE_FILE_SIZE, MAX_SESSION_FILES, MAX_UPLOAD_BYTES, PreviewKind,

@@ -3,7 +3,7 @@
 //! 2. Hosted deployment: signup, email verification, scrypt login, in-process Ed25519 SSH keygen,
 //!    PKCE Desktop login, native Axum SSE `/api/desktop/events`, and revocation.
 //! 3. Live Rust `outpost-server` <-> live Rust `outpost-terminal` over outbound WSS `/api/machine/connect`:
-//!    enrollment, RPC software inspection, session CRUD, zero-copy `/api/terminal` v1 WS
+//!    enrollment, RPC software inspection, session CRUD, zero-copy `/api/terminal` WebSocket
 //!    (hello + Checkpoint v1 restore + ready + PTY I/O), streaming 12 MiB upload/download
 //!    (bypassing 128 KiB JSON limit), and sandboxed `/api/file-views/:token` HTML preview.
 //! 4. `--supervise-local` native `File::try_lock()` exit-75 contention check.
@@ -12,6 +12,7 @@ use axum::http::StatusCode;
 use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use outpost_protocol::harness::HarnessId;
+use outpost_protocol::terminal::TERMINAL_PROTOCOL_VERSION;
 use outpost_protocol::logs::{LogDetailValue, LogKind};
 use outpost_server::activity_bus::LogInput;
 use outpost_server::app::{AppOptions, AppState};
@@ -716,8 +717,23 @@ async fn live_rust_server_and_machine_outbound_terminal_streaming_files_and_prev
         .unwrap();
     let term_token = ticket["token"].as_str().unwrap();
 
-    // 5) Attach WebSocket client to `/api/terminal?protocol=1&token=...&start=1`!
-    let ws_url = format!("ws://{addr}/api/terminal?protocol=1&token={term_token}&cols=80&rows=24&start=1");
+    // 5) Only a well-formed attachment can redeem the ticket.
+    let endpoint = format!("ws://{addr}/api/terminal");
+    let protocol = TERMINAL_PROTOCOL_VERSION;
+    for (query, reason) in [
+        ("protocol=1".to_owned(), "outdated"),
+        (format!("protocol={protocol}"), "unavailable"),
+        (format!("protocol={protocol}&mode=control&cols=0&rows=0"), "unavailable"),
+        (format!("protocol={protocol}&mode=follow&cols=42&rows=10"), "unavailable"),
+    ] {
+        let url = format!("{endpoint}?{query}&token={term_token}");
+        let (mut rejected, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+        let message = tokio::time::timeout(Duration::from_secs(5), rejected.next())
+            .await.unwrap().unwrap().unwrap();
+        let reply: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+        assert_eq!(reply["reason"], reason);
+    }
+    let ws_url = format!("{endpoint}?protocol={protocol}&mode=control&token={term_token}&cols=117&rows=31&start=1");
     let (ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
     let (mut ws_tx, mut ws_rx) = ws.split();
 
@@ -779,6 +795,63 @@ async fn live_rust_server_and_machine_outbound_terminal_streaming_files_and_prev
     }
     assert!(term_out.contains("RUST_PHASE5_OK"), "PTY output missing marker: {term_out}");
     let _ = ws_tx.close().await;
+
+    // Use a non-default grid so a reset to 80x24 cannot accidentally pass.
+    let ticket: Value = http
+        .post(format!("{base}/api/targets/{target_id}/sessions/{session_id}/connect"))
+        .header("x-outpost-request", "1")
+        .json(&json!({}))
+        .send().await.unwrap().json().await.unwrap();
+    let token = ticket["token"].as_str().unwrap();
+    let url = format!("{endpoint}?protocol={protocol}&mode=follow&token={token}&start=0");
+    let (mut phone, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    let mut restored = false;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(Ok(frame)) = phone.next().await {
+            if let WsMessage::Text(txt) = frame {
+                let event: Value = serde_json::from_str(&txt).unwrap();
+                if event["checkpoint"]["phase"] == "begin" {
+                    assert_eq!(event["checkpoint"]["cols"], 117);
+                    assert_eq!(event["checkpoint"]["rows"], 31);
+                    restored = true;
+                }
+                if event["type"] == "ready" {
+                    assert!(restored);
+                    return;
+                }
+            }
+        }
+        panic!("The phone did not attach to the existing PTY");
+    }).await.unwrap();
+    // Wait for the actual PTY to answer after the two messages. This also
+    // checks that a follower can still type, even when no desktop is present.
+    for message in [
+        json!({"type":"focus","active":true}),
+        json!({"type":"resize","cols":53,"rows":15}),
+    ] {
+        phone.send(WsMessage::Text(message.to_string().into())).await.unwrap();
+    }
+    phone.send(WsMessage::Binary(Bytes::from_static(b"stty size\n"))).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let mut output = String::new();
+        while let Some(Ok(frame)) = phone.next().await {
+            match frame {
+                WsMessage::Text(txt) => {
+                    let event: Value = serde_json::from_str(&txt).unwrap();
+                    assert_ne!(event["type"], "geometry", "a follower changed the shared grid");
+                }
+                WsMessage::Binary(bytes) => {
+                    output.push_str(&String::from_utf8_lossy(&bytes));
+                    if output.contains("31 117") {
+                        return;
+                    }
+                }
+                _ => {}
+            }
+        }
+        panic!("The follower disconnected before reporting the terminal size");
+    }).await.expect("The PTY did not retain its 117x31 size");
+    let _ = phone.close(None).await;
 
     // 6) Streaming 12 MiB file upload (> 128 KiB JSON limit!) + streaming download hash parity!
     let payload_size = 12 * 1024 * 1024usize;

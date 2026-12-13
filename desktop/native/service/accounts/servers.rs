@@ -4,7 +4,7 @@
 use super::{
     Accounts, State,
     api::{self, Call},
-    auth::{Entry, Login, parse_launch, server_origin},
+    auth::{Entry, Login, server_origin},
     logins::SavedLogin,
     now_ms,
     sessions::SessionServer,
@@ -339,16 +339,8 @@ impl Accounts {
     ) -> Result<DesktopLaunch> {
         let login = self.logins.get(&session.server).filter(|login| login.account.id == session.account_id);
         let login = login.ok_or_else(|| ServiceError::new("Sign in to the server account that owns this session."))?;
-        let path = format!(
-            "/targets/{}/sessions/{}/connect",
-            api::encode(&session.target_id),
-            api::encode(&session.session_id)
-        );
-        let launch = parse_launch(self.request(&login, Call::post(path), signal).await?)?;
-        if launch.session != *session {
-            return Err(ServiceError::new("The server returned a different session. Connect again."));
-        }
-        Ok(launch)
+        let answer = self.request(&login, api::launch_call(session), signal).await?;
+        api::checked_launch(session, answer)
     }
 
     /// A login was saved over `previous`: a different account's login is gone.

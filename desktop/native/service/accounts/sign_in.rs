@@ -4,15 +4,15 @@
 //! point: an attempt can be cancelled before it, and sign-out waits for it.
 use super::{
     Accounts,
-    api::{self, Call},
-    auth::{AUTHORIZATION_LIFETIME, Account, Entry, challenge, parse_login_callback, random_proof, valid_proof},
+    api,
+    auth::{AUTHORIZATION_LIFETIME, Entry, parse_login_callback, random_proof},
     logins::SavedLogin,
     now_ms,
     servers::Work,
 };
 use crate::service::{ServiceError, error::Result, types::SessionRef};
 use futures_util::FutureExt;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::{collections::VecDeque, sync::Arc, time::Instant};
 use tokio::task::AbortHandle;
@@ -130,15 +130,6 @@ impl SignIns {
     }
 }
 
-/// The login a code is exchanged for (`DesktopCredential`).
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Credential {
-    token: String,
-    expires_at: i64,
-    account: Account,
-}
-
 impl Accounts {
     /// Ask the server for a browser authorization and open the browser to approve it.
     /// A sign-in already pending for the server takes the session to open as well.
@@ -173,32 +164,22 @@ impl Accounts {
                 exchange: None,
             };
             attempt.add_session(&intent)?;
-            let mut body = json!({ "state": attempt.state, "challenge": challenge(&attempt.verifier) });
-            if let Some(account_id) = &attempt.account_id {
-                body["accountId"] = json!(account_id);
-            }
-            let started = (attempt.serial, attempt.abort.clone(), body);
+            let call = api::authorization_call(attempt.state.as_deref().unwrap(), &attempt.verifier, attempt.account_id.as_deref());
+            let started = (attempt.serial, attempt.abort.clone(), call);
             state.sign_ins.attempts.push(attempt);
             started
         };
         self.snapshot();
-        let (serial, abort, body) = started;
+        let (serial, abort, call) = started;
         let opened = async {
-            let call = Call::post("/authorizations").json(body);
             let answer = abort
                 .run_until_cancelled(api::send(&self.client, &origin, None, &call))
                 .await
                 .unwrap_or_else(|| Err(api::aborted()))?;
-            let request = answer
-                .as_ref()
-                .and_then(|answer| answer["requestId"].as_str())
-                .filter(|id| valid_proof(id))
-                .ok_or_else(|| ServiceError::new("Invalid server authorization response."))?;
+            let url = api::approval_url(&origin, answer)?;
             if self.state().sign_ins.current(&origin, serial).is_none() {
                 return Ok(());
             }
-            // An origin has no path, and a request id needs no encoding.
-            let url = format!("{origin}/desktop/authorize?request={request}");
             self.outbox.emit("browser", json!({ "url": url }));
             let waiting = {
                 let mut state = self.state();
@@ -311,21 +292,16 @@ impl Accounts {
             let mut saved = false;
             let code_for_cleanup = code.clone();
             let result = async {
-                let call = Call::post("/token").json(json!({ "code": code, "verifier": verifier }));
                 let answer = abort
-                    .run_until_cancelled(api::send(&self.client, &origin, None, &call))
+                    .run_until_cancelled(api::exchange(&self.client, &origin, &code, &verifier, now_ms()))
                     .await
                     .unwrap_or_else(|| Err(api::aborted()))?;
-                let login = answer
-                    .and_then(|answer| serde_json::from_value::<Credential>(answer).ok())
-                    .map(|login| SavedLogin {
-                        origin: origin.clone(),
-                        token: login.token,
-                        expires_at: login.expires_at,
-                        account: login.account,
-                    })
-                    .filter(|login| login.valid() && login.expires_at > now_ms())
-                    .ok_or_else(|| ServiceError::new("Invalid app login response."))?;
+                let login = SavedLogin {
+                    origin: origin.clone(),
+                    token: answer.token,
+                    expires_at: answer.expires_at,
+                    account: answer.account,
+                };
                 let login = credential.insert(login).clone();
                 let previous = {
                     let mut state = self.state();

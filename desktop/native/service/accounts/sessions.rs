@@ -6,14 +6,14 @@
 use super::{
     Accounts,
     api::{self, Call},
-    auth::{ListedSession, MAX_SAFE_INTEGER, SessionChoice, parse, text, valid_id},
+    auth::{MAX_SAFE_INTEGER, SessionChoice, parse, text, valid_id},
     catalogue::{Target, parse_targets},
     logins::SavedLogin,
 };
 use crate::service::{
     ServiceError,
     error::Result,
-    types::{HARNESS_COUNT, is_harness_id},
+    types::is_harness_id,
 };
 use outpost_protocol::{
     harness::{HarnessId, StartCommandPreview, preview_start_command},
@@ -25,6 +25,7 @@ use outpost_protocol::{
     },
     validate::Patch,
 };
+use outpost_client::creation::{self, target_path};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -399,35 +400,6 @@ fn parse_provider_form(value: Value, editing: bool) -> Result<ProviderInput> {
     Ok(input)
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Options {
-    tools: Vec<String>,
-    missing: Vec<String>,
-    proxies: Vec<ProxyChoice>,
-    #[serde(default)]
-    providers: Vec<ProviderChoice>,
-    #[serde(default)]
-    broken_tools: Vec<Value>,
-    #[serde(default)]
-    installations: Vec<Value>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ProxyChoice {
-    id: String,
-    name: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct ProviderChoice {
-    id: String,
-    name: String,
-    api: String,
-    #[serde(default)]
-    model: Option<String>,
-}
-
 /// A proxy as the server shows it (`ProxyView`): never its password.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -520,13 +492,6 @@ struct ProviderList {
     providers: Vec<ListedProvider>,
 }
 
-fn target_path(target_id: &str) -> Result<String> {
-    if !valid_id(target_id) {
-        return Err(ServiceError::new("Choose a machine."));
-    }
-    Ok(format!("/targets/{target_id}"))
-}
-
 fn session_path(target_id: &str, session_id: &str) -> Result<String> {
     if !valid_id(session_id) {
         return Err(ServiceError::new("Choose a session."));
@@ -572,48 +537,8 @@ impl<'a> SessionServer<'a> {
     /// What New session can choose on the machine: installed coding tools, missing core software,
     /// proxies, and providers.
     pub(super) async fn options(&self, target_id: &str, signal: &CancellationToken) -> Result<Value> {
-        let path = format!("{}/session-options", target_path(target_id)?);
-        let invalid = "Invalid session creation options.";
-        let options: Options = parse(self.call(Call::get(path), Some(signal)).await?, invalid)?;
-        let valid = options.tools.len() <= HARNESS_COUNT
-            && options.tools.iter().all(|tool| is_harness_id(tool))
-            && options.missing.len() <= 32
-            && options.missing.iter().all(|label| text(label, 80))
-            && options.proxies.len() <= MAX_PROXIES
-            && options.proxies.iter().all(|proxy| is_proxy_id(&proxy.id))
-            && options.providers.len() <= MAX_PROVIDERS
-            && options.providers.iter().all(|provider| {
-                is_provider_id(&provider.id)
-                    && ProviderApi::ALL.iter().any(|a| a.as_str() == provider.api)
-            });
-        if !valid {
-            return Err(ServiceError::new(invalid));
-        }
-        let proxies: Vec<Value> = options
-            .proxies
-            .iter()
-            .map(|proxy| json!({ "id": proxy.id, "name": proxy.name.chars().take(80).collect::<String>() }))
-            .collect();
-        let providers: Vec<Value> = options
-            .providers
-            .iter()
-            .map(|provider| {
-                json!({
-                    "id": provider.id,
-                    "name": provider.name.chars().take(80).collect::<String>(),
-                    "api": provider.api,
-                    "model": provider.model.as_deref().map(|m| m.chars().take(200).collect::<String>()),
-                })
-            })
-            .collect();
-        Ok(json!({
-            "tools": options.tools,
-            "missing": options.missing,
-            "proxies": proxies,
-            "providers": providers,
-            "brokenTools": options.broken_tools,
-            "installations": options.installations,
-        }))
+        let call = creation::options_call(target_id)?;
+        Ok(creation::parse_options(self.call(call, Some(signal)).await?)?.into_value())
     }
 
     /// Directories on the machine that start with `prefix`.
@@ -645,24 +570,9 @@ impl<'a> SessionServer<'a> {
         input: &SessionInput,
         request_id: &str,
     ) -> Result<SessionChoice> {
-        let path = format!("{}/sessions", target_path(target_id)?);
-        let call = Call::post(path).json(json!({ "requestId": request_id, "input": input }));
-        let created = self.call(call, None).await.and_then(|value| {
-            let created: ListedSession = parse(value, "Invalid created session response.")?;
-            match created.valid(target_id) {
-                true => Ok(created),
-                false => Err(ServiceError::new("Invalid created session response.")),
-            }
-        });
-        match created {
-            Ok(created) => Ok(created.choice(&self.login.origin, &self.login.account.id, "")),
-            Err(error) if error.status.is_some_and(|status| (400..500).contains(&status) && status != 408) => {
-                Err(error)
-            }
-            Err(_) => Err(ServiceError::new(
-                "Creation could not be confirmed. Try again with the same settings to recover the session.",
-            )),
-        }
+        let call = creation::create_call(target_id, input, request_id)?;
+        let session = creation::created(target_id, self.call(call, None).await)?;
+        Ok(session.choice(&self.login.origin, &self.login.account.id, ""))
     }
 
     /// Fetch the session and build Edit session's form locally.

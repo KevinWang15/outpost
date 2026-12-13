@@ -3,9 +3,21 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { chromium } from '@playwright/test'
+import sharp from 'sharp'
 
 const publicDirectory = new URL('../../public/', import.meta.url)
 const svg = await readFile(new URL('outpost.svg', publicDirectory), 'utf8')
+
+// SpringBoard animates its own mask. Extend the tile and sheen to the
+// corners for iOS, keeping the rounded web and desktop assets unchanged.
+const square = svg.replace(/(<rect\b[^>]*?)\s+rx="[^"]*"/g, '$1')
+const icon = sharp(Buffer.from(square), { density: 144 })
+if (!(await icon.clone().stats()).isOpaque) throw new Error('The iOS icon must cover the entire square')
+await icon
+  .removeAlpha()
+  .png()
+  .toFile(fileURLToPath(new URL('../../mobile/ios/AppIcon.png', import.meta.url)))
+
 const browser = await chromium.launch({ headless: true })
 
 try {

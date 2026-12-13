@@ -16,7 +16,7 @@ use outpost_protocol::auth::DesktopSession;
 use outpost_protocol::files::{SessionFile, MAX_SESSION_FILES, MAX_SESSION_FILE_BYTES};
 use outpost_protocol::harness::HarnessId;
 use outpost_protocol::logs::{LogDetailValue, LogKind};
-use outpost_protocol::machine::{RemoteError, StreamKind, TerminalDelivery};
+use outpost_protocol::machine::{RemoteError, StreamKind, TerminalDelivery, TerminalStreamArgs};
 use outpost_protocol::provider::{ProviderChoice, ProviderInput, ProviderView};
 use outpost_protocol::proxy::{ProxyChoice, ProxyInput, ProxyTestResult, ProxyView};
 use outpost_protocol::session::{
@@ -26,7 +26,6 @@ use outpost_protocol::session::{
 use outpost_protocol::target::{
     MachineMethodOption, SoftwareId, SoftwareReport, SoftwareState, SoftwareStatus, Target,
 };
-use outpost_protocol::terminal::Scrollback;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::Sha256;
@@ -367,27 +366,13 @@ impl SessionClient {
             .await
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub async fn attach(
         &self,
         ctx: &TargetContext,
-        session_id: &str,
-        cols: u16,
-        rows: u16,
-        start: bool,
-        scrollback: Option<Scrollback>,
+        args: &TerminalStreamArgs,
         cancel: Option<&CancellationToken>,
     ) -> ServerResult<MachineStream> {
-        let mut args = json!({
-            "session": session_id,
-            "cols": cols,
-            "rows": rows,
-            "start": start,
-        });
-        if let Some(sb) = scrollback {
-            args["scrollback"] = serde_json::to_value(sb)?;
-        }
-        ctx.machine.open(StreamKind::Terminal, args, cancel).await
+        ctx.machine.open(StreamKind::Terminal, serde_json::to_value(args)?, cancel).await
     }
 
     pub async fn chat_attach(

@@ -16,7 +16,7 @@ use outpost_machine::outbound::{enroll_outbound, run_outbound};
 use outpost_machine::ssh_bridge::{run_ssh_shell, run_ssh_wrap};
 use outpost_machine::state::{read_mcp_binding, read_session_binding, StateDir};
 use outpost_machine::terminal::serve_terminal;
-use outpost_protocol::terminal::TERMINAL_PROTOCOL_VERSION;
+use outpost_protocol::machine::MACHINE_PROTOCOL_VERSION;
 use std::path::PathBuf;
 
 const USAGE: &str = "\
@@ -123,7 +123,7 @@ async fn dispatch(role: &str, args: &[String], initial_cwd: &std::path::Path) ->
             println!(
                 "outpost-terminal {} protocol {}",
                 env!("CARGO_PKG_VERSION"),
-                TERMINAL_PROTOCOL_VERSION
+                MACHINE_PROTOCOL_VERSION
             );
             Ok(0)
         }

@@ -123,6 +123,7 @@ export class TerminalSocket {
       cols: String(cols),
       rows: String(rows),
       protocol: String(protocolVersion),
+      mode: 'control',
       start: this.allowStart ? '1' : '0',
     }).toString()
     const socket = this.endpoint?.open(url) ?? new WebSocket(url)

@@ -171,7 +171,13 @@ db.close()`,
         }
       })
       await once(socket, 'connect')
-      socket.write(encodeControl({ type: 'attach', protocol: terminalService.protocol, cols: 80, rows: 24 }))
+      socket.write(
+        encodeControl({
+          type: 'attach',
+          protocol: terminalService.protocol,
+          attachment: { mode: 'control', cols: 80, rows: 24 },
+        }),
+      )
       await expect.poll(() => ready).toBe(true)
       return {
         parts,

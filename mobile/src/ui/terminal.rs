@@ -1,0 +1,244 @@
+//! Paint the shared native terminal into a clipped, pannable phone viewport.
+use super::{Bitmap, MUTED, Page, Phone, Status, Tool, Zoom, decode};
+use crate::replay::IMAGE_ID;
+use crate::viewport::Layout;
+use gpui::{prelude::*, *};
+use outpost_terminal_view::paint::{Grid, cell_size};
+use outpost_vt::{colors, inline_image::MAX_CONCURRENT_LOADS};
+
+pub(super) enum ImageState {
+    Loading,
+    Ready(Bitmap),
+    Failed,
+}
+
+impl Phone {
+    pub(super) fn decode_inline(
+        &mut self,
+        id: String,
+        mime: String,
+        data: impl AsRef<[u8]> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let key = self.selected.as_ref().map(|s| s.id.clone());
+        cx.spawn(async move |this, cx| {
+            let image = cx
+                .background_executor()
+                .spawn(async move { decode(&mime, data.as_ref()) })
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                if key.as_ref() == s.selected.as_ref().map(|s| &s.id)
+                    && let Some(state) = s.images.get_mut(&id)
+                {
+                    *state = image.map_or(ImageState::Failed, ImageState::Ready);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn paint_images(&mut self, grid: Grid, w: &mut Window) {
+        let runs = self.screen.viewer.visible_images();
+        let live = self
+            .live
+            .as_ref()
+            .filter(|live| live.status == Status::Online);
+        // A single image can span many rows. Count pending requests once per
+        // frame and keep them until completion even if the user scrolls away.
+        let mut loading = 0;
+        self.images.retain(|id, state| {
+            if matches!(state, ImageState::Loading) {
+                loading += 1;
+                return true;
+            }
+            runs.iter().any(|run| run.tile.id == *id)
+        });
+        for run in runs {
+            let id = &run.tile.id;
+            let bitmap = if self.page == Page::Preview && id == IMAGE_ID {
+                &self.logo
+            } else {
+                match self.images.get(id) {
+                    Some(ImageState::Ready(bitmap)) => bitmap,
+                    Some(ImageState::Loading | ImageState::Failed) => continue,
+                    None => {
+                        if let Some(live) = live
+                            && loading < MAX_CONCURRENT_LOADS
+                        {
+                            live.image(id);
+                            self.images.insert(run.tile.id, ImageState::Loading);
+                            loading += 1;
+                        }
+                        continue;
+                    }
+                }
+            };
+            let (image, width, height) = bitmap;
+            grid.paint_image(run, image, *width, *height, w);
+        }
+    }
+
+    fn paint(&mut self, bounds: Bounds<Pixels>, w: &mut Window, cx: &mut App) {
+        if bounds.size.width <= px(0.) || bounds.size.height <= px(0.) {
+            self.grid = None;
+            return;
+        }
+        let base = cell_size(Zoom::BASE_SIZE, cx.text_system());
+        let width = bounds.size.width / base.width;
+        let height = bounds.size.height / base.height;
+        if w.is_window_active()
+            && let Some(live) = &mut self.live
+        {
+            live.layout(width, height);
+        }
+        if !self.screen.ready {
+            return;
+        }
+        // Scale the measured cell and the glyphs together. Rounding each line
+        // height back to whole points can push the last row off the screen.
+        let Layout {
+            scale,
+            visible_cols,
+            visible_rows,
+        } = self.zoom.layout(&self.screen.viewer, width, height);
+        let font_size = Zoom::BASE_SIZE * scale;
+        let cell = size(base.width * scale, base.height * scale);
+        if std::mem::take(&mut self.inspection.reveal)
+            && let Some(m) = self.inspection.current()
+        {
+            self.viewport.reveal(
+                m.start().column.0,
+                m.start().line.0,
+                visible_cols,
+                visible_rows,
+            );
+        }
+        let (left, top) = self.viewport.position_with_keyboard(
+            &mut self.screen.viewer,
+            visible_cols,
+            visible_rows,
+            self.tool == Tool::Compose,
+        );
+        let grid = Grid {
+            origin: bounds.origin - point(cell.width * left, cell.height * top),
+            cell,
+            font_size,
+        };
+        self.grid = Some(grid);
+        w.with_content_mask(Some(ContentMask::new(bounds)), |w| {
+            grid.paint_cells(
+                self.screen.viewer.term(),
+                true,
+                outpost_terminal_view::Highlights {
+                    matches: &self.inspection.matches,
+                    active: self.inspection.current(),
+                    palette: outpost_terminal_view::NEUTRAL_HIGHLIGHTS,
+                },
+                w,
+                cx,
+            );
+            self.paint_images(grid, w);
+            grid.paint_cursor(self.screen.viewer.term(), true, "", w, cx);
+        });
+
+        // Indicate the visible columns when zoomed in.
+        let columns = self.screen.viewer.columns() as f32;
+        if visible_cols + 0.5 < columns {
+            let unit = bounds.size.width / columns;
+            let thumb = Bounds::new(
+                point(bounds.left() + unit * left, bounds.bottom() + px(4.)),
+                size(unit * visible_cols, px(3.)),
+            );
+            w.paint_quad(fill(thumb, rgba(0xffffff55)).corner_radii(px(2.)));
+        }
+    }
+
+    pub(super) fn terminal(&self, tight: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.entity();
+        let surface = div()
+            .id("screen")
+            .flex_1()
+            .min_h_0()
+            .bg(rgb(colors::BG))
+            .px(px(12.))
+            .py(px(if tight { 4. } else { 12. }))
+            .overflow_hidden()
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, w, cx| {
+                        view.update(cx, |s, cx| s.paint(bounds, w, cx));
+                    },
+                )
+                .size_full(),
+            );
+        // The socket needs a measured grid before it can request a checkpoint.
+        // Reserve the toolbar so the first frame already has the final size.
+        if !self.screen.ready {
+            let loading = self.job.is_some()
+                || self
+                    .live
+                    .as_ref()
+                    .is_some_and(|l| l.status != Status::Closed);
+            return surface
+                .relative()
+                .mb(px(super::chrome::TOOLBAR_HEIGHT))
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(15.))
+                        .text_color(rgb(MUTED))
+                        .child(if loading {
+                            "Restoring terminal…"
+                        } else {
+                            "Session unavailable"
+                        }),
+                );
+        }
+        surface
+            .on_click(cx.listener(|s, e: &ClickEvent, w, cx| match s.tool {
+                Tool::None | Tool::Compose => s.compose(w, cx),
+                Tool::Find => s.dismiss_keyboard(w, cx),
+                Tool::Keys => {}
+                Tool::Select => {
+                    let Some(grid) = s.grid else { return };
+                    let at = e.position() - grid.origin;
+                    if at.x >= px(0.) && at.y >= px(0.) {
+                        s.inspection.select(
+                            &s.screen.viewer,
+                            (at.x / grid.cell.width) as usize,
+                            (at.y / grid.cell.height) as i32,
+                        );
+                        cx.notify();
+                    }
+                }
+            }))
+            .on_scroll(cx.listener(|s, e: &ScrollEvent, w, cx| {
+                if s.tapped_during_scroll(e)
+                    && matches!(s.tool, Tool::None | Tool::Compose)
+                    && s.screen.viewer.term().grid().display_offset() == 0
+                {
+                    s.compose(w, cx);
+                }
+                let Some(Grid { cell, .. }) = s.grid else {
+                    return;
+                };
+                let delta = e.delta.pixel_delta(cell.height);
+                s.viewport
+                    .pan(-delta.x / cell.width, -delta.y / cell.height);
+                cx.notify();
+                cx.stop_propagation();
+            }))
+            .on_pinch(cx.listener(|s, e: &PinchEvent, _, cx| {
+                let Some(grid) = s.grid else { return };
+                s.zoom.adjust(e.delta * grid.font_size);
+                cx.notify();
+                cx.stop_propagation();
+            }))
+    }
+}

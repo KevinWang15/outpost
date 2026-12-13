@@ -2,7 +2,7 @@
 //! zero-copy `Bytes` live output, Checkpoint v1 restore chunks, geometry changes,
 //! and clears, each followed by a barrier the pane acknowledges once applied.
 use super::{Events, protocol::SessionActivity};
-use crate::service::ServiceEvent;
+use crate::ServiceEvent;
 use bytes::Bytes;
 use outpost_protocol::terminal::{
     CHECKPOINT_VERSION, Checkpoint, MAX_CHECKPOINT_CHUNK_BYTES, valid_terminal_size,

@@ -1,10 +1,13 @@
 //! Requests to an Outpost server, marked as Outpost's own, with the app login's
 //! bearer token for authenticated Desktop API calls. They never follow
 //! redirects or keep cookies, and give up after 30 seconds unless they allow longer.
-use super::auth::server_origin;
-use crate::service::{ServiceError, error::Result};
+use super::{
+    auth::{self, server_origin},
+    types::{DesktopLaunch, SessionRef},
+};
+use crate::{ServiceError, error::Result};
 use reqwest::{Method, StatusCode};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{fmt::Write, time::Duration};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -31,6 +34,12 @@ const ERROR_FIELDS: &[&str] = &[
     "provider",
 ];
 
+/// HTTPS and WSS share one provider even when the app enables several.
+pub fn install_tls() {
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 /// The client every request uses: no redirects, no cookies and no proxy, as the
 /// terminal connections.
 pub fn client() -> Result<reqwest::Client> {
@@ -39,6 +48,71 @@ pub fn client() -> Result<reqwest::Client> {
         .no_proxy()
         .build()
         .map_err(|error| ServiceError::new(error.to_string()))
+}
+
+pub fn authorization_call(state: &str, verifier: &str, account_id: Option<&str>) -> Call {
+    let mut body = json!({ "state": state, "challenge": auth::challenge(verifier) });
+    if let Some(id) = account_id {
+        body["accountId"] = json!(id);
+    }
+    Call::post("/authorizations").json(body)
+}
+
+pub fn approval_url(origin: &str, answer: Option<Value>) -> Result<String> {
+    let request = answer
+        .as_ref()
+        .and_then(|answer| answer["requestId"].as_str())
+        .filter(|id| auth::valid_proof(id))
+        .ok_or_else(|| ServiceError::new("Invalid server authorization response."))?;
+    Ok(format!("{origin}/desktop/authorize?request={request}"))
+}
+
+/// A short-lived authorization code is exchanged for an app-specific login.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Credential {
+    pub token: String,
+    pub expires_at: i64,
+    pub account: auth::Account,
+}
+
+impl Credential {
+    pub fn valid_at(&self, now_ms: i64) -> bool {
+        auth::valid_app_token(&self.token)
+            && auth::valid_login(&self.account, self.expires_at)
+            && self.expires_at > now_ms
+    }
+}
+
+pub async fn exchange(
+    client: &reqwest::Client,
+    origin: &str,
+    code: &str,
+    verifier: &str,
+    now_ms: i64,
+) -> Result<Credential> {
+    let call = Call::post("/token").json(json!({ "code": code, "verifier": verifier }));
+    send(client, origin, None, &call)
+        .await?
+        .and_then(|answer| serde_json::from_value::<Credential>(answer).ok())
+        .filter(|c| c.valid_at(now_ms))
+        .ok_or_else(|| ServiceError::new("Invalid app login response."))
+}
+
+pub fn launch_call(session: &SessionRef) -> Call {
+    Call::post(format!(
+        "/targets/{}/sessions/{}/connect",
+        encode(&session.target_id),
+        encode(&session.session_id)
+    ))
+}
+
+pub fn checked_launch(session: &SessionRef, answer: Option<Value>) -> Result<DesktopLaunch> {
+    let launch = auth::parse_launch(answer)?;
+    if launch.session != *session {
+        return Err(ServiceError::new("The server returned a different session. Connect again."));
+    }
+    Ok(launch)
 }
 
 /// Resolve a typed server address before asking for trust or starting sign-in.
@@ -52,7 +126,9 @@ pub async fn resolve_server_address(client: &reqwest::Client, address: &str) -> 
     }
 
     let https = server_origin(&format!("https://{address}"))?;
-    let Ok(http) = server_origin(&format!("http://{address}")) else { return Ok(https) };
+    let Ok(http) = server_origin(&format!("http://{address}")) else {
+        return Ok(https);
+    };
     // Only loopback addresses can use HTTP. A response over TLS keeps HTTPS,
     // even if the server reports an application error or a redirect.
     for origin in [https, http] {
@@ -64,7 +140,7 @@ pub async fn resolve_server_address(client: &reqwest::Client, address: &str) -> 
 }
 
 /// Discover Outpost in local mode without sending credentials or starting sign-in.
-pub(super) async fn local_server_running(client: &reqwest::Client, origin: &str) -> bool {
+pub async fn local_server_running(client: &reqwest::Client, origin: &str) -> bool {
     let call = Call {
         method: Method::GET,
         path: "/api/auth/session".into(),
@@ -112,7 +188,12 @@ pub fn aborted() -> ServiceError {
 /// Send `call` to the server at `origin`. A 204 answers None. A server's refusal
 /// fails with its status and the message, field and code its body gives
 /// (`ServerApiError`); a server that cannot be reached fails without a status.
-pub async fn send(client: &reqwest::Client, origin: &str, token: Option<&str>, call: &Call) -> Result<Option<Value>> {
+pub async fn send(
+    client: &reqwest::Client,
+    origin: &str,
+    token: Option<&str>,
+    call: &Call,
+) -> Result<Option<Value>> {
     let exchange = async {
         let mut request = client
             .request(call.method.clone(), format!("{origin}{}", call.path))
@@ -142,8 +223,10 @@ pub async fn send(client: &reqwest::Client, origin: &str, token: Option<&str>, c
             body.extend_from_slice(&chunk);
         }
         let data: Value = serde_json::from_slice(&body).map_err(|_| {
-            ServiceError::new("This server did not return a valid Outpost response. Check its address and version.")
-                .with_status(status.as_u16())
+            ServiceError::new(
+                "This server did not return a valid Outpost response. Check its address and version.",
+            )
+            .with_status(status.as_u16())
         })?;
         if !status.is_success() {
             return Err(refusal(status.as_u16(), &data));
@@ -217,15 +300,19 @@ mod tests {
         ] {
             assert_eq!(resolve_server_address(&client, address).await.unwrap(), origin);
         }
-        for address in ["http://outpost.example", "ftp://localhost", "//localhost", "localhost/path", "user@localhost"] {
+        for address in
+            ["http://outpost.example", "ftp://localhost", "//localhost", "localhost/path", "user@localhost"]
+        {
             assert!(resolve_server_address(&client, address).await.is_err(), "{address}");
         }
     }
 
     #[test]
     fn refusals_keep_the_details_clients_know() {
-        let error =
-            refusal(400, &json!({"message":"Choose a directory.","field":"rootDir","code":"directory-missing"}));
+        let error = refusal(
+            400,
+            &json!({"message":"Choose a directory.","field":"rootDir","code":"directory-missing"}),
+        );
         assert_eq!(
             error,
             ServiceError::new("Choose a directory.")

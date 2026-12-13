@@ -1,7 +1,5 @@
-//! Zero-copy `/api/terminal` WebSocket Broker (clean v1 protocol: no `strictImagePaste`,
-//! single `delivery` field, Checkpoint v1, 256 KiB viewer `ack` backpressure pausing
-//! `MachineStream` credits, 5s owner-liveness sweep, 16-connection/user limit, ping/probe stall
-//! detection, 300 msg/s + 1 MiB/s input limits, and 120 signals/min validation).
+//! Terminal WebSocket broker. Each connection keeps its attachment mode until disconnect.
+//! Raw PTY bytes flow through the machine stream with viewer acknowledgement backpressure.
 
 use crate::activity_bus::{ActivityBus, LogInput};
 use crate::auth::{Deployment, DesktopAccess, Owner};
@@ -17,10 +15,11 @@ use outpost_protocol::activity::SessionActivity;
 use outpost_protocol::files::{SessionFile, MAX_SESSION_FILES, TERMINAL_FILE_CHUNK};
 use outpost_protocol::frame::{encode_control, encode_frame, FrameDecoder, FrameKind};
 use outpost_protocol::logs::{LogDetailValue, LogKind, LogLevel};
+use outpost_protocol::machine::TerminalStreamArgs;
 use outpost_protocol::terminal::{
     Checkpoint, ClientMessage, CloseReason, ImagePasteDelivery, Scrollback, ServerMessage,
-    SignalMessage, TerminalSessionMeta, TerminalTargetMeta, ATTACH_TIMEOUT_MS, HEARTBEAT_MS,
-    MAX_INPUT_MESSAGE_BYTES, MAX_INPUT_QUEUE_BYTES, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS,
+    SignalMessage, TerminalAttachment, TerminalSessionMeta, TerminalTargetMeta, ATTACH_TIMEOUT_MS,
+    HEARTBEAT_MS, MAX_INPUT_MESSAGE_BYTES, MAX_INPUT_QUEUE_BYTES,
     OUTPUT_STALL_MS, PROBE_TIMEOUT_MS, TERMINAL_PROTOCOL_VERSION,
 };
 use outpost_protocol::validate::{is_absolute_machine_path, valid_browser_url};
@@ -112,11 +111,26 @@ const CLOSED_EXPIRED: &str =
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct TerminalQuery {
     pub token: Option<String>,
+    pub mode: Option<String>,
     pub cols: Option<String>,
     pub rows: Option<String>,
     pub protocol: Option<String>,
     pub start: Option<String>,
     pub scrollback: Option<String>,
+}
+
+impl TerminalQuery {
+    fn attachment(&self) -> Option<TerminalAttachment> {
+        let attachment = match (self.mode.as_deref(), self.cols.as_deref(), self.rows.as_deref()) {
+            (Some("follow"), None, None) => TerminalAttachment::Follow,
+            (Some("control"), Some(cols), Some(rows)) => TerminalAttachment::Control {
+                cols: cols.parse().ok()?,
+                rows: rows.parse().ok()?,
+            },
+            _ => return None,
+        };
+        attachment.is_valid().then_some(attachment)
+    }
 }
 
 fn map_terminal_failure(err: &ServerError) -> (CloseReason, String) {
@@ -247,6 +261,10 @@ impl TerminalBroker {
             .await;
             return;
         }
+        let Some(attachment) = query.attachment() else {
+            send_reject(&mut socket, CloseReason::Unavailable, "Invalid terminal attachment.").await;
+            return;
+        };
         let scrollback = match parse_scrollback_query(query.scrollback.as_deref()) {
             Ok(sb) => sb,
             Err(()) => {
@@ -285,41 +303,28 @@ impl TerminalBroker {
             return;
         }
 
-        let cols = parse_dim(query.cols.as_deref(), 80, MAX_TERMINAL_COLS);
-        let rows = parse_dim(query.rows.as_deref(), 24, MAX_TERMINAL_ROWS);
-        let start = query.start.as_deref() == Some("1");
-
+        let args = TerminalStreamArgs {
+            session: grant.session_id.clone(),
+            attachment,
+            start: query.start.as_deref() == Some("1"),
+            scrollback,
+        };
         let conn_id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (close_tx, mut close_rx) = mpsc::unbounded_channel::<(CloseReason, String)>();
         self.connections.insert(conn_id, ActiveConn { grant: grant.clone(), close_tx });
 
         let cancel = CancellationToken::new();
-        self.run_connection(
-            socket,
-            grant.clone(),
-            redeemed.id,
-            cols,
-            rows,
-            start,
-            scrollback,
-            &mut close_rx,
-            cancel,
-        )
-        .await;
+        self.run_connection(socket, grant, redeemed.id, args, &mut close_rx, cancel).await;
 
         self.connections.remove(&conn_id);
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn run_connection(
         &self,
         socket: WebSocket,
         grant: TerminalGrant,
         token_id: String,
-        cols: u16,
-        rows: u16,
-        start: bool,
-        scrollback: Option<Scrollback>,
+        args: TerminalStreamArgs,
         external_close: &mut mpsc::UnboundedReceiver<(CloseReason, String)>,
         cancel: CancellationToken,
     ) {
@@ -372,7 +377,7 @@ impl TerminalBroker {
 
         let stream: MachineStream = match self
             .sessions
-            .attach(&ctx, &grant.session_id, cols, rows, start, scrollback, Some(&cancel))
+            .attach(&ctx, &args, Some(&cancel))
             .await
         {
             Ok(s) => s,
@@ -952,6 +957,8 @@ impl TerminalBroker {
                                         stream_wr.try_write(&f);
                                     }
                                 }
+                                ClientMessage::Resize { .. } | ClientMessage::Focus { .. }
+                                    if args.attachment == TerminalAttachment::Follow => {}
                                 ClientMessage::Ping { .. }
                                 | ClientMessage::Acknowledge { .. }
                                 | ClientMessage::Resize { .. }
@@ -1051,12 +1058,6 @@ fn validate_signal(sig_type: &str, payload: &Value) -> Result<Value, &'static st
     }
 }
 
-fn parse_dim(raw: Option<&str>, fallback: u16, max: u16) -> u16 {
-    raw.and_then(|s| s.parse::<u16>().ok())
-        .map(|v| v.clamp(2, max))
-        .unwrap_or(fallback)
-}
-
 fn parse_scrollback_query(raw: Option<&str>) -> Result<Option<Scrollback>, ()> {
     let Some(raw) = raw else { return Ok(None) };
     if raw == "unlimited" {
@@ -1107,6 +1108,26 @@ async fn send_close_split(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attachment_requires_an_explicit_mode_and_matching_dimensions() {
+        let parse = |mode: &str, cols: Option<&str>, rows: Option<&str>| {
+            TerminalQuery {
+                mode: Some(mode.into()),
+                cols: cols.map(str::to_owned),
+                rows: rows.map(str::to_owned),
+                ..Default::default()
+            }.attachment()
+        };
+        assert_eq!(parse("follow", None, None), Some(TerminalAttachment::Follow));
+        assert_eq!(parse("control", Some("120"), Some("40")),
+                   Some(TerminalAttachment::Control { cols: 120, rows: 40 }));
+        assert_eq!(parse("unknown", None, None), None);
+        assert_eq!(parse("follow", Some("1"), None), None);
+        assert_eq!(parse("control", None, Some("24")), None);
+        assert_eq!(parse("control", Some("65537"), Some("24")), None);
+        assert_eq!(parse("control", Some("0"), Some("0")), None);
+    }
 
     fn read_at(offset: u64) -> ClientMessage {
         ClientMessage::FileRead { id: "read".into(), file: "a".repeat(32), offset }

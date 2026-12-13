@@ -6,12 +6,53 @@ on:
       suite:
         description: Checks to run
         type: choice
-        options: [none, full, verify-clipboard]
+        options: [none, full, verify-clipboard, mobile]
         default: none
 permissions:
   contents: read
 
 jobs:
+  mobile:
+    if: inputs.suite == 'mobile' || inputs.suite == 'full'
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+      - name: Test shared client, terminal and phone models
+        run: cargo test --locked -p outpost-mobile -p outpost-client -p outpost-terminal-view -p outpost-vt --features outpost-mobile/client --lib
+      - name: Build native iPhone and simulator bundles
+        run: |
+          mobile/ios/build.sh sim
+          mobile/ios/build.sh project
+      - name: Check Xcode packaging without a developer account
+        run: |
+          xcodebuild -project target/iphone-install/Outpost.xcodeproj -scheme Outpost \
+            -configuration Debug -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/Outpost" CODE_SIGNING_ALLOWED=NO build
+          cmp target/aarch64-apple-ios/debug/Outpost.app/Outpost \
+            "$RUNNER_TEMP/Outpost/Build/Products/Debug-iphoneos/Outpost.app/Outpost"
+
+  android:
+    if: inputs.suite == 'mobile' || inputs.suite == 'full'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+          targets: aarch64-linux-android
+      - name: Install Android tools
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;36.0.0" "ndk;30.0.16248370"
+          cargo install cargo-ndk --version 4.1.2 --locked
+      - name: Build and verify the native ARM64 APK
+        run: ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370" mobile/android/build.sh
+
   linux:
     if: inputs.suite == 'full'
     runs-on: ubuntu-24.04

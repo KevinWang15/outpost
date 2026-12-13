@@ -20,6 +20,7 @@ FROM rust:1-trixie AS server-build
 WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+COPY mobile ./mobile
 COPY shared-data ./shared-data
 COPY desktop/Cargo.toml desktop/build.rs ./desktop/
 COPY desktop/native ./desktop/native

@@ -1,0 +1,11 @@
+[package]
+name = "outpost-native-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+gpui = { workspace = true, features = ["components"] }
+serde.workspace = true
+serde_json.workspace = true

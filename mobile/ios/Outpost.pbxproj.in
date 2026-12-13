@@ -1,0 +1,207 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		DEC00000000000000000000B /* AppIcon60x60@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = DEC000000000000000000002 /* AppIcon60x60@2x.png */; };
+		DEC00000000000000000000C /* AppIcon60x60@3x.png in Resources */ = {isa = PBXBuildFile; fileRef = DEC000000000000000000003 /* AppIcon60x60@3x.png */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		DEC00000000000000000000A /* Stage Rust executable */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/../aarch64-apple-ios/debug/Outpost.app/Outpost",
+			);
+			name = "Stage Rust executable";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\n/usr/bin/install -m 755 \"$SCRIPT_INPUT_FILE_0\" \"$SCRIPT_OUTPUT_FILE_0\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXFileReference section */
+		DEC000000000000000000001 /* Outpost */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.executable"; path = Outpost; sourceTree = "<group>"; };
+		DEC000000000000000000002 /* AppIcon60x60@2x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "AppIcon60x60@2x.png"; sourceTree = "<group>"; };
+		DEC000000000000000000003 /* AppIcon60x60@3x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "AppIcon60x60@3x.png"; sourceTree = "<group>"; };
+		DEC000000000000000000005 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		DEC000000000000000000006 /* Outpost.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Outpost.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		DEC000000000000000000004 /* Rust build */ = {
+			isa = PBXGroup;
+			children = (
+				DEC000000000000000000001 /* Outpost */,
+				DEC000000000000000000002 /* AppIcon60x60@2x.png */,
+				DEC000000000000000000003 /* AppIcon60x60@3x.png */,
+			);
+			name = "Rust build";
+			path = "../aarch64-apple-ios/debug/Outpost.app";
+			sourceTree = "<group>";
+		};
+		DEC000000000000000000007 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				DEC000000000000000000006 /* Outpost.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		DEC000000000000000000008 = {
+			isa = PBXGroup;
+			children = (
+				DEC000000000000000000004 /* Rust build */,
+				DEC000000000000000000005 /* Info.plist */,
+				DEC000000000000000000007 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		DEC000000000000000000011 /* Outpost */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = DEC000000000000000000010 /* Build configuration list for PBXNativeTarget "Outpost" */;
+			buildPhases = (
+				DEC00000000000000000000A /* Stage Rust executable */,
+				DEC00000000000000000000D /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Outpost;
+			productName = Outpost;
+			productReference = DEC000000000000000000006 /* Outpost.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		DEC000000000000000000015 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				TargetAttributes = {
+					DEC000000000000000000011 = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = DEC000000000000000000014 /* Build configuration list for PBXProject "Outpost" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = DEC000000000000000000008;
+			productRefGroup = DEC000000000000000000007 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				DEC000000000000000000011 /* Outpost */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		DEC00000000000000000000D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DEC00000000000000000000B /* AppIcon60x60@2x.png in Resources */,
+				DEC00000000000000000000C /* AppIcon60x60@3x.png in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		DEC00000000000000000000E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				ENABLE_DEBUG_DYLIB = NO;
+				INFOPLIST_FILE = Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.outpost.ios.local@SUFFIX@;
+				PRODUCT_NAME = Outpost;
+				STRIP_INSTALLED_PRODUCT = NO;
+				SUPPORTED_PLATFORMS = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		DEC00000000000000000000F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				ENABLE_DEBUG_DYLIB = NO;
+				INFOPLIST_FILE = Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.outpost.ios.local@SUFFIX@;
+				PRODUCT_NAME = Outpost;
+				STRIP_INSTALLED_PRODUCT = NO;
+				SUPPORTED_PLATFORMS = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		DEC000000000000000000012 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				SDKROOT = iphoneos;
+			};
+			name = Debug;
+		};
+		DEC000000000000000000013 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				SDKROOT = iphoneos;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		DEC000000000000000000010 /* Build configuration list for PBXNativeTarget "Outpost" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DEC00000000000000000000E /* Debug */,
+				DEC00000000000000000000F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		DEC000000000000000000014 /* Build configuration list for PBXProject "Outpost" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DEC000000000000000000012 /* Debug */,
+				DEC000000000000000000013 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = DEC000000000000000000015 /* Project object */;
+}

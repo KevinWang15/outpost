@@ -1,4 +1,4 @@
-//! Checkpoint v1 restore conformance through Desktop's `Rendering` pipeline into `alacritty_terminal`.
+//! Checkpoint v1 restore conformance through the native `Rendering` pipeline into `alacritty_terminal`.
 //!
 //! Captures rich terminal states with `outpost_vt::capture_checkpoint`, pipes them through
 //! `panes::rendering::Rendering`, and applies the resulting typed `ServiceEvent::Checkpoint`
@@ -9,7 +9,7 @@ use super::{
     Events, Shared,
     rendering::{Done, Rendering},
 };
-use crate::service::{Outbox, ServiceEvent};
+use crate::{Outbox, ServiceEvent};
 use alacritty_terminal::{
     event::EventListener,
     grid::{Cursor, Dimensions},

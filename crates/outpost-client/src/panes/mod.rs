@@ -1,7 +1,7 @@
 //! Outpost session panes: each attaches one session's terminal over the server's
 //! terminal WebSocket, restores its screen from the machine's checkpoint, and
-//! carries input, resizes, messages, images, uploads and session files. It is the
-//! Desktop side of the protocol the web's shared/terminal/socket.ts speaks.
+//! carries input, resizes, messages, images, uploads and session files. Desktop
+//! and mobile share this implementation. The web client uses shared/terminal/socket.ts.
 //!
 //! Each pane is a task that owns its connection and takes, in order, the commands
 //! for it, the frames of its WebSocket and the answers to work it started. Work
@@ -131,15 +131,15 @@ enum Input {
         reply: oneshot::Sender<Work>,
     },
     /// Open its session again with a fresh launch from the same or a renewed login.
-    Attach(DesktopLaunch, oneshot::Sender<Work>),
+    Attach(DesktopLaunch, StartPolicy, oneshot::Sender<Work>),
     Scrollback(Scrollback),
-    Reconnect,
+    Reconnect { start: StartPolicy },
     Close,
     Wire(u64, WireEvent),
     Request(Request),
     /// The connection's current attempt, if it is connected.
     Attempt(u64, oneshot::Sender<Option<u64>>),
-    Launched(u64, Result<DesktopLaunch, ServiceError>),
+    Launched(u64, StartPolicy, Result<DesktopLaunch, ServiceError>),
     Acknowledged(u64, Acknowledge, Result<(), String>),
     /// An image paste of a connection ended.
     ImagePasted(u64, u64),
@@ -202,9 +202,13 @@ enum Command {
     Focus { active: bool },
     Observe {},
     Resume {},
-    Reconnect {},
+    Reconnect { start: StartPolicy },
     Draft { active: bool },
-    Submit { text: String },
+    Submit {
+        text: String,
+        #[serde(default)]
+        bracketed: bool,
+    },
     Clear {},
     Deliver {},
     Files {},
@@ -232,6 +236,15 @@ impl Entry {
     }
 }
 
+/// Permission for one connection attempt. A retry always attaches to a running process.
+#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StartPolicy {
+    #[default]
+    AttachOnly,
+    StartIfStopped,
+}
+
 /// The live remote terminal panes of every window.
 pub struct Panes {
     outbox: Outbox,
@@ -257,9 +270,9 @@ impl Panes {
     }
 
     /// Attach the pane's session again with a fresh launch.
-    pub fn reconnect(&self, pane: u64) {
+    pub fn reconnect(&self, pane: u64, start: StartPolicy) {
         if let Some(entry) = self.registry().get(&pane) {
-            let _ = entry.inbox.send(Input::Reconnect);
+            let _ = entry.inbox.send(Input::Reconnect { start });
         }
     }
 
@@ -302,6 +315,7 @@ impl Panes {
     pub async fn attach(
         &self,
         launch: DesktopLaunch,
+        start: StartPolicy,
         window: Option<u64>,
         slot: Option<u64>,
     ) -> Result<(), ServiceError> {
@@ -339,7 +353,14 @@ impl Panes {
                         opened["slot"] = slot.into();
                     }
                     let events = Events { pane: id, outbox: self.outbox.clone(), shared: shared.clone() };
-                    let mut pane = Pane::new(events, self.host.clone(), key.clone(), launch, inbox.clone());
+                    let mut pane = Pane::new(
+                        events,
+                        self.host.clone(),
+                        key.clone(),
+                        launch,
+                        inbox.clone(),
+                        start,
+                    );
                     panes.insert(id, Entry { key, session, inbox, shared });
                     self.outbox.emit("opened", opened);
                     pane.set_scrollback(scrollback);
@@ -358,7 +379,7 @@ impl Panes {
             self.outbox.emit("reopened", reopened);
         }
         let (reply, work) = oneshot::channel();
-        if inbox.send(Input::Attach(launch, reply)).is_ok()
+        if inbox.send(Input::Attach(launch, start, reply)).is_ok()
             && let Ok(work) = work.await
         {
             work.await?;
@@ -430,7 +451,7 @@ impl Panes {
             return done();
         };
         let Ok(command) = serde_json::from_value::<Command>(command) else {
-            return failed("Outpost Desktop sent an invalid pane command.");
+            return failed("The Outpost app sent an invalid pane command.");
         };
         let (reply, work) = oneshot::channel();
         let _ = inbox.send(Input::Command(command, reply));
@@ -473,11 +494,12 @@ impl Pane {
         key: String,
         launch: DesktopLaunch,
         inbox: mpsc::UnboundedSender<Input>,
+        start: StartPolicy,
     ) -> Self {
         let link = Link { connection: 1, inbox: inbox.clone(), events: events.clone() };
         events.shared.connection.store(1, Ordering::SeqCst);
         Self {
-            socket: Socket::new(&launch),
+            socket: Socket::new(&launch, start),
             rendering: Rendering::new(events.clone()),
             activity: Activity::default(),
             files: FileCache::new(link),
@@ -549,18 +571,18 @@ impl Pane {
                 let work = self.paste_image(data, mime, mode);
                 let _ = reply.send(work);
             }
-            Input::Attach(launch, reply) => {
-                let work = self.attach(launch);
+            Input::Attach(launch, start, reply) => {
+                let work = self.attach(launch, start);
                 let _ = reply.send(work);
             }
             Input::Scrollback(scrollback) => self.set_scrollback(scrollback),
-            Input::Reconnect => self.reconnect(),
+            Input::Reconnect { start } => self.reconnect(start),
             Input::Wire(attempt, event) => self.wire(attempt, event),
             Input::Request(request) => self.forwarded(request),
             Input::Attempt(connection, reply) => {
                 let _ = reply.send(self.socket.connected_attempt().filter(|_| connection == self.connection));
             }
-            Input::Launched(serial, result) => self.launched(serial, result),
+            Input::Launched(serial, start, result) => self.launched(serial, start, result),
             Input::Acknowledged(connection, ack, result) => {
                 if connection == self.connection
                     && let Some(notice) = self.activity.acknowledged(ack, result)
@@ -608,13 +630,22 @@ impl Pane {
                 self.acknowledge(ack);
             }
             Command::Resume {} => self.resume(),
-            Command::Reconnect {} => self.reconnect(),
+            Command::Reconnect { start } => self.reconnect(start),
             Command::Draft { active } => {
                 self.drafting = active;
                 self.draft(active);
             }
-            Command::Submit { text } => {
-                let answer = self.request(json!({ "type": "send", "data": text }), None);
+            Command::Submit { text, bracketed } => {
+                // The wire's send operation writes exactly these bytes. Keep the
+                // original editor text for confirmation, including its line endings.
+                let mut data = outpost_protocol::terminal::paste_input(&text, bracketed);
+                if !data.ends_with('\r') {
+                    data.push('\r');
+                }
+                if data.len() > outpost_protocol::terminal::MAX_INPUT_MESSAGE_BYTES {
+                    return failed("Messages must be 64 KiB or smaller. Your draft is kept.");
+                }
+                let answer = self.request(json!({ "type": "send", "data": data }), None);
                 let link = self.link();
                 return Box::pin(async move {
                     answer.await?.check("")?;
@@ -642,7 +673,9 @@ impl Pane {
                 let attempt = self.socket.connected_attempt();
                 return files::inline_image(self.link(), attempt, id);
             }
-            Command::SaveFile { file, path } => return files::save(self.link(), &self.files, file, path),
+            Command::SaveFile { file, path } => {
+                return files::save(self.link(), &self.files, file, path);
+            }
             Command::DeleteFile { file } => {
                 let file = match protocol::parse_session_file(&file) {
                     Ok(file) => file,
@@ -669,7 +702,7 @@ impl Pane {
         let mode = match mode.as_deref() {
             None | Some("attachment") => "attachment",
             Some("path") => "path",
-            Some(_) => return failed("Outpost Desktop sent an invalid image paste."),
+            Some(_) => return failed("The Outpost app sent an invalid image paste."),
         };
         let mime = if mime.chars().all(|c| (' '..='~').contains(&c)) {
             mime.to_ascii_lowercase()
@@ -817,11 +850,11 @@ impl Pane {
     }
 
     /// Replace the connection with a new one for `launch`, and open it.
-    fn mount(&mut self, launch: DesktopLaunch) {
+    fn mount(&mut self, launch: DesktopLaunch, start: StartPolicy) {
         self.teardown();
         self.connection += 1;
         self.events.shared.connection.store(self.connection, Ordering::SeqCst);
-        self.socket = Socket::new(&launch);
+        self.socket = Socket::new(&launch, start);
         self.rendering = Rendering::new(self.events.clone());
         self.activity = Activity::default();
         self.files = FileCache::new(self.link());
@@ -832,7 +865,7 @@ impl Pane {
         self.open();
     }
 
-    fn attach(&mut self, launch: DesktopLaunch) -> Work {
+    fn attach(&mut self, launch: DesktopLaunch, start: StartPolicy) -> Work {
         if let Some((_, task)) = self.reconnecting.take() {
             task.abort();
         }
@@ -841,12 +874,12 @@ impl Pane {
             let answer = self.request(json!({ "type": "activate", "token": launch.token }), None);
             return Box::pin(async move { answer.await?.check("").map(drop) });
         }
-        self.mount(launch);
+        self.mount(launch, start);
         done()
     }
 
     /// Reconnect with a fresh launch, as cleanly as closing and reopening the pane.
-    fn reconnect(&mut self) {
+    fn reconnect(&mut self, start: StartPolicy) {
         if let Some((_, task)) = self.reconnecting.take() {
             task.abort();
         }
@@ -857,12 +890,12 @@ impl Pane {
         let inbox = self.inbox.clone();
         let task = tokio::spawn(async move {
             let launched = launch.await;
-            let _ = inbox.send(Input::Launched(serial, launched));
+            let _ = inbox.send(Input::Launched(serial, start, launched));
         });
         self.reconnecting = Some((serial, task.abort_handle()));
     }
 
-    fn launched(&mut self, serial: u64, launched: Result<DesktopLaunch, ServiceError>) {
+    fn launched(&mut self, serial: u64, start: StartPolicy, launched: Result<DesktopLaunch, ServiceError>) {
         if self.events.outbox.closing()
             || !self.events.shared.open()
             || self.reconnecting.as_ref().is_none_or(|(s, _)| *s != serial)
@@ -871,7 +904,7 @@ impl Pane {
         }
         self.reconnecting = None;
         match launched {
-            Ok(launch) => self.mount(launch),
+            Ok(launch) => self.mount(launch, start),
             Err(error) => {
                 let state = ConnectionState::Closed { reason: CloseReason::Error, message: error.message };
                 self.emit("connection", json!({ "state": state }));

@@ -157,13 +157,20 @@ The listener accepts only the literal IPv4 address `127.0.0.1`. A wildcard, anot
 
 1. Open `http://127.0.0.1:7444` on the Gateway host. The startup output lists the console URL and the path of a temporary `admin-*.token` file in the private Gateway data directory.
 2. Read the file as the Gateway operator and paste its contents into **Admin token**. The token grants permission to edit policy and read the journal. It rotates on every restart. Treat it as a secret. The page keeps it in memory and sends it only to the admin listener. **Lock** or reload the page to clear the browser copy.
-3. Open **Audit log** to see the latest 50 events. Use **Older** and **Newer** to page through records. The **Terminal recordings** filter selects attachments across the journal. Text and other event filters apply to the displayed page. **Details** shows the exact recorded IDs and operation metadata. Current account emails and server names come from a separate lookup. A removed server may appear by ID. Use the recorded IDs for historical attribution.
+3. Open **Audit log** to search the full journal. The newest 50 matches appear first. **Older** and **Newer** keep your filters and place in the log. **Refresh** picks up new events. **Clear** resets all filters.
 4. In **Settings**, edit the recording requirement, employee notice, minimum version or signup policy. Opening signup in production requires configured email delivery. **Save for restart** writes the operator configuration file. **Running now** continues to show the active settings. A stale save is rejected. Use **Reload settings** to read the latest saved values.
 5. Restart the Gateway through its normal service manager. Check the running settings with the new token. Saving a change never interrupts active connections or switches the running policy.
 
 The configuration must be a writable regular file in an operator-controlled directory for saves to succeed. On Unix the service account must own the file. Saves use a private temporary file and an atomic rename in the same directory. On Windows, restrict access to the configuration and service data directory with host ACLs. Manage the admin address, tunnel listener, TLS material, pins and journal location directly on the host.
 
 When enabling audit for the first time from `{"mode":"off"}`, the console provisions `gateway/audit.sqlite` under the service data directory. For a separate protected volume, preconfigure the journal below. Disabling audit retains the configured database and notice under `audit.archive`. After restart the writer stays closed, and the console can still review that archive. Re-enabling requires the retained file to exist. The console cannot delete records or choose an arbitrary file.
+
+### Search the audit log
+
+- Type one or more words in **Search the audit log**. Each word must occur somewhere in the same event, in any order. Matching ignores case. For example, `alex download` finds downloads for a matching account. You can also paste an operation, login, machine or session ID from **Details**. Search reads event metadata only. Terminal screens and output are available through **Replay**.
+- Choose an event type or HTTP status range. **Terminal recordings** shows one entry per attachment. Choose **Ended** or **Live or interrupted** to filter by whether the journal has a closing record.
+- Open **Filters** to narrow results by account, server or time. Both UTC minutes are inclusive. With **Terminal recordings**, the time range applies to when each attachment started.
+- Account names, emails and server names come from the current Gateway directory. **Details** shows the IDs recorded at the time of the event. Use those IDs for historical attribution, including after a server is unpaired.
 
 ### Record and replay a remote terminal
 

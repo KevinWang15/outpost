@@ -8,7 +8,7 @@ use super::{
 use crate::{
     PeerAddr,
     auth::Deployment,
-    db::{ServerDb, random_token_b64url, sha256_hex},
+    db::{random_token_b64url, sha256_hex},
 };
 use anyhow::{Context, Result, ensure};
 use axum::{
@@ -20,7 +20,6 @@ use axum::{
     routing::get,
 };
 use parking_lot::Mutex;
-use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -61,7 +60,7 @@ struct Admin {
     running: Config,
     config_path: PathBuf,
     directory: PathBuf,
-    accounts: ServerDb,
+    accounts: PathBuf,
     signup_allowed: bool,
     audit_failed: CancellationToken,
     shutdown: CancellationToken,
@@ -91,7 +90,7 @@ impl Binding {
             running: config.clone(),
             config_path: self.config_path,
             directory: deployment.directory.canonicalize()?,
-            accounts: deployment.db.clone(),
+            accounts: deployment.db.path().to_owned(),
             signup_allowed: !deployment.is_production()
                 || deployment.hosted().is_some_and(|h| h.mailer.is_some()),
             audit_failed,
@@ -317,54 +316,27 @@ async fn save(
     spawn_blocking(move || admin.update(update)).await.map_err(|_| UNAVAILABLE)?
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Page {
-    before: Option<i64>,
-    #[serde(default)]
-    recordings: bool,
-}
-
 async fn events(
     State(admin): State<Arc<Admin>>,
-    Query(page): Query<Page>,
+    Query(filters): Query<audit::Filters>,
 ) -> Result<Json<Value>, Failure> {
     const SIZE: usize = 50;
+    filters.validate().map_err(|msg| (StatusCode::BAD_REQUEST, msg))?;
     let Some(journal) = admin.running.audit.journal() else {
         return Ok(Json(json!({"events":[], "older":false})));
     };
     let path = journal.database.clone();
+    let cancelled = admin.shutdown.child_token();
+    let _cancel = cancelled.clone().drop_guard();
     let mut rows = spawn_blocking(move || {
-        audit::read_page(&path, None, page.before, SIZE + 1, page.recordings)
+        audit::search(&path, &admin.accounts, filters, SIZE + 1, &cancelled)
     })
     .await
     .map_err(|_| NO_JOURNAL)?
     .map_err(|_| NO_JOURNAL)?;
     let older = rows.len() > SIZE;
     rows.truncate(SIZE);
-    // Friendly labels are current account data. The journal retains only IDs.
-    admin
-        .accounts
-        .read(move |db| {
-            let mut lookup = db.prepare(
-                "SELECT u.email, s.name FROM users u LEFT JOIN gateway_servers s
-            ON s.account = u.id AND s.id = ?2 WHERE u.id = ?1",
-            )?;
-            for row in &mut rows {
-                if let Some((email, server)) = lookup
-                    .query_row([row["accountId"].as_str(), row["serverId"].as_str()], |r| {
-                        Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
-                    })
-                    .optional()?
-                {
-                    row["accountEmail"] = json!(email);
-                    row["serverName"] = json!(server);
-                }
-            }
-            Ok(Json(json!({"events":rows, "older":older})))
-        })
-        .await
-        .map_err(|_| NO_JOURNAL)
+    Ok(Json(json!({"events":rows, "older":older})))
 }
 
 #[derive(Deserialize)]

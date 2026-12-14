@@ -106,6 +106,87 @@ const test = base.extend<{ gateway: Gateway }>({
 test.use({ trace: 'off' })
 test.describe.configure({ timeout: 120_000 })
 
+test('audit search filters the full journal and keeps a stable page while new events arrive', async ({
+  page,
+  gateway,
+}) => {
+  const { dir, origin, database, token } = gateway
+  const accounts = new DatabaseSync(join(dir, 'gateway', 'outpost.sqlite'))
+  accounts.exec(`
+    INSERT INTO users VALUES ('person','alex@example.org','Alex 林','unused',NULL,'now');
+    INSERT INTO gateway_servers VALUES ('work','person','研发主机','unused');
+  `)
+  accounts.close()
+  const start = Date.parse('2026-01-01T00:00:00Z')
+  const journal = new DatabaseSync(database)
+  journal.exec(`
+    WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<2200)
+    INSERT INTO gateway_events (seq, at_ms, id, account, login, workstation, revision, operation, bytes, status)
+    SELECT n, ${start} + n*60000 + 59999, 'op-'||n, 'person', 'login', 'work', 'r',
+      'GET /api/desktop/targets/{target_id}/sessions', 1, iif(n%40=0,503,200) FROM ids;
+  `)
+  journal.close()
+
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  const event = (seq: number) => page.getByRole('button', { name: 'Details for event ' + seq, exact: true })
+  const search = page.getByLabel('Search audit log')
+  await page.goto(origin)
+  await page.getByLabel('Admin token').fill(token)
+  await click('Unlock console')
+  await expect(event(2200)).toBeVisible()
+  await search.fill('LIST sessions example.org')
+  await page.getByLabel('Event type').selectOption('response')
+  await page.getByLabel('Outcome', { exact: true }).selectOption('server')
+  await expect(event(240)).toBeVisible()
+  await click('Older')
+  await expect(event(200)).toBeVisible()
+  await expect(event(40)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Older' })).toBeDisabled()
+  const live = new DatabaseSync(database)
+  live.exec(`INSERT INTO gateway_events (at_ms,id,account,login,workstation,revision,operation,bytes,status)
+    VALUES (${start} + 2201*60000,'new','person','login','work','r','GET /api/targets/{target_id}/sessions',1,503)`)
+  live.close()
+  await click('Newer')
+  await expect(event(240)).toBeVisible()
+  await expect(event(2201)).toHaveCount(0)
+  await click('Refresh')
+  await expect(event(2201)).toBeVisible()
+
+  await click('Filters')
+  const account = page.getByLabel('Account', { exact: true })
+  const server = page.getByLabel('Server', { exact: true })
+  const empty = page.getByText('No events match these filters.')
+  await account.fill('研发')
+  await expect(empty).toBeVisible()
+  await account.fill('aLeX 林')
+  await expect(event(2201)).toBeVisible()
+  await server.fill('alex@example.org')
+  await expect(empty).toBeVisible()
+  await server.fill('研发')
+  await page.getByLabel('From (UTC)').fill('2026-01-01T01:20')
+  await page.getByLabel('Through (UTC)').fill('2026-01-01T01:20')
+  await expect(page.getByRole('row')).toHaveCount(2)
+  await expect(event(80)).toBeVisible()
+  await page.getByLabel('Through (UTC)').fill('2026-01-01T01:19')
+  await expect(page.getByText('Choose an end time at or after the start time.')).toBeVisible()
+  await click('Clear filters')
+  await expect(event(2201)).toBeVisible()
+  await expect(search).toBeEmpty()
+  await expect(page.getByLabel('Outcome', { exact: true })).toHaveValue('')
+  await expect(page.getByLabel('Through (UTC)')).toBeEmpty()
+  for (const width of [1250, 860, 390, 320]) {
+    await page.setViewportSize({ width, height: 800 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+  }
+  await search.fill('op-2201')
+  await click('Lock')
+  await page.getByLabel('Admin token').fill(token)
+  await click('Unlock console')
+  await expect(search).toBeEmpty()
+  await expect(account).toBeHidden()
+  await expect(event(2201)).toBeVisible()
+})
+
 test('Gateway admin reviews the journal and saves policy without changing live access', async ({ page, gateway }) => {
   const { dir, origin, token, database } = gateway
   const config = join(dir, 'gateway.json')
@@ -205,7 +286,15 @@ test('Gateway admin reviews the journal and saves policy without changing live a
   await click('Close')
   await click('Newer')
   await expect(page.getByRole('row')).toHaveCount(51)
+  await page.getByLabel('Search audit log').fill('machine viewer TERMINAL')
+  await expect(page.getByRole('button', { name: 'Replay' })).toHaveCount(1)
+  await page.getByLabel('Search audit log').fill('中文 release ready')
+  await expect(page.getByText('No events match these filters.')).toBeVisible()
+  await click('Clear filters')
   await page.getByLabel('Event type').selectOption('terminal')
+  await page.getByLabel('Outcome', { exact: true }).selectOption('unfinished')
+  await expect(page.getByText('No events match these filters.')).toBeVisible()
+  await page.getByLabel('Outcome', { exact: true }).selectOption('ended')
   await click('Replay')
   const review = page.getByRole('dialog', { name: 'Terminal recording' })
   await expect(review.locator('.xterm-rows')).toContainText('Opening screen')
@@ -256,7 +345,7 @@ test('Gateway admin reviews the journal and saves policy without changing live a
   await page.setViewportSize({ width: 390, height: 800 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
   await page.getByRole('searchbox').fill('no such user')
-  await expect(page.getByText('No matching events on this page.')).toBeVisible()
+  await expect(page.getByText('No events match these filters.')).toBeVisible()
   await click('Settings')
   await expect(page.getByLabel('Employee notice')).toHaveValue(notice)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
@@ -612,7 +701,7 @@ test('a paired workspace uses the standard client and records remote terminal ac
     // Both normal launches and attachments have a recording. Replay the
     // attachment to compare its restored screen with the original viewer.
     await expect(page.getByRole('button', { name: 'Replay' })).toHaveCount(2)
-    await page.getByLabel('Filter this page').fill(session.id)
+    await page.getByLabel('Search audit log').fill(session.id)
     await expect(page.getByRole('button', { name: 'Replay' })).toHaveCount(1)
     await click('Replay')
     const review = page.getByRole('dialog', { name: 'Terminal recording' })

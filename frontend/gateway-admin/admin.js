@@ -4,6 +4,8 @@ const el = id => document.getElementById(id)
 let token = ''
 let view
 let page
+let searchRequest
+let searchTimer
 let cursors = [null]
 let pending = false
 
@@ -13,6 +15,9 @@ function message(id, text = '') {
 }
 
 function lock(reason) {
+  cancelSearch()
+  resetFilters()
+  expandFilters(false)
   token = ''
   view = page = undefined
   cursors = [null]
@@ -22,7 +27,7 @@ function lock(reason) {
   el('locked').hidden = false
   for (const id of ['metadata', 'rows', 'running']) el(id).replaceChildren()
   el('policy').reset()
-  el('token').value = el('filter').value = el('phase').value = ''
+  el('token').value = ''
   message('login-error', reason)
   el('token').focus()
 }
@@ -30,9 +35,10 @@ function lock(reason) {
 el('lock').onclick = () => lock()
 window.addEventListener('pagehide', () => lock())
 
-async function api(path, update) {
+async function api(path, update, signal) {
   const key = token
   const response = await fetch('/api/' + path, {
+    signal,
     credentials: 'omit',
     cache: 'no-store',
     redirect: 'error',
@@ -151,32 +157,6 @@ el('policy').onsubmit = event => {
   settings({ revision: view.revision, settings: next })
 }
 
-const names = {
-  '/api/chat': 'Chat connection',
-  'WS /api/chat input': 'Chat input',
-  'WS /api/chat output': 'Chat output',
-  'WS /api/terminal download': 'Terminal download',
-  'WS /api/terminal upload': 'Terminal upload',
-  'WS /api/terminal remove': 'Remove terminal file',
-  'GET /api/targets': 'List machines',
-  'GET /api/targets/{target_id}/sessions': 'List sessions',
-  'POST /api/targets/{target_id}/sessions': 'Create session',
-  'GET /api/targets/{target_id}/sessions/{session_id}': 'View session',
-  'PATCH /api/targets/{target_id}/sessions/{session_id}': 'Update session',
-  'POST /api/targets/{target_id}/sessions/{session_id}/connect': 'Connect to session',
-  'POST /api/targets/{target_id}/sessions/{session_id}/terminate': 'Terminate session',
-  'GET /api/targets/{target_id}/sessions/{session_id}/files': 'List session files',
-  'POST /api/targets/{target_id}/sessions/{session_id}/files': 'Upload file',
-  'GET /api/targets/{target_id}/sessions/{session_id}/files/{file_id}': 'Download file',
-  'POST /api/targets/{target_id}/sessions/{session_id}/files/{file_id}/view': 'Create preview link',
-  'DELETE /api/targets/{target_id}/sessions/{session_id}/files/{file_id}': 'Remove file',
-  'GET /api/history/status': 'Index status',
-  'POST /api/history/search': 'History search',
-  'POST /api/history/context': 'Read context',
-  'POST /api/history/message': 'Read message',
-  '/api/gateway/servers/{id}/acknowledge': 'Audit notice',
-}
-const phases = { activity: 'Activity', request: 'Request', response: 'Response', acknowledgement: 'Acknowledged' }
 const explanations = {
   activity: 'WebSocket activity recorded before forwarding. Message contents are excluded.',
   request:
@@ -189,13 +169,14 @@ function details(row) {
   describe('metadata', {
     Sequence: row.seq,
     'Time (UTC)': row.time,
-    Event: phases[row.phase],
+    Event: row.eventLabel,
     Operation: row.operation,
     'Operation ID': row.operationId,
     'HTTP status': row.status,
     Results: row.resultCount,
     Bytes: row.bytes,
     'Current account': row.accountEmail,
+    'Account name': row.accountName,
     'Account ID': row.accountId,
     'Login ID': row.loginId,
     'Current server': row.serverName,
@@ -264,28 +245,20 @@ function identity(tag, name, id) {
   return label
 }
 
-function render() {
-  if (!page) return
-  const filter = el('filter').value.toLowerCase().trim()
-  const phase = el('phase').value
+function render(filtered) {
   const rows = el('rows')
   rows.replaceChildren()
   for (const row of page.events) {
     const recording = row.sessionId != null && row.phase !== 'activity'
-    const route = row.operation.replace(' /api/desktop/', ' /api/')
-    const name = recording ? 'Remote terminal' : (names[route] ?? row.operation)
-    const eventLabel = recording ? (row.phase === 'request' ? 'Attach' : 'Close') : phases[row.phase]
-    if (phase && phase !== 'terminal' && row.phase !== phase) continue
-    if (filter && ![name, eventLabel, ...Object.values(row)].join(' ').toLowerCase().includes(filter)) continue
     const tr = node('tr', '')
     const time = node('td', row.time.slice(11, 19))
     time.append(node('small', row.time.slice(0, 10)))
     const actor = node('td', '')
     actor.append(identity('span', row.accountEmail, row.accountId), identity('small', row.serverName, row.serverId))
-    const operation = node('td', name)
+    const operation = node('td', row.operationLabel)
     operation.title = row.operation
     const type = node('td', '')
-    type.append(node('span', eventLabel, 'tag ' + row.phase))
+    type.append(node('span', row.eventLabel, 'tag ' + row.phase))
     const outcome = node('td', row.status ?? '—', row.status >= 400 ? 'bad' : '')
     if (recording) {
       outcome.textContent = row.reason || 'Live or interrupted'
@@ -309,47 +282,140 @@ function render() {
     tr.onclick = () => details(row)
     rows.append(tr)
   }
-  el('events').hidden = !rows.childElementCount
+  el('events').hidden = !page.events.length
   message(
     'empty',
-    rows.childElementCount
+    page.events.length
       ? ''
-      : page.events.length
-        ? 'No matching events on this page.'
-        : page.recordings
-          ? 'No terminal recordings available.'
-          : view.running.auditRequired
-            ? 'No events yet. Remote workspace access will appear here.'
-            : 'Auditing is off. No earlier events are available.',
+      : filtered
+        ? 'No events match these filters.'
+        : view.running.auditRequired
+          ? 'No events yet. Remote workspace access will appear here.'
+          : 'Auditing is off. No earlier events are available.',
   )
-  el('count').textContent =
-    'Page ' + cursors.length + ' · ' + rows.childElementCount + ' of ' + page.events.length + ' events'
+  const count = page.events.length
+  el('count').textContent = 'Page ' + cursors.length + ' · ' + count + (count === 1 ? ' event' : ' events')
 }
 
-async function load(next) {
-  el('phase').disabled = el('newer').disabled = el('older').disabled = el('refresh').disabled = true
+function expandFilters(show) {
+  el('more-filters').hidden = !show
+  el('more').setAttribute('aria-expanded', String(show))
+}
+
+function outcomes() {
+  const phase = el('phase').value
+  const select = el('outcome')
+  const previous = select.value
+  const choices =
+    phase === 'terminal'
+      ? { '': 'All recordings', ended: 'Ended', unfinished: 'Live or interrupted' }
+      : {
+          '': 'All statuses',
+          success: '1xx – 3xx',
+          errors: 'All errors (4xx – 5xx)',
+          client: 'Client errors (4xx)',
+          server: 'Server errors (5xx)',
+        }
+  const visible = ['', 'response', 'terminal'].includes(phase)
+  el('outcome-field').hidden = !visible
+  select.replaceChildren(...Object.entries(choices).map(([value, name]) => new Option(name, value)))
+  if (visible && previous in choices) select.value = previous
+}
+
+function resetFilters() {
+  el('filters').reset()
+  outcomes()
+  message('filter-count')
+  el('clear').disabled = true
+}
+
+function filters() {
+  const params = new URLSearchParams()
+  for (const id of ['account', 'server']) {
+    const value = el(id).value.trim()
+    if (value) params.set(id, value)
+  }
+  // datetime-local exposes the entered wall time as UTC milliseconds. Include
+  // the full last minute selected in the Through field.
+  if (el('from').value) params.set('from', el('from').valueAsNumber)
+  if (el('through').value) params.set('until', el('through').valueAsNumber + 60000)
+  message('filter-count', params.size || '')
+  if (el('filter').value.trim()) params.set('q', el('filter').value.trim())
+  for (const id of ['phase', 'outcome']) {
+    if (el(id).value) params.set(id, el(id).value)
+  }
+  el('clear').disabled = !params.size && el('filters').checkValidity()
+  return params
+}
+
+function cancelSearch() {
+  clearTimeout(searchTimer)
+  searchRequest?.abort()
+  el('newer').disabled = el('older').disabled = true
+}
+
+function markSearching(active) {
+  el('events').inert = active
+  el('refresh').disabled = active
+  if (!active) return
+  el('count').textContent = 'Searching…'
+  if (el('events').hidden) message('empty', 'Searching…')
+}
+
+async function load(next = [null]) {
+  cancelSearch()
+  const params = filters()
+  const before = next.at(-1)
+  if (before) params.set('before', before)
+  const request = new AbortController()
+  searchRequest = request
+  markSearching(true)
   try {
-    const before = next.at(-1)
-    const recordings = el('phase').value === 'terminal'
-    const result = await api('audit?recordings=' + recordings + (before ? '&before=' + before : ''))
-    page = { ...result, recordings }
+    if (!el('filters').checkValidity()) throw new Error('Enter a complete UTC date and time.')
+    if (el('from').valueAsNumber > el('through').valueAsNumber)
+      throw new Error('Choose an end time at or after the start time.')
+    const result = await api('audit?' + params, undefined, request.signal)
+    if (request.signal.aborted) return
+    // Keep Newer stable while the journal grows. Refresh starts at the latest event.
+    if (!before && result.events.length) next[0] = result.events[0].seq + 1
     cursors = next
-    render()
+    page = result
+    render(params.size > 0)
   } catch (error) {
+    if (request.signal.aborted) return
     page = undefined
     el('rows').replaceChildren()
     el('events').hidden = true
     el('count').textContent = ''
     message('empty', error.message)
   } finally {
-    el('phase').disabled = el('refresh').disabled = false
-    el('older').disabled = !page?.older
-    el('newer').disabled = cursors.length < 2
+    if (!request.signal.aborted) {
+      markSearching(false)
+      el('older').disabled = !page?.older
+      el('newer').disabled = !page || cursors.length < 2
+    }
   }
 }
 
-el('filter').oninput = render
-el('phase').onchange = () => ((el('phase').value === 'terminal') === page?.recordings ? render() : load([null]))
+el('more').onclick = () => expandFilters(el('more-filters').hidden)
+el('clear').onclick = () => {
+  resetFilters()
+  load()
+  el('filter').focus()
+}
+el('filters').onsubmit = event => {
+  event.preventDefault()
+  load()
+}
+el('filters').oninput = event => {
+  if (event.target === el('phase')) outcomes()
+  if (event.target.tagName === 'SELECT') return load()
+  cancelSearch()
+  markSearching(true)
+  filters()
+  searchTimer = setTimeout(load, 250)
+}
+outcomes()
 el('older').onclick = () => load([...cursors, page.events.at(-1).seq])
 el('newer').onclick = () => load(cursors.slice(0, -1))
 el('refresh').onclick = async () => {
@@ -359,7 +425,7 @@ el('refresh').onclick = async () => {
     if (!token) return
     message('error', error.message)
   }
-  await load([null])
+  await load()
 }
 
 el('login').onsubmit = async event => {
@@ -372,7 +438,7 @@ el('login').onsubmit = async event => {
     el('locked').hidden = true
     el('console').hidden = false
     tab(true)
-    await load([null])
+    await load()
   } catch (error) {
     lock(error.message)
   } finally {

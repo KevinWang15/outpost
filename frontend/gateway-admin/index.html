@@ -43,23 +43,41 @@
             <button id="refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6v5h-5M4 18v-5h5M5 9a8 8 0 0 1 15 2M4 13a8 8 0 0 0 15 2"/></svg>Refresh</button>
           </div>
           <div class="card">
-            <div class="toolbar">
-              <div class="search">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
-                <input type="search" id="filter" aria-label="Filter this page" placeholder="Filter this page">
+            <form id="filters" role="search" autocomplete="off">
+              <div class="toolbar">
+                <div class="search">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
+                  <input type="search" id="filter" maxlength="256" aria-label="Search audit log" placeholder="Search the audit log" spellcheck="false">
+                </div>
+                <div class="select-field">
+                  <select id="phase" aria-label="Event type">
+                    <option value="">All events</option>
+                    <option value="terminal">Terminal recordings</option>
+                    <option value="activity">WebSocket activity</option>
+                    <option value="acknowledgement">Acknowledgements</option>
+                    <option value="request">Requests</option>
+                    <option value="response">Responses</option>
+                  </select>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </div>
+                <div class="select-field" id="outcome-field">
+                  <select id="outcome" aria-label="Outcome"></select>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </div>
+                <button type="button" id="more" aria-expanded="false" aria-controls="more-filters">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m6 0h8M3 17h8m6 0h4"/><circle cx="10" cy="7" r="3"/><circle cx="14" cy="17" r="3"/></svg>
+                  Filters<span id="filter-count" hidden></span>
+                </button>
+                <button type="button" id="clear" aria-label="Clear filters" disabled>Clear</button>
               </div>
-              <div class="select-field">
-                <select id="phase" aria-label="Event type">
-                  <option value="">All events</option>
-                  <option value="terminal">Terminal recordings</option>
-                  <option value="activity">WebSocket activity</option>
-                  <option value="acknowledgement">Acknowledgements</option>
-                  <option value="request">Requests</option>
-                  <option value="response">Responses</option>
-                </select>
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              <div id="more-filters" hidden>
+                <label>Account<input type="search" id="account" maxlength="256" placeholder="Name, email or ID" spellcheck="false"></label>
+                <label>Server<input type="search" id="server" maxlength="256" placeholder="Name or ID" spellcheck="false"></label>
+                <label>From (UTC)<input type="datetime-local" id="from"></label>
+                <label>Through (UTC)<input type="datetime-local" id="through"></label>
               </div>
-            </div>
+              <button type="submit" hidden>Search</button>
+            </form>
             <p class="empty" id="empty" role="status">Loading events…</p>
             <table id="events" hidden>
               <thead>

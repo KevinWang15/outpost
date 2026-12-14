@@ -1,13 +1,15 @@
 //! The Gateway journal stores metadata for workspace operations and separate display
 //! frames for remote terminals. Never copy search payloads into the journal.
+mod query;
 mod recording;
 mod socket;
 use crate::{auth::Owner, db::sha256_hex, signed::now_ms};
 use anyhow::{Context, Result, ensure};
+pub use query::read_audit;
+pub(super) use query::{Filters, search};
 pub(super) use recording::{Frame, Recording, read_recording};
 use rusqlite::{Connection, OpenFlags, params};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 pub(super) use socket::SocketAudit;
 #[cfg(any(unix, test))]
 use std::fs;
@@ -237,77 +239,6 @@ pub(super) fn provision(directory: &Path) -> Result<PathBuf> {
 pub(super) fn preflight(path: &Path) -> Result<()> {
     Journal::writable(path)?;
     Ok(())
-}
-
-/// Read one bounded page as the calling OS user. Release SQLite's read lock
-/// before writing any output, even if the caller pipes it to a slow consumer.
-pub fn read_audit(path: &Path, after: Option<i64>, limit: usize) -> Result<Vec<Value>> {
-    let mut page = read_page(path, after, None, limit, false)?;
-    if after.is_none() {
-        page.reverse();
-    }
-    Ok(page)
-}
-
-pub(super) fn read_page(
-    path: &Path,
-    after: Option<i64>,
-    before: Option<i64>,
-    limit: usize,
-    recordings: bool,
-) -> Result<Vec<Value>> {
-    ensure!(after.is_none_or(|seq| seq >= 0), "--after must be nonnegative");
-    ensure!((1..=1000).contains(&limit), "--limit must be between 1 and 1000");
-    let journal = Journal::open(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    let conn = &journal.conn;
-    let order = if after.is_some() { "ASC" } else { "DESC" };
-    let filter = if recordings { recording::STARTS } else { "1" };
-    let mut query = conn.prepare(&format!(
-        "SELECT seq, at_ms, e.id, account, login, workstation, revision, operation, bytes,
-                status, results, notice_sha256, r.target, r.session, r.reason, r.duration_us
-         FROM gateway_events e LEFT JOIN gateway_recordings r ON r.id=e.id
-         WHERE seq > ?1 AND seq <= ?2 AND {filter} ORDER BY seq {order} LIMIT ?3"
-    ))?;
-    let mut rows = query.query(params![
-        after.unwrap_or(0),
-        before.map_or(i64::MAX, |n| n.saturating_sub(1)),
-        limit
-    ])?;
-    let mut page = Vec::new();
-    while let Some(row) = rows.next()? {
-        let status: Option<u16> = row.get(9)?;
-        let notice: Option<String> = row.get(11)?;
-        let operation: String = row.get(7)?;
-        let phase = match (&notice, status) {
-            _ if operation.starts_with("WS ") => "activity",
-            (Some(_), _) => "acknowledgement",
-            (_, Some(_)) => "response",
-            _ => "request",
-        };
-        let mut item = json!({
-            "seq": row.get::<_, i64>(0)?,
-            "time": jiff::Timestamp::from_millisecond(row.get(1)?)?.to_string(),
-            "phase": phase,
-            "operationId": row.get::<_, String>(2)?,
-            "accountId": row.get::<_, String>(3)?,
-            "loginId": row.get::<_, String>(4)?,
-            "serverId": row.get::<_, String>(5)?,
-            "revision": row.get::<_, String>(6)?,
-            "operation": operation,
-            "bytes": row.get::<_, usize>(8)?,
-            "status": status,
-            "resultCount": row.get::<_, Option<usize>>(10)?,
-            "noticeSha256": notice,
-        });
-        if let Some(target) = row.get::<_, Option<String>>(12)? {
-            item["targetId"] = json!(target);
-            item["sessionId"] = json!(row.get::<_, String>(13)?);
-            item["reason"] = json!(row.get::<_, Option<String>>(14)?);
-            item["durationUs"] = json!(row.get::<_, Option<u64>>(15)?);
-        }
-        page.push(item);
-    }
-    Ok(page)
 }
 
 impl Audit {

@@ -1552,6 +1552,10 @@ async fn admin_console_is_separate_and_applies_saved_policy_only_at_restart() {
         }
         let page: Value =
             get(&journal).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+        for invalid in ["before=0", "phase=unknown", "outcome=unknown", "from=20&until=20"] {
+            let response = get(&format!("{journal}?{invalid}")).send().await.unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        }
         if stage > 0 {
             assert_eq!(page["events"].as_array().unwrap().len(), 50);
             assert_eq!(page["events"][0]["seq"], 51);
@@ -1561,6 +1565,11 @@ async fn admin_console_is_separate_and_applies_saved_policy_only_at_restart() {
             assert_eq!(tail["events"].as_array().unwrap().len(), 1);
             assert_eq!(tail["events"][0]["seq"], 1);
             assert_eq!(tail["older"], false);
+            // The same filters work on the live journal and on the retained archive.
+            let filtered: Value = get(&journal)
+                .query(&[("from", "1"), ("until", "2"), ("q", "TARGETS 200"), ("phase", "response")])
+                .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+            assert_eq!(filtered, tail);
         } else {
             assert_eq!(page["events"], json!([]));
         }

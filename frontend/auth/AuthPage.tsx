@@ -3,6 +3,7 @@ import { pagePaths } from '../../shared/pages'
 import { ArrowRight, CheckCircle2, Eye, EyeOff, Mail, MailCheck } from 'lucide-react'
 import type { AuthMessage } from '../../shared/auth'
 import { api, ApiError } from '../api'
+import { touchInput } from '../browser'
 import { useAuth } from './useAuth'
 import { useShowError } from '../ui/error-context'
 
@@ -23,6 +24,7 @@ export default function AuthPage({ path }: { path: string }) {
   const { refresh, navigate, gateway } = useAuth()
   const signupOpen = gateway?.signupOpen ?? true
   const recovery = gateway?.recovery ?? true
+  const autoFocus = !touchInput()
   const [temporary, setTemporary] = useState('')
   const kind =
     path === pagePaths.signup && signupOpen
@@ -55,8 +57,15 @@ export default function AuthPage({ path }: { path: string }) {
     forgot: 'Could not send the reset email',
     reset: 'Could not reset the password',
   }
+  const login = kind === 'login' && !temporary
+  const heading = login && gateway ? 'gateway' : kind
   const titles = {
-    login: temporary ? 'Choose a new password.' : gateway ? 'Sign in to Outpost Gateway' : 'Welcome back.',
+    login: temporary ? 'Choose a new password.' : 'Welcome back.',
+    gateway: (
+      <>
+        <span className="auth-prefix">Sign in to </span>Outpost Gateway
+      </>
+    ),
     signup: 'Create your Outpost account.',
     verify: 'Verify your email.',
     forgot: 'Forgot your password?',
@@ -65,9 +74,8 @@ export default function AuthPage({ path }: { path: string }) {
   const subtitles = {
     login: temporary
       ? 'Replace your temporary password before connecting a server.'
-      : gateway
-        ? 'Use the account provided by your administrator.'
-        : 'Sign in to open your machines and sessions.',
+      : 'Sign in to open your machines and sessions.',
+    gateway: signupOpen ? 'Sign in to access your servers.' : 'Sign in with the account your admin provided.',
     signup: gateway
       ? 'Verify your email before pairing a server.'
       : 'Add your machines and run coding sessions on them.',
@@ -134,7 +142,6 @@ export default function AuthPage({ path }: { path: string }) {
   }
   const fields = !complete && (kind !== 'verify' || !token)
   const needsEmail = !temporary && kind !== 'reset' && !(kind === 'verify' && token)
-  const login = kind === 'login' && !temporary
   const needsPassword = ['login', 'signup', 'reset'].includes(kind)
   return (
     <div className="auth-shell">
@@ -162,8 +169,8 @@ export default function AuthPage({ path }: { path: string }) {
       </div>
       <main className="auth-main">
         <div className="auth-card">
-          <h2>{titles[kind]}</h2>
-          <p className="auth-subtitle">{subtitles[kind]}</p>
+          <h2>{titles[heading]}</h2>
+          <p className="auth-subtitle">{subtitles[heading]}</p>
           {message && (
             <div className="auth-message" role="status">
               <CheckCircle2 size={16} aria-hidden="true" />
@@ -192,7 +199,8 @@ export default function AuthPage({ path }: { path: string }) {
                       value={name}
                       maxLength={80}
                       onChange={event => setName(event.target.value)}
-                      autoFocus
+                      autoFocus={autoFocus}
+                      enterKeyHint="next"
                       placeholder="Your name"
                     />
                   </label>
@@ -208,20 +216,23 @@ export default function AuthPage({ path }: { path: string }) {
                       value={email}
                       maxLength={254}
                       onChange={event => setEmail(event.target.value)}
-                      autoFocus={kind !== 'signup'}
+                      autoFocus={autoFocus && kind !== 'signup'}
+                      enterKeyHint={needsPassword ? 'next' : 'go'}
                       placeholder="you@example.com"
                     />
                   </label>
                 )}
                 {needsPassword && (
-                  <label>
-                    {temporary ? 'New password' : 'Password'}
+                  <div className="auth-password">
+                    <label htmlFor="auth-password">{temporary ? 'New password' : 'Password'}</label>
                     <div className="password-field">
                       <input
                         required
+                        id="auth-password"
                         type={showPassword ? 'text' : 'password'}
                         name="password"
                         autoComplete={login ? 'current-password' : 'new-password'}
+                        enterKeyHint={login ? 'go' : 'next'}
                         minLength={login ? 1 : 8}
                         maxLength={1024}
                         value={password}
@@ -237,7 +248,7 @@ export default function AuthPage({ path }: { path: string }) {
                         {showPassword ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
                       </button>
                     </div>
-                  </label>
+                  </div>
                 )}
                 {(kind === 'signup' || kind === 'reset' || !!temporary) && (
                   <label>
@@ -247,6 +258,7 @@ export default function AuthPage({ path }: { path: string }) {
                       type={showPassword ? 'text' : 'password'}
                       name="confirmation"
                       autoComplete="new-password"
+                      enterKeyHint="go"
                       minLength={8}
                       maxLength={1024}
                       value={confirmation}

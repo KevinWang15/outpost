@@ -3,6 +3,46 @@ import { join } from 'node:path'
 import { test, expect, viewport, fitsScreen } from './helpers'
 import type { Session, Target, TargetInput } from '../../../shared/model'
 
+test('Gateway sign-in fits a small phone and stays usable on a short screen', async ({ page }) => {
+  const gateway = { servers: [], notice: null, signupOpen: false, recovery: false }
+  await page.route('**/api/auth/session', route => route.fulfill({ json: { mode: 'hosted', user: null, gateway } }))
+  await page.setViewportSize({ width: 364, height: 692 })
+  await page.goto('/login')
+
+  const title = page.getByRole('heading', { name: 'Sign in to Outpost Gateway' })
+  const email = page.getByRole('textbox', { name: 'Email' })
+  const password = page.getByLabel('Password', { exact: true })
+  const reveal = page.getByRole('button', { name: 'Show password' })
+  const submit = page.getByRole('button', { name: 'Sign in', exact: true })
+  await expect(title).toBeVisible()
+  await expect(email).not.toBeFocused()
+  const logo = (await page.getByRole('link', { name: 'Outpost Gateway' }).boundingBox())!
+  const heading = (await title.boundingBox())!
+  expect(heading.y - logo.y - logo.height).toBeLessThan(logo.height)
+
+  await page.setViewportSize({ width: 320, height: 568 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+  for (const control of [email, password, reveal, submit]) {
+    await expect(control).toBeInViewport({ ratio: 1 })
+    expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+  }
+
+  await email.tap()
+  await expect(email).toBeFocused()
+  await page.setViewportSize({ width: 320, height: 300 })
+  await password.tap()
+  await expect(password).toBeFocused()
+  await reveal.tap()
+  await expect(password).toHaveAttribute('type', 'text')
+  await submit.scrollIntoViewIfNeeded()
+  await expect(submit).toBeInViewport({ ratio: 1 })
+
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.setViewportSize({ width: 932, height: 430 })
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark')
+  await expect(submit).toBeInViewport({ ratio: 1 })
+})
+
 test('long machine and session lists stay within the viewport and Connect remains tappable', async ({ page }, info) => {
   const headers = { 'x-outpost-request': '1' }
   let target!: Target

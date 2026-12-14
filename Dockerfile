@@ -26,7 +26,10 @@ COPY desktop/Cargo.toml desktop/build.rs ./desktop/
 COPY desktop/native ./desktop/native
 COPY desktop/all-in-one ./desktop/all-in-one
 COPY desktop/tests ./desktop/tests
+COPY frontend/gateway-admin ./frontend/gateway-admin
+COPY public/outpost.svg ./public/outpost.svg
 COPY --from=frontend-build /app/dist/client ./dist/client
+COPY --from=frontend-build /app/dist/audit ./dist/audit
 RUN cargo build --release --locked -p outpost-server --features embed-client
 
 # Stage 3: Minimal single-binary runtime image (zero Node.js, zero Bun, zero node_modules).

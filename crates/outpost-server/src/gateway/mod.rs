@@ -1,11 +1,13 @@
 //! The Gateway authenticates people. Paired personal servers dial out and
-//! expose only the operations in `read` to the account that paired them.
+//! expose workspace reads and explicitly granted terminal access.
+mod admin;
 mod audit;
 pub use audit::read_audit;
 mod pairing;
 pub(crate) use pairing::pairing_routes;
 mod policy;
 mod read;
+mod terminal;
 mod tls;
 mod transport;
 
@@ -54,13 +56,16 @@ use tokio_util::sync::CancellationToken;
 
 const ACKNOWLEDGE_PATH: &str = "/api/gateway/servers/{id}/acknowledge";
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, serde::Serialize, PartialEq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Config {
     tunnel_listen: SocketAddr,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    admin_listen: Option<SocketAddr>,
     tls: tls::ServerTls,
     #[serde(default)]
     signup_open: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
     next_pin: Option<String>,
     minimum_version: String,
     audit: AuditConfig,
@@ -96,8 +101,10 @@ impl Config {
         private(config)?;
         private(&self.tls.private_key)?;
         private(data)?;
-        if let AuditConfig::Required { database, .. } = &self.audit {
-            private(database)?;
+        if let Some(journal) = self.audit.journal()
+            && (matches!(self.audit, AuditConfig::Required(_)) || journal.database.exists())
+        {
+            private(&journal.database)?;
         }
         Ok(())
     }
@@ -137,6 +144,7 @@ pub async fn create_user(directory: &Path, email: &str) -> Result<String> {
 pub struct Gateway {
     router: Router,
     tunnels: Listener,
+    admin: Option<admin::Console>,
     shutdown: CancellationToken,
 }
 
@@ -165,6 +173,8 @@ struct Service {
     policy: Arc<Policy>,
     audit: Audit,
     reads: TransferLimiter,
+    terminals: TransferLimiter,
+    shutdown: CancellationToken,
 }
 
 impl Gateway {
@@ -177,6 +187,7 @@ impl Gateway {
         client_dir: Option<PathBuf>,
     ) -> Result<Self> {
         let config = Config::read(path)?;
+        let admin = admin::bind(config.admin_listen, path).await?;
         if let Some(root) = &client_dir {
             // Check the resolved location before creating any account data.
             std::fs::create_dir_all(&directory)?;
@@ -186,7 +197,7 @@ impl Gateway {
             Deployment::open_web(directory, origin, None, None, env, config.signup_open).await?,
         );
         let tcp = TcpListener::bind(config.tunnel_listen).await?;
-        Self::build(config, deployment, trust_proxy, client_dir, tcp)
+        Self::build(config, deployment, trust_proxy, client_dir, tcp, admin)
     }
 
     fn build(
@@ -195,6 +206,7 @@ impl Gateway {
         trust_proxy: TrustProxy,
         client_dir: Option<PathBuf>,
         tcp: TcpListener,
+        admin: Option<admin::Binding>,
     ) -> Result<Self> {
         ensure!(
             deployment.mode() == DeploymentMode::Hosted,
@@ -211,11 +223,11 @@ impl Gateway {
         let host = hosted.public_url.host_str().context("missing Gateway host")?;
         let address = if port == 443 { host.to_owned() } else { format!("{host}:{port}") };
         let mut pins = vec![pin];
-        if let Some(next) = config.next_pin {
+        if let Some(next) = config.next_pin.clone() {
             ensure!(outpost_protocol::validate::is_base64url_43(&next), "invalid nextPin");
             pins.push(next);
         }
-        let audit = Audit::open(config.audit)?;
+        let audit = Audit::open(config.audit.clone())?;
         let policy = Arc::new(Policy::open(
             &config.minimum_version,
             deployment.db.clone(),
@@ -223,12 +235,19 @@ impl Gateway {
         )?);
         let tunnels = Listener { tcp, tls, expires, policy: policy.clone() };
         let shutdown = CancellationToken::new();
+        let admin = admin
+            .map(|binding| {
+                binding.console(&config, &deployment, audit.failed.clone(), shutdown.clone())
+            })
+            .transpose()?;
         let web = WebState::new(deployment, trust_proxy, client_dir, shutdown.clone());
         let service = Arc::new(Service {
             web: web.clone(),
             destination: Destination { address, pins },
             policy: policy.clone(),
             audit,
+            shutdown: shutdown.clone(),
+            terminals: TransferLimiter::new(4, 32, "Too many open remote terminals."),
             reads: TransferLimiter::new(4, 32, "Too many concurrent workspace requests."),
         });
         let accounts = GatewayAccounts { signup_open: config.signup_open, recovery, policy };
@@ -236,19 +255,21 @@ impl Gateway {
             .iter()
             .fold(Router::new(), |router, route| router.route(route.path, any(workspace_read)));
         let router = workspace
+            .route(terminal::PATH, axum::routing::get(terminal::upgrade))
             .route("/api/gateway/token", post(token))
             .route("/api/gateway/servers/{id}", delete(remove))
             .route(ACKNOWLEDGE_PATH, post(acknowledge))
             .with_state(service)
             .merge(account_routes(Some(accounts)));
-        Ok(Self { router: public_router(web, router), tunnels, shutdown })
+        Ok(Self { router: public_router(web, router), tunnels, admin, shutdown })
     }
 
     pub async fn serve(self, http: TcpListener, stop: impl Future<Output = ()>) -> Result<()> {
-        // Both listeners and every outstanding workspace request share one lifetime.
+        // All listeners and every outstanding workspace request share one lifetime.
         let _cancel = self.shutdown.clone().drop_guard();
         let until = self.shutdown.clone().cancelled_owned();
         tokio::select! {
+            result = admin::serve(self.admin, self.shutdown.clone()) => result,
             result = self.tunnels.run(self.shutdown) => result,
             result = crate::serve_with_nodelay(http, self.router, until) => Ok(result?),
             _ = stop => Ok(()),
@@ -351,34 +372,14 @@ fn upgrade(component: &str, observed: Option<&Version>, minimum: Option<&Version
 }
 
 async fn workspace_read(State(s): State<Arc<Service>>, owner: Owner, req: Request) -> Response {
-    let Some(id) = single(req.headers(), SERVER_HEADER) else {
-        return unbound();
-    };
-    let Some(ws) = s.policy.owned(&owner.user_id, id) else {
-        return unbound();
-    };
-    let web = single(req.headers(), VERSION_HEADER).and_then(version);
-    let minimum = s.policy.minimum.as_ref();
-    let admitted = web.as_ref().is_some_and(|v| s.policy.admits(v));
-    ws.observe_browser(web.as_ref(), admitted);
-    if !admitted {
-        return upgrade("web", web.as_ref(), minimum);
-    }
-    // Another tab may have acknowledged a newer notice. A stale tab must
-    // refresh its own view of the policy before sending any more reads.
-    if single(req.headers(), REVISION_HEADER) != Some(ws.revision.to_string().as_str()) {
-        return error(
-            StatusCode::PRECONDITION_FAILED,
-            "Gateway policy changed. Reload and review it again.",
-        );
-    }
-    if !ws.acknowledged.load(Ordering::Acquire) {
-        return error(StatusCode::FORBIDDEN, "Review the Gateway notice before connecting.");
-    }
-    let link = match &*ws.state.lock() {
-        Status::Offline => return offline(),
-        Status::Outdated(v) => return upgrade("workstation", Some(v), minimum),
-        Status::Connected(link) => link.clone(),
+    let (ws, link) = match s.admit(
+        &owner,
+        single(req.headers(), SERVER_HEADER),
+        single(req.headers(), VERSION_HEADER),
+        single(req.headers(), REVISION_HEADER),
+    ) {
+        Ok(access) => access,
+        Err(e) => return e,
     };
     let _permit = match s.reads.acquire(&owner.user_id) {
         Ok(p) => p,
@@ -429,6 +430,51 @@ async fn workspace_read(State(s): State<Arc<Service>>, owner: Owner, req: Reques
 }
 
 impl Service {
+    // Both HTTP and the first WebSocket message must present the active
+    // policy revision and browser version for this exact account and server.
+    #[allow(clippy::result_large_err)]
+    fn admit(
+        &self,
+        owner: &Owner,
+        id: Option<&str>,
+        release: Option<&str>,
+        revision: Option<&str>,
+    ) -> Result<(Arc<policy::Workstation>, Arc<Link>), Response> {
+        let Some(id) = id else {
+            return Err(unbound());
+        };
+        let Some(ws) = self.policy.owned(&owner.user_id, id) else {
+            return Err(unbound());
+        };
+        let web = release.and_then(version);
+        let minimum = self.policy.minimum.as_ref();
+        let admitted = web.as_ref().is_some_and(|v| self.policy.admits(v));
+        ws.observe_browser(web.as_ref(), admitted);
+        if !admitted {
+            return Err(upgrade("web", web.as_ref(), minimum));
+        }
+        // Another tab may have acknowledged a newer notice. A stale tab must
+        // refresh its own view of the policy before sending any more reads.
+        if revision != Some(ws.revision.to_string().as_str()) {
+            return Err(error(
+                StatusCode::PRECONDITION_FAILED,
+                "Gateway policy changed. Reload and review it again.",
+            ));
+        }
+        if !ws.acknowledged.load(Ordering::Acquire) {
+            return Err(error(
+                StatusCode::FORBIDDEN,
+                "Review the Gateway notice before connecting.",
+            ));
+        }
+        let link = match &*ws.state.lock() {
+            Status::Offline => return Err(offline()),
+            Status::Outdated(v) => return Err(upgrade("workstation", Some(v), minimum)),
+            Status::Connected(link) => link.clone(),
+        };
+        Ok((ws, link))
+    }
+
     // Recheck both authorities after the durable write. The workstation can
     // disconnect or the user can sign out while the storage call is pending.
     async fn barrier(&self, link: Option<&Link>, event: &Event) -> Option<Response> {

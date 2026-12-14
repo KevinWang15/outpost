@@ -18,7 +18,7 @@ use x509_cert::{
     der::{Decode, Encode},
 };
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, serde::Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct ServerTls {
     pub certificate: PathBuf,

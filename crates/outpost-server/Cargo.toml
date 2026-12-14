@@ -47,6 +47,7 @@ sha2.workspace = true
 sqlite-vec.workspace = true
 ssh-key.workspace = true
 subtle.workspace = true
+tempfile.workspace = true
 tokenizers.workspace = true
 tokio = { workspace = true, features = ["process", "signal"] }
 tokio-rustls.workspace = true
@@ -75,5 +76,4 @@ libc.workspace = true
 
 [dev-dependencies]
 rcgen.workspace = true
-tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

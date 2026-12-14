@@ -1,0 +1,237 @@
+#review {
+  color-scheme: dark;
+  color: #e7eef9;
+  background: #111d32;
+  width: min(1120px, 96vw);
+  max-width: 96vw;
+  max-height: 96dvh;
+  border: 1px solid #354963;
+  border-radius: 16px;
+  font-size: 13px;
+  padding: 0;
+  font-variant-numeric: tabular-nums;
+}
+#review::backdrop {
+  background: #0a1328ad;
+  backdrop-filter: blur(4px);
+}
+#review .review-top,
+#review .review-legend,
+#review .review-controls,
+#review .review-foot,
+#review-ticks {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+#review .review-top {
+  padding: 16px 22px;
+  justify-content: space-between;
+  border-bottom: 1px solid #2c3b55;
+}
+#review h2 {
+  font-size: 17px;
+  color: white;
+  margin: 0 0 2px;
+}
+#review-context {
+  color: #a6bad4;
+  overflow-wrap: anywhere;
+}
+#review button,
+#review select {
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  border: 1px solid transparent;
+  padding: 8px;
+  border-radius: 8px;
+}
+#review select {
+  background: #192b44;
+  border-color: #364762;
+}
+#review button:hover {
+  background: #253857;
+}
+#review svg {
+  width: 19px;
+  height: 19px;
+}
+#review-frame {
+  background: #0f172a;
+  overflow: auto;
+  height: clamp(240px, 51dvh, 560px);
+  position: relative;
+  padding: 16px 22px;
+}
+#review-screen {
+  width: max-content;
+}
+#review-message {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #0f172ae6;
+  color: #c0cee2;
+}
+.review-bottom {
+  border-top: 1px solid #2c3b55;
+  padding: 16px 22px;
+  background: #142238;
+}
+.review-legend {
+  font-size: 12px;
+  color: #c3d2e7;
+}
+.review-legend strong {
+  font-size: 14px;
+  color: white;
+}
+.output-dot::before,
+.input-dot::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  background: #53dacf;
+  border-radius: 2px;
+  margin-right: 6px;
+}
+.input-dot::before {
+  background: #f9bb66;
+}
+#review-scale,
+#review-grid {
+  margin-left: auto;
+  color: #a6bad4;
+}
+#review-track {
+  position: relative;
+  height: 66px;
+  margin-top: 12px;
+  background: #101c30;
+  border-radius: 6px;
+}
+#review-plot {
+  width: 100%;
+  height: 100%;
+}
+#review-head {
+  position: absolute;
+  inset-block: -2px;
+  width: 2px;
+  background: white;
+  transform: translateX(-1px);
+  pointer-events: none;
+}
+#review-head::before {
+  content: '';
+  position: absolute;
+  top: -2px;
+  left: -4px;
+  background: white;
+  width: 10px;
+  height: 8px;
+  clip-path: polygon(0 0, 100% 0, 100% 50%, 50% 100%, 0 50%);
+}
+#review-tip {
+  position: absolute;
+  pointer-events: none;
+  top: -32px;
+  border-radius: 5px;
+  padding: 4px 8px;
+  white-space: nowrap;
+  color: #101c30;
+  background: white;
+  font-size: 12px;
+  z-index: 1;
+}
+#review-seek {
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
+  opacity: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+}
+#review-track:focus-within {
+  outline: 2px solid #e7f1ff;
+  outline-offset: 3px;
+}
+#review-ticks {
+  justify-content: space-between;
+  color: #93a9c8;
+  font-size: 11px;
+  margin: 4px 0 14px;
+}
+#review .review-controls {
+  gap: 7px;
+}
+#review #review-play {
+  background: #54dbc9;
+  color: #0b2731;
+  border-radius: 50%;
+  padding: 10px;
+  margin-right: 5px;
+}
+#review #review-play:hover {
+  background: #8df8e5;
+}
+#review-play svg {
+  fill: currentColor;
+  stroke: none;
+}
+#review-time {
+  font-family: ui-monospace, Consolas, monospace;
+  margin-left: 6px;
+}
+#review-grid {
+  margin-right: 8px;
+}
+.review-foot {
+  justify-content: space-between;
+  color: #a3b7d3;
+  font-size: 12px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  border-top: 1px solid #30405a;
+  padding-top: 12px;
+}
+#review-state::first-letter {
+  text-transform: uppercase;
+}
+#review-state.incomplete {
+  color: #ffcd82;
+}
+@media (max-width: 640px) {
+  #review .review-top,
+  .review-bottom,
+  #review-frame {
+    padding: 12px;
+  }
+  #review-grid {
+    display: none;
+  }
+  #review .review-controls {
+    gap: 0;
+  }
+  #review .review-legend {
+    flex-wrap: wrap;
+    gap: 6px 10px;
+  }
+  #review-time {
+    font-size: 11px;
+    margin: auto;
+  }
+  #review .review-foot {
+    gap: 4px;
+  }
+  #review button {
+    padding: 5px;
+  }
+}

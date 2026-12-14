@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Gateway admin · Outpost</title>
+    <link rel="icon" href="/outpost.svg">
+    <link rel="stylesheet" href="/admin.css">
+    <script type="module" src="/admin.js"></script>
+  </head>
+  <body>
+    <main id="locked">
+      <form class="card" id="login" autocomplete="off">
+        <img src="/outpost.svg" alt="Outpost" width="44" height="44">
+        <h1>Gateway admin</h1>
+        <p>Enter the token from the private file shown in the Gateway startup output. It changes on each restart.</p>
+        <label for="token">Admin token</label>
+        <input id="token" type="password" required autocomplete="off" spellcheck="false" autofocus>
+        <p id="login-error" role="alert" hidden></p>
+        <button class="primary" id="unlock">Unlock console</button>
+      </form>
+    </main>
+    <div id="console" hidden>
+      <header>
+        <div class="wrap bar">
+          <div class="brand"><img src="/outpost.svg" width="30" height="30" alt="Outpost">Gateway admin <span id="version"></span></div>
+          <nav aria-label="Administration">
+            <button id="log-tab" aria-controls="log" aria-current="page">Audit log</button>
+            <button id="settings-tab" aria-controls="settings">Settings</button>
+          </nav>
+          <div class="actions">
+            <span id="status" class="pill"></span>
+            <button id="lock"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>Lock</button>
+          </div>
+        </div>
+      </header>
+      <main class="wrap">
+        <p class="banner" id="restart" role="status" hidden><strong>Restart required.</strong> Changes are saved. Restart the Gateway service to apply them and get a new admin token.</p>
+        <p class="banner" id="failed" role="alert" hidden>Auditing failed. Remote workspace access is blocked until storage is repaired and the Gateway is restarted.</p>
+        <section id="log" aria-labelledby="log-title">
+          <div class="heading">
+            <div><h1 id="log-title">Audit log</h1><p>Remote workspace operations, terminal recordings and notice acknowledgements</p></div>
+            <button id="refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6v5h-5M4 18v-5h5M5 9a8 8 0 0 1 15 2M4 13a8 8 0 0 0 15 2"/></svg>Refresh</button>
+          </div>
+          <div class="card">
+            <div class="toolbar">
+              <input type="search" id="filter" aria-label="Filter this page" placeholder="Filter this page">
+              <select id="phase" aria-label="Event type">
+                <option value="">All events</option>
+                <option value="terminal">Terminal recordings</option>
+                <option value="acknowledgement">Acknowledgements</option>
+                <option value="request">Requests</option>
+                <option value="response">Responses</option>
+              </select>
+            </div>
+            <p class="empty" id="empty" role="status">Loading events…</p>
+            <table id="events" hidden>
+              <thead><tr><th>Time (UTC)</th><th>Account / server</th><th>Operation</th><th>Event</th><th>Outcome</th><th></th></tr></thead>
+              <tbody id="rows"></tbody>
+            </table>
+            <footer>
+              <span id="count" role="status"></span>
+              <div class="actions"><button id="newer">Newer</button><button id="older">Older</button></div>
+            </footer>
+          </div>
+        </section>
+        <section id="settings" aria-labelledby="settings-title" hidden>
+          <div class="heading">
+            <div><h1 id="settings-title">Gateway settings</h1><p>Saved changes take effect after a service restart.</p></div>
+          </div>
+          <form class="card" id="policy">
+            <fieldset id="fields">
+              <div class="group">
+                <label class="toggle"><span>Require auditing</span><input id="audit" type="checkbox" role="switch"></label>
+                <p>Record acknowledgements, workspace access and remote terminal screens. If recording fails, remote access stops.</p>
+                <div id="notice-field">
+                  <p id="first-setup">First setup creates <code>gateway/audit.sqlite</code> in the service data directory.</p>
+                  <label for="notice">Employee notice</label>
+                  <textarea id="notice" rows="3" maxlength="4096" placeholder="Explain who reviews these events and how long they are retained."></textarea>
+                  <p>Employees must acknowledge this notice before opening a remote workspace.</p>
+                </div>
+                <p id="retained">Switching off auditing keeps previous records available for review.</p>
+              </div>
+              <div class="group">
+                <label for="minimum">Minimum Outpost version</label>
+                <p>Applies to browsers and paired servers. Enter <code>none</code> to allow any supported version.</p>
+                <input id="minimum" type="text" required maxlength="64" placeholder="1.0.12" autocapitalize="off" spellcheck="false">
+              </div>
+              <div class="group">
+                <label class="toggle"><span>Allow signup</span><input id="signup" type="checkbox" role="switch"></label>
+                <p id="signup-help">Allow new accounts through email verification. Keep this off for invitation-only access.</p>
+              </div>
+            </fieldset>
+            <p id="error" role="alert" hidden></p>
+            <footer>
+              <span id="changes" role="status"></span>
+              <div class="actions">
+                <button type="button" id="reload">Reload settings</button>
+                <button class="primary" id="save" disabled>Save for restart</button>
+              </div>
+            </footer>
+          </form>
+          <aside id="current" class="card">
+            <h2>Running now</h2>
+            <dl id="running"></dl>
+          </aside>
+        </section>
+      </main>
+      <dialog id="review" aria-labelledby="review-title">
+        <div class="review-top">
+          <div>
+            <h2 id="review-title">Terminal recording</h2>
+            <span id="review-context"></span>
+          </div>
+          <button id="review-close" aria-label="Close recording"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+        </div>
+        <div id="review-frame">
+          <div id="review-screen"></div>
+          <div id="review-message" role="status">Reading recording…</div>
+        </div>
+        <div id="review-bottom" class="review-bottom" hidden>
+          <div class="review-legend">
+            <strong>Activity</strong>
+            <span class="output-dot">Output</span>
+            <span class="input-dot">Input</span>
+            <span id="review-scale"></span>
+          </div>
+          <div id="review-track">
+            <canvas id="review-plot" aria-hidden="true"></canvas>
+            <div id="review-head"></div>
+            <output id="review-tip" hidden></output>
+            <input type="range" id="review-seek" min="0" max="1" step="any" value="0" aria-label="Recording position">
+          </div>
+          <div id="review-ticks" aria-hidden="true"></div>
+          <div class="review-controls">
+            <button id="review-play" aria-label="Play"><svg viewBox="0 0 24 24"><path id="review-icon" d="M7 4 20 12 7 20Z"/></svg></button>
+            <button id="review-back" aria-label="Back 5 seconds"><svg viewBox="0 0 24 24"><path d="M11 19 4 12l7-7M20 19l-7-7 7-7"/></svg></button>
+            <button id="review-forward" aria-label="Forward 5 seconds"><svg viewBox="0 0 24 24"><path d="m4 19 7-7-7-7m9 14 7-7-7-7"/></svg></button>
+            <span id="review-time"></span>
+            <span id="review-grid"></span>
+            <select id="review-speed" aria-label="Playback speed">
+              <option>0.5×</option><option selected>1×</option><option>1.5×</option><option>2×</option><option>4×</option><option>8×</option>
+            </select>
+          </div>
+          <div class="review-foot"><span id="review-summary"></span><span id="review-state"></span></div>
+        </div>
+      </dialog>
+      <dialog id="detail" aria-labelledby="detail-title">
+        <div class="heading"><h2 id="detail-title">Event details</h2><button id="close">Close</button></div>
+        <dl id="metadata"></dl>
+        <p id="explanation"></p>
+      </dialog>
+    </div>
+  </body>
+</html>

@@ -152,16 +152,18 @@ impl Listener {
         tokio::pin!(connection);
         let probe =
             Request::get(format!("https://workstation{READY}")).body(Body::empty()).unwrap();
-        tokio::select! {
+        let terminal = tokio::select! {
             _ = &mut connection => return,
             _ = stop.cancelled() => return,
             _ = sleep_until(expiry) => return,
             result = timeout(HANDSHAKE, sender.send_request(probe)) => {
-                if !matches!(result, Ok(Ok(r)) if r.status() == StatusCode::NO_CONTENT) { return; }
+                let Ok(Ok(response)) = result else { return; };
+                if response.status() != StatusCode::NO_CONTENT { return; }
+                single(response.headers(), super::terminal::CAPABILITY) == Some("1")
             }
-        }
+        };
         drop(permit);
-        let link = Arc::new(Link { version: release, sender, closed: stop });
+        let link = Arc::new(Link { version: release, terminal, sender, closed: stop });
         if !ws.attach(link.clone()) {
             return;
         }

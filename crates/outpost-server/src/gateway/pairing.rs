@@ -69,11 +69,14 @@ struct Review {
 
 #[derive(Serialize, Deserialize)]
 struct Binding {
+    #[serde(default)]
+    terminal: bool,
     revision: String,
     connection: Connection,
 }
 
 struct Active {
+    terminal: bool,
     address: String,
     name: String,
     email: String,
@@ -87,10 +90,11 @@ fn key(user_id: &str) -> String {
 
 impl Pairing {
     fn start(&self, user_id: &str, binding: Binding) -> anyhow::Result<Active> {
-        let Binding { revision, connection: c } = binding;
+        let Binding { revision, terminal, connection: c } = binding;
         let (tx, state) = watch::channel("connecting");
         let stop = self.app.shutdown.child_token();
         let active = Active {
+            terminal,
             address: c.destination.address.clone(),
             name: c.name.clone(),
             email: c.email.clone(),
@@ -102,12 +106,16 @@ impl Pairing {
         let owner = Owner::background(user_id);
         let deployment = self.app.deployment.clone();
         let user = owner.user_id.clone();
-        let current = move || deployment.account(&user).is_some_and(|a| a.revision == revision);
+        let running = stop.clone();
+        let current: crate::terminal::PairingActive = Arc::new(move || {
+            !running.is_cancelled()
+                && deployment.account(&user).is_some_and(|a| a.revision == revision)
+        });
         anyhow::ensure!(current(), "workspace account changed");
         let connector = Connector::new(c, self.client.clone(), tx.clone())?;
         let cancel = stop.clone();
-        let routes = read::workstation(&self.app, owner).layer(middleware::from_fn(
-            move |req: Request, next: Next| {
+        let routes = read::workstation(&self.app, owner, terminal.then(|| current.clone())).layer(
+            middleware::from_fn(move |req: Request, next: Next| {
                 let valid = current() && !cancel.is_cancelled();
                 if !valid {
                     tx.send_replace("revoked");
@@ -119,8 +127,8 @@ impl Pairing {
                     }
                     next.run(req).await
                 }
-            },
-        ));
+            }),
+        );
         tokio::spawn(connector.run(routes, stop));
         Ok(active)
     }
@@ -174,7 +182,7 @@ async fn status(workspace: Workspace) -> Json<serde_json::Value> {
     let slot = workspace.slot.lock().await;
     Json(match slot.active.as_ref() {
         Some(c) => {
-            json!({"address":c.address, "name":c.name, "email":c.email, "state":*c.state.borrow()})
+            json!({"terminal":c.terminal,"address":c.address, "name":c.name, "email":c.email, "state":*c.state.borrow()})
         }
         None => json!({"state":"disconnected"}),
     })
@@ -189,6 +197,8 @@ struct Token {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Confirm {
+    #[serde(default)]
+    terminal: bool,
     review_id: String,
     name: String,
 }
@@ -277,7 +287,7 @@ async fn connect(
         if !pairing.app.deployment.active_web_owner(&owner) {
             return Err(ServerError::unauthorized("Sign in again.").into());
         }
-        let binding = Binding { revision: account.revision, connection };
+        let binding = Binding { revision: account.revision, terminal: input.terminal, connection };
         pairing
             .app
             .deployment

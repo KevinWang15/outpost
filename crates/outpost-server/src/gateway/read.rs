@@ -1,4 +1,4 @@
-//! The complete workspace surface exposed in this milestone. Both endpoints
+//! Workspace HTTP reads. Both endpoints
 //! classify the exact method and path. Only a validated path and body cross the tunnel.
 //! Browser credentials stay at the Gateway. Each tunnel has a fixed workspace owner.
 use super::{
@@ -20,8 +20,8 @@ use outpost_protocol::validate::is_uuid_lower;
 use serde_json::Value;
 use uuid::Uuid;
 
-const LOGIN: &str = "x-outpost-login-id";
-const ID: &str = "x-outpost-operation-id";
+pub(super) const LOGIN: &str = "x-outpost-login-id";
+pub(super) const ID: &str = "x-outpost-operation-id";
 const MAX_RESPONSE: usize = 8 * 1024 * 1024;
 
 #[derive(Debug)]
@@ -93,10 +93,19 @@ pub(super) struct Reply {
     pub results: Option<usize>,
 }
 
-pub(super) fn workstation(state: &AppState, owner: Owner) -> Router {
-    reads::paired(state, owner)
-        .route_layer(middleware::from_fn(validate))
-        .route(READY, get(|| async { StatusCode::NO_CONTENT }))
+pub(super) fn workstation(
+    state: &AppState,
+    owner: Owner,
+    terminal: Option<crate::terminal::PairingActive>,
+) -> Router {
+    let reads = reads::paired(state, owner.clone()).route_layer(middleware::from_fn(validate));
+    match terminal {
+        Some(current) => reads.merge(super::terminal::workstation(state, owner, current)).route(
+            READY,
+            get(|| async { (StatusCode::NO_CONTENT, [(super::terminal::CAPABILITY, "1")]) }),
+        ),
+        None => reads.route(READY, get(|| async { StatusCode::NO_CONTENT })),
+    }
 }
 
 async fn validate(req: Request, next: Next) -> Response {

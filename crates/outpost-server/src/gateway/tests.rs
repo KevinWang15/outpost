@@ -1,5 +1,6 @@
 //! Real Gateway TLS, token exchange, WebSocket and HTTP/2 handshakes on loopback.
 use super::{
+    audit::JournalConfig,
     policy::{Link, Policy, REVISION_HEADER, SERVER_HEADER, Status},
     tls::{Client, ServerTls},
     transport::{Connection, Connector, Destination, Listener, READY},
@@ -481,24 +482,25 @@ async fn gateway_rejects_private_files_under_public_client_directory() {
     fs::File::create(&config).unwrap();
     fs::create_dir(&data).unwrap();
     let mut cfg = super::Config {
+        admin_listen: None,
         tunnel_listen: lab.tcp.local_addr().unwrap(),
         tls: lab.server,
         signup_open: false,
         next_pin: None,
         minimum_version: "none".into(),
-        audit: super::AuditConfig::Off {},
+        audit: super::AuditConfig::Off { archive: None },
     };
     cfg.check_web_root(&root, &config, &data).unwrap();
     let public = root.join("private");
     fs::File::create(&public).unwrap();
     assert!(cfg.check_web_root(&root, &public, &data).is_err());
     assert!(cfg.check_web_root(&root, &config, &root).is_err());
-    cfg.audit = super::AuditConfig::Required {
+    cfg.audit = super::AuditConfig::Required(JournalConfig {
         database: root.join("../client/private"),
         notice: "IT".into(),
-    };
+    });
     assert!(cfg.check_web_root(&root, &config, &data).is_err());
-    cfg.audit = super::AuditConfig::Off {};
+    cfg.audit = super::AuditConfig::Off { archive: None };
     cfg.tls.private_key = public;
     assert!(cfg.check_web_root(&root, &config, &data).is_err());
 }
@@ -523,19 +525,26 @@ async fn two_real_workspaces_search_and_audit_are_isolated() {
     #[cfg(unix)]
     std::os::unix::fs::symlink(&db, web_root.join("index.html")).unwrap();
     let config = super::Config {
+        admin_listen: None,
         tunnel_listen: tcp.local_addr().unwrap(),
         tls: server,
         signup_open: false,
         next_pin: None,
         minimum_version: WORKSPACE_VERSION.into(),
-        audit: super::AuditConfig::Required {
+        audit: super::AuditConfig::Required(JournalConfig {
             database: db.clone(),
             notice: "Reviewed by IT for 30 days".into(),
-        },
+        }),
     };
-    let gateway =
-        super::Gateway::build(config, dep.clone(), TrustProxy::default(), Some(web_root), tcp)
-            .unwrap();
+    let gateway = super::Gateway::build(
+        config,
+        dep.clone(),
+        TrustProxy::default(),
+        Some(web_root),
+        tcp,
+        None,
+    )
+    .unwrap();
     let policy = gateway.tunnels.policy.clone();
     let stop = CancellationToken::new();
     let server = tokio::spawn(gateway.serve(http, stop.clone().cancelled_owned()));
@@ -629,7 +638,8 @@ async fn two_real_workspaces_search_and_audit_are_isolated() {
         );
         assert_eq!(post(i, &path, ack).send().await.unwrap().status(), StatusCode::NO_CONTENT);
         assert_eq!(status(i).send().await.unwrap().status(), StatusCode::SERVICE_UNAVAILABLE);
-        attach(&policy, &tls, &clients[i], super::read::workstation(&state, Owner::local())).await;
+        attach(&policy, &tls, &clients[i], super::read::workstation(&state, Owner::local(), None))
+            .await;
         let targets: Value = remote(i, "targets")
             .send()
             .await
@@ -885,10 +895,10 @@ fn version_policy_is_numeric_explicit_and_independent_of_build_metadata() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("missing");
     assert!(
-        super::Audit::open(super::AuditConfig::Required {
+        super::Audit::open(super::AuditConfig::Required(JournalConfig {
             database: path.clone(),
             notice: "IT".into(),
-        })
+        }))
         .is_err()
     );
     assert!(!path.exists());
@@ -956,11 +966,12 @@ async fn restarting_with_required_audit_rechecks_saved_logins_and_revokes_old_gr
         let Lab { server, tcp, tls, destination } = lab(dir).await;
         let audit = if required {
             tempfile::NamedTempFile::new_in(dir).unwrap().persist(&db).unwrap();
-            AuditConfig::Required { database: db.clone(), notice: "IT".into() }
+            AuditConfig::Required(JournalConfig { database: db.clone(), notice: "IT".into() })
         } else {
-            AuditConfig::Off {}
+            AuditConfig::Off { archive: None }
         };
         let cfg = Config {
+            admin_listen: None,
             tunnel_listen: tcp.local_addr().unwrap(),
             tls: server,
             signup_open: false,
@@ -968,7 +979,8 @@ async fn restarting_with_required_audit_rechecks_saved_logins_and_revokes_old_gr
             minimum_version: "none".into(),
             audit,
         };
-        let gateway = Gateway::build(cfg, dep.clone(), TrustProxy::default(), None, tcp).unwrap();
+        let gateway =
+            Gateway::build(cfg, dep.clone(), TrustProxy::default(), None, tcp, None).unwrap();
         let policy = gateway.tunnels.policy.clone();
         let shutdown = gateway.shutdown;
         let listener = tokio::spawn(gateway.tunnels.run(shutdown.clone()));
@@ -999,7 +1011,8 @@ async fn restarting_with_required_audit_rechecks_saved_logins_and_revokes_old_gr
             gateway.router.clone().oneshot(req.unwrap())
         };
         let link =
-            attach(&policy, &tls, &client, super::read::workstation(&state, Owner::local())).await;
+            attach(&policy, &tls, &client, super::read::workstation(&state, Owner::local(), None))
+                .await;
         let ack = &format!("/api/gateway/servers/{}/acknowledge", client.id);
         let status = "/api/history/status";
         let rev = policy.owned(&owner.user_id, &client.id).unwrap().revision.to_string();
@@ -1100,12 +1113,13 @@ async fn closed_signup_and_temporary_password_grant_no_session_until_replaced() 
     let password = super::create_user(dir.path(), email).await.unwrap();
     let lab = lab(dir.path()).await;
     let cfg = super::Config {
+        admin_listen: None,
         tunnel_listen: lab.tcp.local_addr().unwrap(),
         tls: lab.server,
         minimum_version: "none".into(),
         signup_open: false,
         next_pin: None,
-        audit: super::AuditConfig::Off {},
+        audit: super::AuditConfig::Off { archive: None },
     };
     let deployment = Arc::new(
         Deployment::open_web(
@@ -1120,7 +1134,7 @@ async fn closed_signup_and_temporary_password_grant_no_session_until_replaced() 
         .unwrap(),
     );
     let gateway =
-        super::Gateway::build(cfg, deployment, TrustProxy::default(), None, lab.tcp).unwrap();
+        super::Gateway::build(cfg, deployment, TrustProxy::default(), None, lab.tcp, None).unwrap();
     let post = |path: &str, body: Value| {
         let request = Request::post(format!("/api/{path}"))
             .header("host", "gateway.example.org")
@@ -1301,4 +1315,336 @@ async fn hosted_pairing_belongs_only_to_the_workspace_that_confirmed_it() {
     timeout(WAIT, link.closed.cancelled()).await.unwrap();
     restored.close().await;
     stop.cancel();
+}
+
+#[tokio::test]
+async fn admin_listener_requires_exact_ipv4_loopback_and_explicit_opt_in() {
+    let tmp = super::audit::test_volume();
+    let config = tmp.path().join("gateway.json");
+    assert!(super::admin::bind(None, &config).await.unwrap().is_none());
+    for address in
+        ["0.0.0.0:0", "127.0.0.2:0", "[::1]:0", "[::]:0", "[::ffff:127.0.0.1]:0", "192.0.2.1:0"]
+    {
+        let err = super::admin::bind(Some(address.parse().unwrap()), &config).await.err().unwrap();
+        assert!(err.to_string().contains("127.0.0.1"), "{address}: {err}");
+    }
+    let taken = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    assert!(super::admin::bind(Some(taken.local_addr().unwrap()), &config).await.is_err());
+}
+
+#[tokio::test]
+async fn admin_console_is_separate_and_applies_saved_policy_only_at_restart() {
+    use super::{Config, Gateway};
+    let tmp = super::audit::test_volume();
+    let dir = tmp.path();
+    let data = dir.join("private");
+    let config = dir.join("gateway.json");
+    let http = reqwest::Client::builder().no_proxy().timeout(WAIT).build().unwrap();
+    let dep = hosted(&data, "http://127.0.0.1").await;
+    let (_, cookie) = login(&dep.db, "employee").await;
+    let lab = lab(dir).await;
+    let initial = json!({
+        "tunnelListen":"127.0.0.1:0","adminListen":"127.0.0.1:0",
+        "tls":lab.server, "minimumVersion":"none","audit":{"mode":"off"}
+    });
+    let mut file = tempfile::NamedTempFile::new_in(dir).unwrap();
+    serde_json::to_writer(&mut file, &initial).unwrap();
+    file.persist(&config).unwrap();
+    let mut last_token = String::new();
+    let database = data.join("audit.sqlite");
+    for stage in 0..3 {
+        let cfg = Config::read(&config).unwrap();
+        let binding = super::admin::bind(cfg.admin_listen, &config).await.unwrap();
+        let tcp = TcpListener::bind(cfg.tunnel_listen).await.unwrap();
+        let gateway =
+            Gateway::build(cfg, dep.clone(), TrustProxy::default(), None, tcp, binding).unwrap();
+        let addr = gateway.admin.as_ref().unwrap().listener.local_addr().unwrap();
+        assert_eq!(addr.ip(), std::net::Ipv4Addr::LOCALHOST);
+        let base = format!("http://{addr}");
+        let public = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let public_url = format!("http://{}", public.local_addr().unwrap());
+        let stop = CancellationToken::new();
+        let task = tokio::spawn(gateway.serve(public, stop.clone().cancelled_owned()));
+        let path = fs::read_dir(&data)
+            .unwrap()
+            .map(|p| p.unwrap().path())
+            .find(|p| p.extension().is_some_and(|e| e == "token"))
+            .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(path.metadata().unwrap().mode() & 0o777, 0o600);
+        }
+        let token = fs::read_to_string(&path).unwrap().trim().to_owned();
+        assert_ne!(last_token, token);
+        let settings = format!("{base}/api/settings");
+        let journal = format!("{base}/api/audit");
+        let get = |url: &str| http.get(url).bearer_auth(&token);
+        let update = |body: &Value| {
+            http.put(&settings).bearer_auth(&token).header("origin", &base).json(body)
+        };
+        for endpoint in ["/api/settings", "/api/audit", "/admin.js"] {
+            let response = get(&format!("{public_url}{endpoint}"))
+                .header("cookie", &cookie)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        }
+        for invalid in [
+            http.get(&settings).header("cookie", &cookie),
+            http.get(&journal).bearer_auth(&last_token),
+            http.get(&journal).query(&[("token", &token)]),
+        ] {
+            assert_eq!(invalid.send().await.unwrap().status(), StatusCode::UNAUTHORIZED);
+        }
+        for invalid in [
+            get(&settings).header("host", "localhost"),
+            get(&journal).header("origin", "https://other.example"),
+            get(&settings).header("sec-fetch-site", "cross-site"),
+            get(&journal).header("x-forwarded-for", "127.0.0.1"),
+            http.put(&settings).bearer_auth(&token).json(&initial),
+        ] {
+            assert_eq!(invalid.send().await.unwrap().status(), StatusCode::FORBIDDEN);
+        }
+        let view = get(&settings).send().await.unwrap().error_for_status().unwrap();
+        assert_eq!(view.headers()["cache-control"], "no-store");
+        let view: Value = view.json().await.unwrap();
+        assert_eq!(view["restartRequired"], false);
+        assert_eq!(view["running"]["auditRequired"], stage == 1);
+        assert!(!view.to_string().contains(dir.to_str().unwrap()));
+        assert!(!view.to_string().contains(&token));
+        if stage == 1 {
+            let db = rusqlite::Connection::open(&database).unwrap();
+            db.execute_batch("WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<51)
+                INSERT INTO gateway_events (at_ms,id,account,login,workstation,revision,operation,bytes,status,results)
+                SELECT n,n,'u','l','s','r','/api/targets',2,200,0 FROM ids;").unwrap();
+        }
+        let page: Value =
+            get(&journal).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+        if stage > 0 {
+            assert_eq!(page["events"].as_array().unwrap().len(), 50);
+            assert_eq!(page["events"][0]["seq"], 51);
+            assert_eq!(page["older"], true);
+            let tail: Value =
+                get(&journal).query(&[("before", 2)]).send().await.unwrap().json().await.unwrap();
+            assert_eq!(tail["events"].as_array().unwrap().len(), 1);
+            assert_eq!(tail["events"][0]["seq"], 1);
+            assert_eq!(tail["older"], false);
+        } else {
+            assert_eq!(page["events"], json!([]));
+        }
+        let mut change = json!({"revision":view["revision"], "settings":{
+            "auditRequired":stage!=1, "notice":"Operator review for 30 days.",
+            "minimumVersion":"1.0.12","signupOpen":false
+        }});
+        let old = fs::read(&config).unwrap();
+        if stage == 0 {
+            let mut invalid = change.clone();
+            invalid["settings"]["adminListen"] = json!("0.0.0.0:8080");
+            assert!(update(&invalid).send().await.unwrap().status().is_client_error());
+            for (key, bad) in [("minimumVersion", "invalid"), ("notice", " ")] {
+                let mut invalid = change.clone();
+                invalid["settings"][key] = json!(bad);
+                assert_eq!(
+                    update(&invalid).send().await.unwrap().status(),
+                    StatusCode::BAD_REQUEST
+                );
+            }
+            assert_eq!(fs::read(&config).unwrap(), old);
+            assert!(!database.exists());
+        }
+        if stage == 2 {
+            fs::rename(&database, dir.join("unmounted")).unwrap();
+            assert_eq!(
+                update(&change).send().await.unwrap().status(),
+                StatusCode::SERVICE_UNAVAILABLE
+            );
+            assert_eq!(fs::read(&config).unwrap(), old);
+            assert!(!database.exists());
+        } else {
+            let saved: Value = update(&change)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            assert_eq!(saved["restartRequired"], true);
+            assert_eq!(saved["running"], view["running"]);
+            assert_eq!(saved["saved"], change["settings"]);
+            change["settings"]["signupOpen"] = json!(true);
+            assert_eq!(update(&change).send().await.unwrap().status(), StatusCode::CONFLICT);
+            let disk: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+            for key in ["tls", "tunnelListen", "adminListen"] {
+                assert_eq!(disk[key], initial[key]);
+            }
+            assert_eq!(disk["signupOpen"], false);
+        }
+        last_token = token;
+        stop.cancel();
+        task.await.unwrap().unwrap();
+        assert!(!path.exists());
+    }
+}
+
+// Use a real browser socket and a real pinned tunnel. Substitute just the PTY
+// endpoint so we can separately stop each direction at the storage boundary.
+#[tokio::test]
+async fn terminal_is_recorded_before_delivery_in_both_directions() {
+    use axum::extract::{WebSocketUpgrade, ws::Message as Remote};
+    use std::sync::atomic::Ordering;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    let tmp = super::audit::test_volume();
+    let dir = tmp.path();
+    let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = http.local_addr().unwrap();
+    let origin = format!("http://{addr}");
+    let dep = hosted(&dir.join("data"), &origin).await;
+    let (owner, cookie) = login(&dep.db, "review").await;
+    let Lab { server, tcp, tls, destination } = lab(dir).await;
+    let db = super::audit::provision(dir).unwrap();
+    let cfg = super::Config {
+        tunnel_listen: tcp.local_addr().unwrap(),
+        admin_listen: None,
+        tls: server,
+        signup_open: false,
+        next_pin: None,
+        minimum_version: WORKSPACE_VERSION.into(),
+        audit: super::AuditConfig::Required(JournalConfig {
+            database: db.clone(),
+            notice: "Test".into(),
+        }),
+    };
+    let gateway = super::Gateway::build(cfg, dep, TrustProxy::default(), None, tcp, None).unwrap();
+    let policy = gateway.tunnels.policy.clone();
+    let stop = CancellationToken::new();
+    let server = tokio::spawn(gateway.serve(http, stop.clone().cancelled_owned()));
+    let token = policy.invite(owner.clone(), "review@example.org".into()).unwrap();
+    let preview = destination.preview(&tls, &token).await.unwrap();
+    let client = destination.register(&tls, &token, &preview, "Work".into()).await.unwrap();
+    let binding = policy.owned(&owner.user_id, &client.id).unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(2);
+    let router = Router::new()
+        .route(
+            READY,
+            get(|| async { (StatusCode::NO_CONTENT, [(super::terminal::CAPABILITY, "1")]) }),
+        )
+        .route(
+            "/v1/terminal",
+            any(move |socket: WebSocketUpgrade| async move {
+                socket.on_upgrade(move |ws| async move {
+                    tx.send(ws).await.unwrap();
+                })
+            }),
+        );
+    let _link = attach(&policy, &tls, &client, router).await;
+    let url = format!("ws://{addr}{}", super::terminal::PATH);
+    let request = || {
+        let mut request = url.as_str().into_client_request().unwrap();
+        request.headers_mut().insert("cookie", cookie.parse().unwrap());
+        request
+    };
+    assert!(tokio_tungstenite::connect_async(request()).await.is_err());
+    let open = || async {
+        let mut req = request();
+        req.headers_mut().insert("origin", origin.parse().unwrap());
+        let (mut socket, _) = tokio_tungstenite::connect_async(req).await.unwrap();
+        let first = json!({"serverId":client.id,"revision":binding.revision.to_string(),
+            "version":WORKSPACE_VERSION,"targetId":Uuid::new_v4().to_string(),
+            "sessionId":Uuid::new_v4().to_string()});
+        socket.send(Message::Text(first.to_string().into())).await.unwrap();
+        socket
+    };
+    let mut rejected = open().await;
+    assert!(timeout(WAIT, rejected.next()).await.unwrap().unwrap().unwrap().is_text());
+    assert!(rx.try_recv().is_err());
+    binding.acknowledged.store(true, Ordering::Release);
+    let lock = rusqlite::Connection::open(&db).unwrap();
+    let begin = || lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let release = || lock.execute_batch("COMMIT").unwrap();
+    let stall = Duration::from_millis(120);
+    let restore = [
+        r#"{"type":"restore","checkpoint":{"phase":"begin","version":1,"cols":80,"rows":24,"altScreen":false}}"#,
+        r#"{"type":"restore","checkpoint":{"phase":"data","buffer":"normal","data":"hello"}}"#,
+        r#"{"type":"restore","checkpoint":{"phase":"end","footer":""}}"#,
+        r#"{"type":"ready"}"#,
+        r#"{"type":"geometry","cols":90,"rows":25}"#,
+        r#"{"type":"clear"}"#,
+    ];
+    for i in 0..2 {
+        begin();
+        let mut viewer = open().await;
+        assert!(timeout(stall, rx.recv()).await.is_err(), "dispatched before journal start");
+        release();
+        let mut remote = timeout(WAIT, rx.recv()).await.unwrap().unwrap();
+        let events = super::read_audit(&db, None, 10).unwrap();
+        let id = events.last().unwrap()["operationId"].as_str().unwrap().parse().unwrap();
+        for text in restore {
+            remote.send(Remote::Text(text.into())).await.unwrap();
+            let frame = timeout(WAIT, viewer.next()).await.unwrap().unwrap().unwrap();
+            assert_eq!(frame.to_text().unwrap(), text);
+        }
+        begin();
+        let output = Bytes::from_static(b"\x1b[31m\xf0\x9f");
+        remote.send(Remote::Binary(output.clone())).await.unwrap();
+        assert!(timeout(stall, viewer.next()).await.is_err(), "output before sync");
+        release();
+        assert_eq!(
+            timeout(WAIT, viewer.next()).await.unwrap().unwrap().unwrap().into_data(),
+            output
+        );
+        begin();
+        let secret = Bytes::from_static(b"private-input");
+        viewer.send(Message::Binary(secret.clone())).await.unwrap();
+        assert!(timeout(stall, remote.recv()).await.is_err(), "input before sync");
+        release();
+        assert_eq!(
+            timeout(WAIT, remote.recv()).await.unwrap().unwrap().unwrap().into_data(),
+            secret
+        );
+        let page = super::audit::read_recording(&db, id, 0, false).unwrap().unwrap();
+        let frames = page["frames"].as_array().unwrap();
+        assert_eq!(frames.len(), 8);
+        assert_eq!(frames[0]["data"]["checkpoint"]["cols"], 80);
+        assert_eq!(
+            frames[6]["data"],
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, output)
+        );
+        assert_eq!(frames[7]["bytes"], secret.len());
+        assert!(frames[7]["data"].is_null());
+        assert!(frames.windows(2).all(|w| w[0]["atUs"].as_u64() <= w[1]["atUs"].as_u64()));
+        if i == 0 {
+            viewer.close(None).await.unwrap();
+            timeout(WAIT, async {
+                while super::audit::read_recording(&db, id, 7, false).unwrap().unwrap()["reason"]
+                    .is_null()
+                {
+                    sleep(Duration::from_millis(15)).await;
+                }
+            })
+            .await
+            .unwrap();
+            let page = super::audit::read_recording(&db, id, 7, false).unwrap().unwrap();
+            assert_eq!(page["frames"].as_array().unwrap().len(), 1);
+            assert_eq!(page["reason"], "viewer disconnected");
+        } else {
+            lock.execute_batch("CREATE TRIGGER fail_frame BEFORE INSERT ON gateway_frames BEGIN SELECT RAISE(ABORT, 'full'); END;").unwrap();
+            remote.send(Remote::Binary(Bytes::from_static(b"must never arrive"))).await.unwrap();
+            let blocked = timeout(WAIT, viewer.next()).await.unwrap().unwrap().unwrap();
+            assert!(blocked.to_text().unwrap().contains("unavailable"));
+            lock.execute_batch("DROP TRIGGER fail_frame").unwrap();
+            let page = super::audit::read_recording(&db, id, 8, false).unwrap().unwrap();
+            assert_eq!(page["frames"], json!([]));
+            assert!(page["reason"].is_null());
+            let mut retry = request();
+            retry.headers_mut().insert("origin", origin.parse().unwrap());
+            assert!(tokio_tungstenite::connect_async(retry).await.is_err());
+        }
+    }
+    stop.cancel();
+    server.await.unwrap().unwrap();
 }

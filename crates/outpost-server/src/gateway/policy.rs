@@ -77,6 +77,7 @@ pub(super) struct ServerInfo {
     revision: String,
     acknowledged: bool,
     online: bool,
+    terminal: bool,
 }
 
 pub(super) enum Status {
@@ -87,6 +88,7 @@ pub(super) enum Status {
 
 pub(super) struct Link {
     pub version: Version,
+    pub terminal: bool,
     pub sender: hyper::client::conn::http2::SendRequest<axum::body::Body>,
     pub closed: CancellationToken,
 }
@@ -132,12 +134,16 @@ impl Policy {
             .lock()
             .values()
             .filter(|ws| ws.account == account)
-            .map(|ws| ServerInfo {
-                id: ws.id.clone(),
-                name: ws.name.clone(),
-                revision: ws.revision.to_string(),
-                acknowledged: ws.acknowledged.load(Ordering::Acquire),
-                online: matches!(*ws.state.lock(), Status::Connected(_)),
+            .map(|ws| {
+                let state = ws.state.lock();
+                ServerInfo {
+                    id: ws.id.clone(),
+                    name: ws.name.clone(),
+                    revision: ws.revision.to_string(),
+                    acknowledged: ws.acknowledged.load(Ordering::Acquire),
+                    online: matches!(*state, Status::Connected(_)),
+                    terminal: matches!(&*state, Status::Connected(link) if link.terminal),
+                }
             })
             .collect();
         list.sort_by(|a, b| a.name.cmp(&b.name));

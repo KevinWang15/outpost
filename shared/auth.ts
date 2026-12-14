@@ -5,7 +5,21 @@ export interface AccountUser {
   emailVerifiedAt: string | null
   createdAt: string
 }
+export interface GatewayServer {
+  id: string
+  name: string
+  revision: string
+  acknowledged: boolean
+  online: boolean
+}
+export interface GatewayAccess {
+  notice: string | null
+  signupOpen: boolean
+  recovery: boolean
+  servers: GatewayServer[]
+}
 export interface AuthState {
+  gateway?: GatewayAccess
   mode: 'local' | 'hosted'
   user: AccountUser | null
 }

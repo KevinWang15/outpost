@@ -23,6 +23,7 @@ import { useDesktopEntry } from '../desktop/useDesktopEntry'
 import type { RouteLocation } from '../router'
 import { HistoryDialog } from '../workspace/HistoryPanel'
 import { HistoryProvider } from '../workspace/HistoryProvider'
+import { useWorkspace } from '../workspace/useWorkspace'
 import { useWorkspaceHistory } from '../workspace/useHistory'
 import { Link } from './Link'
 import { Menu } from './Menu'
@@ -56,8 +57,8 @@ export function WorkspaceShell({
   location: RouteLocation
   children: ReactNode
 }) {
-  const { user } = useAuth()
-  const accountKey = user?.id ?? 'local'
+  const { accountKey, remote } = useWorkspace()
+  const { gateway } = useAuth()
   const [slot, setSlot] = useState<HTMLDivElement | null>(null)
 
   useEffect(() => {
@@ -74,6 +75,15 @@ export function WorkspaceShell({
               <span>Outpost</span>
               <DeploymentBadge />
             </Link>
+            {remote && (
+              <button className="sidebar-identity" onClick={remote.switchServer} title="Switch server">
+                <ArrowLeft size={15} />
+                <span>
+                  <strong>Servers · {remote.server.name}</strong>
+                  <small>Read only · {gateway?.notice ? 'Auditing required' : 'Auditing off'}</small>
+                </span>
+              </button>
+            )}
             {page !== 'machines' && (
               <Link className="sidebar-link" href={pagePaths.workspace}>
                 <ArrowLeft size={15} /> Back to machines
@@ -97,12 +107,13 @@ export function SidebarBody({ children }: { children: ReactNode }) {
 }
 
 function DeploymentBadge() {
-  const { mode } = useAuth()
-  return <span className="mode">{mode === 'hosted' ? 'Hosted' : 'Local'}</span>
+  const { mode, gateway } = useAuth()
+  return <span className="mode">{gateway ? 'Gateway' : mode === 'hosted' ? 'Hosted' : 'Local'}</span>
 }
 
 function SidebarFooter({ page }: { page: SidebarPage }) {
   const { mode, user, signOut } = useAuth()
+  const { remote, can } = useWorkspace()
   const { status, error } = useWorkspaceHistory()
   const showError = useShowError()
   const openDesktop = useDesktopEntry()
@@ -114,38 +125,52 @@ function SidebarFooter({ page }: { page: SidebarPage }) {
   const historyLagging = historyHasHeavyLag(status)
   return (
     <div className="sidebar-footer">
-      <nav className="workspace-tools" aria-label="Workspace tools">
-        <Link className="sidebar-link" href={pagePaths.chat} aria-current={page === 'chat' ? 'page' : undefined}>
-          <MessagesSquare size={16} /> Chat
-        </Link>
-        <Link className="sidebar-link" href={pagePaths.logs} aria-current={page === 'logs' ? 'page' : undefined}>
-          <ScrollText size={16} /> Logs and webhooks
-        </Link>
-        <Link
-          className="sidebar-link"
-          href={pagePaths.onboarding}
-          aria-current={page === 'onboarding' ? 'page' : undefined}
+      {(!remote || can.openChat) && (
+        <nav className="workspace-tools" aria-label="Workspace tools">
+          {can.openChat && (
+            <Link className="sidebar-link" href={pagePaths.chat} aria-current={page === 'chat' ? 'page' : undefined}>
+              <MessagesSquare size={16} /> Chat
+            </Link>
+          )}
+          {!remote && (
+            <>
+              <Link className="sidebar-link" href={pagePaths.logs} aria-current={page === 'logs' ? 'page' : undefined}>
+                <ScrollText size={16} /> Logs and webhooks
+              </Link>
+              <Link
+                className="sidebar-link"
+                href={pagePaths.onboarding}
+                aria-current={page === 'onboarding' ? 'page' : undefined}
+              >
+                <Compass size={16} /> Getting started
+              </Link>
+              <Link
+                className="sidebar-link"
+                href={pagePaths.guide}
+                aria-current={page === 'guide' ? 'page' : undefined}
+              >
+                <BookOpen size={16} /> User guide
+              </Link>
+            </>
+          )}
+        </nav>
+      )}
+      {!remote && (
+        <button
+          type="button"
+          className="sidebar-link desktop-entry"
+          onClick={() => {
+            try {
+              openDesktop()
+            } catch (error) {
+              showError('Could not open Outpost Desktop', error)
+            }
+          }}
         >
-          <Compass size={16} /> Getting started
-        </Link>
-        <Link className="sidebar-link" href={pagePaths.guide} aria-current={page === 'guide' ? 'page' : undefined}>
-          <BookOpen size={16} /> User guide
-        </Link>
-      </nav>
-      <button
-        type="button"
-        className="sidebar-link desktop-entry"
-        onClick={() => {
-          try {
-            openDesktop()
-          } catch (error) {
-            showError('Could not open Outpost Desktop', error)
-          }
-        }}
-      >
-        <Monitor size={16} />
-        Open in Outpost Desktop
-      </button>
+          <Monitor size={16} />
+          Open in Outpost Desktop
+        </button>
+      )}
       <button type="button" className="sidebar-link" onClick={() => setHistoryOpen(true)}>
         <Search size={16} />
         <span>History search</span>
@@ -159,15 +184,17 @@ function SidebarFooter({ page }: { page: SidebarPage }) {
           />
         ) : null}
       </button>
-      <button type="button" className="sidebar-link" onClick={() => setPreferences(true)}>
-        <Settings2 size={16} />
-        Connection preferences
-      </button>
+      {!remote && (
+        <button type="button" className="sidebar-link" onClick={() => setPreferences(true)}>
+          <Settings2 size={16} />
+          Connection preferences
+        </button>
+      )}
       {mode === 'hosted' && user ? (
         <Menu
           label="Account"
           trigger={
-            <button type="button" className="account-button" aria-label="Account">
+            <button type="button" className="sidebar-identity" aria-label="Account">
               <span className="avatar">{user.name.slice(0, 1).toUpperCase()}</span>
               <span>
                 <strong>{user.name}</strong>

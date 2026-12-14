@@ -7,7 +7,7 @@ import { useAuth } from './useAuth'
 import { useShowError } from '../ui/error-context'
 
 export default function AccountDialog({ onClose }: { onClose: () => void }) {
-  const { user, refresh, navigate } = useAuth()
+  const { user, refresh, navigate, gateway } = useAuth()
   const [name, setName] = useState(user!.name)
   const showError = useShowError()
   const [message, setMessage] = useState(''),
@@ -60,7 +60,7 @@ export default function AccountDialog({ onClose }: { onClose: () => void }) {
           Save
         </button>
       </form>
-      <AccountKey />
+      {!gateway && <AccountKey />}
       <details className="disclosure">
         <summary>Change password</summary>
         <form className="form" onSubmit={event => void save(event, true)}>

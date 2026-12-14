@@ -1,6 +1,7 @@
 // Browser entry points, also used by the production SPA fallback.
 export const pagePaths = {
   workspace: '/',
+  gatewayConnect: '/gateway/connect',
   chat: '/chat',
   logs: '/logs',
   onboarding: '/onboarding',
@@ -20,6 +21,7 @@ export const isGuidePath = (pathname: string) =>
 
 export const isProtectedWorkspacePath = (pathname: string) =>
   pathname === pagePaths.workspace ||
+  pathname === pagePaths.gatewayConnect ||
   pathname === pagePaths.chat ||
   pathname === pagePaths.terminal ||
   pathname === pagePaths.logs ||

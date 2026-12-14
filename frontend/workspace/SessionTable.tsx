@@ -15,30 +15,25 @@ export default function SessionTable({
   providers = null,
   error,
   refreshing,
-  canCreate,
-  checking,
   onRefresh,
-  onCreate,
-  primary,
-  actionsFor,
-  onRestart,
-  onConversations,
-  onCheck,
+  controls,
 }: {
   sessions: Session[] | null
   providers?: readonly ProviderChoice[] | null
   error: string
   refreshing: boolean
-  canCreate: boolean
-  checking: string[]
   onRefresh: () => void
-  onCreate: () => void
-  /** The row's main action; the menu offers the other place. */
-  primary: (session: Session) => { kind: 'chat'; href: string } | { kind: 'terminal'; connect: () => void }
-  actionsFor: (session: Session) => SessionActions
-  onRestart: (session: Session) => void
-  onConversations: (session: Session) => void
-  onCheck: (session: Session) => void
+  controls?: {
+    canCreate: boolean
+    checking: string[]
+    onCreate: () => void
+    /** The row's main action; the menu offers the other place. */
+    primary: (session: Session) => { kind: 'chat'; href: string } | { kind: 'terminal'; connect: () => void }
+    actionsFor: (session: Session) => SessionActions
+    onRestart: (session: Session) => void
+    onConversations: (session: Session) => void
+    onCheck: (session: Session) => void
+  }
 }) {
   const [filter, setFilter] = useState('')
   const providerById = new Map((providers ?? []).map(provider => [provider.id, provider]))
@@ -95,23 +90,25 @@ export default function SessionTable({
           <SquareTerminal size={28} strokeWidth={1.5} />
           <h3>No sessions yet</h3>
           <p>A session runs a coding tool on this machine and keeps running when you disconnect.</p>
-          <button className="button primary" disabled={!canCreate} onClick={onCreate}>
-            <Plus size={15} />
-            New session
-          </button>
+          {controls && (
+            <button className="button primary" disabled={!controls.canCreate} onClick={controls.onCreate}>
+              <Plus size={15} />
+              New session
+            </button>
+          )}
         </div>
       ) : (
-        <div className="table" role="table" aria-label="Sessions">
+        <div className={controls ? 'table' : 'table read-only'} role="table" aria-label="Sessions">
           <div className="table-row table-head" role="row">
             <span role="columnheader">Session</span>
             <span role="columnheader">Activity</span>
             <span role="columnheader">Agent interface</span>
             <span role="columnheader">Last activity</span>
-            <span role="columnheader" />
+            {controls && <span role="columnheader" />}
           </div>
           {visible.map(session => {
-            const main = primary(session)
-            const actions = actionsFor(session)
+            const main = controls?.primary(session)
+            const actions = controls?.actionsFor(session)
             const pending = session.runningRevision !== null && session.runningRevision !== session.config.revision
             const activeConv = session.conversation
               ? session.conversations.find(c => c.id === session.conversation && c.tool === session.tool)
@@ -137,28 +134,32 @@ export default function SessionTable({
                         <span>{providerLabel}</span>
                       </span>
                     )}
-                    <PendingPromptsBadge count={session.pendingPrompts ?? 0} onClick={actions.todo} />
+                    {actions && <PendingPromptsBadge count={session.pendingPrompts ?? 0} onClick={actions.todo} />}
                   </div>
                   <code title={session.rootDir}>{session.rootDir}</code>
-                  {pending && (
+                  {pending && controls && (
                     <span className="session-pending">
                       Changes apply at the next start
-                      <button className="button small" onClick={() => onRestart(session)}>
+                      <button className="button small" onClick={() => controls.onRestart(session)}>
                         Restart now
                       </button>
                     </span>
                   )}
-                  {moved && (
+                  {moved && controls && (
                     <span className="session-pending">
                       Its conversation continues in {moved.name}
-                      <button className="button small" onClick={() => onConversations(session)}>
+                      <button className="button small" onClick={() => controls.onConversations(session)}>
                         Choose another
                       </button>
                     </span>
                   )}
                 </div>
                 <span role="cell">
-                  <ActivityBadge session={session} checking={checking.includes(session.id)} onCheck={onCheck} />
+                  <ActivityBadge
+                    session={session}
+                    checking={controls?.checking.includes(session.id) ?? false}
+                    onCheck={controls?.onCheck}
+                  />
                 </span>
                 <span role="cell" className={`status ${session.driver ?? ''} ${session.status}`}>
                   <i />
@@ -174,19 +175,21 @@ export default function SessionTable({
                 >
                   {relativeTime(sessionLastActivityAt(session))}
                 </span>
-                <div className="row-actions" role="cell">
-                  {main.kind === 'chat' ? (
-                    <Link className="button small" href={main.href}>
-                      <MessagesSquare size={14} />
-                      Open in chat
-                    </Link>
-                  ) : (
-                    <button className="button primary small" onClick={main.connect}>
-                      Connect
-                    </button>
-                  )}
-                  <SessionMenu session={session} label={`More actions for ${session.name}`} actions={actions} />
-                </div>
+                {main && actions && (
+                  <div className="row-actions" role="cell">
+                    {main.kind === 'chat' ? (
+                      <Link className="button small" href={main.href}>
+                        <MessagesSquare size={14} />
+                        Open in chat
+                      </Link>
+                    ) : (
+                      <button className="button primary small" onClick={main.connect}>
+                        Connect
+                      </button>
+                    )}
+                    <SessionMenu session={session} label={`More actions for ${session.name}`} actions={actions} />
+                  </div>
+                )}
               </div>
             )
           })}

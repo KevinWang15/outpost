@@ -1,5 +1,6 @@
 {
   "workspace": "/",
+  "gatewayConnect": "/gateway/connect",
   "chat": "/chat",
   "logs": "/logs",
   "onboarding": "/onboarding",

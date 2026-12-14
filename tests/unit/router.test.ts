@@ -23,6 +23,7 @@ test('route matchers classify guide and protected workspace paths accurately', (
   assert.equal(isGuidePath('/'), false)
 
   assert.equal(isProtectedWorkspacePath('/'), true)
+  assert.equal(isProtectedWorkspacePath('/gateway/connect'), true)
   assert.equal(isProtectedWorkspacePath('/chat'), true)
   assert.equal(isProtectedWorkspacePath('/logs'), true)
   assert.equal(isProtectedWorkspacePath('/onboarding'), true)

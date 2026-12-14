@@ -32,6 +32,7 @@ import {
 } from '../../shared/history'
 import { Dialog } from '../ui/Dialog'
 import HistorySearch from './HistorySearch'
+import { useWorkspace } from './useWorkspace'
 import { useWorkspaceHistory, type HistoryController } from './useHistory'
 
 function HistoryDetails({ history, onInteract }: { history: HistoryController; onInteract?: () => void }) {
@@ -44,7 +45,7 @@ function HistoryDetails({ history, onInteract }: { history: HistoryController; o
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const pendingUploadRel = useRef<string | null>(null)
 
-  const embedding = status?.embedding ?? null
+  const embedding = history.canManageIndex ? status?.embedding : null
   const embeddingErr = status?.embeddingError || embedding?.error || null
   const downloading = embedding?.state === 'downloading'
   const canConfigure = Boolean(status?.canConfigure)
@@ -100,7 +101,13 @@ function HistoryDetails({ history, onInteract }: { history: HistoryController; o
         </p>
       )}
 
-      {embeddingErr && (
+      {embeddingErr && !history.canManageIndex && (
+        <p className="warning" role="alert">
+          Semantic search is unavailable. Check indexing on your Outpost server.
+        </p>
+      )}
+
+      {embeddingErr && history.canManageIndex && (
         <div className="history-issue">
           <div className="software-warning" role="alert">
             <TriangleAlert size={15} />
@@ -204,7 +211,7 @@ function HistoryDetails({ history, onInteract }: { history: HistoryController; o
               </span>
             )}
           </div>
-          {!embeddingErr && (
+          {embedding && !embeddingErr && (
             <div className="history-overview-links">
               <button type="button" className="link" onClick={toggleSettings}>
                 {showSettings ? 'Hide settings' : 'Download settings'}
@@ -410,11 +417,26 @@ function HistoryDetails({ history, onInteract }: { history: HistoryController; o
   )
 }
 
+function HistoryRefresh({ history }: { history: HistoryController }) {
+  const label = history.canManageIndex ? 'Refresh history index' : 'Reload index status'
+  return (
+    <button
+      className="icon-button"
+      aria-label={label}
+      title={label}
+      disabled={history.refreshing || history.loading}
+      onClick={() => void history.refresh()}
+    >
+      <RefreshCw size={15} className={history.refreshing ? 'spin' : undefined} />
+    </button>
+  )
+}
+
 /** Auto-hiding top card on Machines: hidden when healthy or experiencing normal <1m indexing lag;
  * auto-surfaces on embedding/machine errors, active model downloads, or heavy >1m backlogs. */
 export default function HistoryPanel() {
   const history = useWorkspaceHistory()
-  const { status, loading, error, refreshing, refresh } = history
+  const { status, loading, error } = history
   const [expanded, setExpanded] = useState<boolean | null>(null)
   const [pinned, setPinned] = useState(false)
   const [dismissedLag, setDismissedLag] = useState(false)
@@ -450,15 +472,7 @@ export default function HistoryPanel() {
           <span>{error ? 'Needs attention · Could not load status' : historySummary(status, loading)}</span>
           <ChevronDown size={15} className="chevron" />
         </button>
-        <button
-          className="icon-button"
-          aria-label="Refresh history index"
-          title="Refresh history index"
-          disabled={refreshing || loading}
-          onClick={() => void refresh()}
-        >
-          <RefreshCw size={15} className={refreshing ? 'spin' : undefined} />
-        </button>
+        <HistoryRefresh history={history} />
         {canDismiss && (
           <button
             className="icon-button"
@@ -491,7 +505,8 @@ export default function HistoryPanel() {
 /** Keep results mounted while checking indexing progress or changing settings. */
 export function HistoryDialog({ onClose }: { onClose: () => void }) {
   const history = useWorkspaceHistory()
-  const { status, loading, refreshing, refresh, error } = history
+  const { status, loading, error } = history
+  const { can } = useWorkspace()
   const [settings, setSettings] = useState(false)
   const attention = Boolean(error) || historyNeedsAttention(status)
   return (
@@ -515,24 +530,16 @@ export function HistoryDialog({ onClose }: { onClose: () => void }) {
             ) : (
               <>
                 <Settings2 size={14} />
-                Index &amp; settings
+                {history.canManageIndex ? 'Index & settings' : 'Index status'}
               </>
             )}
           </button>
-          <button
-            className="icon-button"
-            aria-label="Refresh history index"
-            title="Refresh index"
-            disabled={refreshing || loading}
-            onClick={() => void refresh()}
-          >
-            <RefreshCw size={15} className={refreshing ? 'spin' : undefined} />
-          </button>
+          <HistoryRefresh history={history} />
         </>
       }
     >
       <div className="history-browser" hidden={settings}>
-        <HistorySearch onClose={onClose} />
+        <HistorySearch onOpenChat={can.openChat ? onClose : undefined} />
       </div>
       {settings && (
         <div className="history-settings">

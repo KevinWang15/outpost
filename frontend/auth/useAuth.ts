@@ -2,7 +2,7 @@ import { createContext, useContext } from 'react'
 import type { AuthState } from '../../shared/auth'
 
 interface AuthContextValue extends AuthState {
-  refresh: () => Promise<AuthState>
+  refresh: (broadcast?: boolean) => Promise<AuthState>
   signOut: () => Promise<void>
   navigate: (path: string) => void
 }

@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 #[serde(rename_all = "camelCase")]
 pub struct PagePaths {
     pub workspace: String,
+    pub gateway_connect: String,
     pub chat: String,
     pub logs: String,
     pub onboarding: String,
@@ -36,6 +37,7 @@ fn exact_paths() -> &'static HashSet<&'static str> {
         let p = page_paths();
         HashSet::from([
             p.workspace.as_str(),
+            p.gateway_connect.as_str(),
             p.chat.as_str(),
             p.logs.as_str(),
             p.onboarding.as_str(),

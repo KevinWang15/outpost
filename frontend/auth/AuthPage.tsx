@@ -20,15 +20,18 @@ function AuthLink({ href, children }: { href: string; children: ReactNode }) {
   )
 }
 export default function AuthPage({ path }: { path: string }) {
-  const { refresh, navigate } = useAuth()
+  const { refresh, navigate, gateway } = useAuth()
+  const signupOpen = gateway?.signupOpen ?? true
+  const recovery = gateway?.recovery ?? true
+  const [temporary, setTemporary] = useState('')
   const kind =
-    path === pagePaths.signup
+    path === pagePaths.signup && signupOpen
       ? 'signup'
-      : path === pagePaths.verifyEmail
+      : path === pagePaths.verifyEmail && signupOpen
         ? 'verify'
-        : path === pagePaths.forgotPassword
+        : path === pagePaths.forgotPassword && recovery
           ? 'forgot'
-          : path === pagePaths.resetPassword
+          : path === pagePaths.resetPassword && recovery
             ? 'reset'
             : 'login'
   const parameters = new URLSearchParams(window.location.search)
@@ -53,15 +56,21 @@ export default function AuthPage({ path }: { path: string }) {
     reset: 'Could not reset the password',
   }
   const titles = {
-    login: 'Welcome back.',
+    login: temporary ? 'Choose a new password.' : gateway ? 'Sign in to Outpost Gateway' : 'Welcome back.',
     signup: 'Create your Outpost account.',
     verify: 'Verify your email.',
     forgot: 'Forgot your password?',
     reset: 'Choose a new password.',
   }
   const subtitles = {
-    login: 'Sign in to open your machines and sessions.',
-    signup: 'Add your machines and run coding sessions on them.',
+    login: temporary
+      ? 'Replace your temporary password before connecting a server.'
+      : gateway
+        ? 'Use the account provided by your administrator.'
+        : 'Sign in to open your machines and sessions.',
+    signup: gateway
+      ? 'Verify your email before pairing a server.'
+      : 'Add your machines and run coding sessions on them.',
     verify: token
       ? 'Confirm your email to open your Outpost workspace.'
       : 'Open the link in your inbox, or request a fresh one below.',
@@ -73,11 +82,20 @@ export default function AuthPage({ path }: { path: string }) {
     setUnverified(false)
     setBusy(true)
     try {
-      if ((kind === 'signup' || kind === 'reset') && password !== confirmation)
+      if ((kind === 'signup' || kind === 'reset' || !!temporary) && password !== confirmation)
         throw new Error('Passwords do not match.')
       const address = email.trim().toLowerCase()
       if (kind === 'login') {
-        await api('/auth/login', 'POST', { email: address, password })
+        const result = await api<{ passwordChangeRequired?: boolean }>(
+          '/auth/login',
+          'POST',
+          temporary ? { email: address, password: temporary, newPassword: password } : { email: address, password },
+        )
+        if (result.passwordChangeRequired) {
+          setTemporary(password)
+          setPassword('')
+          return
+        }
         await refresh()
         navigate(pagePaths.workspace)
       } else if (kind === 'signup') {
@@ -115,21 +133,34 @@ export default function AuthPage({ path }: { path: string }) {
     }
   }
   const fields = !complete && (kind !== 'verify' || !token)
-  const needsEmail = kind !== 'reset' && !(kind === 'verify' && token)
+  const needsEmail = !temporary && kind !== 'reset' && !(kind === 'verify' && token)
+  const login = kind === 'login' && !temporary
   const needsPassword = ['login', 'signup', 'reset'].includes(kind)
   return (
     <div className="auth-shell">
       <div className="auth-story">
         <a className="brand" href={pagePaths.workspace}>
           <img className="brand-mark" src="/outpost.svg" width="42" height="42" alt="" />
-          <span>Outpost</span>
+          <span>{gateway ? 'Outpost Gateway' : 'Outpost'}</span>
         </a>
         <div className="auth-story-copy">
-          <h1>Run coding agents on your machines.</h1>
-          <p>
-            Start a session in a project directory and reconnect from your browser or Outpost Desktop. Your agent keeps
-            working on the machine when you disconnect.
-          </p>
+          {gateway ? (
+            <>
+              <h1>Connect to your own Outpost server.</h1>
+              <p>
+                Pair a server once, then search its session history from your browser. Your history index stays on that
+                server.
+              </p>
+            </>
+          ) : (
+            <>
+              <h1>Run coding agents on your machines.</h1>
+              <p>
+                Start a session in a project directory and reconnect from your browser or Outpost Desktop. Your agent
+                keeps working on the machine when you disconnect.
+              </p>
+            </>
+          )}
         </div>
       </div>
       <main className="auth-main">
@@ -187,18 +218,18 @@ export default function AuthPage({ path }: { path: string }) {
                 )}
                 {needsPassword && (
                   <label>
-                    Password
+                    {temporary ? 'New password' : 'Password'}
                     <div className="password-field">
                       <input
                         required
                         type={showPassword ? 'text' : 'password'}
                         name="password"
-                        autoComplete={kind === 'login' ? 'current-password' : 'new-password'}
-                        minLength={kind === 'login' ? 1 : 8}
+                        autoComplete={login ? 'current-password' : 'new-password'}
+                        minLength={login ? 1 : 8}
                         maxLength={1024}
                         value={password}
                         onChange={event => setPassword(event.target.value)}
-                        placeholder={kind === 'login' ? 'Your password' : 'At least 8 characters'}
+                        placeholder={login ? 'Your password' : 'At least 8 characters'}
                       />
                       <button
                         type="button"
@@ -211,7 +242,7 @@ export default function AuthPage({ path }: { path: string }) {
                     </div>
                   </label>
                 )}
-                {(kind === 'signup' || kind === 'reset') && (
+                {(kind === 'signup' || kind === 'reset' || !!temporary) && (
                   <label>
                     Confirm password
                     <input
@@ -250,7 +281,9 @@ export default function AuthPage({ path }: { path: string }) {
                         ? 'Send reset link'
                         : kind === 'reset'
                           ? 'Reset password'
-                          : 'Sign in'}
+                          : temporary
+                            ? 'Save password and sign in'
+                            : 'Sign in'}
                 {kind === 'verify' && token ? (
                   <MailCheck size={16} aria-hidden="true" />
                 ) : kind === 'verify' || kind === 'forgot' ? (
@@ -271,10 +304,28 @@ export default function AuthPage({ path }: { path: string }) {
             )}
             {kind === 'login' ? (
               <>
-                <AuthLink href={pagePaths.forgotPassword}>Forgot password?</AuthLink>
-                <p>
-                  New to Outpost? <AuthLink href={pagePaths.signup}>Create an account</AuthLink>
-                </p>
+                {temporary ? (
+                  <button
+                    type="button"
+                    className="button"
+                    onClick={() => {
+                      setTemporary('')
+                      setPassword('')
+                      setConfirmation('')
+                    }}
+                  >
+                    Back to sign in
+                  </button>
+                ) : (
+                  <>
+                    {recovery && <AuthLink href={pagePaths.forgotPassword}>Forgot password?</AuthLink>}
+                    {signupOpen && (
+                      <p>
+                        New to Outpost? <AuthLink href={pagePaths.signup}>Create an account</AuthLink>
+                      </p>
+                    )}
+                  </>
+                )}
               </>
             ) : (
               <p>

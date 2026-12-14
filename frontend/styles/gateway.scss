@@ -1,0 +1,49 @@
+.gateway {
+  min-height: 100dvh;
+  padding: 16px;
+  overflow-wrap: anywhere;
+  > .card {
+    width: min(100%, 500px);
+    margin: 0;
+  }
+  .card-header,
+  .card-tools {
+    flex-wrap: nowrap;
+    > div {
+      flex: 1;
+      min-width: 0;
+    }
+  }
+  .card > .form {
+    padding: clamp(16px, 4vw, 32px);
+    > svg {
+      color: var(--accent);
+    }
+    > * {
+      min-width: 0;
+    }
+  }
+  .page-actions {
+    flex-wrap: wrap;
+  }
+  h1 {
+    font-size: 21px;
+    letter-spacing: -0.4px;
+  }
+  h2 {
+    font-size: 17px;
+  }
+  ol {
+    margin: 0;
+    padding-left: 1.5em;
+    gap: 8px;
+  }
+}
+
+.gateway-policy {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  border-radius: var(--radius);
+  background: var(--surface-muted);
+}

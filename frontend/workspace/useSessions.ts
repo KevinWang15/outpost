@@ -1,14 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Session } from '../../shared/model'
-import { api } from '../api'
-import { useAuth } from '../auth/useAuth'
+import { useWorkspace } from './useWorkspace'
 import { deleteCachedSessions, getCachedSessions, setCachedSessions } from './cache'
 
 /** Live sessions for one target. Seeds from account cache for instant return visits,
  * revalidates immediately, and clears the cached list on error rather than showing stale data. */
 export function useSessions(targetId: string, enabled = true) {
-  const { user } = useAuth()
-  const accountKey = user?.id ?? 'local'
+  const { api, accountKey } = useWorkspace()
   const cached = enabled ? getCachedSessions(accountKey, targetId) : null
   const [sessions, setSessions] = useState<Session[] | null>(cached)
   const [error, setError] = useState('')
@@ -48,7 +46,7 @@ export function useSessions(targetId: string, enabled = true) {
         }
       }
     },
-    [accountKey, targetId, enabled],
+    [api, accountKey, targetId, enabled],
   )
   useEffect(() => {
     const initial = setTimeout(() => void refresh(Boolean(getCachedSessions(accountKey, targetId))), 0)

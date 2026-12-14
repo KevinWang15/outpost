@@ -1,4 +1,5 @@
 import { useId, useState } from 'react'
+import { pagePaths } from '../../shared/pages'
 import { Dialog } from '../ui/Dialog'
 import { useToast } from '../ui/toast-context'
 import { preferredTerminal, setPreferredTerminal, terminalChoices, type TerminalChoice } from './preference'
@@ -23,7 +24,6 @@ export default function ConnectionPreferences({ onClose }: { onClose: () => void
   return (
     <Dialog
       title="Connection preferences"
-      description="Applies to all sessions on this Outpost server in this browser."
       size="small"
       onClose={onClose}
       footer={
@@ -48,8 +48,13 @@ export default function ConnectionPreferences({ onClose }: { onClose: () => void
           <option value="web">Open Web terminal</option>
           <option value="desktop">Open Outpost Desktop</option>
         </select>
-        <small>Choose “Ask every time” to clear your remembered choice.</small>
+        <small>
+          This choice applies to all sessions on this server in this browser. Choose “Ask every time” to clear it.
+        </small>
       </label>
+      <a href={pagePaths.gatewayConnect} target="_blank" rel="noreferrer">
+        Gateway connection
+      </a>
     </Dialog>
   )
 }

@@ -47,7 +47,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     if (broadcast) channel.current?.postMessage('changed')
     return next
   }, [])
-  const refresh = useCallback(() => load(undefined, true), [load])
+  const refresh = useCallback((broadcast = true) => load(undefined, broadcast), [load])
   useEffect(() => {
     const controller = new AbortController()
     void load(controller.signal).catch(problem => {
@@ -60,7 +60,11 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     const expired = () => {
       generation.current++
       clearWorkspaceCache()
-      setState({ mode: 'hosted', user: null })
+      setState(prev => ({
+        mode: 'hosted',
+        user: null,
+        gateway: prev?.gateway && { ...prev.gateway, notice: null, servers: [] },
+      }))
       navigate(pagePaths.login)
     }
     const reload = () => {
@@ -84,7 +88,11 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     returnTo.current = null
     generation.current++
     clearWorkspaceCache()
-    setState({ mode: 'hosted', user: null })
+    setState(prev => ({
+      mode: 'hosted',
+      user: null,
+      gateway: prev?.gateway && { ...prev.gateway, notice: null, servers: [] },
+    }))
     channel.current?.postMessage('changed')
     navigate(pagePaths.login)
   }

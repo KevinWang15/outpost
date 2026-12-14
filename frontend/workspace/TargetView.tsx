@@ -12,7 +12,7 @@ import {
 } from '../../shared/model'
 import { harnesses, harnessLabel, supportsTerminal, type HarnessId } from '../../shared/harnesses'
 import { ToolIcon } from '../ui/ToolIcon'
-import { api } from '../api'
+import { useWorkspace } from './useWorkspace'
 import { navigate } from '../router'
 import ConnectDialog from '../connect/ConnectDialog'
 import { useConnect } from '../connect/useConnect'
@@ -54,14 +54,16 @@ export default function TargetView({
   onUpdated: (target: Target) => void
   onRemoved: (target: Target) => void
 }) {
+  const { api, can } = useWorkspace()
   const toast = useToast()
   const showError = useShowError()
-  const [available, setAvailable] = useState(target.kind !== 'outbound')
+  const [available, setAvailable] = useState(!can.manageMachines || target.kind !== 'outbound')
   const { sessions, error, refreshing, refresh, setSessionPendingPrompts } = useSessions(target.id, available)
-  const proxies = useProxies(target.id, available)
-  const providers = useProviders(target.id, available)
+  const manage = available && can.manageMachines
+  const proxies = useProxies(target.id, manage)
+  const providers = useProviders(target.id, manage)
   const connectFlow = useConnect(target, refresh)
-  const software = useSoftware(target.id, available)
+  const software = useSoftware(target.id, manage)
   const [panel, setPanel] = useState<Panel | null>(null)
   const [checking, setChecking] = useState<string[]>([])
   const options = sessionCreationOptions(software.report?.software ?? [])
@@ -84,7 +86,7 @@ export default function TargetView({
         undefined,
         signal,
       ),
-    [target.id],
+    [api, target.id],
   )
   const close = () => setPanel(null)
 
@@ -147,66 +149,80 @@ export default function TargetView({
             )}
           </div>
         </div>
-        <div className="page-actions">
-          <button
-            className="button primary"
-            disabled={!ready}
-            title={createDisabledTitle}
-            onClick={() => setPanel({ kind: 'session' })}
-          >
-            <Plus size={15} />
-            New session
-          </button>
-          <Menu
-            label={`Actions for ${target.name}`}
-            items={[
-              { label: 'Edit machine', icon: <Pencil size={14} />, onSelect: () => setPanel({ kind: 'edit' }) },
-              'separator',
-              {
-                label: 'Remove machine',
-                icon: <Trash2 size={14} />,
-                danger: true,
-                onSelect: () => setPanel({ kind: 'remove' }),
-              },
-            ]}
-          />
-        </div>
+        {can.manageMachines && (
+          <div className="page-actions">
+            <button
+              className="button primary"
+              disabled={!ready}
+              title={createDisabledTitle}
+              onClick={() => setPanel({ kind: 'session' })}
+            >
+              <Plus size={15} />
+              New session
+            </button>
+            <Menu
+              label={`Actions for ${target.name}`}
+              items={[
+                { label: 'Edit machine', icon: <Pencil size={14} />, onSelect: () => setPanel({ kind: 'edit' }) },
+                'separator',
+                {
+                  label: 'Remove machine',
+                  icon: <Trash2 size={14} />,
+                  danger: true,
+                  onSelect: () => setPanel({ kind: 'remove' }),
+                },
+              ]}
+            />
+          </div>
+        )}
       </header>
-      {target.kind === 'outbound' && <MachineInstall key={target.id} id={target.id} onReady={setAvailable} />}
+      {can.manageMachines && target.kind === 'outbound' && (
+        <MachineInstall key={target.id} id={target.id} onReady={setAvailable} />
+      )}
       {available && (
         <>
-          <SoftwarePanel target={target} state={software} onInstalled={() => void refresh()} />
-          <ProxiesPanel targetId={target.id} state={proxies} />
-          <ProvidersPanel targetId={target.id} state={providers} />
+          {manage && (
+            <>
+              <SoftwarePanel target={target} state={software} onInstalled={() => void refresh()} />
+              <ProxiesPanel targetId={target.id} state={proxies} />
+              <ProvidersPanel targetId={target.id} state={providers} />
+            </>
+          )}
           <SessionTable
             sessions={sessions}
             providers={providers.providers}
-            error={missing.length > 0 ? '' : error}
+            error={manage && missing.length > 0 ? '' : error}
             refreshing={refreshing}
-            canCreate={ready}
-            checking={checking}
             onRefresh={() => void refresh()}
-            onCreate={() => setPanel({ kind: 'session' })}
-            primary={session =>
-              opensInChat(session)
-                ? { kind: 'chat', href: chatHref(target.id, session.id) }
-                : { kind: 'terminal', connect: () => connect(session) }
+            controls={
+              !can.manageMachines
+                ? undefined
+                : {
+                    canCreate: ready,
+                    checking,
+                    onCreate: () => setPanel({ kind: 'session' }),
+                    primary: session =>
+                      opensInChat(session)
+                        ? { kind: 'chat', href: chatHref(target.id, session.id) }
+                        : { kind: 'terminal', connect: () => connect(session) },
+                    actionsFor: session => ({
+                      ...(opensInChat(session)
+                        ? { terminal: () => connect(session) }
+                        : { chat: () => inChat(session) }),
+                      conversations: () => setPanel({ kind: 'conversations', session }),
+                      todo: () => setPanel({ kind: 'todo', session }),
+                      edit: () => setPanel({ kind: 'settings', session }),
+                      fork: () => setPanel({ kind: 'fork', session }),
+                      schedule: () => inChat(session, { schedule: true }),
+                      stop: () => setPanel({ kind: 'stop', session }),
+                      remove: () => setPanel({ kind: 'delete', session }),
+                    }),
+                    onRestart: session =>
+                      void restart(session).catch(problem => showError('Could not restart the session', problem)),
+                    onConversations: session => setPanel({ kind: 'conversations', session }),
+                    onCheck: session => void check(session),
+                  }
             }
-            actionsFor={session => ({
-              ...(opensInChat(session) ? { terminal: () => connect(session) } : { chat: () => inChat(session) }),
-              conversations: () => setPanel({ kind: 'conversations', session }),
-              todo: () => setPanel({ kind: 'todo', session }),
-              edit: () => setPanel({ kind: 'settings', session }),
-              fork: () => setPanel({ kind: 'fork', session }),
-              schedule: () => inChat(session, { schedule: true }),
-              stop: () => setPanel({ kind: 'stop', session }),
-              remove: () => setPanel({ kind: 'delete', session }),
-            })}
-            onRestart={session =>
-              void restart(session).catch(problem => showError('Could not restart the session', problem))
-            }
-            onConversations={session => setPanel({ kind: 'conversations', session })}
-            onCheck={session => void check(session)}
           />
         </>
       )}

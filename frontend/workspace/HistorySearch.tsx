@@ -13,7 +13,6 @@ import {
   SearchX,
 } from 'lucide-react'
 import { harnesses, harnessLabel, type HarnessId } from '../../shared/harnesses'
-import { api } from '../api'
 import type { HistoryContextPage as ContextPage } from '../types/generated/HistoryContextPage'
 import type { HistoryMessagePage as MessagePage } from '../types/generated/HistoryMessagePage'
 import type { HistoryMode } from '../types/generated/HistoryMode'
@@ -25,6 +24,7 @@ import { Link } from '../ui/Link'
 import { ToolIcon } from '../ui/ToolIcon'
 import { chatHref } from './labels'
 import { useWorkspaceHistory } from './useHistory'
+import { useWorkspace } from './useWorkspace'
 import '../styles/history.scss'
 
 interface Filters {
@@ -51,6 +51,7 @@ const pageSize = 10
 // Each page owns its request. A new query, cursor or unmount cancels the old
 // request and a late response can never appear under another session's title.
 function useHistoryRead<T>(path: string, body: object | null) {
+  const { api } = useWorkspace()
   const [reply, setReply] = useState<{ body: object; data?: T; error?: string }>()
   useEffect(() => {
     if (!body) return
@@ -69,7 +70,7 @@ function useHistoryRead<T>(path: string, body: object | null) {
       )
     })
     return () => controller.abort()
-  }, [body, path])
+  }, [api, body, path])
   return reply?.body === body ? reply : undefined
 }
 
@@ -187,13 +188,13 @@ function Conversation({
   hit,
   pattern,
   onBack,
-  onClose,
+  onOpenChat,
   onMatches,
 }: {
   hit: Hit
   pattern: RegExp
   onBack: () => void
-  onClose: () => void
+  onOpenChat?: () => void
   onMatches?: () => void
 }) {
   const [request, setRequest] = useState({ cursor: hit.cursor, direction: 'around' })
@@ -211,8 +212,8 @@ function Conversation({
         <div className="history-line">
           <ToolIcon tool={hit.tool} />
           <h3 title={hit.title}>{hit.title || hit.nativeSessionId}</h3>
-          {hit.outpostSessionId && (
-            <Link className="link" href={chatHref(hit.machine.id, hit.outpostSessionId)} onClick={onClose}>
+          {hit.outpostSessionId && onOpenChat && (
+            <Link className="link" href={chatHref(hit.machine.id, hit.outpostSessionId)} onClick={onOpenChat}>
               Open in Chat
               <ArrowUpRight size={14} />
             </Link>
@@ -282,7 +283,7 @@ function Conversation({
   )
 }
 
-function Results({ query, onClose }: { query: Query; onClose: () => void }) {
+function Results({ query, onOpenChat }: { query: Query; onOpenChat?: () => void }) {
   const [scope, setScope] = useState<Hit>()
   const [selected, setSelected] = useState<number | null>(null)
   const [compact, setCompact] = useState(() => window.matchMedia('(max-width: 740px)').matches)
@@ -425,7 +426,7 @@ function Results({ query, onClose }: { query: Query; onClose: () => void }) {
                 hit={hit}
                 pattern={pattern}
                 onBack={() => setSelected(null)}
-                onClose={onClose}
+                onOpenChat={onOpenChat}
                 onMatches={scope ? undefined : () => load(0, hit)}
               />
             )}
@@ -436,7 +437,7 @@ function Results({ query, onClose }: { query: Query; onClose: () => void }) {
   )
 }
 
-export default function HistorySearch({ onClose }: { onClose: () => void }) {
+export default function HistorySearch({ onOpenChat }: { onOpenChat?: () => void }) {
   const { status } = useWorkspaceHistory()
   const [text, setText] = useState('')
   const [filters, setFilters] = useState<Filters>({ mode: 'mixed', sort: 'relevance' })
@@ -529,7 +530,7 @@ export default function HistorySearch({ onClose }: { onClose: () => void }) {
         </div>
       </form>
       {submitted ? (
-        <Results key={submitted.id} query={submitted.query} onClose={onClose} />
+        <Results key={submitted.id} query={submitted.query} onOpenChat={onOpenChat} />
       ) : (
         <div className="history-empty">
           <MessagesSquare size={30} />

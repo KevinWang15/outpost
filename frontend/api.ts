@@ -1,3 +1,4 @@
+import { outpostVersion } from '../shared/outpostRelease'
 import type { InstallationEvent } from '../shared/model'
 import { errorDetails, type ErrorDetails, type ErrorField, type ErrorCode } from '../shared/errors'
 
@@ -18,21 +19,31 @@ function unauthorized(path: string, status: number) {
   if (status === 401 && !path.startsWith('/auth/')) window.dispatchEvent(new Event('outpost:unauthorized'))
 }
 
-export async function api<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(`/api${path}`, {
-    cache: 'no-store',
-    signal,
-    credentials: 'same-origin',
-    method,
-    headers: { 'x-outpost-request': '1', ...(body ? { 'content-type': 'application/json' } : {}) },
-    ...(body ? { body: JSON.stringify(body) } : {}),
-  })
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ message: response.statusText }))
-    unauthorized(path, response.status)
-    throw new ApiError(error.message, response.status, errorDetails(error))
+export const api = createApi()
+
+export function createApi(server?: { id: string; revision: string; onStale: () => void }) {
+  return async function api<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
+    const response = await fetch(`/api${path}`, {
+      cache: 'no-store',
+      signal,
+      credentials: 'same-origin',
+      method,
+      headers: {
+        'x-outpost-request': '1',
+        'x-outpost-version': outpostVersion,
+        ...(server ? { 'x-outpost-server': server.id, 'x-outpost-revision': server.revision } : {}),
+        ...(body ? { 'content-type': 'application/json' } : {}),
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    })
+    if (!response.ok) {
+      if (response.status === 412 && !signal?.aborted) server?.onStale()
+      const error = await response.json().catch(() => ({ message: response.statusText }))
+      unauthorized(path, response.status)
+      throw new ApiError(error.message, response.status, errorDetails(error))
+    }
+    return response.status === 204 ? (undefined as T) : response.json()
   }
-  return response.status === 204 ? (undefined as T) : response.json()
 }
 
 export async function uploadBinary<T>(path: string, file: Blob, signal?: AbortSignal): Promise<T> {

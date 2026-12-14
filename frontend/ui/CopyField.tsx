@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Check, Copy } from 'lucide-react'
 import { copyText } from '../browser'
 
-export function CopyField({ value, label }: { value: string; label: string }) {
+export function CopyField({ value, label, secret = false }: { value: string; label: string; secret?: boolean }) {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle')
   async function copy() {
     try {
@@ -15,7 +15,7 @@ export function CopyField({ value, label }: { value: string; label: string }) {
   }
   return (
     <div className="copy-field">
-      <code aria-label={label}>{value}</code>
+      <code aria-label={label}>{secret && state !== 'failed' ? '••••••••••••••••••••' : value}</code>
       <button type="button" className="button small" onClick={() => void copy()}>
         {state === 'copied' ? <Check size={14} /> : <Copy size={14} />}
         {state === 'copied' ? 'Copied' : 'Copy'}

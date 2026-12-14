@@ -781,7 +781,7 @@ textarea.code,
     color: var(--accent-hover);
   }
 }
-.account-button {
+.sidebar-identity {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1451,6 +1451,11 @@ textarea.code,
   overflow-wrap: anywhere;
 }
 /* Sessions */
+@media (min-width: 901px) {
+  .table.read-only .table-row {
+    grid-template-columns: minmax(0, 1fr) 124px minmax(140px, 206px) 112px;
+  }
+}
 .table {
   display: grid;
 }
@@ -1982,7 +1987,7 @@ textarea.code,
   .button,
   .icon-button,
   .menu-item,
-  .account-button {
+  .sidebar-identity {
     min-width: 44px;
     min-height: 44px;
   }
@@ -2180,6 +2185,7 @@ textarea.code,
 @media (max-width: 900px) {
   .app {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
   }
   .app .sidebar {
     position: static;
@@ -2206,7 +2212,7 @@ textarea.code,
         display: none;
       }
       .sidebar-link,
-      .account-button {
+      .sidebar-identity {
         width: auto;
       }
     }

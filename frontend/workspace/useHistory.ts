@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { historyIsBusy, type EmbeddingConfigInput, type HistoryStatus } from '../../shared/history'
-import { api, uploadBinary } from '../api'
+import { uploadBinary } from '../api'
+import { useWorkspace } from './useWorkspace'
 import { useShowError } from '../ui/error-context'
 import { useToast } from '../ui/toast-context'
 
@@ -14,9 +15,10 @@ export function useWorkspaceHistory(): HistoryController {
   return ctx
 }
 
-export function useHistory(enabled = true) {
+export function useHistory() {
+  const { api, can } = useWorkspace()
   const [status, setStatus] = useState<HistoryStatus | null>(null)
-  const [loading, setLoading] = useState(enabled)
+  const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [uploadingFile, setUploadingFile] = useState<string | null>(null)
@@ -27,7 +29,6 @@ export function useHistory(enabled = true) {
   const followUp = useRef<number | null>(null)
 
   const load = useCallback(async () => {
-    if (!enabled) return
     pending.current?.abort()
     const controller = new AbortController()
     pending.current = controller
@@ -43,7 +44,7 @@ export function useHistory(enabled = true) {
       if (pending.current === controller) pending.current = null
       if (!controller.signal.aborted) setLoading(false)
     }
-  }, [enabled])
+  }, [api])
 
   const scheduleFollowUp = useCallback(() => {
     if (followUp.current !== null) window.clearTimeout(followUp.current)
@@ -54,7 +55,6 @@ export function useHistory(enabled = true) {
   }, [load])
 
   useEffect(() => {
-    if (!enabled) return
     const timer = window.setTimeout(() => void load(), 0)
     return () => {
       window.clearTimeout(timer)
@@ -64,13 +64,13 @@ export function useHistory(enabled = true) {
       }
       pending.current?.abort()
     }
-  }, [enabled, load])
+  }, [load])
 
   const downloading = status?.embedding?.state === 'downloading'
   const busy = historyIsBusy(status)
 
   useEffect(() => {
-    if (!enabled || !busy) return
+    if (!busy) return
     const intervalMs = downloading ? 2000 : 5000
     const timer = window.setInterval(() => {
       if (!document.hidden && !pending.current) void load()
@@ -83,12 +83,12 @@ export function useHistory(enabled = true) {
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [busy, downloading, enabled, load])
+  }, [busy, downloading, load])
 
   const refresh = useCallback(async () => {
-    if (!enabled) return
     setRefreshing(true)
     try {
+      if (!can.manageIndex) return await load()
       const next = await api<HistoryStatus>('/history/refresh', 'POST')
       setStatus(next)
       setError('')
@@ -98,10 +98,10 @@ export function useHistory(enabled = true) {
     } finally {
       setRefreshing(false)
     }
-  }, [enabled, scheduleFollowUp, showError])
+  }, [api, can.manageIndex, load, scheduleFollowUp, showError])
 
   const retry = useCallback(async () => {
-    if (!enabled) return
+    if (!can.manageIndex) return
     setSaving(true)
     try {
       const next = await api<HistoryStatus>('/history/retry', 'POST')
@@ -114,11 +114,11 @@ export function useHistory(enabled = true) {
     } finally {
       setSaving(false)
     }
-  }, [enabled, scheduleFollowUp, showError, toast])
+  }, [api, can.manageIndex, scheduleFollowUp, showError, toast])
 
   const saveConfig = useCallback(
     async (input: EmbeddingConfigInput) => {
-      if (!enabled) return false
+      if (!can.manageIndex) return false
       setSaving(true)
       try {
         const next = await api<HistoryStatus>('/history/config', 'PUT', input)
@@ -134,12 +134,12 @@ export function useHistory(enabled = true) {
         setSaving(false)
       }
     },
-    [enabled, scheduleFollowUp, showError, toast],
+    [api, can.manageIndex, scheduleFollowUp, showError, toast],
   )
 
   const uploadModelFile = useCallback(
     async (rel: string, file: File) => {
-      if (!enabled) return false
+      if (!can.manageIndex) return false
       setUploadingFile(rel)
       try {
         const next = await uploadBinary<HistoryStatus>(`/history/model-file?file=${encodeURIComponent(rel)}`, file)
@@ -154,10 +154,11 @@ export function useHistory(enabled = true) {
         setUploadingFile(null)
       }
     },
-    [enabled, showError, toast],
+    [can.manageIndex, showError, toast],
   )
 
   return {
+    canManageIndex: can.manageIndex,
     status,
     loading,
     error,

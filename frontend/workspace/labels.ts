@@ -12,20 +12,23 @@ export function relativeTime(value: string | null) {
   return new Date(value).toLocaleDateString([], { month: 'short', day: 'numeric' })
 }
 
-export const address = (target: Target) =>
-  target.kind === 'outbound'
-    ? 'Outbound connection'
-    : target.kind === 'ssh'
-      ? `${target.user}@${target.host}${target.port ? `:${target.port}` : ''}`
-      : target.kind === 'wsl'
-        ? target.environment?.username
-          ? `${target.environment.username} in WSL (${target.distro})`
-          : target.user
-            ? `${target.user} in WSL (${target.distro})`
-            : `WSL · ${target.distro}`
-        : target.environment?.username
-          ? `${target.environment.username} on the Outpost server`
-          : machineSetupLabels.local
+export function address(target: Target) {
+  switch (target.kind) {
+    case 'outbound':
+      return 'Outbound connection'
+    case 'ssh':
+      return target.host ? `${target.user}@${target.host}${target.port ? `:${target.port}` : ''}` : 'SSH'
+    case 'wsl': {
+      if (!target.distro) return 'WSL'
+      const user = target.environment?.username || target.user
+      return user ? `${user} in WSL (${target.distro})` : `WSL · ${target.distro}`
+    }
+    case 'local':
+      return target.environment?.username
+        ? `${target.environment.username} on the Outpost server`
+        : machineSetupLabels.local
+  }
+}
 
 /** Where a session runs now, as shown in Machines and Chat. */
 export function placeLabel(session: Pick<Session, 'driver' | 'status'>) {

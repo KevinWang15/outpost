@@ -3,6 +3,7 @@ import { LoaderCircle } from 'lucide-react'
 import { isGuidePath, pagePaths } from '../shared/pages'
 import App from './App'
 import AuthGate from './auth/AuthGate'
+import { useAuth } from './auth/useAuth'
 import { useRouteTransition, type RouteLocation } from './router'
 import {
   loadChatApp,
@@ -16,6 +17,8 @@ import {
 } from './routes'
 import { WorkspaceShell, type SidebarPage } from './ui/AppSidebar'
 
+const GatewayConnect = lazy(() => import('./gateway/Connect'))
+const ServerSelection = lazy(() => import('./gateway/ServerSelection'))
 const DesktopDownloadPage = lazy(loadDesktopDownloadPage)
 const TerminalPage = lazy(loadTerminalPage)
 const DesktopAuthorizePage = lazy(loadDesktopAuthorizePage)
@@ -51,10 +54,19 @@ function sidebarPageFor(pathname: string): SidebarPage {
 }
 
 function AuthenticatedRoutes({ location, isPending }: { location: RouteLocation; isPending: boolean }) {
-  useEffect(() => scheduleWorkspacePrefetch(), [])
+  const { gateway } = useAuth()
+  const connect = location.pathname === pagePaths.gatewayConnect
+  useEffect(() => (gateway || connect ? undefined : scheduleWorkspacePrefetch()), [gateway, connect])
+  if (!gateway && connect) {
+    return (
+      <Suspense fallback={<PageFallback />}>
+        <GatewayConnect />
+      </Suspense>
+    )
+  }
   const { pathname, search } = location
 
-  if (pathname === pagePaths.desktopAuthorize) {
+  if (!gateway && pathname === pagePaths.desktopAuthorize) {
     return (
       <Suspense fallback={<PageFallback />}>
         <DesktopAuthorizePage requestId={new URLSearchParams(search).get('request') ?? ''} />
@@ -62,7 +74,7 @@ function AuthenticatedRoutes({ location, isPending }: { location: RouteLocation;
     )
   }
 
-  if (pathname === pagePaths.terminal) {
+  if (!gateway && pathname === pagePaths.terminal) {
     return (
       <Suspense fallback={<PageFallback />}>
         <TerminalPage />
@@ -70,9 +82,9 @@ function AuthenticatedRoutes({ location, isPending }: { location: RouteLocation;
     )
   }
 
-  const page = sidebarPageFor(pathname)
+  const page = gateway ? 'machines' : sidebarPageFor(pathname)
 
-  return (
+  const workspace = (
     <>
       {isPending && <div className="route-progress" role="progressbar" aria-label="Loading page" />}
       <WorkspaceShell page={page} location={location}>
@@ -91,6 +103,12 @@ function AuthenticatedRoutes({ location, isPending }: { location: RouteLocation;
         </Suspense>
       </WorkspaceShell>
     </>
+  )
+  if (!gateway) return workspace
+  return (
+    <Suspense fallback={<PageFallback />}>
+      <ServerSelection access={gateway}>{workspace}</ServerSelection>
+    </Suspense>
   )
 }
 

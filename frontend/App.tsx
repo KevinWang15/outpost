@@ -2,8 +2,6 @@ import { useEffect, useReducer, useState } from 'react'
 import { LoaderCircle, Plus } from 'lucide-react'
 import type { Target, TargetInput } from '../shared/model'
 import { pagePaths } from '../shared/pages'
-import { api } from './api'
-import { useAuth } from './auth/useAuth'
 import { OnboardingBanner } from './onboarding/OnboardingBanner'
 import { replaceUrl } from './router'
 import { SidebarBody } from './ui/AppSidebar'
@@ -14,6 +12,7 @@ import { address } from './workspace/labels'
 import { MachineIcon } from './workspace/MachineMethodFields'
 import TargetDialog from './workspace/TargetDialog'
 import TargetView from './workspace/TargetView'
+import { useWorkspace } from './workspace/useWorkspace'
 
 interface Workspace {
   targets: Target[] | null
@@ -70,12 +69,14 @@ function initialWorkspace(accountKey: string): Workspace {
 }
 
 export default function App() {
-  const { user } = useAuth()
-  const accountKey = user?.id ?? 'local'
+  const { api, accountKey, can, remote } = useWorkspace()
   const [{ targets, selected, visit }, dispatch] = useReducer(reducer, accountKey, initialWorkspace)
   const [error, setError] = useState('')
+  const [attempt, retry] = useReducer((n: number) => n + 1, 0)
   // Chat links here with ?add=1 to add a machine.
-  const [adding, setAdding] = useState(() => new URLSearchParams(window.location.search).has('add'))
+  const [adding, setAdding] = useState(
+    () => can.manageMachines && new URLSearchParams(window.location.search).has('add'),
+  )
   const target = targets?.find(item => item.id === selected)
 
   useEffect(() => {
@@ -86,7 +87,7 @@ export default function App() {
     const controller = new AbortController()
     api<Target[]>('/targets', 'GET', undefined, controller.signal).then(
       items => {
-        setCachedTargets(accountKey, items)
+        if (controller.signal.aborted) return
         dispatch({ type: 'loaded', targets: items })
       },
       problem => {
@@ -94,7 +95,7 @@ export default function App() {
       },
     )
     return () => controller.abort()
-  }, [accountKey])
+  }, [accountKey, api, attempt])
 
   useEffect(() => {
     if (!targets) return
@@ -102,28 +103,30 @@ export default function App() {
   }, [accountKey, targets])
 
   useEffect(() => {
-    if (!targets) return
+    if (remote || !targets) return
     const url = new URL(window.location.href)
     url.searchParams.delete('add')
     if (selected) url.searchParams.set('target', selected)
     else url.searchParams.delete('target')
     replaceUrl(`${url.pathname}${url.search}${url.hash}`)
-  }, [targets, selected])
+  }, [targets, selected, remote])
 
   return (
     <>
       <SidebarBody>
         <div className="sidebar-heading">
           <span>Machines</span>
-          <button
-            className="icon-button"
-            aria-label="Add a machine"
-            title="Add a machine"
-            disabled={!targets}
-            onClick={() => setAdding(true)}
-          >
-            <Plus size={16} />
-          </button>
+          {can.manageMachines && (
+            <button
+              className="icon-button"
+              aria-label="Add a machine"
+              title="Add a machine"
+              disabled={!targets}
+              onClick={() => setAdding(true)}
+            >
+              <Plus size={16} />
+            </button>
+          )}
         </div>
         <nav aria-label="Machines">
           {targets?.map(item => (
@@ -144,11 +147,20 @@ export default function App() {
       </SidebarBody>
       <main className="content">
         {/* Without machines the welcome below already points to the guide. */}
-        {Boolean(targets?.length) && <OnboardingBanner />}
+        {!remote && Boolean(targets?.length) && <OnboardingBanner />}
         {Boolean(targets?.length) && <HistoryPanel />}
         {error && (
           <p className="banner error" role="alert">
-            {error}
+            {error}{' '}
+            <button
+              className="link"
+              onClick={() => {
+                setError('')
+                retry()
+              }}
+            >
+              Retry
+            </button>
           </p>
         )}
         {!targets ? (
@@ -164,6 +176,10 @@ export default function App() {
             onUpdated={updated => dispatch({ type: 'updated', target: updated })}
             onRemoved={removed => dispatch({ type: 'removed', id: removed.id })}
           />
+        ) : !can.manageMachines ? (
+          <div className="empty page-empty">
+            <h2>No machines on this server</h2>
+          </div>
         ) : (
           <section className="welcome">
             <img src="/outpost.svg" width="48" height="48" alt="" />

@@ -166,8 +166,8 @@ struct OpenSession {
     target_id: Option<String>,
     hostname: Option<String>,
     name: Option<String>,
-    /// The server of the pane the request came from.
-    pane_server: Option<String>,
+    /// The attached session key comes from the pane, never from terminal output.
+    pane_session: Option<String>,
 }
 
 /// The launch settings a start command depends on.
@@ -604,6 +604,14 @@ impl Accounts {
         self.open(&session, window, Some(slot)).await
     }
 
+    // A CLI-created session can be opened before it appears in the catalogue.
+    async fn open_and_refresh(&self, session: &SessionRef, window: Option<u64>) -> Result<()> {
+        self.open(session, window, None).await?;
+        let this = self.this()?;
+        tokio::spawn(async move { this.refresh().await });
+        Ok(())
+    }
+
     async fn open_session(&self, request: OpenSession) -> Result<()> {
         let filled =
             |value: &Option<String>| value.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
@@ -616,7 +624,17 @@ impl Accounts {
             .as_deref()
             .filter(|origin| !origin.trim().is_empty())
             .and_then(|o| outpost_client::workspace::address(o).ok());
-        let (target_id, pane_server) = (filled(&request.target_id), filled(&request.pane_server));
+        let target_id = filled(&request.target_id);
+        let pane = request.pane_session.as_deref().and_then(saved_session);
+        // The enrolled machine only knows its direct origin. Keep the pane's
+        // account and route for a session on that same machine, even on error.
+        if let Some(source) = &pane
+            && target_id.as_ref() == Some(&source.target_id)
+        {
+            let session = SessionRef { session_id: session_id.to_owned(), ..source.clone() };
+            return self.open_and_refresh(&session, request.window).await;
+        }
+        let pane_server = pane.map(|s| s.server);
         let signed_in = self.logins.list();
         // A machine enrolled outbound names its exact server and machine: try that first.
         if let (Some(origin), Some(target_id)) = (&preferred, &target_id)
@@ -628,9 +646,7 @@ impl Accounts {
                 target_id: target_id.clone(),
                 session_id: session_id.to_owned(),
             };
-            if self.open(&session, request.window, None).await.is_ok() {
-                let this = self.this()?;
-                tokio::spawn(async move { this.refresh().await });
+            if self.open_and_refresh(&session, request.window).await.is_ok() {
                 return Ok(());
             }
         }
@@ -830,7 +846,7 @@ mod tests {
         let refresh: Command = serde_json::from_value(json!({"op":"refresh","window":1})).unwrap();
         assert!(matches!(refresh, Command::Refresh));
         let open: Command = serde_json::from_value(json!({
-            "op":"openSession","window":2,"sessionId":"s","name":null,"origin":null,"targetId":"m","paneServer":"x"
+            "op":"openSession","window":2,"sessionId":"s","name":null,"origin":null,"targetId":"m","paneSession":null
         }))
         .unwrap();
         assert!(matches!(open, Command::OpenSession(OpenSession { window: Some(2), name: None, .. })));

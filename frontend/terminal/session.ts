@@ -107,19 +107,25 @@ export class TerminalSession {
           now - this.lastOpenSession.at < 2000
         )
           return true
-        this.lastOpenSession = { id: request.sessionId, at: now }
+        // An enrolled machine knows its direct address, even through a Gateway.
+        // Only accept a different origin for this attachment's exact machine.
+        // The signal never supplies the destination URL or the Gateway selection.
         const sameOrigin = !request.origin || request.origin === window.location.origin
-        const targetId = sameOrigin ? request.targetId || this.target?.id : undefined
-        if (!targetId) {
+        const { serverId } = options.client
+        const sameMachine = serverId && this.target && request.targetId === this.target.id
+        const targetId = request.targetId || this.target?.id
+        if (!targetId || (!sameOrigin && !sameMachine)) {
           this.notice(`Session "${request.name ?? request.sessionId}" created on another Outpost server.`)
           return true
         }
+        this.lastOpenSession = { id: request.sessionId, at: now }
         const title = request.name
           ? this.target?.name
             ? `${request.name} · ${this.target.name}`
             : request.name
           : 'Web terminal'
         const query = new URLSearchParams({ target: targetId, session: request.sessionId, title })
+        if (serverId) query.set('server', serverId)
         const url = new URL(`${pagePaths.terminal}?${query}`, window.location.origin).href
         this.notice(`Opening "${request.name ?? request.sessionId}"…`)
         if (!openBrowserTab(url)) options.blockedLink(url)

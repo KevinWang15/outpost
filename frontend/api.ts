@@ -73,7 +73,7 @@ export function createClient(server?: { id: string; revision: string; onStale: (
     }
     return response.status === 204 ? (undefined as T) : response.json()
   }
-  return { api, request, url, open }
+  return { api, request, url, open, serverId: server?.id }
 }
 
 export const direct = createClient()

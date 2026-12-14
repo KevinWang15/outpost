@@ -1,4 +1,6 @@
+import type { WebSocketRoute } from '@playwright/test'
 import { expect, test } from './fixtures'
+import { encodeOpenSessionOsc } from '../../shared/openSessionSignal'
 import { outpostVersion } from '../../shared/outpostRelease'
 import { terminalConnectionPolicy } from '../../shared/protocol'
 
@@ -414,6 +416,59 @@ test('local pairing requires explicit review and can be cancelled or disconnecte
   expect(active).toBe(false)
 })
 
+function startTerminal(socket: WebSocketRoute, sessionId: string) {
+  socket.send(
+    JSON.stringify({
+      type: 'hello',
+      resume: 'resume',
+      target,
+      session: { id: sessionId, name: 'Release review', tool: 'codex' },
+    }),
+  )
+  for (const checkpoint of [
+    { phase: 'begin', version: 1, cols: 80, rows: 12, altScreen: false },
+    { phase: 'data', buffer: 'normal', data: 'Screen restored\r\n' },
+    { phase: 'end', footer: '' },
+  ])
+    socket.send(JSON.stringify({ type: 'restore', checkpoint }))
+  socket.send(JSON.stringify({ type: 'ready' }))
+}
+
+test('a CLI signal from this machine opens the new session through the selected Gateway server', async ({
+  page,
+  context,
+}) => {
+  const server = { id: 'lab', name: 'Work PC', revision: 'current', acknowledged: true, online: true }
+  const gateway = { servers: [server], notice: null, signupOpen: false, recovery: false }
+  const sessionId = '054b1030-539d-491b-bce8-aa55532af7fd'
+  const origin = 'https://direct.example.org'
+  const connections: string[] = []
+  await context.route('**/api/**', route => {
+    const req = route.request()
+    const path = new URL(req.url()).pathname
+    if (path === '/api/auth/session') return route.fulfill({ json: { mode: 'hosted', user, gateway } })
+    expect(req.headers()['x-outpost-server']).toBe(server.id)
+    if (path.endsWith('/todo')) return route.fulfill({ json: { scratchpad: '', prompts: [] } })
+    connections.push(path)
+    return route.fulfill({ json: { token: 'launch' } })
+  })
+  let send!: (machine: string, session: string) => void
+  await context.routeWebSocket('**/api/terminal?*', socket => {
+    startTerminal(socket, connections.length === 1 ? 'current' : sessionId)
+    send = (targetId, sessionId) => socket.send(Buffer.from(encodeOpenSessionOsc({ targetId, sessionId, origin })))
+  })
+  await page.goto('/terminal?server=lab&target=' + target.id + '&session=current')
+  await expect(page.locator('.xterm-rows')).toContainText('Screen restored')
+  send('other-machine', '134b1030-539d-491b-bce8-aa55532af7fd')
+  await expect(page.getByText(/created on another Outpost server/)).toBeVisible()
+  const popup = page.waitForEvent('popup')
+  send(target.id, sessionId)
+  const opened = await popup
+  await expect(opened.locator('.xterm-rows')).toContainText('Screen restored')
+  expect(new URL(opened.url()).origin).toBe(new URL(page.url()).origin)
+  expect(connections).toEqual(['current', sessionId].map(id => `/api/targets/${target.id}/sessions/${id}/connect`))
+})
+
 test('a Gateway terminal recovers without replaying input and stops on a recording failure', async ({ page }) => {
   await page.clock.install()
   const server = { id: 'lab', name: 'Work PC', revision: 'current', acknowledged: true, online: true }
@@ -435,21 +490,7 @@ test('a Gateway terminal recovers without replaying input and stops on a recordi
     expect(query.get('token')).toBe(opens ? 'resume' : 'launch')
     expect(query.get('start')).toBe(opens ? '0' : '1')
     opens++
-    socket.send(
-      JSON.stringify({
-        type: 'hello',
-        resume: 'resume',
-        target,
-        session: { id: 'same-id', name: 'Release review', tool: 'codex' },
-      }),
-    )
-    for (const checkpoint of [
-      { phase: 'begin', version: 1, cols: 80, rows: 12, altScreen: false },
-      { phase: 'data', buffer: 'normal', data: 'Screen restored\r\n' },
-      { phase: 'end', footer: '' },
-    ])
-      socket.send(JSON.stringify({ type: 'restore', checkpoint }))
-    socket.send(JSON.stringify({ type: 'ready' }))
+    startTerminal(socket, 'same-id')
     socket.send(Buffer.from('\x1b[32m发布准备完成\x1b[0m'))
     socket.onMessage(message => {
       if (typeof message === 'string') {

@@ -962,7 +962,7 @@ impl Workspace {
                 false,
                 cx,
             );
-            let pane_server = p.read(cx).server.clone();
+            let pane_session = p.read(cx).session_key.clone();
             s.call(json!({
                 "op": "openSession",
                 "sessionId": e.session_id,
@@ -970,7 +970,7 @@ impl Workspace {
                 "origin": e.origin,
                 "targetId": e.target_id,
                 "hostname": e.hostname,
-                "paneServer": pane_server,
+                "paneSession": pane_session,
             }));
         });
         let dropped = cx.subscribe_in(p, w, move |s, _, e: &crate::terminal::PaneDropped, w, cx| {

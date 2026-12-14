@@ -530,6 +530,8 @@ async fn local_server_state_command_toggles_starting_flag() {
 #[tokio::test]
 async fn gateway_has_one_login_and_independent_sessions_even_when_ids_match() {
     let dir = tempfile::tempdir().unwrap();
+    let created = random_uuid();
+    let new_session = created.clone();
     let servers = ["Alpha", "Beta", "Offline"].map(|name| {
         json!({
             "id": random_uuid(),
@@ -551,6 +553,9 @@ async fn gateway_has_one_login_and_independent_sessions_even_when_ids_match() {
             "/api/desktop/targets/m/sessions/s/connect" => {
                 Reply::Json(200, launch(origin, "me", "m", "s", "work", "fixture.grant"))
             }
+            path if path == format!("/api/desktop/targets/m/sessions/{new_session}/connect") => {
+                Reply::Json(200, launch(origin, "me", "m", &new_session, "new", "fixture.grant"))
+            }
             "/api/desktop/logout" => Reply::Empty(204),
             _ => Reply::Empty(404),
         }
@@ -561,7 +566,7 @@ async fn gateway_has_one_login_and_independent_sessions_even_when_ids_match() {
     let mut data = read(&file);
     data[0]["gateway"] = directory.lock().unwrap().clone();
     std::fs::write(&file, data.to_string()).unwrap();
-    let h = Harness::start(dir.path()).await;
+    let mut h = Harness::start(dir.path()).await;
     h.accounts.refresh().await;
     let summaries = h.accounts.summaries(&h.accounts.state());
     assert_eq!(summaries.len(), 3);
@@ -607,6 +612,14 @@ async fn gateway_has_one_login_and_independent_sessions_even_when_ids_match() {
     assert_eq!(h.panes.open.lock().unwrap().len(), 1);
     assert!(h.panes.is_open(&beta.key()));
     assert_eq!(read(&file)[0]["gateway"], *directory.lock().unwrap());
+    // The CLI names the machine's direct origin. Its new session isn't listed yet.
+    h.send(json!({
+        "op": "openSession", "sessionId": created, "origin": "https://direct.example.org",
+        "targetId": "m", "paneSession": beta.key(),
+    }));
+    let opened = h.wait(|e| e["event"] == "opened").await;
+    assert_eq!(opened["server"], beta.server);
+    assert_eq!(opened["sessionKey"], SessionRef { session_id: created, ..beta.clone() }.key());
     h.accounts.logout(&beta.server).await.unwrap();
     assert!(h.panes.open.lock().unwrap().is_empty());
     assert!(h.accounts.logins.list().is_empty());

@@ -80,7 +80,10 @@ export function WorkspaceShell({
                 <ArrowLeft size={15} />
                 <span>
                   <strong>Servers · {remote.server.name}</strong>
-                  <small>Read only · {gateway?.notice ? 'Auditing required' : 'Auditing off'}</small>
+                  <small>
+                    {remote.server.terminal ? 'Terminals' : 'Read only'} ·{' '}
+                    {gateway?.notice ? 'Auditing required' : 'Auditing off'}
+                  </small>
                 </span>
               </button>
             )}

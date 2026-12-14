@@ -31,21 +31,28 @@ export function GatewayPage({ children }: { children: ReactNode }) {
   )
 }
 
-export function Notice({ notice }: { notice: string | null }) {
+export function Notice({ notice, terminal = false }: { notice: string | null; terminal?: boolean }) {
   return (
     <div className="gateway-policy">
       <strong className="card-tools">
         <ShieldCheck size={17} /> {notice === null ? 'Auditing off' : 'Auditing required'}
       </strong>
       <p>This Gateway can see machine names, session summaries, searches and results.</p>
+      {terminal && <p>Remote terminal access gives the Gateway visibility into your screen and input.</p>}
       {notice === null ? (
         <p>The Gateway does not keep an audit log of this access.</p>
       ) : (
         <>
           <p>
             The audit log records your acknowledgement, account, access times, operations and result counts. It excludes
-            session content, search text and results.
+            search queries and results from History Search.
           </p>
+          {terminal && (
+            <p>
+              While connected, the Gateway records the restored screen and all terminal output, including any visible
+              secrets. It records input timing and size. Hidden keystrokes are excluded.
+            </p>
+          )}
           <p>{notice}</p>
         </>
       )}

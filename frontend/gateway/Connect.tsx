@@ -18,7 +18,8 @@ const labels = {
   revoked: 'Server access revoked',
 }
 type Connection =
-  { state: 'disconnected' } | { state: keyof typeof labels; address: string; email: string; name: string }
+  | { state: 'disconnected' }
+  | { state: keyof typeof labels; terminal?: boolean; address: string; email: string; name: string }
 
 export default function GatewayConnect() {
   const { user } = useAuth()
@@ -26,6 +27,7 @@ export default function GatewayConnect() {
   const [connection, setConnection] = useState<Connection>()
   const [token, setToken] = useState('')
   const [name, setName] = useState('')
+  const [terminal, setTerminal] = useState(false)
   const [preview, setPreview] = useState<Preview>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -63,10 +65,15 @@ export default function GatewayConnect() {
         await api('/gateway/connection', 'DELETE')
         setConnection({ state: 'disconnected' })
       } else if (!preview) {
+        setTerminal(false)
         setPreview(await api<Preview>('/gateway/preview', 'POST', { token }))
         setToken('')
       } else {
-        await api('/gateway/connection', 'POST', { reviewId: preview.reviewId, name })
+        await api('/gateway/connection', 'POST', {
+          reviewId: preview.reviewId,
+          name,
+          ...(terminal && { terminal: true }),
+        })
         setPreview(undefined)
         setName('')
         setConnection(undefined)
@@ -91,6 +98,7 @@ export default function GatewayConnect() {
               <strong>{connection.name}</strong> · {connection.address}
             </p>
             <p>Gateway account · {connection.email}</p>
+            {connection.terminal && <p>Remote terminal access allowed</p>}
             {connection.state === 'connected' && (
               <p>Return to the Gateway and open this server to view your machines, sessions and history.</p>
             )}
@@ -120,7 +128,15 @@ export default function GatewayConnect() {
               including project paths, and search all indexed conversations in this workspace, including tool output.
               Continue only if you recognize this account and Gateway.
             </p>
-            <Notice notice={preview.notice} />
+            <label className="gateway-terminal-opt">
+              <input type="checkbox" checked={terminal} onChange={event => setTerminal(event.target.checked)} />
+              <span>
+                Allow remote terminal access
+                <br />
+                <small>This account can see and type into running terminals with your permissions.</small>
+              </span>
+            </label>
+            <Notice notice={preview.notice} terminal={terminal} />
             <label className="field">
               <span className="label">Server name</span>
               <input

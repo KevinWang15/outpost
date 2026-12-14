@@ -368,7 +368,13 @@ test('local pairing requires explicit review and can be cancelled or disconnecte
     await expect(page.getByText(info.notice)).toBeVisible()
     await expect(page.getByText(info.email, { exact: true })).toBeVisible()
     expect(active).toBe(false)
-    if (cancel) await page.getByRole('button', { name: 'Cancel' }).click()
+    const terminals = page.getByLabel('Allow remote terminal access')
+    await expect(terminals).not.toBeChecked()
+    if (cancel) {
+      await terminals.check()
+      await expect(page.getByText(/including any visible secrets/)).toBeVisible()
+      await page.getByRole('button', { name: 'Cancel' }).click()
+    }
   }
   await page.getByLabel('Server name').fill(name)
   await page.getByRole('button', { name: 'Connect server' }).click()
@@ -376,4 +382,64 @@ test('local pairing requires explicit review and can be cancelled or disconnecte
   await page.getByRole('button', { name: 'Disconnect' }).click()
   await expect(page.getByLabel('Pairing token')).toHaveValue('')
   expect(active).toBe(false)
+})
+
+test('a terminal grant opens the selected session and stops on a recording failure', async ({ page }) => {
+  const server = { id: 'lab', name: 'Work PC', revision: 'current', acknowledged: true, online: true, terminal: true }
+  const gateway = { servers: [server], notice: 'IT records remote access.', signupOpen: false, recovery: false }
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/api/auth/session') return route.fulfill({ json: { mode: 'hosted', user, gateway } })
+    if (path === '/api/targets') return route.fulfill({ json: [target] })
+    if (path === '/api/history/status') return route.fulfill({ json: status })
+    expect(path).toBe('/api/targets/' + target.id + '/sessions')
+    const list = sessions('Release review')
+    list.sessions.push({ ...list.sessions[0], id: 'other', name: 'Chat session', driver: 'chat' })
+    return route.fulfill({ json: list })
+  })
+  const input: Buffer[] = []
+  let opened = false
+  await page.routeWebSocket('**/api/gateway/terminal', socket => {
+    socket.onMessage(message => {
+      if (!opened) {
+        expect(JSON.parse(message.toString())).toEqual({
+          serverId: server.id,
+          revision: server.revision,
+          version: outpostVersion,
+          targetId: target.id,
+          sessionId: 'same-id',
+        })
+        opened = true
+        for (const checkpoint of [
+          { phase: 'begin', version: 1, cols: 80, rows: 12, altScreen: false },
+          { phase: 'data', buffer: 'normal', data: 'Screen restored\r\n' },
+          { phase: 'end', footer: '' },
+        ])
+          socket.send(JSON.stringify({ type: 'restore', checkpoint }))
+        socket.send(JSON.stringify({ type: 'ready' }))
+        socket.send(Buffer.from('\x1b[32m发布准备完成\x1b[0m'))
+      } else if (typeof message === 'string') {
+        expect(JSON.parse(message).type).toBe('ack')
+      } else {
+        input.push(message)
+        socket.send(
+          JSON.stringify({ type: 'closed', reason: 'unavailable', message: 'Gateway recording unavailable.' }),
+        )
+      }
+    })
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Open', exact: true }).click()
+  await page.getByRole('button', { name: 'Open terminal' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Release review' })
+  await expect(dialog).toContainText('Screen recording required')
+  await expect(dialog).toContainText('Screen restored')
+  await expect(dialog).toContainText('发布准备完成')
+  await expect(dialog.getByRole('status')).toHaveText('Connected')
+  await page.keyboard.insertText('test input')
+  await expect(dialog).toContainText('Gateway recording unavailable.')
+  await page.keyboard.insertText('must not be sent')
+  await dialog.getByRole('button', { name: 'Disconnect' }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(Buffer.concat(input).toString()).toBe('test input')
 })

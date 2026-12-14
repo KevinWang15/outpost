@@ -16,6 +16,7 @@ export default function SessionTable({
   error,
   refreshing,
   onRefresh,
+  remoteTerminal,
   controls,
 }: {
   sessions: Session[] | null
@@ -23,6 +24,7 @@ export default function SessionTable({
   error: string
   refreshing: boolean
   onRefresh: () => void
+  remoteTerminal?: (session: Session) => void
   controls?: {
     canCreate: boolean
     checking: string[]
@@ -133,6 +135,12 @@ export default function SessionTable({
                         {session.config.provider && <KeyRound size={11} />}
                         <span>{providerLabel}</span>
                       </span>
+                    )}
+                    {remoteTerminal && session.driver === 'terminal' && (
+                      <button className="button small" onClick={() => remoteTerminal(session)}>
+                        <SquareTerminal size={14} />
+                        Open terminal
+                      </button>
                     )}
                     {actions && <PendingPromptsBadge count={session.pendingPrompts ?? 0} onClick={actions.todo} />}
                   </div>

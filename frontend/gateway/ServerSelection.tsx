@@ -159,7 +159,7 @@ export default function ServerSelection({ access, children }: { access: GatewayA
             View machines, sessions and history on <strong>{server.name}</strong> through{' '}
             <strong>{window.location.host}</strong>.
           </p>
-          <Notice notice={access.notice} />
+          <Notice notice={access.notice} terminal={server.terminal} />
           <p>You can sign out and keep using your Outpost server directly.</p>
           <div className="page-actions">
             <button className="button" onClick={() => select('')} disabled={busy}>

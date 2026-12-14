@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { lazy, Suspense, useCallback, useState } from 'react'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
 import {
   compareSessionsByRecency,
@@ -39,7 +39,10 @@ import { address, chatHref } from './labels'
 import { MachineIcon } from './MachineMethodFields'
 import { sessionCreationOptions } from '../../shared/sessionCreation'
 
+const GatewayTerminal = lazy(() => import('../gateway/GatewayTerminal'))
+
 type Panel =
+  | { kind: 'remote-terminal'; session: Session }
   | { kind: 'session' }
   | { kind: 'fork' | 'settings' | 'conversations' | 'todo' | 'stop' | 'delete'; session: Session }
   | { kind: 'edit' }
@@ -54,7 +57,7 @@ export default function TargetView({
   onUpdated: (target: Target) => void
   onRemoved: (target: Target) => void
 }) {
-  const { api, can } = useWorkspace()
+  const { api, can, remote } = useWorkspace()
   const toast = useToast()
   const showError = useShowError()
   const [available, setAvailable] = useState(!can.manageMachines || target.kind !== 'outbound')
@@ -191,6 +194,9 @@ export default function TargetView({
           <SessionTable
             sessions={sessions}
             providers={providers.providers}
+            remoteTerminal={
+              remote?.server.terminal ? session => setPanel({ kind: 'remote-terminal', session }) : undefined
+            }
             error={manage && missing.length > 0 ? '' : error}
             refreshing={refreshing}
             onRefresh={() => void refresh()}
@@ -227,6 +233,11 @@ export default function TargetView({
         </>
       )}
 
+      {panel?.kind === 'remote-terminal' && remote?.server.terminal && (
+        <Suspense fallback={null}>
+          <GatewayTerminal onClose={close} server={remote.server} session={panel.session} target={target} />
+        </Suspense>
+      )}
       {(panel?.kind === 'session' || panel?.kind === 'fork') && (
         <SessionDialog
           target={target}

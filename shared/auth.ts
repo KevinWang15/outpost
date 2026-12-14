@@ -11,6 +11,7 @@ export interface GatewayServer {
   revision: string
   acknowledged: boolean
   online: boolean
+  terminal?: boolean
 }
 export interface GatewayAccess {
   notice: string | null

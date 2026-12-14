@@ -349,6 +349,8 @@ typed = ''
 signal.signal(signal.SIGWINCH, ready)
 heartbeat = Path('heartbeat.json')
 temporary_heartbeat = Path('.heartbeat-' + str(pid) + '.tmp')
+# Keep enough bytes to recognize even the longest control split across reads.
+max_control_bytes = len(b'background-conversation')
 input_tail = b''
 keyboard_probes = 0
 while True:
@@ -389,6 +391,7 @@ while True:
 
         def received(marker, incoming=incoming, input_tail=input_tail):
             # Match newly completed controls, including ones split across reads.
+            assert len(marker) <= max_control_bytes
             return marker in incoming[max(0, len(input_tail) - len(marker) + 1) :]
 
         # Do not mistake an uploaded /.outpost/clipboard/... image path for this command.
@@ -449,4 +452,4 @@ while True:
                         print('\x1b]7501;state=done:app=opencode\x07', end='', flush=True)
                     else:
                         answer(prompt)
-        input_tail = incoming[-(len(b'OUTPOST_KEYS_END') - 1) :]
+        input_tail = incoming[-(max_control_bytes - 1) :]

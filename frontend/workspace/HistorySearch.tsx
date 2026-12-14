@@ -14,8 +14,12 @@ import {
 } from 'lucide-react'
 import { harnesses, harnessLabel, type HarnessId } from '../../shared/harnesses'
 import { api } from '../api'
+import type { HistoryContextPage as ContextPage } from '../types/generated/HistoryContextPage'
+import type { HistoryMessagePage as MessagePage } from '../types/generated/HistoryMessagePage'
 import type { HistoryMode } from '../types/generated/HistoryMode'
 import type { HistoryRole } from '../types/generated/HistoryRole'
+import type { HistorySearchHit as Hit } from '../types/generated/HistorySearchHit'
+import type { HistorySearchPage as SearchPage } from '../types/generated/HistorySearchPage'
 import type { HistorySort } from '../types/generated/HistorySort'
 import { Link } from '../ui/Link'
 import { ToolIcon } from '../ui/ToolIcon'
@@ -23,42 +27,6 @@ import { chatHref } from './labels'
 import { useWorkspaceHistory } from './useHistory'
 import '../styles/history.scss'
 
-interface Turn {
-  cursor: string
-  role: HistoryRole
-  timestamp: string | null
-  text: string
-  sourceTruncated: boolean
-}
-interface Hit extends Turn {
-  machine: { id: string; name: string }
-  tool: HarnessId
-  title: string
-  cwd: string
-  sessionId: string
-  outpostSessionId?: string
-  nativeSessionId: string
-  snippetOffset: number
-  matchingMessages: number
-  matchType: 'text' | 'semantic' | 'both'
-  similarity?: number
-}
-interface SearchPage {
-  results: Hit[]
-  nextOffset: number | null
-  semanticStatus: string
-  partial: boolean
-}
-interface ContextPage {
-  messages: (Turn & { truncated: boolean; totalChars: number })[]
-  beforeCursor: string | null
-  afterCursor: string | null
-}
-interface MessagePage {
-  text: string
-  nextOffset: number | null
-  totalChars: number
-}
 interface Filters {
   mode: HistoryMode
   role?: HistoryRole

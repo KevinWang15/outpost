@@ -164,7 +164,96 @@ pub struct HistorySearchInput {
     pub min_similarity: Option<f64>,
 }
 
+// The web reader consumes this subset of the richer MCP pages. Paired
+// workspaces serialize only these fields, including inside nested objects.
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export))]
+pub struct HistoryMachineLabel {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export))]
+#[serde(rename_all = "lowercase")]
+pub enum HistoryMatchType {
+    Text,
+    Semantic,
+    Both,
+}
+
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryExcerpt {
+    pub cursor: String,
+    pub role: HistoryRole,
+    pub timestamp: Option<String>,
+    pub text: String,
+    pub source_truncated: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct HistorySearchHit {
+    #[serde(flatten)]
+    pub excerpt: HistoryExcerpt,
+    pub machine: HistoryMachineLabel,
+    pub tool: HarnessId,
+    pub title: String,
+    pub cwd: String,
+    pub session_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub outpost_session_id: Option<String>,
+    pub native_session_id: String,
+    pub snippet_offset: usize,
+    pub matching_messages: usize,
+    pub match_type: HistoryMatchType,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub similarity: Option<f64>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct HistorySearchPage {
+    pub results: Vec<HistorySearchHit>,
+    pub next_offset: Option<usize>,
+    pub semantic_status: String,
+    pub partial: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryContextMessage {
+    #[serde(flatten)]
+    pub excerpt: HistoryExcerpt,
+    pub truncated: bool,
+    pub total_chars: usize,
+}
+
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryContextPage {
+    pub messages: Vec<HistoryContextMessage>,
+    pub before_cursor: Option<String>,
+    pub after_cursor: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryMessagePage {
     pub text: String,

@@ -14,7 +14,7 @@ use hmac::{Hmac, Mac};
 use jiff::Timestamp;
 use outpost_protocol::history::{
     history_message_page, HistoryBatch, HistoryBatchFile, HistoryCheckpoint, HistoryGroupBy,
-    HistoryMachine, HistoryMode, HistoryRole, HistorySearchInput, HistorySort, HistorySource,
+    HistoryMachine, HistoryMatchType, HistoryMode, HistoryRole, HistorySearchInput, HistorySort, HistorySource,
 };
 use parking_lot::Mutex;
 use rusqlite::ffi::sqlite3_auto_extension;
@@ -1976,9 +1976,9 @@ fn search_history_sync(
             result.insert("snippetOffset".into(), json!(offset));
             // A lexical match supplies the snippet whenever both rankings voted.
             let match_type = match (item.semantic_window, item.similarity) {
-                (Some(_), _) => "semantic",
-                (None, Some(_)) => "both",
-                (None, None) => "text",
+                (Some(_), _) => HistoryMatchType::Semantic,
+                (None, Some(_)) => HistoryMatchType::Both,
+                (None, None) => HistoryMatchType::Text,
             };
             result.insert("matchType".into(), json!(match_type));
             result.insert("score".into(), json!(item.score));

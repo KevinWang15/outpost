@@ -17,7 +17,7 @@ members = [
 exclude = ["crates/alacritty_terminal"]
 
 [workspace.package]
-version = "1.0.12"
+version = "1.1.0"
 edition = "2024"
 license = "MIT"
 

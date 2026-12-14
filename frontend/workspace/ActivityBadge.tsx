@@ -10,7 +10,7 @@ export default function ActivityBadge({
 }: {
   session: Session
   checking: boolean
-  onCheck?: (session: Session) => void
+  onCheck: (session: Session) => void
 }) {
   const { activity } = session
   const { state } = activity
@@ -24,13 +24,6 @@ export default function ActivityBadge({
       </span>
     )
   if (state === 'finished') {
-    if (!onCheck)
-      return (
-        <span className="badge finished">
-          <Bell size={12} />
-          {label}
-        </span>
-      )
     return (
       <button
         className="badge finished"

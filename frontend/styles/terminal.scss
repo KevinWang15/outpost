@@ -75,7 +75,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  height: 46px;
+  min-height: 46px;
   padding: 0 8px 0 16px;
   border-bottom: 1px solid var(--term-line);
 }
@@ -93,6 +93,8 @@
 }
 .terminal-title {
   display: flex;
+  flex: 1;
+  container-type: inline-size;
   align-items: center;
   gap: 12px;
   min-width: 0;
@@ -675,7 +677,7 @@
     min-height: 44px;
   }
   .terminal-bar {
-    height: 52px;
+    min-height: 52px;
     padding-inline: 8px;
     gap: 4px;
   }
@@ -701,13 +703,28 @@
     min-height: 44px;
   }
 }
-@media (max-width: 560px) {
-  .terminal-state-label {
+// The available title space depends on the actions and touch target size.
+@container (max-width: 340px) {
+  .terminal-title .terminal-state-label {
     display: none;
   }
+}
+@media (max-width: 560px) {
+  // Wrap the title as a unit before the controls would cover a status indicator.
   .terminal-bar {
-    gap: 4px;
-    padding-inline: 4px;
+    flex-wrap: wrap;
+    gap: 0 4px;
+    padding: 2px 4px;
+  }
+  .terminal-title {
+    flex-basis: 124px;
+    min-height: 24px;
+    gap: 8px;
+  }
+  .terminal-actions {
+    flex-grow: 1;
+    justify-content: space-between;
+    gap: 0;
   }
   .terminal-surface {
     left: 4px;

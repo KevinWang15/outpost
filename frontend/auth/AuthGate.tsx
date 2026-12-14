@@ -55,37 +55,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     })
     return () => controller.abort()
   }, [load])
-  useEffect(() => {
-    if (state?.mode !== 'hosted') return
-    const expired = () => {
-      generation.current++
-      clearWorkspaceCache()
-      setState(prev => ({
-        mode: 'hosted',
-        user: null,
-        gateway: prev?.gateway && { ...prev.gateway, notice: null, servers: [] },
-      }))
-      navigate(pagePaths.login)
-    }
-    const reload = () => {
-      void load().catch(() => {})
-    }
-    const broadcast = typeof BroadcastChannel === 'function' ? new BroadcastChannel('outpost-accounts') : null
-    channel.current = broadcast
-    if (broadcast) broadcast.onmessage = reload
-    window.addEventListener('outpost:unauthorized', expired)
-    window.addEventListener('focus', reload)
-    return () => {
-      broadcast?.close()
-      channel.current = null
-      window.removeEventListener('outpost:unauthorized', expired)
-      window.removeEventListener('focus', reload)
-    }
-  }, [state?.mode, load, navigate])
-  async function signOut() {
-    await api('/auth/logout', 'POST')
-    entry.current = pagePaths.workspace
-    returnTo.current = null
+  const signedOut = useCallback(() => {
     generation.current++
     clearWorkspaceCache()
     setState(prev => ({
@@ -93,8 +63,31 @@ export default function AuthGate({ children }: { children: ReactNode }) {
       user: null,
       gateway: prev?.gateway && { ...prev.gateway, notice: null, servers: [] },
     }))
-    channel.current?.postMessage('changed')
     navigate(pagePaths.login)
+  }, [navigate])
+  useEffect(() => {
+    if (state?.mode !== 'hosted') return
+    const reload = () => {
+      void load().catch(() => {})
+    }
+    const broadcast = typeof BroadcastChannel === 'function' ? new BroadcastChannel('outpost-accounts') : null
+    channel.current = broadcast
+    if (broadcast) broadcast.onmessage = reload
+    window.addEventListener('outpost:unauthorized', signedOut)
+    window.addEventListener('focus', reload)
+    return () => {
+      broadcast?.close()
+      channel.current = null
+      window.removeEventListener('outpost:unauthorized', signedOut)
+      window.removeEventListener('focus', reload)
+    }
+  }, [state?.mode, load, signedOut])
+  async function signOut() {
+    await api('/auth/logout', 'POST')
+    entry.current = pagePaths.workspace
+    returnTo.current = null
+    signedOut()
+    channel.current?.postMessage('changed')
   }
   if (!state)
     return (

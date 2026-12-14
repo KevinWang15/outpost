@@ -16,7 +16,7 @@ use axum::{
     extract::{ConnectInfo, DefaultBodyLimit, Query, Request, State},
     http::{Method, StatusCode, header},
     middleware::{self, Next},
-    response::{Html, IntoResponse, Response},
+    response::{IntoResponse, Response},
     routing::get,
 };
 use parking_lot::Mutex;
@@ -98,39 +98,12 @@ impl Binding {
             shutdown,
             writes: Mutex::new(()),
         });
-        let router = Router::new()
-            .route(
-                "/",
-                get(async || Html(include_str!("../../../../frontend/gateway-admin/index.html"))),
-            )
-            .route(
-                "/admin.css",
-                get(async || {
-                    (
-                        [(header::CONTENT_TYPE, "text/css")],
-                        include_str!("../../../../frontend/gateway-admin/admin.css"),
-                    )
-                }),
-            )
-            .route(
-                "/admin.js",
-                get(async || {
-                    (
-                        [(header::CONTENT_TYPE, "text/javascript")],
-                        include_str!("../../../../frontend/gateway-admin/admin.js"),
-                    )
-                }),
-            )
-            .route(
-                "/outpost.svg",
-                get(async || {
-                    (
-                        [(header::CONTENT_TYPE, "image/svg+xml")],
-                        include_str!("../../../../public/outpost.svg"),
-                    )
-                }),
-            )
-            .merge(review_assets())
+        let router = ASSETS
+            .iter()
+            .fold(Router::new(), |router, &(path, mime, body)| {
+                router
+                    .route(path, get(move || async move { ([(header::CONTENT_TYPE, mime)], body) }))
+            })
             .route("/api/settings", get(settings).put(save))
             .route("/api/audit", get(events))
             .route("/api/audit/{id}", get(recording))
@@ -142,7 +115,9 @@ impl Binding {
 }
 
 pub(super) async fn serve(console: Option<Console>, shutdown: CancellationToken) -> Result<()> {
-    let Some(console) = console else { return std::future::pending().await };
+    let Some(console) = console else {
+        return std::future::pending().await;
+    };
     println!("Gateway admin listening at http://{}", console.listener.local_addr()?);
     println!("Gateway admin token file: {}", console.token_file.path().display());
     crate::serve_with_nodelay(console.listener, console.router, shutdown.cancelled_owned()).await?;
@@ -176,11 +151,9 @@ async fn guard(
         || req.uri().authority().is_some()
     {
         StatusCode::FORBIDDEN.into_response()
-    } else if !matches!(
-        req.uri().path(),
-        "/" | "/admin.css" | "/admin.js" | "/outpost.svg" | "/review.css" | "/review.js"
-    ) && !single(headers, "authorization")
-        .is_some_and(|value| bool::from(value.as_bytes().ct_eq(admin.bearer.as_bytes())))
+    } else if !ASSETS.iter().any(|(path, _, _)| *path == req.uri().path())
+        && !single(headers, "authorization")
+            .is_some_and(|value| bool::from(value.as_bytes().ct_eq(admin.bearer.as_bytes())))
     {
         StatusCode::UNAUTHORIZED.into_response()
     } else {
@@ -419,28 +392,19 @@ async fn recording(
         .ok_or(missing)
 }
 
-// Never expose the review bundle to the employee-facing asset server.
-fn review_assets<S: Clone + Send + Sync + 'static>() -> Router<S> {
-    let routes = Router::new();
+// Only these static resources can be requested before the admin signs in.
+// They stay outside the public client directory.
+const ASSETS: &[(&str, &str, &str)] = &[
+    (
+        "/",
+        "text/html; charset=utf-8",
+        include_str!("../../../../frontend/gateway-admin/index.html"),
+    ),
+    ("/admin.css", "text/css", include_str!("../../../../frontend/gateway-admin/admin.css")),
+    ("/admin.js", "text/javascript", include_str!("../../../../frontend/gateway-admin/admin.js")),
+    ("/outpost.svg", "image/svg+xml", include_str!("../../../../public/outpost.svg")),
     #[cfg(audit_assets)]
-    let routes = routes
-        .route(
-            "/review.js",
-            get(async || {
-                (
-                    [(header::CONTENT_TYPE, "text/javascript")],
-                    include_str!("../../../../dist/audit/review.js"),
-                )
-            }),
-        )
-        .route(
-            "/review.css",
-            get(async || {
-                (
-                    [(header::CONTENT_TYPE, "text/css")],
-                    include_str!("../../../../dist/audit/review.css"),
-                )
-            }),
-        );
-    routes
-}
+    ("/review.js", "text/javascript", include_str!("../../../../dist/audit/review.js")),
+    #[cfg(audit_assets)]
+    ("/review.css", "text/css", include_str!("../../../../dist/audit/review.css")),
+];

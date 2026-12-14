@@ -101,13 +101,8 @@ async fn query_log_events(
     owner: Owner,
     RawQuery(raw_query): RawQuery,
 ) -> Response {
-    let res: ServerResult<Response> = async {
-        let filter = parse_filter(raw_query.as_deref());
-        let page = state.activity.query(&owner.user_id, filter).await?;
-        Ok(Json(page).into_response())
-    }
-    .await;
-    respond(&state, res)
+    let filter = parse_filter(raw_query.as_deref());
+    respond(&state, state.activity.query(&owner.user_id, filter).await.map(Json))
 }
 
 async fn stream_log_events(
@@ -156,16 +151,11 @@ async fn stream_log_events(
         .into_response()
 }
 
-async fn list_log_kinds(State(state): State<AppState>, _owner: Owner) -> Response {
-    let res: ServerResult<Response> = async {
-        let kinds: Vec<_> = LogKind::ALL
-            .iter()
-            .map(|&k| json!({ "id": kind_str(k), "label": k.label() }))
-            .collect();
-        Ok(Json(kinds).into_response())
-    }
-    .await;
-    respond(&state, res)
+async fn list_log_kinds(_owner: Owner) -> impl IntoResponse {
+    Json(LogKind::ALL
+        .iter()
+        .map(|&k| json!({ "id": kind_str(k), "label": k.label() }))
+        .collect::<Vec<_>>())
 }
 
 fn require_webhook_id(id: &str) -> ServerResult<&str> {
@@ -176,12 +166,7 @@ fn require_webhook_id(id: &str) -> ServerResult<&str> {
 }
 
 async fn list_webhooks(State(state): State<AppState>, owner: Owner) -> Response {
-    let res: ServerResult<Response> = async {
-        let list = state.webhooks.list(&owner).await?;
-        Ok(Json(list).into_response())
-    }
-    .await;
-    respond(&state, res)
+    respond(&state, state.webhooks.list(&owner).await.map(Json))
 }
 
 async fn create_webhook(

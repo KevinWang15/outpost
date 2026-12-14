@@ -289,37 +289,44 @@ impl ActivityBus {
 
     /// Like [`record`], but skips delivering to `except_webhook` (used for webhook failure/recovery logs).
     pub fn record_except(&self, owner: &Owner, input: LogInput, except_webhook: Option<String>) {
-        let owner_clone = owner.clone();
+        tokio::spawn(self.publish(owner, input, except_webhook));
+    }
+
+    /// Wait until the same write and fan-out used by live events have completed.
+    /// A replayed transition has no new sequence number and is not sent again.
+    pub async fn record_sync(&self, owner: &Owner, input: LogInput) -> ServerResult<LogEvent> {
+        self.publish(owner, input, None).await
+    }
+
+    fn publish(
+        &self,
+        owner: &Owner,
+        input: LogInput,
+        except_webhook: Option<String>,
+    ) -> impl Future<Output = ServerResult<LogEvent>> + Send + 'static {
+        let owner = owner.clone();
         let user_id = owner.user_id.clone();
         let mut event = input.into_event(&user_id);
         let db = self.db.clone();
         let tx = self.channels.get(&user_id).map(|entry| entry.value().clone());
         let sink = self.webhook_sink.lock().clone();
 
-        tokio::spawn(async move {
-            let details_json =
-                serde_json::to_string(&event.details).unwrap_or_else(|_| "{}".to_owned());
-            let id = event.id.clone();
-            let uid = user_id.clone();
-            let time = event.time.clone();
-            let level = level_str(event.level).to_owned();
-            let kind = kind_str(event.kind).to_owned();
-            let etype = event.event_type.clone();
-            let msg = event.message.clone();
-            let m_id = event.machine.as_ref().map(|m| m.id.clone());
-            let m_name = event.machine.as_ref().map(|m| m.name.clone());
-            let s_id = event.session.as_ref().map(|s| s.id.clone());
-            let s_name = event.session.as_ref().map(|s| s.name.clone());
-
-            let inserted_seq = db
+        async move {
+            let row = event.clone();
+            let inserted = db
                 .write(move |conn| {
                     let changed = conn.execute(
                         "INSERT INTO activity_logs
                          (id, user_id, time, level, kind, event_type, message, machine_id, machine_name, session_id, session_name, details_json)
                          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) ON CONFLICT(id) DO NOTHING",
                         params![
-                            id, uid, time, level, kind, etype, msg, m_id, m_name, s_id, s_name,
-                            details_json
+                            row.id, user_id, row.time, level_str(row.level), kind_str(row.kind),
+                            row.event_type, row.message,
+                            row.machine.as_ref().map(|m| &m.id),
+                            row.machine.as_ref().map(|m| &m.name),
+                            row.session.as_ref().map(|s| &s.id),
+                            row.session.as_ref().map(|s| &s.name),
+                            serde_json::to_string(&row.details)?,
                         ],
                     )?;
                     if changed == 0 {
@@ -332,67 +339,27 @@ impl ActivityBus {
                              WHERE user_id = ?1 AND seq NOT IN (
                                  SELECT seq FROM activity_logs WHERE user_id = ?1 ORDER BY seq DESC LIMIT ?2
                              )",
-                            params![uid, MAX_ACTIVITY_LOGS_PER_USER as i64],
+                            params![user_id, MAX_ACTIVITY_LOGS_PER_USER as i64],
                         )?;
                     }
                     Ok(Some(seq))
                 })
                 .await;
 
-            if let Ok(seq) = inserted_seq {
-                let Some(seq) = seq else { return };
-                event.seq = Some(seq);
+            // Activity notifications remain best-effort if the log store is unavailable.
+            match &inserted {
+                Ok(None) => return Ok(event),
+                Ok(seq) => event.seq = *seq,
+                Err(_) => {}
             }
             if let Some(sink) = sink {
-                sink(owner_clone, event.clone(), except_webhook);
+                sink(owner, event.clone(), except_webhook);
             }
             if let Some(sender) = tx {
-                let _ = sender.send(event);
+                let _ = sender.send(event.clone());
             }
-        });
-    }
-
-    /// Synchronous persistence helper primarily used in tests when an immediate read follows.
-    pub async fn record_sync(&self, owner: &Owner, input: LogInput) -> ServerResult<LogEvent> {
-        let user_id = owner.user_id.clone();
-        let mut event = input.into_event(&user_id);
-        let details_json =
-            serde_json::to_string(&event.details).unwrap_or_else(|_| "{}".to_owned());
-        let id = event.id.clone();
-        let uid = user_id.clone();
-        let time = event.time.clone();
-        let level = level_str(event.level).to_owned();
-        let kind = kind_str(event.kind).to_owned();
-        let etype = event.event_type.clone();
-        let msg = event.message.clone();
-        let m_id = event.machine.as_ref().map(|m| m.id.clone());
-        let m_name = event.machine.as_ref().map(|m| m.name.clone());
-        let s_id = event.session.as_ref().map(|s| s.id.clone());
-        let s_name = event.session.as_ref().map(|s| s.name.clone());
-
-        let seq = self
-            .db
-            .write(move |conn| {
-                conn.execute(
-                    "INSERT INTO activity_logs
-                     (id, user_id, time, level, kind, event_type, message, machine_id, machine_name, session_id, session_name, details_json)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-                    params![
-                        id, uid, time, level, kind, etype, msg, m_id, m_name, s_id, s_name,
-                        details_json
-                    ],
-                )?;
-                Ok(conn.last_insert_rowid())
-            })
-            .await?;
-        event.seq = Some(seq);
-        if let Some(sink) = self.webhook_sink.lock().clone() {
-            sink(owner.clone(), event.clone(), None);
+            inserted.map(|_| event)
         }
-        if let Some(sender) = self.channels.get(&user_id).map(|e| e.value().clone()) {
-            let _ = sender.send(event.clone());
-        }
-        Ok(event)
     }
 
     /// Query `outpost.sqlite:activity_logs` on a pooled read-only WAL connection with FTS5 trigram

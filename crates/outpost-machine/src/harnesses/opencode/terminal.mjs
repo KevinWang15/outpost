@@ -41,18 +41,10 @@ export default async function outpost() {
       if (type === 'session.created' && p?.info?.parentID) children.add(p.info.id)
       if (!active || p?.sessionID !== active) return
       if (type === 'session.error') {
-        const name = p?.error?.name
-        if (name === 'MessageAbortedError') {
-          idleState = 'idle'
-        } else if (name === 'ContextOverflowError') {
-          // OpenCode emits ContextOverflowError right before auto-compacting into `busy`,
-          // or goes straight to `idle` when auto-compaction is disabled. Wait for
-          // `session.status` so auto-compaction neither flashes an error badge nor fails delivery.
-          idleState = 'error'
-        } else {
-          idleState = 'error'
-          report('error')
-        }
+        const name = p.error?.name
+        idleState = name === 'MessageAbortedError' ? 'idle' : 'error'
+        // Overflow may start auto-compaction. Only report an error if idle follows.
+        if (idleState === 'error' && name !== 'ContextOverflowError') report('error')
       } else if (type === 'permission.asked') report('blocked:kind=permission')
       else if (type === 'question.asked') report('blocked:kind=question')
       else if (['permission.replied', 'question.replied', 'question.rejected'].includes(type)) {

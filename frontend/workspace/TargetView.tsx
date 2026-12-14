@@ -184,30 +184,30 @@ export default function TargetView({
             providers={providers.providers}
             error={missing.length > 0 ? '' : error}
             refreshing={refreshing}
+            canCreate={ready}
+            checking={checking}
             onRefresh={() => void refresh()}
-            controls={{
-              canCreate: ready,
-              checking,
-              onCreate: () => setPanel({ kind: 'session' }),
-              primary: session =>
-                opensInChat(session)
-                  ? { kind: 'chat', href: chatHref(target.id, session.id) }
-                  : { kind: 'terminal', connect: () => connect(session) },
-              actionsFor: session => ({
-                ...(opensInChat(session) ? { terminal: () => connect(session) } : { chat: () => inChat(session) }),
-                conversations: () => setPanel({ kind: 'conversations', session }),
-                todo: () => setPanel({ kind: 'todo', session }),
-                edit: () => setPanel({ kind: 'settings', session }),
-                fork: () => setPanel({ kind: 'fork', session }),
-                schedule: () => inChat(session, { schedule: true }),
-                stop: () => setPanel({ kind: 'stop', session }),
-                remove: () => setPanel({ kind: 'delete', session }),
-              }),
-              onRestart: session =>
-                void restart(session).catch(problem => showError('Could not restart the session', problem)),
-              onConversations: session => setPanel({ kind: 'conversations', session }),
-              onCheck: session => void check(session),
-            }}
+            onCreate={() => setPanel({ kind: 'session' })}
+            primary={session =>
+              opensInChat(session)
+                ? { kind: 'chat', href: chatHref(target.id, session.id) }
+                : { kind: 'terminal', connect: () => connect(session) }
+            }
+            actionsFor={session => ({
+              ...(opensInChat(session) ? { terminal: () => connect(session) } : { chat: () => inChat(session) }),
+              conversations: () => setPanel({ kind: 'conversations', session }),
+              todo: () => setPanel({ kind: 'todo', session }),
+              edit: () => setPanel({ kind: 'settings', session }),
+              fork: () => setPanel({ kind: 'fork', session }),
+              schedule: () => inChat(session, { schedule: true }),
+              stop: () => setPanel({ kind: 'stop', session }),
+              remove: () => setPanel({ kind: 'delete', session }),
+            })}
+            onRestart={session =>
+              void restart(session).catch(problem => showError('Could not restart the session', problem))
+            }
+            onConversations={session => setPanel({ kind: 'conversations', session })}
+            onCheck={session => void check(session)}
           />
         </>
       )}

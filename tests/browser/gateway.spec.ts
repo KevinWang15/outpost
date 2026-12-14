@@ -348,6 +348,22 @@ test('hosted pairing returns to the chosen workspace after sign-in and identifie
   await expect(review).not.toContainText(/local server|all indexed conversations on this server/i)
 })
 
+test('a transient status failure retries without repeating the pairing operation', async ({ page }) => {
+  await page.clock.install()
+  let offline = true
+  await page.route('**/api/gateway/connection', route => {
+    expect(route.request().method()).toBe('GET')
+    if (offline) return route.fulfill({ status: 503, json: { message: 'Status unavailable' } })
+    return route.fulfill({ json: { state: 'disconnected' } })
+  })
+  await page.goto('/gateway/connect')
+  await expect(page.getByText('Status unavailable')).toBeVisible()
+  offline = false
+  await page.clock.fastForward(5000)
+  await expect(page.getByLabel('Pairing token')).toBeVisible()
+  await expect(page.getByText('Status unavailable')).toHaveCount(0)
+})
+
 test('local pairing requires explicit review and can be cancelled or disconnected', async ({ page }) => {
   let active = false
   const token = 'test-pairing-token'

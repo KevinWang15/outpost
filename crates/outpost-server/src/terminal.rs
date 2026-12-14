@@ -292,31 +292,13 @@ impl TerminalBroker {
             return;
         }
         let grant = redeemed.grant;
-        let args = TerminalStreamArgs {
-            session: grant.session_id.clone(),
-            attachment,
-            start: query.start.as_deref() == Some("1"),
-            scrollback,
-        };
-        self.connect(socket, grant, args, redeemed.id, redeemed.kind == ConnectTokenKind::Resume)
-            .await;
-    }
-
-    async fn connect(
-        &self,
-        mut socket: WebSocket,
-        grant: TerminalGrant,
-        args: TerminalStreamArgs,
-        token_id: String,
-        resuming: bool,
-    ) {
         let user_conns = self
             .connections
             .iter()
             .filter(|e| e.value().grant.owner.user_id == grant.owner.user_id)
             .count();
         if user_conns >= MAX_CONNECTIONS_PER_USER {
-            let reason = if resuming {
+            let reason = if redeemed.kind == ConnectTokenKind::Resume {
                 CloseReason::Error
             } else {
                 CloseReason::Unavailable
@@ -326,12 +308,18 @@ impl TerminalBroker {
             return;
         }
 
+        let args = TerminalStreamArgs {
+            session: grant.session_id.clone(),
+            attachment,
+            start: query.start.as_deref() == Some("1"),
+            scrollback,
+        };
         let conn_id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (close_tx, mut close_rx) = mpsc::unbounded_channel::<(CloseReason, String)>();
         self.connections.insert(conn_id, ActiveConn { grant: grant.clone(), close_tx });
 
         let cancel = CancellationToken::new();
-        self.run_connection(socket, grant, token_id, args, &mut close_rx, cancel).await;
+        self.run_connection(socket, grant, redeemed.id, args, &mut close_rx, cancel).await;
 
         self.connections.remove(&conn_id);
     }
@@ -373,25 +361,23 @@ impl TerminalBroker {
             }
         };
 
+        let resume = self.tokens.resume(&token_id, &grant);
+        let hello = ServerMessage::Hello {
+            resume,
+            session: TerminalSessionMeta {
+                id: session.id.clone(),
+                name: session.name.clone(),
+                tool: session.tool,
+            },
+            target: TerminalTargetMeta {
+                id: ctx.target.id().to_owned(),
+                name: ctx.target.name().to_owned(),
+            },
+        };
+        if let Ok(txt) = serde_json::to_string(&hello)
+            && ws_tx.send(Message::Text(txt.into())).await.is_err()
         {
-            let resume = self.tokens.resume(&token_id, &grant);
-            let hello = ServerMessage::Hello {
-                resume,
-                session: TerminalSessionMeta {
-                    id: session.id.clone(),
-                    name: session.name.clone(),
-                    tool: session.tool,
-                },
-                target: TerminalTargetMeta {
-                    id: ctx.target.id().to_owned(),
-                    name: ctx.target.name().to_owned(),
-                },
-            };
-            if let Ok(txt) = serde_json::to_string(&hello)
-                && ws_tx.send(Message::Text(txt.into())).await.is_err()
-            {
-                return;
-            }
+            return;
         }
 
         let stream: MachineStream = match self

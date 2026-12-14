@@ -162,6 +162,31 @@ test('remote setup offers SSH with a bastion or one outbound install command wit
   await expect(command).not.toHaveText(first)
 })
 
+test('New session recovers after software status was temporarily unavailable', async ({ page, request }) => {
+  const created = await request.post('/api/targets', {
+    headers: { 'x-outpost-request': '1' },
+    data: { kind: 'local', name: 'Work PC' },
+  })
+  const target: Target = await created.json()
+  const base = '**/api/targets/' + target.id
+  let offline = true
+  await page.route(base + '/installations', route => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ json: { installations: [] } })
+  })
+  await page.route(base + '/software', route => {
+    expect(route.request().method()).toBe('GET')
+    if (offline) return route.fulfill({ status: 503, json: { message: 'Server offline' } })
+    return route.continue()
+  })
+  await page.goto('/?target=' + target.id)
+  const create = page.getByRole('button', { name: 'New session', exact: true }).first()
+  await expect(page.getByText('Server offline', { exact: true })).toBeVisible()
+  await expect(create).toBeDisabled()
+  offline = false
+  await expect(create).toBeEnabled()
+})
+
 test('Machines detects installed coding tools, offers auto-setup for unavailable ones, and stops offering creation when disconnected', async ({
   page,
   request,

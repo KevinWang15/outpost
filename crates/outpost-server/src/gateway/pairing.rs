@@ -1,8 +1,8 @@
 //! Pair the workspace that the user opened. The browser supplies neither an
 //! owner nor a destination URL. Only a POST body can carry a pairing token.
 use super::{
-    proxy, tls,
-    transport::{Connection, Connector, Destination, Preview, rejection},
+    Rejection, proxy, reject, tls,
+    transport::{Connection, ConnectionState, Connector, Destination, Preview, rejection},
 };
 use crate::{
     app::{AppState, WebState},
@@ -14,7 +14,7 @@ use axum::{
     Json, Router,
     extract::{FromRequestParts, State},
     http::{StatusCode, request::Parts},
-    response::{IntoResponse, Response},
+    response::Response,
     routing::{get, post},
 };
 use dashmap::DashMap;
@@ -33,9 +33,11 @@ struct Pairing {
 }
 
 #[derive(Default)]
-struct Slot {
-    active: Option<Active>,
-    pending: Option<Review>,
+enum Slot {
+    #[default]
+    Disconnected,
+    Pending(Review),
+    Active(Active),
 }
 
 struct Workspace {
@@ -78,7 +80,7 @@ struct Active {
     address: String,
     name: String,
     email: String,
-    state: watch::Receiver<&'static str>,
+    state: watch::Receiver<ConnectionState>,
     stop: CancellationToken,
 }
 
@@ -90,7 +92,7 @@ impl Pairing {
     fn start(&self, user_id: &str, binding: Binding) -> anyhow::Result<Active> {
         let Binding { workspace, revision, connection: c } = binding;
         anyhow::ensure!(workspace, "workspace access was not granted");
-        let (tx, state) = watch::channel("connecting");
+        let (tx, state) = watch::channel(ConnectionState::Connecting);
         let stop = self.app.shutdown.child_token();
         let active = Active {
             address: c.destination.address.clone(),
@@ -114,16 +116,19 @@ impl Pairing {
         tokio::spawn(async move {
             // Expire even idle WebSockets and downloads after a password change.
             let revoked = async {
-                while current() {
+                loop {
                     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    if !current() {
+                        break;
+                    }
                 }
-                tx.send_replace("revoked");
-                stop.cancel();
             };
             tokio::select! {
-                _ = connector.run(routes, stop.clone()) => {},
-                _ = revoked => {},
+                _ = stop.cancelled() => {},
+                _ = connector.run(routes) => {},
+                _ = revoked => { tx.send_replace(ConnectionState::Revoked); },
             }
+            stop.cancel();
         });
         Ok(active)
     }
@@ -143,7 +148,7 @@ impl Pairing {
             let restore = || self.start(user_id, serde_json::from_str(&data)?);
             match restore() {
                 Ok(active) => {
-                    let slot = Slot { active: Some(active), pending: None };
+                    let slot = Slot::Active(active);
                     self.workspaces.insert(user_id.to_owned(), Arc::new(Mutex::new(slot)));
                 }
                 Err(_) => tracing::warn!(
@@ -177,11 +182,11 @@ pub(super) fn router(state: &AppState, client: tls::Client) -> Router<WebState> 
 
 async fn status(workspace: Workspace) -> Json<serde_json::Value> {
     let slot = workspace.slot.lock().await;
-    Json(match slot.active.as_ref() {
-        Some(c) => {
+    Json(match &*slot {
+        Slot::Active(c) => {
             json!({"address":c.address, "name":c.name, "email":c.email, "state":*c.state.borrow()})
         }
-        None => json!({"state":"disconnected"}),
+        Slot::Disconnected | Slot::Pending(_) => json!({"state":"disconnected"}),
     })
 }
 
@@ -200,7 +205,12 @@ struct Confirm {
     name: String,
 }
 
-fn problem(err: anyhow::Error) -> Response {
+fn problem(err: anyhow::Error) -> Rejection {
+    if let Some(e) = err.downcast_ref::<ServerError>()
+        && e.status.is_client_error()
+    {
+        return reject(e.status, &e.message);
+    }
     let message = match rejection(&err) {
         Some(StatusCode::UPGRADE_REQUIRED) => "Update this Outpost server to join the Gateway.",
         Some(StatusCode::FORBIDDEN) => {
@@ -208,127 +218,103 @@ fn problem(err: anyhow::Error) -> Response {
         }
         _ => "Could not verify the Gateway. Check the token, network and Gateway address.",
     };
-    if let Some(e) = err.downcast_ref::<ServerError>() {
-        return e.clone().into_response_for_mode(outpost_protocol::target::DeploymentMode::Hosted);
-    }
-    super::error(StatusCode::BAD_REQUEST, message)
+    reject(StatusCode::BAD_REQUEST, message)
 }
 
 async fn preview(
     State(pairing): State<Arc<Pairing>>,
-    workspace: Workspace,
+    Workspace { owner, slot }: Workspace,
     Json(input): Json<Token>,
-) -> Response {
-    let result = async {
-        let owner = workspace.owner;
-        pairing.limits.consume(&owner.user_id, 20)?;
-        let (destination, token) = Destination::parse(&input.token)?;
-        let mut slot = workspace.slot.lock().await;
-        if slot.active.is_some() {
-            return Err(ServerError::conflict("Disconnect the current Gateway first.").into());
-        }
-        let info = destination.preview(&pairing.client, token).await?;
-        let id = uuid::Uuid::new_v4().to_string();
-        let response = Json(json!({"address":destination.address,"email":info.email,
-            "notice":info.notice,"reviewId":id}));
-        slot.pending = Some(Review {
-            id,
-            login_id: owner.login_id,
-            destination,
-            token: token.to_owned(),
-            preview: info,
-        });
-        Ok::<_, anyhow::Error>(response)
+) -> Result<Json<serde_json::Value>, Rejection> {
+    pairing.limits.consume(&owner.user_id, 20).map_err(|e| reject(e.status, &e.message))?;
+    let (destination, token) = Destination::parse(&input.token).map_err(problem)?;
+    let mut slot = slot.lock().await;
+    if matches!(*slot, Slot::Active(_)) {
+        return Err(reject(StatusCode::CONFLICT, "Disconnect the current Gateway first."));
     }
-    .await;
-    match result {
-        Ok(body) => body.into_response(),
-        Err(e) => problem(e),
-    }
+    let preview = destination.preview(&pairing.client, token).await.map_err(problem)?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let response = Json(json!({
+        "address": destination.address, "email": preview.email,
+        "notice": preview.notice, "reviewId": id
+    }));
+    *slot = Slot::Pending(Review {
+        id,
+        login_id: owner.login_id,
+        destination,
+        token: token.to_owned(),
+        preview,
+    });
+    Ok(response)
 }
 
 async fn connect(
     State(pairing): State<Arc<Pairing>>,
-    workspace: Workspace,
+    Workspace { owner, slot }: Workspace,
     Json(input): Json<Confirm>,
-) -> Response {
+) -> Result<StatusCode, Rejection> {
     // Never promote an earlier read or attachment grant to full workspace access.
     if !input.workspace {
-        return super::error(
+        return Err(reject(
             StatusCode::BAD_REQUEST,
             "Pairing grants full workspace access. Reload the page and review the connection again.",
-        );
-    }
-    let mut slot = workspace.slot.lock().await;
-    let owner = workspace.owner;
-    if slot.active.is_some() {
-        return super::error(StatusCode::CONFLICT, "Disconnect the current Gateway first.");
+        ));
     }
     let name = input.name.trim().to_owned();
     if !is_valid_name(&name) {
-        return super::error(
-            StatusCode::BAD_REQUEST,
-            "Enter a server name of up to 80 characters.",
-        );
+        return Err(reject(StatusCode::BAD_REQUEST, "Enter a server name of up to 80 characters."));
     }
-    let review = slot.pending.take_if(|r| r.id == input.review_id && r.login_id == owner.login_id);
-    let Some(review) = review else {
-        return super::error(
-            StatusCode::CONFLICT,
-            "This review is no longer current. Paste the token again.",
-        );
-    };
-    let result = async {
-        let account = pairing
-            .app
-            .deployment
-            .account(&owner.user_id)
-            .ok_or_else(|| ServerError::unauthorized("Sign in again."))?;
-        let connection = review
-            .destination
-            .register(&pairing.client, &review.token, &review.preview, name)
-            .await?;
-        if !pairing.app.deployment.active_web_owner(&owner) {
-            return Err(ServerError::unauthorized("Sign in again.").into());
+    let mut slot = slot.lock().await;
+    // A stale tab cannot consume another login's review or replace an active connection.
+    let review = match std::mem::take(&mut *slot) {
+        Slot::Pending(r) if r.id == input.review_id && r.login_id == owner.login_id => r,
+        other => {
+            *slot = other;
+            return Err(reject(
+                StatusCode::CONFLICT,
+                "This review is no longer current. Paste the token again.",
+            ));
         }
-        let binding = Binding { workspace: true, revision: account.revision, connection };
-        pairing
-            .app
-            .deployment
-            .db
-            .set_setting(key(&owner.user_id), serde_json::to_string(&binding)?)
-            .await?;
-        slot.active = Some(pairing.start(&owner.user_id, binding)?);
-        Ok::<_, anyhow::Error>(())
+    };
+    let deployment = &pairing.app.deployment;
+    let expired = || reject(StatusCode::UNAUTHORIZED, "Sign in again.");
+    let account = deployment.account(&owner.user_id).ok_or_else(expired)?;
+    let connection = review
+        .destination
+        .register(&pairing.client, &review.token, &review.preview, name)
+        .await
+        .map_err(problem)?;
+    if !deployment.active_web_owner(&owner) {
+        return Err(expired());
     }
-    .await;
-    match result {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(e) => problem(e),
-    }
+    let binding = Binding { workspace: true, revision: account.revision, connection };
+    let failed = || {
+        reject(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Could not save this connection. Remove the server on the Gateway and pair again.",
+        )
+    };
+    let data = serde_json::to_string(&binding).map_err(|_| failed())?;
+    deployment.db.set_setting(key(&owner.user_id), data).await.map_err(|_| failed())?;
+    *slot = Slot::Active(pairing.start(&owner.user_id, binding).map_err(|_| failed())?);
+    Ok(StatusCode::NO_CONTENT)
 }
 
-async fn disconnect(State(pairing): State<Arc<Pairing>>, workspace: Workspace) -> Response {
-    let mut slot = workspace.slot.lock().await;
-    slot.pending.take();
-    if let Some(c) = slot.active.take() {
+async fn disconnect(
+    State(pairing): State<Arc<Pairing>>,
+    Workspace { owner, slot }: Workspace,
+) -> Result<StatusCode, Rejection> {
+    let mut slot = slot.lock().await;
+    if let Slot::Active(c) = std::mem::take(&mut *slot) {
         c.stop.cancel();
     }
-    let key = key(&workspace.owner.user_id);
-    match pairing
-        .app
-        .deployment
-        .db
-        .write(move |db| {
-            db.execute("DELETE FROM settings WHERE key=?1", [key])?;
-            Ok(())
-        })
-        .await
-    {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(_) => super::error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Could not erase the connection. Remove this server on the Gateway before restarting.",
-        ),
-    }
+    let key = key(&owner.user_id);
+    pairing.app.deployment.db.write(move |db| {
+        db.execute("DELETE FROM settings WHERE key=?1", [key])?;
+        Ok(())
+    }).await.map_err(|_| reject(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Could not erase the connection. Remove this server on the Gateway before restarting.",
+    ))?;
+    Ok(StatusCode::NO_CONTENT)
 }

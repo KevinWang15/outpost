@@ -1,7 +1,7 @@
 //! HTTP and WebSocket admission for the selected workspace. The tunnel has
 //! exactly one destination, the in-process workspace router on the paired server.
 use super::{
-    Service,
+    Rejection, Service,
     audit::Event,
     policy::{Link, REVISION_HEADER, SERVER_HEADER, VERSION_HEADER, single},
     transport::READY,
@@ -9,7 +9,7 @@ use super::{
 use crate::{
     app::AppState,
     auth::Owner,
-    routes::{FILE_VIEW, ResultCount, workspace_router},
+    routes::{BODY_LIMIT, FILE_VIEW, ResultCount, workspace_router},
 };
 use axum::{
     Router,
@@ -22,10 +22,11 @@ use axum::{
 };
 use futures_util::{StreamExt, stream};
 use hyper::body::Body as _;
-use outpost_protocol::{target::DeploymentMode, validate::is_uuid_lower};
+use outpost_protocol::validate::is_uuid_lower;
 use std::{future::Future, io, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
+const RESULTS: &str = "x-outpost-results";
 const LOGIN: &str = "x-outpost-login-id";
 
 pub(super) fn workstation(
@@ -37,7 +38,7 @@ pub(super) fn workstation(
     let user = user.to_owned();
     let server = server.to_owned();
     workspace_router()
-        .layer(DefaultBodyLimit::max(128 * 1024))
+        .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .route_layer(middleware::from_fn(move |mut req: Request, next: Next| {
             let user_id = user.clone();
             let server = server.clone();
@@ -53,7 +54,7 @@ pub(super) fn workstation(
                 req.extensions_mut().insert(owner);
                 let mut response = next.run(req).await;
                 if let Some(ResultCount(n)) = response.extensions_mut().remove() {
-                    response.headers_mut().insert("x-outpost-results", n.into());
+                    response.headers_mut().insert(RESULTS, n.into());
                 }
                 response
             }
@@ -65,7 +66,7 @@ pub(super) fn workstation(
 pub(super) struct Access {
     pub link: Arc<Link>,
     pub event: Event,
-    pub uri: String,
+    uri: String,
 }
 
 fn length(headers: &HeaderMap) -> usize {
@@ -78,14 +79,13 @@ fn length(headers: &HeaderMap) -> usize {
 impl Service {
     // Fetch can set headers. WebSocket, EventSource, iframe and download links
     // carry the same non-secret selection as a final query parameter instead.
-    #[allow(clippy::result_large_err)]
     pub(super) fn access(
         &self,
         owner: Owner,
         headers: &HeaderMap,
         uri: &Uri,
         operation: String,
-    ) -> Result<Access, Response> {
+    ) -> Result<Access, Rejection> {
         let mut path = uri.path_and_query().expect("workspace path").as_str();
         let (server, version, revision) = if headers.contains_key(SERVER_HEADER) {
             (
@@ -111,16 +111,17 @@ impl Service {
         Ok(Access { link, event, uri: format!("https://workstation{path}") })
     }
 
-    pub(super) async fn expired(&self, link: &Link, owner: &Owner) {
-        tokio::select! {
-            _ = self.audit.failed.cancelled() => (),
-            _ = link.closed.cancelled() => (),
-            _ = self.shutdown.cancelled() => (),
-            _ = async {
-                while self.web.deployment.active_web_owner(owner) {
-                    tokio::time::sleep(Duration::from_secs(2)).await;
-                }
-            } => (),
+    pub(super) async fn expired(&self, access: &Access) -> Rejection {
+        loop {
+            if let Err(reason) = self.check_access(Some(&access.link), &access.event.owner) {
+                return reason;
+            }
+            tokio::select! {
+                _ = self.audit.failed.cancelled() => (),
+                _ = access.link.closed.cancelled() => (),
+                _ = self.shutdown.cancelled() => (),
+                _ = tokio::time::sleep(Duration::from_secs(2)) => (),
+            }
         }
     }
 }
@@ -136,26 +137,19 @@ pub(super) async fn forward(
     owner: Owner,
     path: MatchedPath,
     req: Request,
-) -> Response {
+) -> Result<Response, Rejection> {
     if !matches!(
         *req.method(),
         Method::GET | Method::POST | Method::PUT | Method::DELETE | Method::PATCH | Method::HEAD
     ) {
-        return StatusCode::METHOD_NOT_ALLOWED.into_response();
+        return Err(super::reject(StatusCode::METHOD_NOT_ALLOWED, "Unsupported workspace method."));
     }
     let template = path.as_str();
     let operation = format!("{} {template}", req.method());
-    let mut access = match s.access(owner, req.headers(), req.uri(), operation) {
-        Ok(access) => access,
-        Err(e) => return e,
-    };
-    let permit = match s.requests.acquire(&access.event.owner.user_id) {
-        Ok(p) => p,
-        Err(e) => return e.into_response_for_mode(DeploymentMode::Hosted),
-    };
-    if let Some(e) = s.barrier(Some(&access.link), &access.event).await {
-        return e;
-    }
+    let mut access = s.access(owner, req.headers(), req.uri(), operation)?;
+    let permit = s.request_permit(&access.event.owner)?;
+    s.barrier(Some(&access.link), &access.event).await?;
+
     // Build a new request instead of forwarding browser credentials, proxy
     // headers, hop-by-hop options or a user-supplied authority.
     let mut request = access.request(req.method().clone());
@@ -181,35 +175,32 @@ pub(super) async fn forward(
         Ok::<_, anyhow::Error>(sender.send_request(request).await?)
     };
     // Do not put a wall-clock limit on a streaming upload or download.
-    let mut response = tokio::select! {
+    let result = tokio::select! {
         biased;
-        _ = s.expired(&access.link, &access.event.owner) => {
-            return if s.audit.failed.is_cancelled() { super::unavailable() }
-            else if access.link.closed.is_cancelled() || s.shutdown.is_cancelled() { super::offline() }
-            else { super::error(StatusCode::UNAUTHORIZED, "Sign in to continue.") }
-        },
-        result = send => match result {
-            Ok(reply) => {
-                access.event.results = single(reply.headers(), "x-outpost-results").and_then(|s| s.parse::<u32>().ok()).map(|n| n as usize);
-                response_for_browser(template, reply)
-            },
-            Err(_) => super::error(StatusCode::BAD_GATEWAY, "The server could not complete this request."),
+        error = s.expired(&access) => return Err(error),
+        result = send => result,
+    };
+    let response = match result {
+        Ok(reply) => {
+            access.event.results = single(reply.headers(), RESULTS)
+                .and_then(|s| s.parse::<u32>().ok())
+                .map(|n| n as usize);
+            response_for_browser(template, reply)
         }
+        Err(_) => bad_gateway(),
     };
     access.event.bytes = length(response.headers());
     access.event.status = Some(response.status().as_u16());
-    if let Some(e) = s.barrier(Some(&access.link), &access.event).await {
-        return e;
-    }
+    s.barrier(Some(&access.link), &access.event).await?;
 
-    // Keep the concurrency permit and revocation checks until the last byte.
-    // A cancellation is an error, never a clean EOF on an incomplete download.
-    let body = std::mem::take(response.body_mut());
-    *response.body_mut() = guarded(body, async move {
-        let _permit = permit;
-        s.expired(&access.link, &access.event.owner).await;
-    });
-    response
+    // Keep the permit and revocation checks until the last byte. A cancelled
+    // transfer must fail instead of returning a clean EOF.
+    Ok(response.map(|body| {
+        guarded(body, async move {
+            let _permit = permit;
+            let _ = s.expired(&access).await;
+        })
+    }))
 }
 
 fn guarded(body: Body, expired: impl Future<Output = ()> + Send + 'static) -> Body {
@@ -226,16 +217,18 @@ fn guarded(body: Body, expired: impl Future<Output = ()> + Send + 'static) -> Bo
     }))
 }
 
+fn bad_gateway() -> Response {
+    super::reject(StatusCode::BAD_GATEWAY, "The selected server could not complete this request.")
+        .into_response()
+}
+
 // The paired server supplies data under a shared origin. It cannot set cookies,
 // redirect the browser or choose the security policy of a document.
 fn response_for_browser(template: &str, reply: hyper::Response<hyper::body::Incoming>) -> Response {
     let (parts, body) = reply.into_parts();
     let h = &parts.headers;
     if parts.status.is_server_error() || parts.status.is_redirection() {
-        return super::error(
-            StatusCode::BAD_GATEWAY,
-            "The selected server could not complete this request.",
-        );
+        return bad_gateway();
     }
     let mut result = Response::builder().status(parts.status);
     let mime = single(h, "content-type").unwrap_or_default().split(';').next().unwrap_or("").trim();

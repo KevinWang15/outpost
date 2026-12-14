@@ -9,8 +9,9 @@ use rusqlite::{Connection, OpenFlags, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 pub(super) use socket::SocketAudit;
+#[cfg(any(unix, test))]
+use std::fs;
 use std::{
-    fs,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -134,27 +135,8 @@ impl Journal {
         let conn = &journal.conn;
         let mode: String = conn.query_row("PRAGMA journal_mode = DELETE", [], |r| r.get(0))?;
         ensure!(mode == "delete", "audit database requires a rollback journal");
-        conn.execute_batch(
-            "
-            PRAGMA synchronous = EXTRA;
-            CREATE TABLE IF NOT EXISTS gateway_events (
-                seq INTEGER PRIMARY KEY, at_ms INTEGER NOT NULL, id TEXT NOT NULL,
-                account TEXT NOT NULL, login TEXT NOT NULL, workstation TEXT NOT NULL,
-                revision TEXT NOT NULL, operation TEXT NOT NULL, bytes INTEGER NOT NULL,
-                status INTEGER, results INTEGER, notice_sha256 TEXT
-            );",
-        )?;
-        if !conn.column_exists(None, "gateway_events", "notice_sha256")? {
-            conn.execute_batch("ALTER TABLE gateway_events ADD COLUMN notice_sha256 TEXT")?;
-        }
-        conn.execute_batch(recording::SCHEMA)?;
-        for column in ["frame_count", "display_bytes"] {
-            if !conn.column_exists(None, "gateway_recordings", column)? {
-                conn.execute_batch(&format!(
-                    "ALTER TABLE gateway_recordings ADD COLUMN {column} INTEGER"
-                ))?;
-            }
-        }
+        conn.execute_batch("PRAGMA synchronous = EXTRA;")?;
+        conn.execute_batch(include_str!("audit/schema.sql"))?;
         conn.execute_batch(&format!(
             "CREATE INDEX IF NOT EXISTS gateway_terminal_starts
             ON gateway_events(seq) WHERE {}",
@@ -279,22 +261,12 @@ pub(super) fn read_page(
     let journal = Journal::open(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let conn = &journal.conn;
     let order = if after.is_some() { "ASC" } else { "DESC" };
-    // Older archives can be inspected without upgrading them.
-    let notice = if conn.column_exists(None, "gateway_events", "notice_sha256")? {
-        "notice_sha256"
-    } else {
-        "NULL"
-    };
     let filter = if recordings { recording::STARTS } else { "1" };
-    let (join, fields) = if conn.table_exists(None, "gateway_recordings")? {
-        ("LEFT JOIN gateway_recordings r ON r.id=e.id", "r.target,r.session,r.reason,r.duration_us")
-    } else {
-        ("", "NULL,NULL,NULL,NULL")
-    };
     let mut query = conn.prepare(&format!(
         "SELECT seq, at_ms, e.id, account, login, workstation, revision, operation, bytes,
-                status, results, {notice}, {fields}
-         FROM gateway_events e {join} WHERE seq > ?1 AND seq <= ?2 AND {filter} ORDER BY seq {order} LIMIT ?3"
+                status, results, notice_sha256, r.target, r.session, r.reason, r.duration_us
+         FROM gateway_events e LEFT JOIN gateway_recordings r ON r.id=e.id
+         WHERE seq > ?1 AND seq <= ?2 AND {filter} ORDER BY seq {order} LIMIT ?3"
     ))?;
     let mut rows = query.query(params![
         after.unwrap_or(0),
@@ -354,6 +326,9 @@ impl Audit {
     /// The only successful receipt in required mode is a committed transaction.
     /// A request with no matching outcome represents interrupted or uncertain work.
     pub async fn commit(&self, event: &Event) -> Result<()> {
+        if self.writer.is_none() {
+            return Ok(());
+        }
         let event = event.clone();
         self.write(move |tx| event.append(tx)).await
     }
@@ -362,9 +337,7 @@ impl Audit {
         &self,
         append: impl FnOnce(&rusqlite::Transaction) -> Result<()> + Send + 'static,
     ) -> Result<()> {
-        let Some(writer) = &self.writer else {
-            return Ok(());
-        };
+        let writer = self.writer.as_ref().context("recording requires an audit journal")?;
         let write = async {
             let mut journal = writer.clone().lock_owned().await;
             ensure!(!self.failed.is_cancelled(), "audit store unavailable");
@@ -421,17 +394,7 @@ mod tests {
     }
 
     fn request() -> Event {
-        Event {
-            id: Uuid::new_v4(),
-            owner: Owner::local(),
-            revision: Uuid::new_v4(),
-            workstation: "pc".into(),
-            operation: "/api/targets".into(),
-            bytes: 0,
-            status: None,
-            results: None,
-            notice_sha256: None,
-        }
+        Event::request(Owner::local(), "pc".into(), Uuid::new_v4(), "GET /api/targets".into(), 0)
     }
 
     #[tokio::test]

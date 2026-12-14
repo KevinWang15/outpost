@@ -8,7 +8,6 @@ import { imageProblem } from '../images'
 import type { SessionActivity } from '../activity'
 import type { TerminalRendering } from './rendering'
 import type { TerminalState } from './connection'
-import { TerminalHeartbeat } from './heartbeat'
 
 interface Handlers {
   state(state: TerminalState): void
@@ -82,12 +81,8 @@ export class TerminalSocket {
   private lastInputAt = 0
   private active = false
   private drafting = false
-  private heartbeat = new TerminalHeartbeat(
-    id => this.send({ type: 'ping', id }),
-    () => {
-      if (this.socket) this.unresponsive(this.socket)
-    },
-  )
+  private heartbeat: ReturnType<typeof setTimeout> | undefined
+  private probe: { id: string; deadline: number } | null = null
   private cleanup: (() => void) | null = null
   private upload: AbortController | null = null
   private pending = new Map<
@@ -205,7 +200,7 @@ export class TerminalSocket {
             this.send({ type: 'scrollback', lines: this.scrollback })
           this.readyAt = Date.now()
           clearTimeout(attachTimer)
-          this.heartbeat.start()
+          this.scheduleProbe()
           this.handlers.state({ kind: 'connected' })
           const size = this.size()
           if (size) this.resize(size.cols, size.rows)
@@ -217,8 +212,11 @@ export class TerminalSocket {
       } else if (message.type === 'deliveries') {
         this.handlers.deliveries(message.waiting, message.reason ?? null)
       } else if (message.type === 'result') {
-        if (this.heartbeat.accept(message.id, message.ok)) {
-          if (message.ok && Date.now() - this.readyAt >= terminalConnectionPolicy.stableMs) this.attempts = 0
+        if (message.id === this.probe?.id) {
+          if (!message.ok) return this.unresponsive(socket)
+          this.probe = null
+          if (Date.now() - this.readyAt >= terminalConnectionPolicy.stableMs) this.attempts = 0
+          this.scheduleProbe()
           return
         }
         this.pending.get(message.id)?.resolve(message)
@@ -272,7 +270,8 @@ export class TerminalSocket {
     )
     this.cleanup?.()
     this.cleanup = null
-    this.heartbeat.stop()
+    clearTimeout(this.heartbeat)
+    this.heartbeat = undefined
     clearTimeout(this.inputTimer)
     this.inputTimer = undefined
     this.inputQueue = []
@@ -282,6 +281,7 @@ export class TerminalSocket {
     this.resizeTimer = undefined
     this.pendingResize = null
     this.lastResizeAt = 0
+    this.probe = null
     const socket = this.socket
     this.socket = null
     this.ready = false
@@ -328,7 +328,7 @@ export class TerminalSocket {
       }
       return
     }
-    this.heartbeat.wake()
+    this.check(terminalConnectionPolicy.wakeProbeMs)
   }
 
   networkChanged(online: boolean) {
@@ -347,6 +347,27 @@ export class TerminalSocket {
           message: 'Waiting for a network connection…',
         })
     }
+  }
+
+  private scheduleProbe() {
+    clearTimeout(this.heartbeat)
+    this.heartbeat = setTimeout(
+      () => this.check(terminalConnectionPolicy.probeMs),
+      terminalConnectionPolicy.heartbeatMs,
+    )
+  }
+
+  private check(timeout: number) {
+    const socket = this.socket
+    if (!socket || !this.connected) return
+    clearTimeout(this.heartbeat)
+    // Waking can shorten a pending probe, but never extend its deadline or send a second ping.
+    const deadline = Math.min(this.probe?.deadline ?? Infinity, Date.now() + timeout)
+    const id = this.probe?.id ?? crypto.randomUUID()
+    const sending = !this.probe
+    this.probe = { id, deadline }
+    this.heartbeat = setTimeout(() => this.unresponsive(socket), Math.max(0, deadline - Date.now()))
+    if (sending) this.send({ type: 'ping', id })
   }
 
   private unresponsive(socket: WebSocket) {

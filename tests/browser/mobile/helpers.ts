@@ -91,6 +91,11 @@ export async function fitsScreen(page: Page) {
     expect(bounds.y, selector).toBeGreaterThanOrEqual(screen.top - 1)
     expect(bounds.y + bounds.height, selector).toBeLessThanOrEqual(screen.top + screen.height + 1)
   }
+  const title = await page.locator('.terminal-title').boundingBox()
+  const actions = await page.locator('.terminal-actions').boundingBox()
+  if (title && actions) {
+    expect(title.y + title.height <= actions.y || title.x + title.width <= actions.x).toBe(true)
+  }
   for (const button of await page.locator('.terminal-actions button:visible').all()) {
     const bounds = (await button.boundingBox())!
     expect(bounds.x).toBeGreaterThanOrEqual(0)

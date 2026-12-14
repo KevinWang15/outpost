@@ -31,7 +31,7 @@ npx playwright test tests/browser/gateway.spec.ts tests/browser/gateway-admin.sp
 | [Grant scope](../crates/outpost-server/src/signed.rs) | Rejection on another login, pairing or direct route preserves the legitimate single-use launch. Resumes stay scoped to the original login. |
 | [Recording](../crates/outpost-server/src/gateway/audit.rs) | Hold independent SQLite writes before dispatch, response release, terminal attachment, display and input. Inject a failed frame insert. Check committed sequence, byte counts, cancellation and rollback. |
 | [Admin console](../tests/browser/gateway-admin.spec.ts) | Check token login, paging, filtering, policy changes and restart banner. Find a recording behind a full page of unrelated events. Replay split escape sequences and Chinese text. Seek, rewind and close. Detect a missing tail. Lock the UI and check browser storage. |
-| [Journal reader](../crates/outpost-server/tests/gateway_audit.rs) | Page through an older archive with gaps and an interrupted request. Preserve the original file byte for byte. |
+| [Journal reader](../crates/outpost-server/tests/gateway_audit.rs) | Page through a journal with gaps and an interrupted request. Preserve the original file byte for byte. |
 
 ## Manual verification before rollout
 

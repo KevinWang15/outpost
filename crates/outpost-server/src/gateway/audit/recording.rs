@@ -9,19 +9,9 @@ use serde_json::{Value, json};
 use std::{path::Path, time::Instant};
 use uuid::Uuid;
 
+// The 1.1.0 journal used a separate path for remote terminal attachments.
 pub(super) const STARTS: &str =
     "operation IN ('/api/terminal','/api/gateway/terminal') AND status IS NULL";
-
-pub(super) const SCHEMA: &str = "
-    CREATE TABLE IF NOT EXISTS gateway_recordings (
-        id TEXT PRIMARY KEY, target TEXT NOT NULL, session TEXT NOT NULL,
-        duration_us INTEGER, reason TEXT, frame_count INTEGER, display_bytes INTEGER
-    ) WITHOUT ROWID;
-    CREATE TABLE IF NOT EXISTS gateway_frames (
-        recording TEXT NOT NULL, seq INTEGER NOT NULL, elapsed_us INTEGER NOT NULL,
-        kind TEXT NOT NULL, bytes INTEGER NOT NULL, data BLOB,
-        PRIMARY KEY(recording,seq)
-    ) WITHOUT ROWID;";
 
 pub(in crate::gateway) enum Frame {
     Output(Bytes),
@@ -142,26 +132,28 @@ pub(in crate::gateway) fn read_recording(
 ) -> Result<Option<Value>> {
     let mut journal = Journal::open(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let db = journal.conn.transaction()?;
-    if !db.table_exists(None, "gateway_recordings")? {
-        return Ok(None);
-    }
     let id = id.to_string();
-    let Some(mut result) = db.query_row(
-        "SELECT target,session,duration_us,reason FROM gateway_recordings WHERE id=?1", [&id],
-        |row| Ok(json!({"id":id,"targetId":row.get::<_,String>(0)?,"sessionId":row.get::<_,String>(1)?,
-            "durationUs":row.get::<_,Option<u64>>(2)?,"reason":row.get::<_,Option<String>>(3)?}))
-    ).optional()? else {return Ok(None)};
-    // Old read-only archives predate the counters. Never invent a verified
-    // total from the remaining frames of a legacy recording.
-    if overview && after == 0 && db.column_exists(None, "gateway_recordings", "frame_count")? {
-        let (frames, bytes) = db.query_row(
-            "SELECT frame_count,display_bytes FROM gateway_recordings WHERE id=?1",
+    let Some(mut result) = db
+        .query_row(
+            "SELECT target, session, duration_us, reason, frame_count, display_bytes
+             FROM gateway_recordings WHERE id=?1",
             [&id],
-            |r| Ok((r.get::<_, Option<u64>>(0)?, r.get::<_, Option<u64>>(1)?)),
-        )?;
-        result["frameCount"] = json!(frames);
-        result["displayBytes"] = json!(bytes);
-    }
+            |row| {
+                Ok(json!({
+                    "id": id,
+                    "targetId": row.get::<_, String>(0)?,
+                    "sessionId": row.get::<_, String>(1)?,
+                    "durationUs": row.get::<_, Option<u64>>(2)?,
+                    "reason": row.get::<_, Option<String>>(3)?,
+                    "frameCount": row.get::<_, u64>(4)?,
+                    "displayBytes": row.get::<_, u64>(5)?,
+                }))
+            },
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
     // Snapshot the upper bound for the reviewer. Iterate the activity index
     // separately from the payload so even a long replay uses bounded memory.
     let (last, elapsed) = db

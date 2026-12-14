@@ -194,7 +194,7 @@ function Conversation({
   hit: Hit
   pattern: RegExp
   onBack: () => void
-  onOpenChat?: () => void
+  onOpenChat: () => void
   onMatches?: () => void
 }) {
   const [request, setRequest] = useState({ cursor: hit.cursor, direction: 'around' })
@@ -212,7 +212,7 @@ function Conversation({
         <div className="history-line">
           <ToolIcon tool={hit.tool} />
           <h3 title={hit.title}>{hit.title || hit.nativeSessionId}</h3>
-          {hit.outpostSessionId && onOpenChat && (
+          {hit.outpostSessionId && (
             <Link className="link" href={chatHref(hit.machine.id, hit.outpostSessionId)} onClick={onOpenChat}>
               Open in Chat
               <ArrowUpRight size={14} />
@@ -283,7 +283,7 @@ function Conversation({
   )
 }
 
-function Results({ query, onOpenChat }: { query: Query; onOpenChat?: () => void }) {
+function Results({ query, onOpenChat }: { query: Query; onOpenChat: () => void }) {
   const [scope, setScope] = useState<Hit>()
   const [selected, setSelected] = useState<number | null>(null)
   const [compact, setCompact] = useState(() => window.matchMedia('(max-width: 740px)').matches)
@@ -437,7 +437,7 @@ function Results({ query, onOpenChat }: { query: Query; onOpenChat?: () => void 
   )
 }
 
-export default function HistorySearch({ onOpenChat }: { onOpenChat?: () => void }) {
+export default function HistorySearch({ onOpenChat }: { onOpenChat: () => void }) {
   const { status } = useWorkspaceHistory()
   const [text, setText] = useState('')
   const [filters, setFilters] = useState<Filters>({ mode: 'mixed', sort: 'relevance' })

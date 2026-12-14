@@ -1,7 +1,7 @@
 //! WSS establishes the outbound connection. Inside that connection HTTP/2
 //! roles reverse. The Gateway initiates independently flow-controlled streams.
 use super::{
-    policy::{Link, Policy, SERVER_HEADER, Status, VERSION_HEADER, single, version},
+    policy::{Link, Policy, SERVER_HEADER, VERSION_HEADER, single, version},
     tls,
 };
 use crate::db::{random_token_b64url, sha256_b64url};
@@ -162,11 +162,11 @@ impl Listener {
             }
         };
         drop(permit);
-        let link = Arc::new(Link { version: release, sender, closed: stop });
+        let link = Arc::new(Link { sender, closed: stop });
         if !ws.attach(link.clone()) {
             return;
         }
-        tracing::info!(workstation = %ws.id, version = %link.version, "Gateway connected");
+        tracing::info!(workstation = %ws.id, version = %release, "Gateway connected");
         tokio::select! {
             _ = &mut connection => {},
             _ = link.closed.cancelled() => {},
@@ -230,10 +230,7 @@ impl Listener {
                     if !self.policy.admits(&observed) {
                         tracing::warn!(workstation = %ws.id, version = %observed,
                             minimum = ?self.policy.minimum, "Gateway requires a newer personal server");
-                        let mut state = ws.state.lock();
-                        if !matches!(state.status, Status::Connected(_)) {
-                            state.status = Status::Outdated(observed);
-                        }
+                        ws.outdated(observed);
                         return Err(reject(StatusCode::UPGRADE_REQUIRED));
                     }
                     admission = Some(Admission::Tunnel(ws, observed));
@@ -451,10 +448,20 @@ pub(super) struct Connection {
     pub secret: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum ConnectionState {
+    Connecting,
+    Connected,
+    Reconnecting,
+    Outdated,
+    Revoked,
+}
+
 pub(super) struct Connector {
     connection: Connection,
     tls: tls::Client,
-    state: watch::Sender<&'static str>,
+    state: watch::Sender<ConnectionState>,
 }
 
 pub(super) fn rejection(error: &anyhow::Error) -> Option<StatusCode> {
@@ -468,7 +475,7 @@ impl Connector {
     pub fn new(
         connection: Connection,
         tls: tls::Client,
-        state: watch::Sender<&'static str>,
+        state: watch::Sender<ConnectionState>,
     ) -> Result<Self> {
         connection.destination.endpoint()?;
         ensure!(
@@ -478,30 +485,25 @@ impl Connector {
         Ok(Self { connection, tls, state })
     }
 
-    pub async fn run(self, router: Router, shutdown: CancellationToken) {
+    pub async fn run(self, router: Router) {
         let mut delay = 1;
         loop {
             let start = Instant::now();
-            tokio::select! {
-                _ = shutdown.cancelled() => return,
-                result = self.connect(router.clone(), WORKSPACE_VERSION) => {
-                    let status = match result.as_ref().err().and_then(rejection) {
-                        Some(StatusCode::UPGRADE_REQUIRED) => "outdated",
-                        Some(StatusCode::FORBIDDEN) => "revoked",
-                        _ => "reconnecting",
-                    };
-                    self.state.send_replace(status);
-                    if status != "reconnecting" { return; }
-                }
+            let result = self.connect(router.clone(), WORKSPACE_VERSION).await;
+            let status = match result.as_ref().err().and_then(rejection) {
+                Some(StatusCode::UPGRADE_REQUIRED) => ConnectionState::Outdated,
+                Some(StatusCode::FORBIDDEN) => ConnectionState::Revoked,
+                _ => ConnectionState::Reconnecting,
+            };
+            self.state.send_replace(status);
+            if status != ConnectionState::Reconnecting {
+                return;
             }
             if start.elapsed() > Duration::from_secs(60) {
                 delay = 1;
             }
             let jitter = getrandom::u32().unwrap_or_default() % 1000;
-            tokio::select! {
-                _ = shutdown.cancelled() => return,
-                _ = tokio::time::sleep(Duration::from_millis(delay * 1000 + jitter as u64)) => {}
-            }
+            tokio::time::sleep(Duration::from_millis(delay * 1000 + jitter as u64)).await;
             delay = (delay * 2).min(60);
         }
     }
@@ -516,7 +518,7 @@ impl Connector {
         let mut online = state.subscribe();
         let service = hyper::service::service_fn(move |req: Request<hyper::body::Incoming>| {
             if req.uri().path() == READY {
-                state.send_replace("connected");
+                state.send_replace(ConnectionState::Connected);
             }
             router.clone().call(req.map(Body::new))
         });
@@ -534,9 +536,12 @@ impl Connector {
         let deadline = async {
             // HTTP/2 heartbeats start after the connection preface.
             let ready_by = expiry.min(Instant::now() + HANDSHAKE);
-            tokio::time::timeout_at(ready_by, online.wait_for(|s| *s == "connected"))
-                .await
-                .context("missing Gateway readiness probe")??;
+            tokio::time::timeout_at(
+                ready_by,
+                online.wait_for(|s| *s == ConnectionState::Connected),
+            )
+            .await
+            .context("missing Gateway readiness probe")??;
             sleep_until(expiry).await;
             bail!("certificate expired")
         };

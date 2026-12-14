@@ -86,6 +86,34 @@ pub(super) fn routes() -> super::Routes {
     ]
 }
 
+async fn list_sessions(
+    State(state): State<AppState>,
+    owner: Owner,
+    Path(target_id): Path<String>,
+) -> Response {
+    let result = async {
+        let ctx = state.resolve(&owner, &target_id).await?;
+        let (mut sessions, counts) = tokio::try_join!(
+            state.sessions.list(&ctx, None),
+            state.deployment.db.pending_prompt_counts(
+                ctx.owner.user_id.clone(),
+                Some(ctx.target.id().to_owned()),
+            ),
+        )?;
+        for session in &mut sessions {
+            if let Some(&count) = counts.get(&(ctx.target.id().to_owned(), session.id.clone())) {
+                session.pending_prompts = count;
+            }
+        }
+        Ok((
+            axum::Extension(super::ResultCount(sessions.len())),
+            Json(json!({ "sessions": sessions })),
+        ))
+    }
+    .await;
+    respond(&state, result)
+}
+
 async fn create_session_route(
     State(state): State<AppState>,
     owner: Owner,
@@ -833,36 +861,7 @@ async fn terminal_ws(
     ws: WebSocketUpgrade,
 ) -> Response {
     let broker = state.broker.clone();
-    ws.max_message_size(512 * 1024)
-        .max_frame_size(512 * 1024)
+    super::terminal_socket(ws)
         .on_upgrade(move |socket| broker.accept(socket, query, scope))
         .into_response()
-}
-
-async fn list_sessions(
-    State(state): State<AppState>,
-    owner: Owner,
-    Path(target_id): Path<String>,
-) -> Response {
-    let result = async {
-        let ctx = state.resolve(&owner, &target_id).await?;
-        let (mut sessions, counts) = tokio::try_join!(
-            state.sessions.list(&ctx, None),
-            state.deployment.db.pending_prompt_counts(
-                ctx.owner.user_id.clone(),
-                Some(ctx.target.id().to_owned()),
-            ),
-        )?;
-        for session in &mut sessions {
-            if let Some(&count) = counts.get(&(ctx.target.id().to_owned(), session.id.clone())) {
-                session.pending_prompts = count;
-            }
-        }
-        Ok((
-            axum::Extension(super::ResultCount(sessions.len())),
-            Json(json!({ "sessions": sessions })),
-        ))
-    }
-    .await;
-    respond(&state, result)
 }

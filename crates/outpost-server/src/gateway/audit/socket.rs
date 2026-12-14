@@ -30,7 +30,7 @@ impl<'a> SocketAudit<'a> {
         let mut event = self.event.clone();
         event.operation = operation.into();
         event.bytes = bytes;
-        self.audit.commit(&event).await
+        self.audit.write(move |tx| event.append(tx)).await
     }
 
     pub async fn input(&self, message: &Peer) -> Result<()> {

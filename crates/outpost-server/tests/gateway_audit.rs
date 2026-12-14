@@ -4,18 +4,15 @@ use serde_json::Value;
 use std::{fs, process::Command};
 
 #[test]
-fn inspect_legacy_journal_without_starting_or_upgrading_the_service() {
+fn inspect_journal_without_starting_the_service_or_modifying_the_file() {
     let dir = tempfile::tempdir().unwrap();
     outpost_server::db::ensure_private_dir(dir.path()).unwrap();
     let file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
     let path = file.path();
     let db = Connection::open(path).unwrap();
+    db.execute_batch(include_str!("../src/gateway/audit/schema.sql")).unwrap();
     db.execute_batch(
-        "CREATE TABLE gateway_events (
-            seq INTEGER PRIMARY KEY, at_ms INTEGER, id TEXT, account TEXT, login TEXT,
-            workstation TEXT, revision TEXT, operation TEXT, bytes INTEGER, status INTEGER, results INTEGER
-         );
-         INSERT INTO gateway_events VALUES
+        "INSERT INTO gateway_events (seq,at_ms,id,account,login,workstation,revision,operation,bytes,status,results) VALUES
             (1,0,'a','u','l','s','r','/api/targets',0,NULL,NULL),
             (2,1,'a','u','l','s','r','/api/targets',2,200,0),
             (4,2,'b','u','l','s','r','/api/targets',0,NULL,NULL);",

@@ -2,12 +2,12 @@
 
 use crate::app::{AppState, respond};
 use crate::auth::Owner;
-use crate::error::{ServerError, ServerResult};
-use crate::history::{EmbeddingConfigInput, HistoryStatus};
+use crate::error::ServerError;
+use crate::history::EmbeddingConfigInput;
 use axum::Json;
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Query, State};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{post, put};
 use outpost_protocol::history::{HistoryContextPage, HistoryMessagePage, HistorySearchPage};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -41,21 +41,11 @@ pub(super) fn routes() -> super::Routes {
 }
 
 async fn refresh_history(State(state): State<AppState>, owner: Owner) -> Response {
-    let res: ServerResult<Json<HistoryStatus>> = async {
-        let status = state.history.refresh_status(&owner).await?;
-        Ok(Json(status))
-    }
-    .await;
-    respond(&state, res)
+    respond(&state, state.history.refresh_status(&owner).await.map(Json))
 }
 
 async fn retry_history_embeddings(State(state): State<AppState>, owner: Owner) -> Response {
-    let res: ServerResult<Json<HistoryStatus>> = async {
-        let status = state.history.retry_embeddings(&owner).await?;
-        Ok(Json(status))
-    }
-    .await;
-    respond(&state, res)
+    respond(&state, state.history.retry_embeddings(&owner).await.map(Json))
 }
 
 async fn update_history_config(
@@ -63,12 +53,7 @@ async fn update_history_config(
     owner: Owner,
     Json(input): Json<EmbeddingConfigInput>,
 ) -> Response {
-    let res: ServerResult<Json<HistoryStatus>> = async {
-        let status = state.history.update_embedding_config(&owner, input).await?;
-        Ok(Json(status))
-    }
-    .await;
-    respond(&state, res)
+    respond(&state, state.history.update_embedding_config(&owner, input).await.map(Json))
 }
 
 async fn upload_history_model_file(
@@ -77,16 +62,11 @@ async fn upload_history_model_file(
     Query(query): Query<ModelFileQuery>,
     body: Body,
 ) -> Response {
-    let res: ServerResult<Json<HistoryStatus>> = async {
-        let file = query.file.trim().to_owned();
-        if file.is_empty() {
-            return Err(ServerError::bad_request("Model filename is required."));
-        }
-        let status = state.history.install_model_file(&owner, file, body).await?;
-        Ok(Json(status))
+    let file = query.file.trim().to_owned();
+    if file.is_empty() {
+        return ServerError::bad_request("Model filename is required.").into_response();
     }
-    .await;
-    respond(&state, res)
+    respond(&state, state.history.install_model_file(&owner, file, body).await.map(Json))
 }
 
 async fn get_history_status(State(state): State<AppState>, owner: Owner) -> Response {

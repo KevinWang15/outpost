@@ -151,9 +151,7 @@ el('policy').onsubmit = event => {
   settings({ revision: view.revision, settings: next })
 }
 
-const terminal = '/api/terminal'
 const names = {
-  [terminal]: 'Remote terminal',
   '/api/chat': 'Chat connection',
   'WS /api/chat input': 'Chat input',
   'WS /api/chat output': 'Chat output',
@@ -256,17 +254,15 @@ function render() {
   const rows = el('rows')
   rows.replaceChildren()
   for (const row of page.events) {
-    const operation = row.operation === '/api/gateway/terminal' ? terminal : row.operation
-    const name = names[operation] ?? operation
-    if (phase === 'terminal' ? operation !== terminal || row.phase !== 'request' : phase && row.phase !== phase)
-      continue
+    const recording = row.sessionId != null && row.phase !== 'activity'
+    const name = recording ? 'Remote terminal' : (names[row.operation] ?? row.operation)
+    if (phase && phase !== 'terminal' && row.phase !== phase) continue
     if (filter && ![name, ...Object.values(row)].join(' ').toLowerCase().includes(filter)) continue
     const tr = node('tr', '')
     const time = node('td', row.time.slice(11, 19))
     time.append(node('small', row.time.slice(0, 10)))
     const actor = node('td', row.accountEmail || row.accountId)
     actor.append(node('small', row.serverName || row.serverId))
-    const recording = operation === terminal
     const type = node('td', '')
     type.append(
       node('span', recording ? (row.phase === 'request' ? 'Attach' : 'Close') : phases[row.phase], 'tag ' + row.phase),
@@ -281,7 +277,7 @@ function render() {
     const open = node('td', '')
     const button = node('button', 'Details')
     button.setAttribute('aria-label', 'Details for event ' + row.seq)
-    if (operation === terminal) {
+    if (recording) {
       const play = node('button', 'Replay')
       play.onclick = event => {
         event.stopPropagation()

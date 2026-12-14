@@ -1007,18 +1007,20 @@ async fn activity_logs_fts5_filtered_sse_and_ssrf_pinned_webhooks() {
         )
         .await
         .unwrap();
-    let _e2 = state
-        .activity
-        .record_sync(
-            &owner,
-            LogInput::info(LogKind::Agent, "status", "Billing API stopped with an error: OOM")
-                .level(LogLevel::Error)
-                .machine("m-beta", "GPU Node")
-                .session("s-1", "Billing API")
-                .detail("state", LogDetailValue::String("error".into())),
-        )
-        .await
-        .unwrap();
+    let transition = LogInput::info(LogKind::Agent, "status", "Billing API stopped with an error: OOM")
+        .level(LogLevel::Error)
+        .time("2026-01-01T00:00:00.123Z")
+        .machine("m-beta", "GPU Node")
+        .session("s-1", "Billing API")
+        .detail("state", LogDetailValue::String("error".into()));
+    let first = state.activity.record_sync(&owner, transition.clone()).await.unwrap();
+    let live = state.activity.subscribe(&owner.user_id);
+    let renamed = transition.machine("m-beta", "Renamed");
+    let replay = state.activity.record_sync(&owner, renamed).await.unwrap();
+    assert_eq!(first.id, replay.id);
+    assert!(first.seq.is_some() && replay.seq.is_none());
+    assert!(live.is_empty());
+    drop(live);
     let e3 = state
         .activity
         .record_sync(

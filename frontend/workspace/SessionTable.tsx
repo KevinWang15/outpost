@@ -12,28 +12,33 @@ import { PendingPromptsBadge } from './SessionTodo'
 
 export default function SessionTable({
   sessions,
-  providers = null,
+  providers,
   error,
   refreshing,
+  canCreate,
+  checking,
   onRefresh,
-  controls,
+  onCreate,
+  primary,
+  actionsFor,
+  onRestart,
+  onConversations,
+  onCheck,
 }: {
   sessions: Session[] | null
-  providers?: readonly ProviderChoice[] | null
+  providers: readonly ProviderChoice[] | null
   error: string
   refreshing: boolean
+  canCreate: boolean
+  checking: string[]
   onRefresh: () => void
-  controls: {
-    canCreate: boolean
-    checking: string[]
-    onCreate: () => void
-    /** The row's main action; the menu offers the other place. */
-    primary: (session: Session) => { kind: 'chat'; href: string } | { kind: 'terminal'; connect: () => void }
-    actionsFor: (session: Session) => SessionActions
-    onRestart: (session: Session) => void
-    onConversations: (session: Session) => void
-    onCheck: (session: Session) => void
-  }
+  onCreate: () => void
+  /** The row's main action; the menu offers the other place. */
+  primary: (session: Session) => { kind: 'chat'; href: string } | { kind: 'terminal'; connect: () => void }
+  actionsFor: (session: Session) => SessionActions
+  onRestart: (session: Session) => void
+  onConversations: (session: Session) => void
+  onCheck: (session: Session) => void
 }) {
   const [filter, setFilter] = useState('')
   const providerById = new Map((providers ?? []).map(provider => [provider.id, provider]))
@@ -90,7 +95,7 @@ export default function SessionTable({
           <SquareTerminal size={28} strokeWidth={1.5} />
           <h3>No sessions yet</h3>
           <p>A session runs a coding tool on this machine and keeps running when you disconnect.</p>
-          <button className="button primary" disabled={!controls.canCreate} onClick={controls.onCreate}>
+          <button className="button primary" disabled={!canCreate} onClick={onCreate}>
             <Plus size={15} />
             New session
           </button>
@@ -105,8 +110,8 @@ export default function SessionTable({
             <span role="columnheader" />
           </div>
           {visible.map(session => {
-            const main = controls.primary(session)
-            const actions = controls.actionsFor(session)
+            const main = primary(session)
+            const actions = actionsFor(session)
             const pending = session.runningRevision !== null && session.runningRevision !== session.config.revision
             const activeConv = session.conversation
               ? session.conversations.find(c => c.id === session.conversation && c.tool === session.tool)
@@ -138,7 +143,7 @@ export default function SessionTable({
                   {pending && (
                     <span className="session-pending">
                       Changes apply at the next start
-                      <button className="button small" onClick={() => controls.onRestart(session)}>
+                      <button className="button small" onClick={() => onRestart(session)}>
                         Restart now
                       </button>
                     </span>
@@ -146,18 +151,14 @@ export default function SessionTable({
                   {moved && (
                     <span className="session-pending">
                       Its conversation continues in {moved.name}
-                      <button className="button small" onClick={() => controls.onConversations(session)}>
+                      <button className="button small" onClick={() => onConversations(session)}>
                         Choose another
                       </button>
                     </span>
                   )}
                 </div>
                 <span role="cell">
-                  <ActivityBadge
-                    session={session}
-                    checking={controls.checking.includes(session.id)}
-                    onCheck={controls.onCheck}
-                  />
+                  <ActivityBadge session={session} checking={checking.includes(session.id)} onCheck={onCheck} />
                 </span>
                 <span role="cell" className={`status ${session.driver ?? ''} ${session.status}`}>
                   <i />

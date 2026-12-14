@@ -29,8 +29,9 @@ export default function GatewayConnect() {
   const [preview, setPreview] = useState<Preview>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const polling = !busy && connection?.state !== 'disconnected'
   useEffect(() => {
-    if (busy || connection?.state === 'disconnected') return
+    if (!polling) return
     const controller = new AbortController()
     let timer: number
     async function load() {
@@ -43,7 +44,9 @@ export default function GatewayConnect() {
           timer = window.setTimeout(() => void load(), status.state === 'connected' ? 5000 : 1000)
         }
       } catch (err) {
-        if (!controller.signal.aborted) setError((err as Error).message)
+        if (controller.signal.aborted) return
+        setError((err as Error).message)
+        timer = window.setTimeout(() => void load(), 5000)
       }
     }
     void load()
@@ -51,7 +54,7 @@ export default function GatewayConnect() {
       controller.abort()
       window.clearTimeout(timer)
     }
-  }, [busy, connection?.state])
+  }, [polling])
 
   async function submit(event: FormEvent) {
     event.preventDefault()

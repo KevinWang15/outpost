@@ -3,7 +3,7 @@ use super::{
     audit::JournalConfig,
     policy::{Link, Policy, REVISION_HEADER, SERVER_HEADER, Status},
     tls::{Client, ServerTls},
-    transport::{Connection, Connector, Destination, Listener, READY},
+    transport::{Connection, ConnectionState, Connector, Destination, Listener, READY},
 };
 use crate::db::{ServerDb, sha256_b64url, sha256_hex};
 use axum::{
@@ -87,7 +87,12 @@ async fn paired(
 }
 
 fn connector(c: &Connection, tls: &Client) -> Connector {
-    Connector::new(c.clone(), tls.clone(), tokio::sync::watch::channel("connecting").0).unwrap()
+    Connector::new(
+        c.clone(),
+        tls.clone(),
+        tokio::sync::watch::channel(ConnectionState::Connecting).0,
+    )
+    .unwrap()
 }
 
 async fn attach(policy: &Policy, tls: &Client, c: &Connection, router: Router) -> Arc<Link> {
@@ -153,6 +158,10 @@ async fn independent_credentials_pin_rollover_version_and_generation() {
     let user = db.user_by_email("employee@example.org".into()).await.unwrap().unwrap();
     policy.revoke(user.user.id, clients[0].id.clone()).await.unwrap();
     assert!(second.closed.is_cancelled());
+    // Neither an obsolete handshake nor a late detach can undo revocation.
+    ws.outdated(super::policy::version("0.1.0").unwrap());
+    ws.detach(&second);
+    assert!(!ws.attach(other.clone()));
     assert!(!other.closed.is_cancelled());
     attempt(clients[0].clone(), WORKSPACE_VERSION).await;
     assert!(policy.authenticate(&clients[0].id, &clients[0].secret).is_none());
@@ -173,9 +182,9 @@ async fn connector_recovers_from_a_silent_network_partition() {
     let gateway = client.destination.address;
     let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
     client.destination.address = proxy.local_addr().unwrap().to_string();
-    let (tx, mut status) = watch::channel("connecting");
+    let (tx, mut status) = watch::channel(ConnectionState::Connecting);
     let connector = Connector::new(client, tls, tx).unwrap();
-    let task = tokio::spawn(connector.run(ready(), stop.clone()));
+    let task = tokio::spawn(stop.clone().run_until_cancelled_owned(connector.run(ready())));
 
     // Forward real TLS traffic until the probe has completed at both ends.
     let relay = || async {
@@ -192,18 +201,18 @@ async fn connector_recovers_from_a_silent_network_partition() {
         (personal, upstream)
     };
     let stalled = timeout(WAIT, relay()).await.unwrap();
-    assert_eq!(*status.borrow(), "connected");
+    assert_eq!(*status.borrow(), ConnectionState::Connected);
 
     // Neither peer receives a FIN or RST. Advance only the heartbeat timers.
     tokio::time::pause();
-    timeout(Duration::from_secs(35), status.wait_for(|s| *s == "reconnecting"))
+    timeout(Duration::from_secs(35), status.wait_for(|s| *s == ConnectionState::Reconnecting))
         .await
         .expect("connector stayed online without a peer")
         .unwrap();
     tokio::time::resume();
     drop(stalled);
     let _replacement = timeout(WAIT, relay()).await.unwrap();
-    assert_eq!(*status.borrow(), "connected");
+    assert_eq!(*status.borrow(), ConnectionState::Connected);
     stop.cancel();
     timeout(WAIT, task).await.unwrap().unwrap();
 }
@@ -787,6 +796,18 @@ async fn two_real_workspaces_search_and_audit_are_isolated() {
     }
     assert!(!data.join("history.sqlite").exists() && !data.join("history").exists());
 
+    // Sign valid Chat grants on the correct server. Neither direct access nor
+    // another Gateway login can authorize this browser's file request.
+    for owner in [Owner::local(), Owner::gateway("local".into(), &clients[0].id, "other")] {
+        let grant = locals[0].chat.tokens.issue_file_grant(&owner);
+        let reply = remote(0, &format!("chat/channels/{}/files", Uuid::new_v4()))
+            .bearer_auth(grant)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(reply.status(), StatusCode::UNAUTHORIZED);
+    }
+
     // A second SQLite connection holds a write lock. Observe dispatch from
     // the far side of the real tunnel independently of the journal writer.
     let (sent, mut received) = tokio::sync::mpsc::channel(1);
@@ -1053,8 +1074,7 @@ async fn restarting_with_required_audit_rechecks_saved_logins_and_revokes_old_gr
         .await;
         let ack = &format!("/api/gateway/servers/{}/acknowledge", client.id);
         let status = "/api/history/status";
-        let rev =
-            policy.owned(&owner.user_id, &client.id).unwrap().state.lock().revision.to_string();
+        let rev = policy.owned(&owner.user_id, &client.id).unwrap().revision.to_string();
         let request = |path: &str, body| request_at(path, body, &rev);
         if let Some(stale) = &previous {
             assert_eq!(
@@ -1099,7 +1119,7 @@ async fn restarting_with_required_audit_rechecks_saved_logins_and_revokes_old_gr
                 )
                 .unwrap();
             let path = format!("/api/gateway/servers/{id}/acknowledge");
-            let other_revision = other.state.lock().revision.to_string();
+            let other_revision = other.revision.to_string();
             let failed = request(&path, Some(json!({"revision":other_revision}))).await.unwrap();
             assert_eq!(failed.status(), StatusCode::SERVICE_UNAVAILABLE);
             assert!(!other.state.lock().acknowledged);
@@ -1307,6 +1327,12 @@ async fn hosted_pairing_belongs_only_to_the_workspace_that_confirmed_it() {
     confirm["workspace"] = json!(true);
     assert_eq!(
         request(&api, &b, "POST", "connection", confirm.clone()).await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+    let mut stale = confirm.clone();
+    stale["reviewId"] = json!("stale");
+    assert_eq!(
+        request(&api, &a, "POST", "connection", stale).await.unwrap().status(),
         StatusCode::CONFLICT
     );
     assert_eq!(
@@ -1608,7 +1634,7 @@ async fn terminal_is_recorded_before_delivery_in_both_directions() {
     });
     let router = ready().route("/api/terminal", endpoint.clone()).route("/api/chat", endpoint);
     let _link = attach(&policy, &tls, &client, router).await;
-    let revision = binding.state.lock().revision.to_string();
+    let revision = binding.revision.to_string();
     let request = |path: &str| {
         let url = format!(
             "ws://{addr}/api/{path}?token=private&protocol=1&_outpost={}.{}.{WORKSPACE_VERSION}",

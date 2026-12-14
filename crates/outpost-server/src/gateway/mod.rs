@@ -24,7 +24,7 @@ use crate::{
     auth::{Deployment, Owner, hash_password},
     db::{ServerDb, random_token_b64url},
     loopback::TrustProxy,
-    rate_limit::TransferLimiter,
+    rate_limit::{TransferLimiter, TransferPermit},
     routes::auth::{account_routes, normalize_email},
     routes::{CHAT, TERMINAL, public_router, workspace_routes},
     signed::{now_iso, now_ms},
@@ -288,10 +288,10 @@ impl FromRequestParts<Arc<Service>> for Owner {
 async fn token(State(s): State<Arc<Service>>, owner: Owner, headers: HeaderMap) -> Response {
     let web = single(&headers, VERSION_HEADER).and_then(version);
     if !web.as_ref().is_some_and(|v| s.policy.admits(v)) {
-        return upgrade("web", web.as_ref(), s.policy.minimum.as_ref());
+        return upgrade("web", web.as_ref(), s.policy.minimum.as_ref()).into_response();
     }
     let Some(email) = s.web.deployment.account(&owner.user_id).and_then(|a| a.account.email) else {
-        return error(StatusCode::UNAUTHORIZED, "Sign in again.");
+        return reject(StatusCode::UNAUTHORIZED, "Sign in again.").into_response();
     };
     s.web.respond(
         s.policy
@@ -315,126 +315,123 @@ async fn acknowledge(
     Param(id): Param<String>,
     owner: Owner,
     Json(ack): Json<Acknowledgement>,
-) -> Response {
-    let Some(ws) = s.policy.owned(&owner.user_id, &id) else {
-        return unbound();
-    };
-    let stale = || error(StatusCode::CONFLICT, "Gateway policy changed. Review access again.");
-    let revision = {
-        let state = ws.state.lock();
-        if state.revision.to_string() != ack.revision {
-            return stale();
-        }
-        state.revision
-    };
+) -> Result<StatusCode, Rejection> {
+    let ws = s.policy.owned(&owner.user_id, &id).ok_or_else(unbound)?;
+    if ack.revision != ws.revision.to_string() {
+        return Err(reject(StatusCode::CONFLICT, "Gateway policy changed. Review access again."));
+    }
     if let Some(notice) = &s.audit.notice {
-        let _permit = match s.requests.acquire(&owner.user_id) {
-            Ok(p) => p,
-            Err(e) => return e.into_response_for_mode(DeploymentMode::Hosted),
-        };
-        let event = Event::acknowledgement(owner, id, revision, notice);
-        if let Some(rejection) = s.barrier(None, &event).await {
-            return rejection;
-        }
+        let _permit = s.request_permit(&owner)?;
+        let event = Event::acknowledgement(owner, id, ws.revision, notice);
+        s.barrier(None, &event).await?;
     }
     let mut state = ws.state.lock();
-    if state.revision != revision {
-        return stale();
+    if matches!(state.status, Status::Revoked) {
+        return Err(unbound());
     }
     state.acknowledged = true;
-    StatusCode::NO_CONTENT.into_response()
+    Ok(StatusCode::NO_CONTENT)
 }
 
-fn error(status: StatusCode, message: &str) -> Response {
-    (status, Json(json!({"message":message}))).into_response()
+type Rejection = (StatusCode, Json<serde_json::Value>);
+
+fn reject(status: StatusCode, message: &str) -> Rejection {
+    (status, Json(json!({"message":message})))
 }
 
-fn unbound() -> Response {
-    error(StatusCode::FORBIDDEN, "Select a server paired with this account.")
+fn unbound() -> Rejection {
+    reject(StatusCode::FORBIDDEN, "Select a server paired with this account.")
 }
 
-fn offline() -> Response {
-    error(StatusCode::SERVICE_UNAVAILABLE, "Server offline. Retry when connected.")
+fn offline() -> Rejection {
+    reject(StatusCode::SERVICE_UNAVAILABLE, "Server offline. Retry when connected.")
 }
 
-fn unavailable() -> Response {
-    error(
+fn unavailable() -> Rejection {
+    reject(
         StatusCode::SERVICE_UNAVAILABLE,
         "Gateway auditing unavailable. Contact your administrator.",
     )
 }
 
-fn upgrade(component: &str, observed: Option<&Version>, minimum: Option<&Version>) -> Response {
+fn upgrade(component: &str, observed: Option<&Version>, minimum: Option<&Version>) -> Rejection {
     let message = if component == "workstation" {
         "Update the selected Outpost server."
     } else {
         "Reload the page to update Outpost. If this persists, contact your administrator."
     };
-    (StatusCode::UPGRADE_REQUIRED, Json(json!({
-        "code":"upgrade_required", "component":component, "message":message,
-        "observed":observed.map(ToString::to_string), "minimum":minimum.map(ToString::to_string),
-    }))).into_response()
+    (
+        StatusCode::UPGRADE_REQUIRED,
+        Json(json!({
+            "code":"upgrade_required", "component":component, "message":message,
+            "observed":observed.map(ToString::to_string), "minimum":minimum.map(ToString::to_string),
+        })),
+    )
 }
 
 impl Service {
     // HTTP and WebSocket handshakes must present the active
     // policy revision and browser version for this exact account and server.
-    #[allow(clippy::result_large_err)]
     fn admit(
         &self,
         owner: &Owner,
         id: Option<&str>,
         release: Option<&str>,
         revision: Option<&str>,
-    ) -> Result<(String, uuid::Uuid, Arc<Link>), Response> {
-        let Some(id) = id else {
-            return Err(unbound());
-        };
-        let Some(ws) = self.policy.owned(&owner.user_id, id) else {
-            return Err(unbound());
-        };
+    ) -> Result<(String, uuid::Uuid, Arc<Link>), Rejection> {
+        let ws = id.and_then(|id| self.policy.owned(&owner.user_id, id)).ok_or_else(unbound)?;
         let web = release.and_then(version);
         let minimum = self.policy.minimum.as_ref();
         let admitted = web.as_ref().is_some_and(|v| self.policy.admits(v));
-        ws.observe_browser(web.as_ref(), admitted);
+        let mut state = ws.state.lock();
+        state.observe_browser(&ws.id, web.as_ref(), admitted);
         if !admitted {
             return Err(upgrade("web", web.as_ref(), minimum));
         }
         // Another tab may have acknowledged a newer notice. A stale tab must
         // refresh its own view of the policy before sending any more operations.
-        let state = ws.state.lock();
-        if revision != Some(state.revision.to_string().as_str()) {
-            return Err(error(
+        if revision != Some(ws.revision.to_string().as_str()) {
+            return Err(reject(
                 StatusCode::PRECONDITION_FAILED,
                 "Gateway policy changed. Reload and review it again.",
             ));
         }
         if !state.acknowledged {
-            return Err(error(
+            return Err(reject(
                 StatusCode::FORBIDDEN,
                 "Review the Gateway notice before connecting.",
             ));
         }
         let link = match &state.status {
+            Status::Revoked => return Err(unbound()),
             Status::Offline => return Err(offline()),
             Status::Outdated(v) => return Err(upgrade("workstation", Some(v), minimum)),
             Status::Connected(link) => link.clone(),
         };
-        Ok((ws.id.clone(), state.revision, link))
+        Ok((ws.id.clone(), ws.revision, link))
     }
 
     // Recheck both authorities after the durable write. The workstation can
     // disconnect or the user can sign out while the storage call is pending.
-    async fn barrier(&self, link: Option<&Link>, event: &Event) -> Option<Response> {
-        if self.audit.commit(event).await.is_err() || self.audit.failed.is_cancelled() {
-            return Some(unavailable());
+    async fn barrier(&self, link: Option<&Link>, event: &Event) -> Result<(), Rejection> {
+        self.audit.commit(event).await.map_err(|_| unavailable())?;
+        self.check_access(link, &event.owner)
+    }
+
+    fn request_permit(&self, owner: &Owner) -> Result<TransferPermit, Rejection> {
+        self.requests.acquire(&owner.user_id).map_err(|e| reject(e.status, &e.message))
+    }
+
+    fn check_access(&self, link: Option<&Link>, owner: &Owner) -> Result<(), Rejection> {
+        if self.audit.failed.is_cancelled() {
+            return Err(unavailable());
         }
-        if link.is_some_and(|l| l.closed.is_cancelled()) {
-            return Some(offline());
+        if self.shutdown.is_cancelled() || link.is_some_and(|l| l.closed.is_cancelled()) {
+            return Err(offline());
         }
-        if !self.web.deployment.active_web_owner(&event.owner) {
-            return Some(error(StatusCode::UNAUTHORIZED, "Sign in to continue."));
+        if !self.web.deployment.active_web_owner(owner) {
+            return Err(reject(StatusCode::UNAUTHORIZED, "Sign in to continue."));
         }
-        None
+        Ok(())
     }
 }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { coreSoftware, type Installation, type SoftwareId, type SoftwareReport } from '../../shared/model'
+import { ApiError } from '../api'
 import { useWorkspace } from './useWorkspace'
 import { useShowError } from '../ui/error-context'
 import { getCachedSoftware, setCachedSoftware } from './cache'
@@ -20,8 +21,7 @@ export function useSoftware(targetId: string, enabled = true) {
   const [report, setReport] = useState<SoftwareReport | null>(cached)
   const [jobs, setJobs] = useState<Installation[]>([])
   const [checking, setChecking] = useState(!cached)
-  /** Why the software report could not be loaded. */
-  const [error, setError] = useState('')
+  const [error, setError] = useState<Error>()
   const showError = useShowError()
   const pending = useRef<AbortController | null>(null)
   // Only acknowledge finished jobs once their software report has been fetched.
@@ -34,7 +34,7 @@ export function useSoftware(targetId: string, enabled = true) {
       const controller = new AbortController()
       pending.current = controller
       if (!getCachedSoftware(accountKey, targetId)) setChecking(true)
-      setError('')
+      setError(undefined)
       let nextJobs: Installation[] | undefined
       try {
         const data = await api<InstallationsResponse>(base + '/installations', 'GET', undefined, controller.signal)
@@ -52,7 +52,7 @@ export function useSoftware(targetId: string, enabled = true) {
           setReport(result)
         }
       } catch (problem) {
-        if (!controller.signal.aborted) setError((problem as Error).message)
+        if (!controller.signal.aborted) setError(problem as Error)
       } finally {
         if (pending.current === controller) pending.current = null
         if (!controller.signal.aborted) {
@@ -72,13 +72,19 @@ export function useSoftware(targetId: string, enabled = true) {
     }
   }, [accountKey, refresh, targetId])
   const anyRunning = jobs.some(item => item.status === 'running')
+  // A disconnect during the first read can leave New session disabled even
+  // after the server comes back. Poll only the status reads, never setup.
+  const unavailable = error instanceof ApiError && error.status === 503
   useEffect(() => {
-    if (!anyRunning) return
-    const timer = setInterval(() => {
-      if (!pending.current) void refresh()
-    }, 2000)
+    if (!enabled || (!anyRunning && !unavailable)) return
+    const timer = setInterval(
+      () => {
+        if (!pending.current && (anyRunning || !document.hidden)) void refresh()
+      },
+      anyRunning ? 2000 : 5000,
+    )
     return () => clearInterval(timer)
-  }, [anyRunning, refresh])
+  }, [enabled, anyRunning, unavailable, refresh])
   async function setup(software?: readonly SoftwareId[]) {
     try {
       const started = await api<Installation>(base + '/installations', 'POST', software?.length ? { software } : {})
@@ -101,5 +107,5 @@ export function useSoftware(targetId: string, enabled = true) {
       void refresh()
     }
   }
-  return { report, checking, error, refresh, setup, dismiss, jobs, job: jobs[0] ?? null }
+  return { report, checking, error: error?.message ?? '', refresh, setup, dismiss, jobs }
 }

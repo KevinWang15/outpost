@@ -13,11 +13,18 @@ pub mod workspace;
 
 use crate::app::{AppState, WebState, request_guard, serve_frontend_fallback};
 use crate::auth::{GrantScope, Owner};
-use axum::extract::{DefaultBodyLimit, FromRequestParts};
+use axum::extract::{DefaultBodyLimit, FromRequestParts, WebSocketUpgrade};
 use axum::http::request::Parts;
 use axum::response::Response;
 use axum::routing::MethodRouter;
 use axum::{Router, middleware};
+
+pub(crate) const BODY_LIMIT: usize = 128 * 1024;
+
+pub(crate) fn terminal_socket(ws: WebSocketUpgrade) -> WebSocketUpgrade {
+    const LIMIT: usize = 512 * 1024;
+    ws.max_message_size(LIMIT).max_frame_size(LIMIT)
+}
 
 // Only these routes are mounted on the outbound tunnel. The public Gateway
 // uses their templates to route requests and journal operations without URLs.
@@ -86,7 +93,7 @@ pub fn build_router(state: AppState) -> Router {
 pub(crate) fn public_router(state: WebState, routes: Router<WebState>) -> Router {
     routes
         .fallback(serve_frontend_fallback)
-        .layer(DefaultBodyLimit::max(128 * 1024))
+        .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .layer(middleware::from_fn_with_state(state.clone(), request_guard))
         .with_state(state)
 }

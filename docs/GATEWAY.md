@@ -74,7 +74,7 @@ A required write must commit before its corresponding action. A journal failure 
 
 Each remote attachment has its own recording. The [socket audit layer](../crates/outpost-server/src/gateway/audit/socket.rs) reads the normal broker greeting for machine and session IDs and omits the resume credential. It records the restored screen, geometry, clear and ready events, and raw ANSI output bytes in order. Immediately available binary frames can share a commit while retaining their boundaries. Input records contain timing and byte counts. Hidden input text stays out of the archive. Echoed input and any visible secrets are part of the display.
 
-The recording covers the screen stream released to a remote connection, including output caused by simultaneous local activity. It cannot attribute every command to a person, prove delivery to the display, or cover activity while no remote viewer is attached. A reconnect starts a fresh recording. A missing close event indicates an incomplete or uncertain ending. The player checks frame sequence, total count and display bytes where available. Older recordings are labelled when totals are unavailable.
+The recording covers the screen stream released to a remote connection, including output caused by simultaneous local activity. It cannot attribute every command to a person, prove delivery to the display, or cover activity while no remote viewer is attached. A reconnect starts a fresh recording. A missing close event indicates an incomplete or uncertain ending. The player checks frame sequence, total count and display bytes before starting playback.
 
 ## Running the development build
 

@@ -61,8 +61,8 @@ pub(super) struct Workstation {
     name: String,
     credential_hash: String,
     pub state: Mutex<ServerState>,
-    last_browser: Mutex<Option<Version>>,
-    revoked: CancellationToken,
+    // Regenerated on registration and Gateway startup, never on tunnel reconnect.
+    pub revision: Uuid,
 }
 
 #[derive(Serialize)]
@@ -77,18 +77,28 @@ pub(super) struct ServerInfo {
 // Temporary disconnects preserve acknowledgement of the current policy.
 pub(super) struct ServerState {
     pub status: Status,
-    pub revision: Uuid,
     pub acknowledged: bool,
+    last_browser: Option<Version>,
+}
+
+impl ServerState {
+    pub fn observe_browser(&mut self, id: &str, version: Option<&Version>, admitted: bool) {
+        if self.last_browser.as_ref() != version {
+            tracing::info!(workstation = %id, ?version, admitted,
+                gateway_version = outpost_protocol::WORKSPACE_VERSION, "Gateway browser version");
+            self.last_browser = version.cloned();
+        }
+    }
 }
 
 pub(super) enum Status {
     Offline,
+    Revoked,
     Outdated(Version),
     Connected(Arc<Link>),
 }
 
 pub(super) struct Link {
-    pub version: Version,
     pub sender: hyper::client::conn::http2::SendRequest<axum::body::Body>,
     pub closed: CancellationToken,
 }
@@ -139,7 +149,7 @@ impl Policy {
                 ServerInfo {
                     id: ws.id.clone(),
                     name: ws.name.clone(),
-                    revision: state.revision.to_string(),
+                    revision: ws.revision.to_string(),
                     acknowledged: state.acknowledged,
                     online: matches!(state.status, Status::Connected(_)),
                 }
@@ -239,10 +249,7 @@ impl Policy {
                     return Err(ServerError::not_found("Server not found."));
                 }
                 if let Some(ws) = policy.servers.lock().remove(&id) {
-                    ws.revoked.cancel();
-                    if let Status::Connected(link) = &ws.state.lock().status {
-                        link.closed.cancel();
-                    }
+                    ws.revoke();
                 }
                 Ok(())
             })
@@ -263,26 +270,33 @@ impl Workstation {
             credential_hash,
             state: Mutex::new(ServerState {
                 status: Status::Offline,
-                revision: Uuid::new_v4(),
                 acknowledged: false,
+                last_browser: None,
             }),
-            last_browser: Mutex::new(None),
-            revoked: CancellationToken::new(),
+            revision: Uuid::new_v4(),
         }
     }
 
-    pub fn observe_browser(&self, version: Option<&Version>, admitted: bool) {
-        let mut last = self.last_browser.lock();
-        if last.as_ref() != version {
-            tracing::info!(workstation = %self.id, ?version, admitted,
-                gateway_version = outpost_protocol::WORKSPACE_VERSION, "Gateway browser version");
-            *last = version.cloned();
+    // A pending handshake can still hold an Arc after removal from the map.
+    // Revocation is final even if that handshake or an old detach completes later.
+    fn revoke(&self) {
+        let mut state = self.state.lock();
+        if let Status::Connected(link) = &state.status {
+            link.closed.cancel();
+        }
+        state.status = Status::Revoked;
+    }
+
+    pub fn outdated(&self, version: Version) {
+        let mut state = self.state.lock();
+        if matches!(state.status, Status::Offline | Status::Outdated(_)) {
+            state.status = Status::Outdated(version);
         }
     }
 
     pub fn attach(&self, link: Arc<Link>) -> bool {
         let mut state = self.state.lock();
-        if self.revoked.is_cancelled() {
+        if matches!(state.status, Status::Revoked) {
             return false;
         }
         if let Status::Connected(old) = &state.status {

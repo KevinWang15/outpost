@@ -11,8 +11,8 @@ interface Frame {
 }
 interface Page {
   frames: Frame[]
-  frameCount?: number | null
-  displayBytes?: number | null
+  frameCount: number
+  displayBytes: number
   lastSeq: number
   lastUs: number
   durationUs: number | null
@@ -43,7 +43,7 @@ function bytes(n: number) {
 async function overview(read: Read, signal: AbortSignal) {
   let page = await read(0, true)
   const { lastSeq, reason, frameCount, displayBytes } = page
-  if (frameCount != null && lastSeq !== frameCount)
+  if (lastSeq !== frameCount)
     throw new Error('Incomplete recording. The stored frame count does not match the journal.')
   const duration = Math.max(1, page.durationUs ?? page.lastUs)
   const bins = Array.from({ length: Math.min(192, Math.max(1, Math.ceil(duration / 100000))) }, () => ({
@@ -74,9 +74,9 @@ async function overview(read: Read, signal: AbortSignal) {
     if (!page.more || !page.frames.length) throw new Error('Recording was interrupted while reading.')
     page = await read(seq, true)
   }
-  if (displayBytes != null && display !== displayBytes)
+  if (display !== displayBytes)
     throw new Error('Incomplete recording. The stored display size does not match the journal.')
-  return { lastSeq, reason, duration, bins, input, output, verified: frameCount != null && displayBytes != null }
+  return { lastSeq, reason, duration, bins, input, output }
 }
 
 function timeline({ bins, duration }: Awaited<ReturnType<typeof overview>>, signal: AbortSignal) {
@@ -152,12 +152,8 @@ export async function openReview(signal: AbortSignal, read: Read) {
   signal.throwIfAborted()
   const { lastSeq, reason, duration } = info
   if (!lastSeq) throw new Error('No display frames were committed for this attachment.')
-  field('state').textContent = !reason
-    ? 'No end record · live or interrupted'
-    : info.verified
-      ? reason
-      : reason + ' · Legacy recording, totals unavailable'
-  field('state').classList.toggle('incomplete', !reason || !info.verified)
+  field('state').textContent = reason ?? 'No end record · live or interrupted'
+  field('state').classList.toggle('incomplete', !reason)
   field('summary').textContent =
     lastSeq.toLocaleString() +
     ' events · ' +

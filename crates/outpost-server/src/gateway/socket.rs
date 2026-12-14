@@ -1,7 +1,10 @@
 //! The browser uses its normal WebSocket URLs and protocol. RFC 8441 carries
 //! each socket in a separate HTTP/2 stream on the outbound connection.
 use super::{Service, audit::SocketAudit, policy::single, proxy::Access};
-use crate::{auth::Owner, routes::TERMINAL};
+use crate::{
+    auth::Owner,
+    routes::{TERMINAL, terminal_socket},
+};
 use anyhow::{Result, ensure};
 use axum::{
     body::Body,
@@ -42,14 +45,14 @@ pub(super) async fn upgrade(
     }
     let access = match s.access(owner, &headers, &uri, path.as_str().into()) {
         Ok(access) => access,
-        Err(e) => return e,
+        Err(e) => return e.into_response(),
     };
     let Ok(permit) = s.sockets.acquire(&access.event.owner.user_id) else {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     };
     let terminal = path.as_str() == TERMINAL;
     if terminal {
-        ws = ws.max_message_size(512 * 1024).max_frame_size(512 * 1024);
+        ws = terminal_socket(ws);
     }
     ws.on_upgrade(move |mut viewer| async move {
         let _permit = permit;
@@ -95,15 +98,10 @@ async fn connect(access: &Access) -> Result<TunnelSocket> {
 
 async fn serve(s: &Service, access: &Access, viewer: &mut WebSocket) -> Result<()> {
     let mut audit = SocketAudit::begin(&s.audit, &access.event).await?;
-    let active = || {
-        !s.shutdown.is_cancelled()
-            && !s.audit.failed.is_cancelled()
-            && !access.link.closed.is_cancelled()
-            && s.web.deployment.active_web_owner(&access.event.owner)
-    };
+    let active = || s.check_access(Some(&access.link), &access.event.owner).is_ok();
     let outcome = tokio::select! {
         biased;
-        _ = s.expired(&access.link, &access.event.owner) => Err(("access ended", 403)),
+        _ = s.expired(access) => Err(("access ended", 403)),
         result = relay(access, viewer, &mut audit, active) => result,
     };
     let (reason, status) = match outcome {

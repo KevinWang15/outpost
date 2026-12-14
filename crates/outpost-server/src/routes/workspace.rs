@@ -122,6 +122,29 @@ async fn get_environment(State(state): State<AppState>, owner: Owner) -> Respons
     respond(&state, res)
 }
 
+async fn get_ssh_key(State(state): State<AppState>, owner: Owner) -> Response {
+    let res: ServerResult<Json<Value>> = async {
+        let hosted =
+            state.deployment.hosted().ok_or_else(|| ServerError::not_found("Not found"))?;
+        let key = hosted.ssh_keys.public_key(&owner.user_id).await?;
+        Ok(Json(serde_json::to_value(key)?))
+    }
+    .await;
+    respond(&state, res)
+}
+
+async fn list_targets(State(state): State<AppState>, owner: Owner) -> Response {
+    respond(
+        &state,
+        state
+            .deployment
+            .db
+            .list_targets(owner.user_id)
+            .await
+            .map(|targets| (axum::Extension(super::ResultCount(targets.len())), Json(targets))),
+    )
+}
+
 async fn add_target(
     State(state): State<AppState>,
     owner: Owner,
@@ -372,27 +395,4 @@ async fn stream_installation_events(
     }
     .await;
     respond(&state, res)
-}
-
-async fn get_ssh_key(State(state): State<AppState>, owner: Owner) -> Response {
-    let res: ServerResult<Json<Value>> = async {
-        let hosted =
-            state.deployment.hosted().ok_or_else(|| ServerError::not_found("Not found"))?;
-        let key = hosted.ssh_keys.public_key(&owner.user_id).await?;
-        Ok(Json(serde_json::to_value(key)?))
-    }
-    .await;
-    respond(&state, res)
-}
-
-async fn list_targets(State(state): State<AppState>, owner: Owner) -> Response {
-    respond(
-        &state,
-        state
-            .deployment
-            .db
-            .list_targets(owner.user_id)
-            .await
-            .map(|targets| (axum::Extension(super::ResultCount(targets.len())), Json(targets))),
-    )
 }

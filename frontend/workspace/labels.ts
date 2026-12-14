@@ -17,9 +17,8 @@ export function address(target: Target) {
     case 'outbound':
       return 'Outbound connection'
     case 'ssh':
-      return target.host ? `${target.user}@${target.host}${target.port ? `:${target.port}` : ''}` : 'SSH'
+      return `${target.user}@${target.host}${target.port ? `:${target.port}` : ''}`
     case 'wsl': {
-      if (!target.distro) return 'WSL'
       const user = target.environment?.username || target.user
       return user ? `${user} in WSL (${target.distro})` : `WSL · ${target.distro}`
     }

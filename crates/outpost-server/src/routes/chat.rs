@@ -9,8 +9,8 @@ use crate::signed::{FileAction, ViewedFile};
 use axum::Json;
 use axum::body::Body;
 use axum::extract::ws::WebSocketUpgrade;
-use axum::extract::{DefaultBodyLimit, Path, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, Query, State};
+use axum::http::{header, request::Parts, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use futures_util::StreamExt;
@@ -73,35 +73,27 @@ async fn chat_ws(
     ws.on_upgrade(move |socket| chat_server.accept(socket, state, q.protocol, owner))
 }
 
-fn chat_owner(
-    state: &AppState,
-    headers: &HeaderMap,
-    scope: &super::GrantScope,
-) -> ServerResult<Owner> {
-    let auth = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    let token = auth.strip_prefix("Bearer ").unwrap_or("");
-    if token.is_empty()
-        || token.len() > 4096
-        || !token
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
-    {
-        return Err(ServerError::unauthorized(
-            "This chat authorization expired. Reload the page.",
-        ));
+// File operations use the Chat bearer grant. On the tunnel it must also
+// belong to this exact Gateway pairing and login.
+struct ChatOwner(Owner);
+
+impl FromRequestParts<AppState> for ChatOwner {
+    type Rejection = ServerError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> ServerResult<Self> {
+        let Ok(scope) = super::GrantScope::from_request_parts(parts, state).await;
+        parts
+            .headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .and_then(|token| state.chat.tokens.authorize(token))
+            .filter(|owner| scope.permits(owner) && state.desktop.active(owner))
+            .map(Self)
+            .ok_or_else(|| {
+                ServerError::unauthorized("This chat authorization expired. Reload the page.")
+            })
     }
-    let owner = state.chat.tokens.authorize(token).ok_or_else(|| {
-        ServerError::unauthorized("This chat authorization expired. Reload the page.")
-    })?;
-    if !scope.permits(&owner) || !state.desktop.active(&owner) {
-        return Err(ServerError::unauthorized(
-            "This chat authorization expired. Reload the page.",
-        ));
-    }
-    Ok(owner)
 }
 
 #[derive(Deserialize)]
@@ -111,12 +103,10 @@ struct UploadQuery {
 
 async fn list_chat_session_files(
     State(state): State<AppState>,
-    scope: super::GrantScope,
-    headers: HeaderMap,
+    ChatOwner(owner): ChatOwner,
     Path((target_id, session_id)): Path<(String, String)>,
 ) -> Response {
     let res: ServerResult<Response> = async {
-        let owner = chat_owner(&state, &headers, &scope)?;
         if !is_uuid_lower(&session_id) {
             return Err(ServerError::bad_request("Invalid session."));
         }
@@ -130,14 +120,13 @@ async fn list_chat_session_files(
 
 async fn upload_chat_session_file_streaming(
     State(state): State<AppState>,
-    scope: super::GrantScope,
+    ChatOwner(owner): ChatOwner,
     headers: HeaderMap,
     Path((target_id, session_id)): Path<(String, String)>,
     Query(q): Query<UploadQuery>,
     body: Body,
 ) -> Response {
     let res: ServerResult<Response> = async {
-        let owner = chat_owner(&state, &headers, &scope)?;
         let _permit = state.chat_upload_limiter.acquire(&owner.user_id)?;
         if !is_uuid_lower(&session_id) {
             return Err(ServerError::bad_request("Invalid session."));
@@ -174,12 +163,10 @@ async fn upload_chat_session_file_streaming(
 
 async fn download_chat_session_file_streaming(
     State(state): State<AppState>,
-    scope: super::GrantScope,
-    headers: HeaderMap,
+    ChatOwner(owner): ChatOwner,
     Path((target_id, session_id, file_id)): Path<(String, String, String)>,
 ) -> Response {
     let res: ServerResult<Response> = async {
-        let owner = chat_owner(&state, &headers, &scope)?;
         if !is_uuid_lower(&session_id) {
             return Err(ServerError::bad_request("Invalid session."));
         }
@@ -239,12 +226,10 @@ async fn stream_chat_file(state: &AppState, owner: Owner, file: ViewedFile) -> S
 
 async fn create_chat_session_file_link(
     State(state): State<AppState>,
-    scope: super::GrantScope,
-    headers: HeaderMap,
+    ChatOwner(owner): ChatOwner,
     Path((target_id, session_id, file_id, action)): Path<(String, String, String, FileAction)>,
 ) -> Response {
     let res: ServerResult<Response> = async {
-        let owner = chat_owner(&state, &headers, &scope)?;
         if !is_uuid_lower(&session_id) {
             return Err(ServerError::bad_request("Invalid session."));
         }
@@ -265,12 +250,10 @@ async fn create_chat_session_file_link(
 
 async fn delete_chat_session_file(
     State(state): State<AppState>,
-    scope: super::GrantScope,
-    headers: HeaderMap,
+    ChatOwner(owner): ChatOwner,
     Path((target_id, session_id, file_id)): Path<(String, String, String)>,
 ) -> Response {
     let res: ServerResult<Response> = async {
-        let owner = chat_owner(&state, &headers, &scope)?;
         if !is_uuid_lower(&session_id) {
             return Err(ServerError::bad_request("Invalid session."));
         }
@@ -287,14 +270,12 @@ async fn delete_chat_session_file(
 
 async fn stage_chat_channel_file_streaming(
     State(state): State<AppState>,
-    scope: super::GrantScope,
-    headers: HeaderMap,
+    ChatOwner(owner): ChatOwner,
     Path(channel_id): Path<String>,
     Query(q): Query<UploadQuery>,
     body: Body,
 ) -> Response {
     let res: ServerResult<Response> = async {
-        let owner = chat_owner(&state, &headers, &scope)?;
         let _permit = state.chat_upload_limiter.acquire(&owner.user_id)?;
         if !is_uuid_lower(&channel_id) {
             return Err(ServerError::bad_request("Invalid channel."));
@@ -318,12 +299,10 @@ async fn stage_chat_channel_file_streaming(
 
 async fn list_chat_channel_files(
     State(state): State<AppState>,
-    scope: super::GrantScope,
-    headers: HeaderMap,
+    ChatOwner(owner): ChatOwner,
     Path(channel_id): Path<String>,
 ) -> Response {
     let res: ServerResult<Response> = async {
-        let owner = chat_owner(&state, &headers, &scope)?;
         if !is_uuid_lower(&channel_id) {
             return Err(ServerError::bad_request("Invalid channel."));
         }
@@ -336,12 +315,10 @@ async fn list_chat_channel_files(
 
 async fn download_chat_channel_file_streaming(
     State(state): State<AppState>,
-    scope: super::GrantScope,
-    headers: HeaderMap,
+    ChatOwner(owner): ChatOwner,
     Path((channel_id, file_id)): Path<(String, String)>,
 ) -> Response {
     let res: ServerResult<Response> = async {
-        let owner = chat_owner(&state, &headers, &scope)?;
         if !is_uuid_lower(&channel_id) {
             return Err(ServerError::bad_request("Invalid channel."));
         }
@@ -353,12 +330,10 @@ async fn download_chat_channel_file_streaming(
 
 async fn create_chat_channel_file_link(
     State(state): State<AppState>,
-    scope: super::GrantScope,
-    headers: HeaderMap,
+    ChatOwner(owner): ChatOwner,
     Path((channel_id, file_id, action)): Path<(String, String, FileAction)>,
 ) -> Response {
     let res: ServerResult<Response> = async {
-        let owner = chat_owner(&state, &headers, &scope)?;
         if !is_uuid_lower(&channel_id) {
             return Err(ServerError::bad_request("Invalid channel."));
         }

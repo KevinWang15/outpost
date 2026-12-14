@@ -51,6 +51,8 @@ ed25519-dalek = { version = "2", features = ["rand_core"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 getrandom = "0.3"
 hmac = "0.12"
+hyper = { version = "1", features = ["client", "server", "http2"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "tiff", "bmp"] }
 ipnet = "2"
 jiff = { version = "1", features = ["tzdb-bundle-always"] }
@@ -62,6 +64,7 @@ parking_lot = "0.12"
 portable-pty = "0.9"
 rand_core = { version = "0.6", features = ["getrandom"] }
 rayon = "1.12"
+rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls-native-roots", "http2"] }
 rusqlite = { version = "0.37", features = ["bundled", "modern_sqlite"] }
@@ -70,6 +73,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 rustls-native-certs = "0.8"
 ruzstd = "0.8"
 scrypt = { version = "0.11", default-features = false, features = ["std"] }
+semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
@@ -91,6 +95,7 @@ ts-rs = { version = "12", features = ["serde-json-impl", "no-serde-warnings"] }
 unicode-normalization = "0.1"
 url = "2"
 uuid = { version = "1", features = ["v4"] }
+x509-cert = { version = "0.2", default-features = false }
 
 [patch.crates-io]
 # The upstream Android platform imports GPUI by its registry package

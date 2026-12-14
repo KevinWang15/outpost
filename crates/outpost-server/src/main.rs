@@ -1,4 +1,4 @@
-//! `outpost-server` binary entrypoint (standard local/hosted server + `--supervise-local`).
+//! `outpost-server` binary entrypoint (local, hosted, Gateway and `--supervise-local`).
 
 use outpost_server::app::{AppOptions, AppState};
 use outpost_server::auth::Deployment;
@@ -15,6 +15,7 @@ use tracing_subscriber::EnvFilter;
 #[derive(Default)]
 struct CliArgs {
     supervise_local: bool,
+    create_user: Option<String>,
     client_dir: Option<PathBuf>,
     machine_assets_dir: Option<PathBuf>,
     data_dir: Option<PathBuf>,
@@ -28,24 +29,30 @@ fn parse_args() -> anyhow::Result<CliArgs> {
     let mut out = CliArgs::default();
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--create-user" => {
+                out.create_user =
+                    Some(args.next().ok_or_else(|| {
+                        anyhow::anyhow!("--create-user requires an email address")
+                    })?);
+            }
             "--supervise-local" => out.supervise_local = true,
             "--client-dir" => {
-                out.client_dir = Some(PathBuf::from(
-                    args.next()
-                        .ok_or_else(|| anyhow::anyhow!("--client-dir requires a path"))?,
-                ));
+                out.client_dir =
+                    Some(PathBuf::from(args.next().ok_or_else(|| {
+                        anyhow::anyhow!("--client-dir requires a path")
+                    })?));
             }
             "--machine-assets-dir" => {
-                out.machine_assets_dir = Some(PathBuf::from(
-                    args.next()
-                        .ok_or_else(|| anyhow::anyhow!("--machine-assets-dir requires a path"))?,
-                ));
+                out.machine_assets_dir =
+                    Some(PathBuf::from(args.next().ok_or_else(|| {
+                        anyhow::anyhow!("--machine-assets-dir requires a path")
+                    })?));
             }
             "--data-dir" => {
-                out.data_dir = Some(PathBuf::from(
-                    args.next()
-                        .ok_or_else(|| anyhow::anyhow!("--data-dir requires a path"))?,
-                ));
+                out.data_dir =
+                    Some(PathBuf::from(args.next().ok_or_else(|| {
+                        anyhow::anyhow!("--data-dir requires a path")
+                    })?));
             }
             "--port" => {
                 let raw = args
@@ -60,10 +67,10 @@ fn parse_args() -> anyhow::Result<CliArgs> {
                 );
             }
             "--mode" => {
-                out.mode = Some(
-                    args.next()
-                        .ok_or_else(|| anyhow::anyhow!("--mode requires local or hosted"))?,
-                );
+                out.mode =
+                    Some(args.next().ok_or_else(|| {
+                        anyhow::anyhow!("--mode requires local, hosted or gateway")
+                    })?);
             }
             "--version" | "-V" => {
                 println!("outpost-server {}", outpost_protocol::WORKSPACE_VERSION);
@@ -71,7 +78,7 @@ fn parse_args() -> anyhow::Result<CliArgs> {
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: outpost-server [--supervise-local] [--mode local|hosted] [--host ADDR] [--port PORT] [--data-dir PATH] [--client-dir PATH]"
+                    "Usage: outpost-server [--supervise-local] [--mode local|hosted|gateway] [--create-user EMAIL] [--host ADDR] [--port PORT] [--data-dir PATH] [--client-dir PATH]"
                 );
                 std::process::exit(0);
             }
@@ -96,7 +103,11 @@ fn auto_detect_client_dir() -> Option<PathBuf> {
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
-        for candidate in [dir.join("client"), dir.join("../client"), dir.join("../dist/client")] {
+        for candidate in [
+            dir.join("client"),
+            dir.join("../client"),
+            dir.join("../dist/client"),
+        ] {
             if candidate.join("index.html").is_file() {
                 return Some(candidate);
             }
@@ -114,6 +125,9 @@ fn main() -> anyhow::Result<()> {
     let mut cli = parse_args()?;
     let data_dir = cli.data_dir.take().unwrap_or_else(default_data_dir);
 
+    if cli.supervise_local && cli.create_user.is_some() {
+        anyhow::bail!("--create-user requires gateway mode");
+    }
     if cli.supervise_local {
         let port = cli
             .port
@@ -141,7 +155,7 @@ fn main() -> anyhow::Result<()> {
 }
 
 async fn async_main(cli: CliArgs, data_dir: PathBuf) -> anyhow::Result<()> {
-    let env: HashMap<String, String> = std::env::vars().collect();
+    let mut env: HashMap<String, String> = std::env::vars().collect();
 
     let port: u16 = match cli.port {
         Some(p) => p,
@@ -157,11 +171,53 @@ async fn async_main(cli: CliArgs, data_dir: PathBuf) -> anyhow::Result<()> {
         .mode
         .or_else(|| env.get("OUTPOST_MODE").cloned())
         .unwrap_or_else(|| "local".to_owned());
-    if mode != "local" && mode != "hosted" {
-        anyhow::bail!("OUTPOST_MODE must be local or hosted");
+    if mode != "local" && mode != "hosted" && mode != "gateway" {
+        anyhow::bail!("OUTPOST_MODE must be local, hosted or gateway");
     }
 
     let client_dir = cli.client_dir.or_else(auto_detect_client_dir);
+    let trust_proxy = TrustProxy::parse(env.get("OUTPOST_TRUST_PROXY").map(String::as_str))
+        .map_err(|e| anyhow::anyhow!(e))?;
+    let gateway_config = env.remove("OUTPOST_GATEWAY_CONFIG").map(PathBuf::from);
+    if let Some(email) = cli.create_user {
+        anyhow::ensure!(mode == "gateway", "--create-user requires gateway mode");
+        let password =
+            outpost_server::gateway::create_user(&data_dir.join("gateway"), &email).await?;
+        println!("Temporary password (expires in 24 hours): {password}");
+        return Ok(());
+    }
+    anyhow::ensure!(
+        gateway_config.is_none() || mode == "gateway",
+        "OUTPOST_GATEWAY_CONFIG requires gateway mode"
+    );
+
+    if mode == "gateway" {
+        let config = gateway_config
+            .ok_or_else(|| anyhow::anyhow!("Gateway requires OUTPOST_GATEWAY_CONFIG"))?;
+        let origin = env
+            .get("PUBLIC_APP_URL")
+            .ok_or_else(|| anyhow::anyhow!("Gateway requires PUBLIC_APP_URL"))?;
+        // The browser listener sits behind the operator's HTTPS ingress.
+        // The WSS listener has its own address and terminates TLS itself.
+        let host = cli.host.or_else(|| env.get("HOST").cloned());
+        let host = loopback_host(host.as_deref(), "HOST").map_err(|e| anyhow::anyhow!(e))?;
+        let gateway = outpost_server::gateway::Gateway::open(
+            &config,
+            data_dir.join("gateway"),
+            origin,
+            &env,
+            trust_proxy,
+            client_dir,
+        )
+        .await?;
+        let listener = TcpListener::bind((host.as_str(), port)).await?;
+        println!(
+            "Outpost Gateway HTTP ingress listening at http://{}",
+            listener.local_addr()?
+        );
+        return gateway.serve(listener, shutdown_signal()).await;
+    }
+
     let built = client_dir.is_some() || cfg!(feature = "embed-client");
 
     let deployment = if mode == "hosted" {
@@ -185,8 +241,6 @@ async fn async_main(cli: CliArgs, data_dir: PathBuf) -> anyhow::Result<()> {
         None
     };
 
-    let trust_proxy = TrustProxy::parse(env.get("OUTPOST_TRUST_PROXY").map(String::as_str))
-        .map_err(|e| anyhow::anyhow!(e))?;
     let multiplex = env.get("OUTPOST_SSH_MULTIPLEX").map(String::as_str) != Some("0");
 
     let state = AppState::new(AppOptions {
@@ -223,23 +277,7 @@ async fn async_main(cli: CliArgs, data_dir: PathBuf) -> anyhow::Result<()> {
     let router = outpost_server::build_router(state.clone());
     let st_close = state.clone();
     let shutdown = async move {
-        let ctrl_c = tokio::signal::ctrl_c();
-        #[cfg(unix)]
-        let mut sigterm =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
-        tokio::select! {
-            _ = ctrl_c => {}
-            _ = async {
-                #[cfg(unix)]
-                if let Some(ref mut s) = sigterm {
-                    s.recv().await;
-                } else {
-                    std::future::pending::<()>().await;
-                }
-                #[cfg(not(unix))]
-                std::future::pending::<()>().await;
-            } => {}
-        }
+        shutdown_signal().await;
         st_close.close().await;
     };
 
@@ -249,4 +287,24 @@ async fn async_main(cli: CliArgs, data_dir: PathBuf) -> anyhow::Result<()> {
     }
     res?;
     Ok(())
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = tokio::signal::ctrl_c();
+    #[cfg(unix)]
+    let mut sigterm =
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
+    tokio::select! {
+        _ = ctrl_c => {}
+        _ = async {
+            #[cfg(unix)]
+            if let Some(ref mut s) = sigterm {
+                s.recv().await;
+            } else {
+                std::future::pending::<()>().await;
+            }
+            #[cfg(not(unix))]
+            std::future::pending::<()>().await;
+        } => {}
+    }
 }

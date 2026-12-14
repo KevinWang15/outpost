@@ -32,10 +32,7 @@ use serde_json::{json, Value};
 pub fn router() -> Router<AppState> {
     Router::new()
         // Sessions
-        .route(
-            "/api/targets/{target_id}/sessions",
-            get(list_sessions).post(create_session_route),
-        )
+        .route(super::reads::SESSIONS, post(create_session_route))
         .route(
             "/api/targets/{target_id}/sessions/{session_id}",
             get(get_session)
@@ -107,31 +104,6 @@ pub fn router() -> Router<AppState> {
         )
         // Terminal WebSocket
         .route("/api/terminal", get(terminal_ws))
-}
-
-async fn list_sessions(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(target_id): Path<String>,
-) -> Response {
-    let res: ServerResult<Json<Value>> = async {
-        let ctx = state.context(&headers, &target_id).await?;
-        let (mut sessions, counts) = tokio::try_join!(
-            state.sessions.list(&ctx, None),
-            state.deployment.db.pending_prompt_counts(
-                ctx.owner.user_id.clone(),
-                Some(ctx.target.id().to_owned()),
-            ),
-        )?;
-        for session in &mut sessions {
-            if let Some(&count) = counts.get(&(ctx.target.id().to_owned(), session.id.clone())) {
-                session.pending_prompts = count;
-            }
-        }
-        Ok(Json(json!({ "sessions": sessions })))
-    }
-    .await;
-    respond(&state, res)
 }
 
 async fn create_session_route(

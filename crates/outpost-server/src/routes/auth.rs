@@ -1,17 +1,18 @@
 //! Authentication & Hosted account routes (`/api/auth/*`, `/api/account/*`).
 
 use crate::account_mail::issue_link;
-use crate::app::{respond, AppState, ClientIp};
-use crate::auth::{hash_password, verify_password, SESSION_COOKIE};
+use crate::app::{ClientIp, WebState};
+use crate::auth::{SESSION_COOKIE, hash_password, verify_password};
 use crate::db::{random_token_b64url, sha256_hex};
 use crate::error::{ServerError, ServerResult};
+use crate::gateway::GatewayAccounts;
 use crate::loopback::parse_cookies;
 use crate::signed::now_ms;
 use axum::extract::State;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use outpost_protocol::auth::AccountUser;
 use outpost_protocol::error::ErrorCode;
 use outpost_protocol::target::DeploymentMode;
@@ -21,22 +22,31 @@ use serde_json::{json, Value};
 use std::net::IpAddr;
 use uuid::Uuid;
 
-pub fn router() -> Router<AppState> {
-    Router::new()
+pub(crate) fn account_routes(gateway: Option<GatewayAccounts>) -> Router<WebState> {
+    let mut routes = Router::new()
         .route("/api/auth/session", get(get_session))
-        .route("/api/auth/signup", post(signup))
         .route("/api/auth/login", post(login))
         .route("/api/auth/logout", post(logout))
-        .route("/api/auth/resend-verification", post(resend_verification))
-        .route("/api/auth/verify-email", post(verify_email))
-        .route("/api/auth/forgot-password", post(forgot_password))
-        .route("/api/auth/reset-password", post(reset_password))
-        .route("/api/account/ssh-key", get(get_ssh_key))
         .route("/api/account/profile", patch(update_profile))
-        .route("/api/account/password", post(change_password))
+        .route("/api/account/password", post(change_password));
+    if gateway.as_ref().is_none_or(|g| g.signup_open) {
+        routes = routes
+            .route("/api/auth/signup", post(signup))
+            .route("/api/auth/resend-verification", post(resend_verification))
+            .route("/api/auth/verify-email", post(verify_email));
+    }
+    if gateway.as_ref().is_none_or(|g| g.recovery) {
+        routes = routes
+            .route("/api/auth/forgot-password", post(forgot_password))
+            .route("/api/auth/reset-password", post(reset_password));
+    }
+    match gateway {
+        Some(accounts) => routes.layer(Extension(accounts)),
+        None => routes.route("/api/account/ssh-key", get(get_ssh_key)),
+    }
 }
 
-fn normalize_email(raw: &str) -> ServerResult<String> {
+pub(crate) fn normalize_email(raw: &str) -> ServerResult<String> {
     let trimmed = raw.trim().to_ascii_lowercase();
     if trimmed.len() < 3 || trimmed.len() > 254 || trimmed.contains(char::is_whitespace) {
         return Err(ServerError::bad_request("Enter a valid email address."));
@@ -87,7 +97,7 @@ fn check_token(tok: &str) -> ServerResult<()> {
 }
 
 fn rate_limit_auth(
-    state: &AppState,
+    state: &WebState,
     action: &str,
     ip: IpAddr,
     email: Option<&str>,
@@ -126,7 +136,7 @@ fn clear_session_cookie(headers: &mut HeaderMap, secure: bool) {
 }
 
 async fn issue_web_cookie(
-    state: &AppState,
+    state: &WebState,
     user: &AccountUser,
     headers: &mut HeaderMap,
 ) -> ServerResult<()> {
@@ -149,13 +159,19 @@ async fn issue_web_cookie(
     Ok(())
 }
 
-async fn get_session(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let res: ServerResult<Value> = async {
-        let user = state.deployment.session_user_from_headers(&headers).await?;
-        Ok(json!({ "mode": state.deployment.mode(), "user": user }))
-    }
-    .await;
-    respond(&state, res.map(Json))
+async fn get_session(
+    State(state): State<WebState>,
+    headers: HeaderMap,
+    gateway: Option<Extension<GatewayAccounts>>,
+) -> Response {
+    let user = state.deployment.session_user_from_headers(&headers).await;
+    state.respond(user.map(|user| {
+        let mut session = json!({ "mode": state.deployment.mode(), "user": user });
+        if let Some(Extension(accounts)) = gateway {
+            session["gateway"] = accounts.info(user.as_ref().map(|u| u.id.as_str()));
+        }
+        Json(session)
+    }))
 }
 
 #[derive(Deserialize)]
@@ -167,7 +183,7 @@ struct SignupBody {
 }
 
 async fn signup(
-    State(state): State<AppState>,
+    State(state): State<WebState>,
     ClientIp(ip): ClientIp,
     Json(body): Json<SignupBody>,
 ) -> Response {
@@ -196,18 +212,19 @@ async fn signup(
         Ok((StatusCode::CREATED, Json(resp)))
     }
     .await;
-    respond(&state, res)
+    state.respond(res)
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct LoginBody {
     email: String,
     password: String,
+    new_password: Option<String>,
 }
 
 async fn login(
-    State(state): State<AppState>,
+    State(state): State<WebState>,
     ClientIp(ip): ClientIp,
     headers: HeaderMap,
     Json(body): Json<LoginBody>,
@@ -226,11 +243,23 @@ async fn login(
             .as_ref()
             .map(|u| u.password_hash.as_str())
             .unwrap_or(&hosted.dummy_password_hash);
-        let valid = verify_password(&body.password, hash_to_check).await?;
-        let Some(user) = user else {
+        // A temporary credential can only authorize replacing itself. No login
+        // cookie or reset link is issued until the atomic password change.
+        let temporary = hash_to_check
+            .strip_prefix("temporary$")
+            .and_then(|v| v.split_once('$'));
+        let valid = verify_password(
+            &body.password,
+            temporary.map_or(hash_to_check, |(_, hash)| hash),
+        )
+        .await?;
+        let Some(user) = user.as_ref() else {
             return Err(ServerError::unauthorized("Invalid email or password."));
         };
-        if !valid {
+        if !valid
+            || temporary
+                .is_some_and(|(until, _)| until.parse::<i64>().unwrap_or_default() <= now_ms())
+        {
             return Err(ServerError::unauthorized("Invalid email or password."));
         }
         // Re-check password_hash did not rotate concurrently.
@@ -240,8 +269,30 @@ async fn login(
         }
         let safe_user = latest.unwrap().user;
         if safe_user.email_verified_at.is_none() {
-            return Err(ServerError::forbidden("Verify your email before signing in.")
-                .with_code(ErrorCode::EmailNotVerified));
+            return Err(
+                ServerError::forbidden("Verify your email before signing in.")
+                    .with_code(ErrorCode::EmailNotVerified),
+            );
+        }
+
+        if temporary.is_some() {
+            let Some(password) = body.new_password else {
+                return Ok(Json(json!({"passwordChangeRequired":true})).into_response());
+            };
+            check_new_password(&password)?;
+            if password == body.password {
+                return Err(ServerError::bad_request("Choose a different password."));
+            }
+            let hash = hash_password(&password).await?;
+            state
+                .deployment
+                .db
+                .change_password(safe_user.id.clone(), hash, user.password_hash.clone())
+                .await?;
+        } else if body.new_password.is_some() {
+            return Err(ServerError::bad_request(
+                "Sign in again before changing your password.",
+            ));
         }
 
         if let Some(old_tok) = parse_cookies(&headers).get(SESSION_COOKIE)
@@ -258,10 +309,10 @@ async fn login(
         Ok((resp_headers, Json(json!({ "user": safe_user }))).into_response())
     }
     .await;
-    respond(&state, res)
+    state.respond(res)
 }
 
-async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
+async fn logout(State(state): State<WebState>, headers: HeaderMap) -> Response {
     let res: ServerResult<Response> = async {
         let hosted = state
             .deployment
@@ -281,7 +332,7 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
         Ok((StatusCode::NO_CONTENT, resp_headers).into_response())
     }
     .await;
-    respond(&state, res)
+    state.respond(res)
 }
 
 #[derive(Deserialize)]
@@ -291,7 +342,7 @@ struct EmailOnlyBody {
 }
 
 async fn resend_verification(
-    State(state): State<AppState>,
+    State(state): State<WebState>,
     ClientIp(ip): ClientIp,
     Json(body): Json<EmailOnlyBody>,
 ) -> Response {
@@ -305,7 +356,7 @@ async fn resend_verification(
         Ok(Json(json!({ "message": "If an unverified account exists, check your email for a verification link." })))
     }
     .await;
-    respond(&state, res)
+    state.respond(res)
 }
 
 #[derive(Deserialize)]
@@ -315,7 +366,7 @@ struct TokenOnlyBody {
 }
 
 async fn verify_email(
-    State(state): State<AppState>,
+    State(state): State<WebState>,
     ClientIp(ip): ClientIp,
     headers: HeaderMap,
     Json(body): Json<TokenOnlyBody>,
@@ -349,11 +400,11 @@ async fn verify_email(
             .into_response())
     }
     .await;
-    respond(&state, res)
+    state.respond(res)
 }
 
 async fn forgot_password(
-    State(state): State<AppState>,
+    State(state): State<WebState>,
     ClientIp(ip): ClientIp,
     Json(body): Json<EmailOnlyBody>,
 ) -> Response {
@@ -367,7 +418,7 @@ async fn forgot_password(
         Ok(Json(json!({ "message": "If an account exists, check your email for a password reset link." })))
     }
     .await;
-    respond(&state, res)
+    state.respond(res)
 }
 
 #[derive(Deserialize)]
@@ -378,7 +429,7 @@ struct ResetPasswordBody {
 }
 
 async fn reset_password(
-    State(state): State<AppState>,
+    State(state): State<WebState>,
     ClientIp(ip): ClientIp,
     Json(body): Json<ResetPasswordBody>,
 ) -> Response {
@@ -405,10 +456,10 @@ async fn reset_password(
             .into_response())
     }
     .await;
-    respond(&state, res)
+    state.respond(res)
 }
 
-async fn get_ssh_key(State(state): State<AppState>, headers: HeaderMap) -> Response {
+async fn get_ssh_key(State(state): State<WebState>, headers: HeaderMap) -> Response {
     let res: ServerResult<Json<Value>> = async {
         let hosted = state
             .deployment
@@ -419,7 +470,7 @@ async fn get_ssh_key(State(state): State<AppState>, headers: HeaderMap) -> Respo
         Ok(Json(serde_json::to_value(key)?))
     }
     .await;
-    respond(&state, res)
+    state.respond(res)
 }
 
 #[derive(Deserialize)]
@@ -429,7 +480,7 @@ struct ProfileBody {
 }
 
 async fn update_profile(
-    State(state): State<AppState>,
+    State(state): State<WebState>,
     headers: HeaderMap,
     Json(body): Json<ProfileBody>,
 ) -> Response {
@@ -443,7 +494,7 @@ async fn update_profile(
         Ok(Json(json!({ "user": user })))
     }
     .await;
-    respond(&state, res)
+    state.respond(res)
 }
 
 #[derive(Deserialize)]
@@ -454,7 +505,7 @@ struct ChangePasswordBody {
 }
 
 async fn change_password(
-    State(state): State<AppState>,
+    State(state): State<WebState>,
     ClientIp(ip): ClientIp,
     headers: HeaderMap,
     Json(body): Json<ChangePasswordBody>,
@@ -494,5 +545,5 @@ async fn change_password(
             .into_response())
     }
     .await;
-    respond(&state, res)
+    state.respond(res)
 }

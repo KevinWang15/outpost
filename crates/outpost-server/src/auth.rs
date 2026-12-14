@@ -608,6 +608,17 @@ impl Deployment {
         mailer_override: Option<Option<AccountMailer>>,
         env: &HashMap<String, String>,
     ) -> ServerResult<Self> {
+        Self::open_web(directory, public_url_raw, production_override, mailer_override, env, true).await
+    }
+
+    pub(crate) async fn open_web(
+        directory: PathBuf,
+        public_url_raw: &str,
+        production_override: Option<bool>,
+        mailer_override: Option<Option<AccountMailer>>,
+        env: &HashMap<String, String>,
+        require_mail: bool,
+    ) -> ServerResult<Self> {
         let public_url = Url::parse(public_url_raw).map_err(|_| {
             ServerError::bad_request(
                 "PUBLIC_APP_URL must be an HTTP(S) origin without credentials, a path, or a query.",
@@ -637,7 +648,7 @@ impl Deployment {
             Some(m) => m,
             None => AccountMailer::from_env(env).map_err(ServerError::bad_request)?,
         };
-        if production && mailer.is_none() {
+        if production && require_mail && mailer.is_none() {
             return Err(ServerError::bad_request(format!(
                 "Hosted production mode requires OUTPOST_EMAIL: {}.",
                 EMAIL_PROVIDERS.join(", ")

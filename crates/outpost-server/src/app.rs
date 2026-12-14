@@ -18,7 +18,7 @@ use crate::signed::{ConnectTokens, FileViews};
 use crate::software::SoftwareClient;
 use crate::terminal::TerminalBroker;
 use axum::body::Body;
-use axum::extract::{ConnectInfo, FromRequestParts, Request, State};
+use axum::extract::{ConnectInfo, FromRef, FromRequestParts, Request, State};
 use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
@@ -200,11 +200,8 @@ pub struct AppState {
     pub chat: Arc<ChatHub>,
     pub chat_server: Arc<ChatServer>,
     pub history: Arc<HistoryHub>,
-    pub trust_proxy: Arc<TrustProxy>,
+    pub(crate) web: WebState,
     pub multiplex_dir: Option<PathBuf>,
-    pub client_dir: Option<PathBuf>,
-    pub(crate) account_mail: AccountMailQueue,
-    pub auth_limits: Arc<RateLimit>,
     pub desktop_limits: Arc<RateLimit>,
     pub enroll_limits: Arc<RateLimit>,
     pub preview_limiter: TransferLimiter,
@@ -300,27 +297,14 @@ impl AppState {
 
         let shutdown = CancellationToken::new();
 
-        // Hosted periodic auth cleanup (hourly).
-        if deployment.mode() == DeploymentMode::Hosted {
-            let db = deployment.db.clone();
-            let cancel = shutdown.clone();
-            tokio::spawn(async move {
-                let mut tick = tokio::time::interval(std::time::Duration::from_secs(3600));
-                tick.tick().await;
-                loop {
-                    tokio::select! {
-                        _ = cancel.cancelled() => return,
-                        _ = tick.tick() => {
-                            let _ = db.cleanup_expired_auth().await;
-                        }
-                    }
-                }
-            });
-        }
-
-        let account_mail = AccountMailQueue::start(deployment.clone(), shutdown.clone());
+        let web = WebState::new(
+            deployment.clone(),
+            options.trust_proxy,
+            options.client_dir,
+            shutdown.clone(),
+        );
         let state = Self {
-            account_mail,
+            web,
             deployment,
             desktop,
             machines,
@@ -338,10 +322,7 @@ impl AppState {
             chat,
             chat_server,
             history,
-            trust_proxy: Arc::new(options.trust_proxy),
             multiplex_dir,
-            client_dir: options.client_dir,
-            auth_limits: Arc::new(RateLimit::new()),
             desktop_limits: Arc::new(RateLimit::new()),
             enroll_limits: Arc::new(RateLimit::new()),
             preview_limiter: TransferLimiter::new(
@@ -425,11 +406,6 @@ impl AppState {
         self.resolve(&owner, target_id).await
     }
 
-    pub fn client_ip(&self, peer: Option<SocketAddr>, headers: &HeaderMap) -> IpAddr {
-        let ip = peer.map(|s| s.ip()).unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
-        self.trust_proxy.client_ip(ip, headers)
-    }
-
     pub async fn close(&self) {
         self.shutdown.cancel();
         self.chat_server.close();
@@ -444,31 +420,99 @@ impl AppState {
     }
 }
 
+/// Public HTTP services shared with the Gateway. Constructing these must never
+/// start a machine, open a history index or grant access to workspace routes.
+#[derive(Clone)]
+pub(crate) struct WebState {
+    pub deployment: Arc<Deployment>,
+    trust_proxy: Arc<TrustProxy>,
+    client_dir: Option<PathBuf>,
+    pub account_mail: AccountMailQueue,
+    pub auth_limits: Arc<RateLimit>,
+}
+
+impl WebState {
+    pub fn new(
+        deployment: Arc<Deployment>,
+        trust_proxy: TrustProxy,
+        client_dir: Option<PathBuf>,
+        shutdown: CancellationToken,
+    ) -> Self {
+        // Hosted periodic auth cleanup (hourly).
+        if deployment.mode() == DeploymentMode::Hosted {
+            let db = deployment.db.clone();
+            let cancel = shutdown.clone();
+            tokio::spawn(async move {
+                let mut tick = tokio::time::interval(std::time::Duration::from_secs(3600));
+                tick.tick().await;
+                loop {
+                    tokio::select! {
+                        _ = cancel.cancelled() => return,
+                        _ = tick.tick() => {
+                            let _ = db.cleanup_expired_auth().await;
+                        }
+                    }
+                }
+            });
+        }
+
+        let account_mail = AccountMailQueue::start(deployment.clone(), shutdown);
+        Self {
+            deployment,
+            trust_proxy: Arc::new(trust_proxy),
+            client_dir,
+            account_mail,
+            auth_limits: Arc::new(RateLimit::new()),
+        }
+    }
+
+    fn client_ip(&self, peer: Option<SocketAddr>, headers: &HeaderMap) -> IpAddr {
+        let ip = peer.map(|s| s.ip()).unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+        self.trust_proxy.client_ip(ip, headers)
+    }
+
+    pub fn respond<R: IntoResponse>(&self, res: ServerResult<R>) -> Response {
+        match res {
+            Ok(val) => val.into_response(),
+            Err(err) => err.into_response_for_mode(self.deployment.mode()),
+        }
+    }
+}
+
+impl FromRef<AppState> for WebState {
+    fn from_ref(state: &AppState) -> Self {
+        state.web.clone()
+    }
+}
+
 /// Extractor yielding the effective client IP (socket peer adjusted by `OUTPOST_TRUST_PROXY`).
 /// Works seamlessly both under `into_make_service_with_connect_info` and in unit tests (`127.0.0.1`).
 #[derive(Debug, Clone, Copy)]
 pub struct ClientIp(pub IpAddr);
 
-impl FromRequestParts<AppState> for ClientIp {
+impl<S: Send + Sync> FromRequestParts<S> for ClientIp
+where
+    WebState: FromRef<S>,
+{
     type Rejection = std::convert::Infallible;
 
     async fn from_request_parts(
         parts: &mut Parts,
-        state: &AppState,
+        state: &S,
     ) -> Result<Self, Self::Rejection> {
         let peer = parts
             .extensions
             .get::<ConnectInfo<crate::PeerAddr>>()
             .map(|ci| ci.0.0)
             .or_else(|| parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|ci| ci.0));
-        Ok(ClientIp(state.client_ip(peer, &parts.headers)))
+        Ok(ClientIp(WebState::from_ref(state).client_ip(peer, &parts.headers)))
     }
 }
 
 /// Global request guard enforcing loopback/Host/Origin/`OUTPOST_MACHINE_ORIGIN`,
 /// `X-Outpost-Request: 1` CSRF protection, security headers, and Hosted CSP.
-pub async fn request_guard(
-    State(state): State<AppState>,
+pub(crate) async fn request_guard(
+    State(state): State<WebState>,
     req: Request,
     next: Next,
 ) -> Response {
@@ -530,10 +574,7 @@ pub async fn request_guard(
 
 /// Convert a `ServerResult<R>` into an Axum `Response` respecting Hosted 5xx redaction.
 pub fn respond<R: IntoResponse>(state: &AppState, res: ServerResult<R>) -> Response {
-    match res {
-        Ok(val) => val.into_response(),
-        Err(err) => err.into_response_for_mode(state.deployment.mode()),
-    }
+    state.web.respond(res)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -545,8 +586,17 @@ pub fn respond<R: IntoResponse>(state: &AppState, res: ServerResult<R>) -> Respo
 #[folder = "../../dist/client"]
 struct EmbeddedClientAssets;
 
-pub async fn serve_frontend_fallback(
-    State(state): State<AppState>,
+// Apply the same containment check to the SPA entry point and named assets.
+async fn read_client_asset(root: &Path, rel: &str) -> Option<Vec<u8>> {
+    let file = root.join(rel).canonicalize().ok()?;
+    if !file.starts_with(root.canonicalize().ok()?) || !file.is_file() {
+        return None;
+    }
+    tokio::fs::read(file).await.ok()
+}
+
+pub(crate) async fn serve_frontend_fallback(
+    State(state): State<WebState>,
     method: Method,
     req: Request,
 ) -> Response {
@@ -558,19 +608,13 @@ pub async fn serve_frontend_fallback(
 
     // 1) Serve from explicit `--client-dir` on disk if configured.
     if let Some(ref root) = state.client_dir {
-        if !rel.is_empty() && !rel.contains("..") && !rel.contains('\\') {
-            let candidate = root.join(rel);
-            if candidate.is_file()
-                && let Ok(canon_root) = std::fs::canonicalize(root)
-                && let Ok(canon_file) = std::fs::canonicalize(&candidate)
-                && canon_file.starts_with(&canon_root)
-                && let Ok(bytes) = tokio::fs::read(&canon_file).await
-            {
-                return static_asset_response(rel, bytes);
-            }
+        if !rel.is_empty() && !rel.contains("..") && !rel.contains('\\')
+            && let Some(bytes) = read_client_asset(root, rel).await
+        {
+            return static_asset_response(rel, bytes);
         }
         if is_spa_page_path(raw_path)
-            && let Ok(html) = tokio::fs::read(root.join("index.html")).await
+            && let Some(html) = read_client_asset(root, "index.html").await
         {
             return html_response(html);
         }

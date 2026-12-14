@@ -26,7 +26,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/install/{platform}/binary", get(get_platform_binary))
         .route("/api/install/{platform}/sha256", get(get_platform_sha256))
         .route("/api/environment", get(get_environment))
-        .route("/api/targets", get(list_targets).post(add_target))
+        .route(super::reads::TARGETS, axum::routing::post(add_target))
         .route(
             "/api/targets/{target_id}",
             axum::routing::patch(edit_target).delete(delete_target),
@@ -114,15 +114,6 @@ async fn get_environment(State(state): State<AppState>, headers: HeaderMap) -> R
         let existing = state.deployment.db.list_targets(owner.user_id).await?;
         let methods = available_machine_methods(state.deployment.local_targets(), &existing).await;
         Ok(Json(Environment { mode: state.deployment.mode(), methods }))
-    }
-    .await;
-    respond(&state, res)
-}
-
-async fn list_targets(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let res: ServerResult<Json<Vec<Target>>> = async {
-        let owner = state.deployment.owner_from_headers(&headers).await?;
-        Ok(Json(state.deployment.db.list_targets(owner.user_id).await?))
     }
     .await;
     respond(&state, res)

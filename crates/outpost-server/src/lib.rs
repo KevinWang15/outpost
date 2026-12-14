@@ -11,6 +11,7 @@ pub mod auth;
 pub mod chat;
 pub mod db;
 pub mod error;
+pub mod gateway;
 pub mod history;
 pub mod installations;
 pub mod logs;

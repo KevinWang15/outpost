@@ -173,6 +173,36 @@ async fn independent_credentials_pin_rollover_version_and_generation() {
 }
 
 #[tokio::test]
+async fn restoring_a_pairing_removed_while_offline_forgets_the_credential() {
+    use tower::ServiceExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (policy, tls, clients, stop) = paired(dir.path(), "none").await;
+    let db = ServerDb::open(dir.path()).unwrap();
+    let user = db.user_by_email("employee@example.org".into()).await.unwrap().unwrap();
+    let state = local(&dir.path().join("workspace"), "Local").await;
+    let saved = json!({"workspace":true, "revision":"local", "connection":clients[0]});
+    let key = "gateway_connection:local";
+    state.deployment.db.set_setting(key.into(), saved.to_string()).await.unwrap();
+    policy.revoke(user.user.id, clients[0].id.clone()).await.unwrap();
+
+    let api = super::pairing::router(&state, tls).with_state(state.web.clone());
+    timeout(WAIT, async {
+        while state.deployment.db.get_setting_sync(key).unwrap().is_some() {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("revoked pairing would be retried at the next startup");
+    let request = Request::get("/api/gateway/connection").body(Body::empty()).unwrap();
+    let response = api.oneshot(request).await.unwrap();
+    let body = to_bytes(response.into_body(), 1024).await.unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({"state":"disconnected"}));
+    state.close().await;
+    stop.cancel();
+}
+
+#[tokio::test]
 async fn connector_recovers_from_a_silent_network_partition() {
     use tokio::{io::copy_bidirectional, net::TcpStream, sync::watch};
     let dir = tempfile::tempdir().unwrap();

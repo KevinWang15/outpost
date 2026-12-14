@@ -7,7 +7,8 @@ use super::{
 use crate::{
     app::{AppState, WebState},
     auth::Owner,
-    error::ServerError,
+    db::ServerDb,
+    error::{ServerError, ServerResult},
     rate_limit::RateLimit,
 };
 use axum::{
@@ -88,8 +89,21 @@ fn key(user_id: &str) -> String {
     format!("gateway_connection:{user_id}")
 }
 
+async fn forget(db: &ServerDb, key: String) -> ServerResult<()> {
+    db.write(move |db| {
+        db.execute("DELETE FROM settings WHERE key=?1", [key])?;
+        Ok(())
+    })
+    .await
+}
+
 impl Pairing {
-    fn start(&self, user_id: &str, binding: Binding) -> anyhow::Result<Active> {
+    fn start(
+        &self,
+        user_id: &str,
+        binding: Binding,
+        slot: Arc<Mutex<Slot>>,
+    ) -> anyhow::Result<Active> {
         let Binding { workspace, revision, connection: c } = binding;
         anyhow::ensure!(workspace, "workspace access was not granted");
         let (tx, state) = watch::channel(ConnectionState::Connecting);
@@ -113,6 +127,8 @@ impl Pairing {
         anyhow::ensure!(current(), "workspace account changed");
         let routes = proxy::workstation(&self.app, user_id, &c.id, current.clone());
         let connector = Connector::new(c, self.client.clone(), tx.clone())?;
+        let db = self.app.deployment.db.clone();
+        let saved = key(user_id);
         tokio::spawn(async move {
             // Expire even idle WebSockets and downloads after a password change.
             let revoked = async {
@@ -123,12 +139,28 @@ impl Pairing {
                     }
                 }
             };
-            tokio::select! {
-                _ = stop.cancelled() => {},
-                _ = connector.run(routes) => {},
-                _ = revoked => { tx.send_replace(ConnectionState::Revoked); },
+            let end = tokio::select! {
+                _ = stop.cancelled() => return,
+                result = connector.run(routes) => result,
+                _ = revoked => {
+                    stop.cancel();
+                    tx.send_replace(ConnectionState::Revoked);
+                    return;
+                },
+            };
+            if end == ConnectionState::Revoked {
+                let mut slot = slot.lock().await;
+                // Disconnect cancels this connector under the same lock before a new pairing can start.
+                if stop.is_cancelled() {
+                    return;
+                }
+                match forget(&db, saved).await {
+                    Ok(()) => *slot = Slot::Disconnected,
+                    Err(_) => tracing::warn!("Could not erase the revoked Gateway connection."),
+                }
             }
             stop.cancel();
+            tx.send_replace(end);
         });
         Ok(active)
     }
@@ -145,12 +177,11 @@ impl Pairing {
             let Some(user_id) = key.strip_prefix("gateway_connection:") else {
                 continue;
             };
-            let restore = || self.start(user_id, serde_json::from_str(&data)?);
+            let slot = self.workspaces.entry(user_id.to_owned()).or_default().clone();
+            let mut guard = slot.try_lock()?;
+            let restore = || self.start(user_id, serde_json::from_str(&data)?, slot.clone());
             match restore() {
-                Ok(active) => {
-                    let slot = Slot::Active(active);
-                    self.workspaces.insert(user_id.to_owned(), Arc::new(Mutex::new(slot)));
-                }
+                Ok(active) => *guard = Slot::Active(active),
                 Err(_) => tracing::warn!(
                     "Could not restore a Gateway connection. Pair this workspace again."
                 ),
@@ -264,12 +295,12 @@ async fn connect(
     if !is_valid_name(&name) {
         return Err(reject(StatusCode::BAD_REQUEST, "Enter a server name of up to 80 characters."));
     }
-    let mut slot = slot.lock().await;
+    let mut guard = slot.lock().await;
     // A stale tab cannot consume another login's review or replace an active connection.
-    let review = match std::mem::take(&mut *slot) {
+    let review = match std::mem::take(&mut *guard) {
         Slot::Pending(r) if r.id == input.review_id && r.login_id == owner.login_id => r,
         other => {
-            *slot = other;
+            *guard = other;
             return Err(reject(
                 StatusCode::CONFLICT,
                 "This review is no longer current. Paste the token again.",
@@ -296,7 +327,8 @@ async fn connect(
     };
     let data = serde_json::to_string(&binding).map_err(|_| failed())?;
     deployment.db.set_setting(key(&owner.user_id), data).await.map_err(|_| failed())?;
-    *slot = Slot::Active(pairing.start(&owner.user_id, binding).map_err(|_| failed())?);
+    *guard =
+        Slot::Active(pairing.start(&owner.user_id, binding, slot.clone()).map_err(|_| failed())?);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -308,13 +340,11 @@ async fn disconnect(
     if let Slot::Active(c) = std::mem::take(&mut *slot) {
         c.stop.cancel();
     }
-    let key = key(&owner.user_id);
-    pairing.app.deployment.db.write(move |db| {
-        db.execute("DELETE FROM settings WHERE key=?1", [key])?;
-        Ok(())
-    }).await.map_err(|_| reject(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "Could not erase the connection. Remove this server on the Gateway before restarting.",
-    ))?;
+    forget(&pairing.app.deployment.db, key(&owner.user_id)).await.map_err(|_| {
+        reject(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Could not erase the connection. Remove this server on the Gateway before restarting.",
+        )
+    })?;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -39,7 +39,9 @@ The paired server initiates the tunnel. The arrows above show the direction of a
 
 The Gateway binds a single-use invitation to the issuing account and browser login. A new invitation supersedes the previous one. The token carries the tunnel address, public-key pins and a random secret. The Outpost server previews the destination over pinned TLS. On confirmation it verifies the preview again and exchanges the invitation for a server ID. It generates an independent reconnect credential and sends its digest for registration. Protect the saved credential in the server data directory. A lost registration reply can leave an offline entry. Remove that entry and pair again.
 
-**Disconnect** on the paired server closes the link and forgets the local credential. **Remove server** on the Gateway revokes the credential and closes the active link. A hosted password change invalidates that workspace's saved account revision. The connector checks it on every new request and periodically while connected.
+**Disconnect** on the paired server closes the link and forgets the local credential. **Remove server** on the Gateway revokes the credential and closes the active link. The server forgets the pairing when the Gateway rejects its next connection attempt, even if the server was offline during removal. Temporary outages and upgrade requirements preserve the pairing.
+
+A hosted password change invalidates that workspace's saved account revision. The connector checks it on every new request and periodically while connected.
 
 The selected ID is per browser tab. Every workspace request carries the server ID, policy revision and browser release. Fetch uses headers. WebSockets, EventSource, previews and downloads use a final `_outpost` query parameter that the Gateway removes. These values convey selection only. The signed-in login must own the server, have acknowledged the current revision and satisfy the version policy. The selector refreshes stale policy without replaying the operation. Switching servers remounts the workspace and clears its cached data. Outstanding saves remain bound to the original selection.
 

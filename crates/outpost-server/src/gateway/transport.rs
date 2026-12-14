@@ -485,20 +485,17 @@ impl Connector {
         Ok(Self { connection, tls, state })
     }
 
-    pub async fn run(self, router: Router) {
+    pub async fn run(self, router: Router) -> ConnectionState {
         let mut delay = 1;
         loop {
             let start = Instant::now();
             let result = self.connect(router.clone(), WORKSPACE_VERSION).await;
-            let status = match result.as_ref().err().and_then(rejection) {
-                Some(StatusCode::UPGRADE_REQUIRED) => ConnectionState::Outdated,
-                Some(StatusCode::FORBIDDEN) => ConnectionState::Revoked,
-                _ => ConnectionState::Reconnecting,
-            };
-            self.state.send_replace(status);
-            if status != ConnectionState::Reconnecting {
-                return;
+            match result.as_ref().err().and_then(rejection) {
+                Some(StatusCode::UPGRADE_REQUIRED) => return ConnectionState::Outdated,
+                Some(StatusCode::FORBIDDEN) => return ConnectionState::Revoked,
+                _ => {}
             }
+            self.state.send_replace(ConnectionState::Reconnecting);
             if start.elapsed() > Duration::from_secs(60) {
                 delay = 1;
             }

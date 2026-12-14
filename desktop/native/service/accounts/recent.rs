@@ -2,7 +2,7 @@
 //! last, kept in the profile. The home view gets their labels; the references that
 //! open them stay in the service.
 use super::{
-    auth::{js_length, present, server_origin, valid_id},
+    auth::{js_length, present, valid_id},
     json_store::JsonStore,
 };
 use crate::service::{
@@ -51,7 +51,7 @@ impl Stored {
         }
         let session = SessionRef {
             // A file names no server Outpost would not connect to.
-            server: server_origin(&self.server).ok()?,
+            server: outpost_client::workspace::address(&self.server).ok()?,
             account_id: self.account_id,
             target_id: self.target_id,
             session_id: self.session_id,

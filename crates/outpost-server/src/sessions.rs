@@ -16,7 +16,10 @@ use outpost_protocol::auth::DesktopSession;
 use outpost_protocol::files::{SessionFile, MAX_SESSION_FILES, MAX_SESSION_FILE_BYTES};
 use outpost_protocol::harness::HarnessId;
 use outpost_protocol::logs::{LogDetailValue, LogKind};
-use outpost_protocol::machine::{RemoteError, StreamKind, TerminalDelivery, TerminalStreamArgs};
+use outpost_protocol::machine::{
+    FileRange, FileReadReply, FileReceiveArgs, RemoteError, StreamKind, TerminalDelivery,
+    TerminalStreamArgs, TerminalUpload, STREAM_CHUNK_BYTES,
+};
 use outpost_protocol::provider::{ProviderChoice, ProviderInput, ProviderView};
 use outpost_protocol::proxy::{ProxyChoice, ProxyInput, ProxyTestResult, ProxyView};
 use outpost_protocol::session::{
@@ -387,9 +390,75 @@ impl SessionClient {
     }
 }
 
-// ------------------------------------------------------------------------------------------------
-// True End-to-End Streaming SessionFileClient (constant <= 4 MiB RAM per 256 MiB transfer!)
-// ------------------------------------------------------------------------------------------------
+/// The machine stages bytes until the sender closes a complete upload.
+/// Dropping an unfinished request also removes the private staging file.
+pub(crate) struct FileUpload {
+    stream: MachineStream,
+    size: u64,
+    pub sent: u64,
+}
+
+impl FileUpload {
+    pub async fn open(
+        ctx: &TargetContext,
+        args: FileReceiveArgs,
+        cancel: Option<&CancellationToken>,
+    ) -> ServerResult<Self> {
+        let stream = ctx.machine.open(
+            StreamKind::FileReceive, serde_json::to_value(&args)?, cancel,
+        ).await?;
+        let upload = Self { stream, size: args.size, sent: 0 };
+        if args.terminal && upload.stream.opened["terminal"] != true {
+            return Err(ServerError::conflict("Update the Outpost machine service to upload files."));
+        }
+        Ok(upload)
+    }
+
+    pub async fn write(&mut self, bytes: &[u8]) -> ServerResult<()> {
+        if bytes.len() as u64 > self.size - self.sent {
+            return Err(ServerError::payload_too_large("Upload exceeded declared file size."));
+        }
+        // Account for exactly one enqueued frame at a time. An HTTP disconnect
+        // can cancel this future at any await, including halfway through a PUT.
+        for chunk in bytes.chunks(STREAM_CHUNK_BYTES) {
+            self.stream.write(chunk).await?;
+            self.sent += chunk.len() as u64;
+        }
+        Ok(())
+    }
+
+    pub async fn commit<T: serde::de::DeserializeOwned>(&mut self) -> ServerResult<T> {
+        if self.sent != self.size {
+            return Err(ServerError::bad_request("Upload ended before declared size."));
+        }
+        self.stream.end(None);
+        let reply = self.stream.wait_close().await?;
+        serde_json::from_value(reply.unwrap_or_default())
+            .map_err(|_| ServerError::bad_gateway("Invalid uploaded file metadata."))
+    }
+
+    fn abort(&self) {
+        self.stream.end(Some(RemoteError {
+            status: 499,
+            message: "Upload cancelled.".into(),
+            details: Default::default(),
+        }));
+    }
+
+    // A final PUT may have requested commit before losing the connection.
+    // The first half-close wins. Collect any commit receipt for rollback.
+    pub async fn cancel(mut self) -> Option<TerminalUpload> {
+        self.abort();
+        let data = self.stream.wait_close().await.ok()??;
+        serde_json::from_value(data).ok()
+    }
+}
+
+impl Drop for FileUpload {
+    fn drop(&mut self) {
+        self.abort();
+    }
+}
 
 #[derive(Clone, Default)]
 pub struct SessionFileClient;
@@ -445,86 +514,70 @@ impl SessionFileClient {
                 "Files must be at most 256 MiB.",
             ));
         }
-        let stream = ctx
-            .machine
-            .open(
-                StreamKind::FileReceive,
-                json!({ "session": session_id, "name": name, "size": declared_size }),
-                cancel,
-            )
-            .await?;
-        let (_rd, wr, close_rx) = stream.split();
-
-        let mut sent: u64 = 0;
-        let send_res: ServerResult<()> = async {
-            while let Some(chunk) = body.next().await {
-                if cancel.is_some_and(CancellationToken::is_cancelled) {
-                    return Err(ServerError::cancelled("The upload was cancelled."));
-                }
-                let bytes = chunk.map_err(|e| ServerError::bad_request(format!("Upload stream failed: {e}")))?;
-                sent = sent.saturating_add(bytes.len() as u64);
-                if sent > MAX_SESSION_FILE_BYTES || sent > declared_size {
-                    return Err(ServerError::payload_too_large(
-                        "Upload exceeded declared file size.",
-                    ));
-                }
-                if !bytes.is_empty() {
-                    wr.write(&bytes).await?;
-                }
+        let args = FileReceiveArgs {
+            session: session_id.into(),
+            name: name.into(),
+            size: declared_size,
+            terminal: false,
+        };
+        let mut upload = FileUpload::open(ctx, args, cancel).await?;
+        while let Some(chunk) = body.next().await {
+            if cancel.is_some_and(CancellationToken::is_cancelled) {
+                return Err(ServerError::cancelled("The upload was cancelled."));
             }
-            if sent != declared_size {
-                return Err(ServerError::bad_request("Upload ended before declared size."));
-            }
-            Ok(())
+            let bytes = chunk.map_err(|e| ServerError::bad_request(format!("Upload stream failed: {e}")))?;
+            upload.write(&bytes).await?;
         }
-        .await;
-
-        match send_res {
-            Ok(()) => {
-                wr.end_async(None).await;
-                let reply = close_rx
-                    .await
-                    .map_err(|_| ServerError::bad_gateway("The connection to the machine was lost."))
-                    .and_then(close_info_into_result)?;
-                let val = reply.ok_or_else(|| ServerError::bad_gateway("Missing upload reply."))?;
-                serde_json::from_value(val)
-                    .map_err(|e| ServerError::bad_gateway(format!("Invalid uploaded file metadata: {e}")))
-            }
-            Err(err) => {
-                wr.end_async(Some(RemoteError {
-                    status: err.status.as_u16(),
-                    message: err.message.clone(),
-                    details: Default::default(),
-                }))
-                .await;
-                Err(err)
-            }
-        }
+        upload.commit().await
     }
 
-    /// Open a true zero-buffering download stream directly from the machine's `file-read` stream
-    /// (constant <= 4 MiB RAM even for 256 MiB downloads!).
     pub async fn open_read_stream(
         &self,
         ctx: &TargetContext,
         session_id: &str,
         file_id: &str,
         cancel: Option<&CancellationToken>,
+    ) -> ServerResult<(SessionFile, impl Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static)> {
+        let (file, _, stream) = self.open_download(ctx, session_id, file_id, None, cancel).await?;
+        Ok((file, stream))
+    }
+
+    pub async fn open_download(
+        &self,
+        ctx: &TargetContext,
+        session_id: &str,
+        file_id: &str,
+        requested: Option<FileRange>,
+        cancel: Option<&CancellationToken>,
     ) -> ServerResult<(
         SessionFile,
+        Option<std::ops::Range<u64>>,
         impl Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static,
     )> {
         let stream = ctx
             .machine
             .open(
                 StreamKind::FileRead,
-                json!({ "session": session_id, "file": file_id }),
+                json!({ "session": session_id, "file": file_id, "range": requested }),
                 cancel,
             )
             .await?;
-        let file: SessionFile = serde_json::from_value(stream.opened.clone())
-            .map_err(|e| ServerError::bad_gateway(format!("Invalid session file metadata: {e}")))?;
-        let declared = file.size;
+        // A machine returning a full file must always produce HTTP 200, even
+        // when the browser asked for a range.
+        let (file, range) = match serde_json::from_value(stream.opened.clone()) {
+            Ok(FileReadReply::Full(file)) => (file, None),
+            Ok(FileReadReply::Partial { file, range })
+                if requested.is_some_and(|r| r.resolve(file.size) == range) => (file, Some(range)),
+            _ => {
+                stream.end(None);
+                return Err(ServerError::bad_gateway("Invalid session file metadata."));
+            }
+        };
+        if file.id != file_id || file.validate().is_err() {
+            stream.end(None);
+            return Err(ServerError::bad_gateway("Invalid session file metadata."));
+        }
+        let declared = range.as_ref().map_or(file.size, |r| r.end - r.start);
         let (mut rd, wr, close_rx) = stream.split();
 
         let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(32);
@@ -562,7 +615,7 @@ impl SessionFileClient {
             }
         });
 
-        Ok((file, tokio_stream::wrappers::ReceiverStream::new(rx)))
+        Ok((file, range, tokio_stream::wrappers::ReceiverStream::new(rx)))
     }
 
     /// Bounded memory read (ONLY for small page previews <= `limit`, e.g. HTML/PDF `maxPageBytes`).

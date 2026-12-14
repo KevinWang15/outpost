@@ -61,6 +61,7 @@ button:hover:not(:disabled) {
   background: #f1f5f9;
 }
 button:disabled,
+select:disabled,
 input:disabled {
   cursor: default;
   opacity: 0.48;
@@ -203,6 +204,7 @@ nav [aria-current] {
 .tag {
   display: inline-flex;
   align-items: center;
+  white-space: nowrap;
   border-radius: 6px;
   padding: 3px 9px;
   font-size: 12px;
@@ -214,7 +216,6 @@ nav [aria-current] {
   border-radius: 16px;
   gap: 6px;
   padding: 5px 10px;
-  white-space: nowrap;
 }
 .pill::before {
   content: '';
@@ -264,8 +265,42 @@ footer {
 .toolbar {
   border-bottom: 1px solid var(--line);
 }
-#filter {
+.search,
+.select-field {
+  position: relative;
+  min-width: 0;
+}
+.search {
   width: min(100%, 340px);
+}
+.search svg,
+.select-field svg {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.search svg {
+  left: 12px;
+  color: var(--muted);
+}
+#filter {
+  width: 100%;
+  padding-left: 36px;
+}
+/* Match the web client's chevron without a data URL on the admin listener. */
+.select-field select {
+  display: block;
+  appearance: none;
+  width: 100%;
+  padding-right: 32px;
+}
+.select-field svg {
+  right: 10px;
+  width: 15px;
+  height: 15px;
+  stroke-width: 2;
+  color: #64748b;
 }
 .empty {
   padding: 56px 18px;
@@ -279,35 +314,65 @@ footer {
 }
 table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   text-align: left;
   font-size: 13px;
 }
 th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   color: var(--muted);
   font-size: 12px;
   font-weight: 600;
   background: #f8fafc;
   white-space: nowrap;
+  box-shadow: inset 0 -1px var(--line);
+}
+th.time {
+  width: 108px;
+}
+th.event {
+  width: 140px;
+}
+th.outcome {
+  width: 17%;
+}
+th.controls {
+  width: 166px;
+  text-align: right;
+  padding-right: 27px;
 }
 td,
 th {
-  padding: 11px 20px;
+  padding: 11px 12px;
+}
+td:first-child,
+th:first-child {
+  padding-left: 20px;
 }
 td {
-  border-top: 1px solid var(--line);
   font-weight: 500;
   overflow-wrap: anywhere;
+}
+tr + tr {
+  border-top: 1px solid var(--line);
 }
 td:first-child {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-td:nth-child(2) {
-  max-width: 260px;
+td:nth-child(2) > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 td:last-child {
   text-align: right;
+  white-space: nowrap;
+  padding-right: 20px;
 }
 td button {
   border: none;
@@ -315,6 +380,20 @@ td button {
   color: var(--blue);
   font-size: 13px;
   background: transparent;
+}
+td .replay {
+  color: #1d4ed8;
+  background: #eff6ff;
+  margin-right: 6px;
+}
+.replay::before {
+  content: '';
+  border: 5px solid transparent;
+  border-left: 8px solid currentColor;
+  border-right: 0;
+}
+td button:hover:not(:disabled) {
+  background: #dbeafe;
 }
 small {
   display: block;
@@ -446,7 +525,20 @@ textarea {
   }
   td,
   th {
-    padding: 10px;
+    padding: 10px 8px;
+  }
+  th.time {
+    width: 98px;
+  }
+  th.event {
+    width: 126px;
+  }
+  th.controls {
+    width: 154px;
+    padding-right: 17px;
+  }
+  td:last-child {
+    padding-right: 10px;
   }
   #settings {
     grid-template-columns: 1fr;
@@ -456,7 +548,7 @@ textarea {
     margin: 0;
   }
 }
-@media (max-width: 760px) {
+@media (max-width: 840px) {
   .bar {
     flex-wrap: wrap;
     gap: 10px;
@@ -497,9 +589,11 @@ textarea {
   footer {
     padding: 12px;
   }
+  .toolbar {
+    flex-wrap: wrap;
+  }
   .toolbar > * {
-    flex: 1;
-    padding: 8px;
+    flex: 1 1 170px;
   }
   table,
   tbody {
@@ -511,13 +605,13 @@ textarea {
   tr {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    border-bottom: 1px solid var(--line);
     padding: 14px;
     gap: 4px 10px;
   }
-  td {
+  td,
+  td:first-child,
+  td:last-child {
     padding: 0;
-    border: 0;
   }
   td:first-child {
     text-align: right;
@@ -534,14 +628,12 @@ textarea {
   }
   td:nth-child(5) {
     display: flex;
-    gap: 8px;
+    flex-wrap: wrap;
+    gap: 0 8px;
     align-items: center;
   }
   td button {
     padding: 3px;
-  }
-  tr:last-child {
-    border-bottom: none;
   }
   .group,
   #current,
@@ -554,5 +646,21 @@ textarea {
   }
   #login {
     padding: 24px;
+  }
+}
+@media (max-width: 420px) {
+  .bar .actions {
+    display: contents;
+  }
+  #lock {
+    margin-left: auto;
+  }
+  nav {
+    gap: 8px;
+    margin-right: auto;
+    width: auto;
+  }
+  #status {
+    order: 4;
   }
 }

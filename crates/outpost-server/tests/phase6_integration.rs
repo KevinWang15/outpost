@@ -682,6 +682,16 @@ async fn chat_ws_sqlite_channels_streaming_attachments_schedules_and_agent_tools
     let dl_bytes = dl_resp.bytes().await.unwrap();
     assert_eq!(sha256_bytes(&dl_bytes), expected_hash);
 
+    let part = http
+        .get(format!("{base}/api/chat/channels/{channel_id}/files/{bin_file_id}"))
+        .header("authorization", format!("Bearer {chat_token}"))
+        .header("range", "bytes=65531-131072")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(part.bytes().await.unwrap(), dl_bytes.slice(65531..131073));
+
     // Preview channel HTML file via `/api/file-views/:token`!
     let view_resp: Value = http
         .post(format!("{base}/api/chat/channels/{channel_id}/files/{html_file_id}/view"))

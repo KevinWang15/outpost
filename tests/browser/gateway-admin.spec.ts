@@ -1,6 +1,7 @@
 import { expect, test as base } from '@playwright/test'
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { parseDesktopLoginCallback } from '../fixtures/desktop-login'
 import { createServer, type AddressInfo } from 'node:net'
 import { once } from 'node:events'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -119,6 +120,15 @@ test('Gateway admin reviews the journal and saves policy without changing live a
   journal.exec(
     "WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<51) INSERT INTO gateway_events (at_ms, id,account,login,workstation,revision,operation,bytes,status,results) SELECT 1700000000000+n,n,'person','login','work','r','/api/history/search',232,200,3 FROM ids",
   )
+  const removedServer = randomUUID()
+  journal
+    .prepare(
+      "UPDATE gateway_events SET workstation=?,operation='GET /api/desktop/targets/{target_id}/sessions' WHERE seq=51",
+    )
+    .run(removedServer)
+  journal.exec(
+    "UPDATE gateway_events SET operation='/api/gateway/servers/{id}/acknowledge',notice_sha256='notice' WHERE seq=50",
+  )
   // Place the recording behind a full page of ordinary audit events.
   const id = '6309323c-3adf-4ea5-87ae-14be6281214e'
   journal
@@ -147,7 +157,7 @@ test('Gateway admin reviews the journal and saves policy without changing live a
   append(200000, 'output', sample.subarray(0, 3))
   append(250000, 'output', sample.subarray(3, 6))
   append(300000, 'output', sample.subarray(6))
-  screen({ type: 'geometry', cols: 96, rows: 20 }, 500000)
+  screen({ type: 'geometry', cols: 168, rows: 43 }, 500000)
   journal
     .prepare(
       "UPDATE gateway_recordings SET frame_count=?,display_bytes=(SELECT sum(bytes) FROM gateway_frames WHERE kind<>'input') WHERE id=?",
@@ -164,6 +174,29 @@ test('Gateway admin reviews the journal and saves policy without changing live a
   await click('Unlock console')
   await expect(page.getByText('Auditing required')).toBeVisible()
   await expect(page.getByRole('row')).toHaveCount(51)
+  // Long server IDs and routes used to squeeze even “Response” onto two lines.
+  for (const width of [1250, 860, 390]) {
+    await page.setViewportSize({ width, height: 800 })
+    for (const label of ['Response', 'Acknowledged']) {
+      const badge = page.getByText(label, { exact: true }).first()
+      expect(
+        await badge.evaluate(el => {
+          const text = document.createRange()
+          text.selectNodeContents(el)
+          const cell = el.closest('td')!
+          return text.getClientRects().length === 1 && cell.scrollWidth <= cell.clientWidth
+        }),
+      ).toBe(true)
+    }
+  }
+  await page.setViewportSize({ width: 1360, height: 900 })
+  await page.getByRole('searchbox').fill(removedServer)
+  await expect(page.getByRole('row')).toHaveCount(2)
+  await expect(page.getByText('List sessions', { exact: true })).toBeVisible()
+  await click('Details for event 51')
+  await expect(page.getByRole('dialog')).toContainText(removedServer)
+  await click('Close')
+  await page.getByRole('searchbox').clear()
   await click('Older')
   await expect(page.getByRole('row')).toHaveCount(2)
   await click('Details for event 1')
@@ -179,13 +212,35 @@ test('Gateway admin reviews the journal and saves policy without changing live a
   await expect(review.locator('.xterm-rows')).not.toContainText('release ready')
   await expect(review).toContainText('7 B input')
   await click('Play')
-  await expect(review).toContainText('96 × 20')
+  await expect(review).toContainText('168 × 43')
   await expect(review.locator('.xterm-rows')).toContainText('中文 release ready')
+  await page.keyboard.press('End')
+  const screenArea = review.locator('#review-screen')
+  const fits = async () => {
+    await expect(review.locator('.xterm-screen')).toBeInViewport({ ratio: 1 })
+    await expect(review.getByLabel('Recording position')).toBeInViewport({ ratio: 1 })
+    await expect(review.getByLabel('Playback speed')).toBeInViewport({ ratio: 1 })
+    await expect
+      .poll(() => screenArea.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight))
+      .toBe(true)
+  }
+  await fits()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await fits()
+  const position = await review.getByLabel('Recording position').inputValue()
+  await click('Show at actual size')
+  await expect(review.locator('.xterm-screen')).not.toBeInViewport({ ratio: 1 })
+  await click('Fit to window')
+  await fits()
+  await expect(review.getByLabel('Recording position')).toHaveValue(position)
+  await page.setViewportSize({ width: 1280, height: 720 })
   await page.keyboard.press('Home')
   await expect(review).toContainText('80 × 12')
   await expect(review.locator('.xterm-rows')).not.toContainText('release ready')
   await page.keyboard.press('End')
   await expect(review.locator('.xterm-rows')).toContainText('中文 release ready')
+  await expect(review).toContainText('168 × 43')
+  await fits()
   await click('Close recording')
   await expect(page.locator('.xterm')).toHaveCount(0)
   // A missing final frame leaves no gap in the remaining sequence numbers.
@@ -335,6 +390,10 @@ test('a paired workspace uses the standard client and records remote terminal ac
     })
     const popup = page.waitForEvent('popup')
     await row.getByRole('button', { name: 'Connect', exact: true }).click()
+    const choices = page.getByRole('dialog', { name: 'Connect to Build review' })
+    await expect(choices.getByRole('button', { name: /^Outpost Desktop/ })).toBeVisible()
+    await choices.getByLabel('Remember my choice').check()
+    await choices.getByRole('button', { name: /^Web terminal/ }).click()
     const terminal = await popup
     await expect(terminal).toHaveURL(new RegExp('/terminal\\?target=' + target.id + '&session=' + session.id))
     const remote = terminal.locator('.xterm-rows')
@@ -373,10 +432,49 @@ test('a paired workspace uses the standard client and records remote terminal ac
         return files + '/' + (await response.json()).id
       }
       const bytes = Buffer.alloc(12 * 1024 * 1024, 0x61)
+      bytes.write('end of file', bytes.length - 11)
       const file = await upload('private-payload.bin', bytes)
       const response = await page.request.get(file, { headers: scoped })
       expect(response.status()).toBe(200)
       expect((await response.body()).equals(bytes)).toBe(true)
+      expect(response.headers()['accept-ranges']).toBe('bytes')
+      const etag = response.headers().etag
+      expect(etag).toBeTruthy()
+      const resumed = await page.request.get(file, { headers: { ...scoped, range: 'bytes=-11', 'if-range': etag } })
+      expect(resumed.status()).toBe(206)
+      expect(resumed.headers()['content-range']).toBe(`bytes ${bytes.length - 11}-${bytes.length - 1}/${bytes.length}`)
+      expect(await resumed.text()).toBe('end of file')
+      const pastEnd = await page.request.get(file, { headers: { ...scoped, range: `bytes=${bytes.length}-` } })
+      expect(pastEnd.status()).toBe(416)
+      expect(pastEnd.headers()['content-range']).toBe(`bytes */${bytes.length}`)
+
+      const start = await page.request.post(sessions + '/' + session.id + '/uploads', {
+        headers: scoped,
+        data: { name: 'private-transfer.bin', size: 8 },
+      })
+      expect(start.status()).toBe(201)
+      const part = sessions + '/' + session.id + '/uploads/' + (await start.json()).id
+      const send = (offset: number, data: string) =>
+        page.request.put(part + '?offset=' + offset, { headers: scoped, data: Buffer.from(data) })
+      // The direct login cannot continue a Gateway upload, even on the same machine.
+      const other = await direct.request.put(url + new URL(part).pathname + '?offset=0', {
+        headers,
+        data: Buffer.from('bad'),
+      })
+      expect(other.status()).toBe(410)
+      expect((await send(1, 'bad')).status()).toBe(409)
+      expect(await (await send(0, 'abc')).json()).toEqual({ offset: 3 })
+      expect(await (await send(0, 'abcdef')).json()).toEqual({ offset: 6 })
+      const done = await (await send(6, 'gh')).json()
+      expect(await (await send(6, 'gh')).json()).toEqual(done)
+      const download = files + '/' + done.stored.file.id
+      const all = await page.request.get(download, { headers: { ...scoped, range: 'bytes=4-', 'if-range': etag } })
+      expect(all.status()).toBe(200)
+      expect(await all.text()).toBe('abcdefgh')
+      // Cancel can arrive after the machine committed but before the browser got its receipt.
+      expect((await page.request.delete(part, { headers: scoped })).status()).toBe(204)
+      expect((await send(6, 'gh')).status()).toBe(410)
+      expect((await page.request.get(download, { headers: scoped })).status()).toBe(404)
       const report = await upload('private-preview.html', Buffer.from('<html>report</html>'))
       const view = await page.request.post(report + '/view', { headers: scoped })
       expect(view.status()).toBe(200)
@@ -416,6 +514,69 @@ test('a paired workspace uses the standard client and records remote terminal ac
       const report = await download
       expect(report.url()).toContain(gateway.publicURL + '/api/chat/downloads/')
       expect(await readFile(await report.path(), 'utf8')).toContain('Fixture file report.txt')
+      const partial = await page.request.get(report.url(), { headers: { range: 'bytes=8-11' } })
+      expect(partial.status()).toBe(206)
+      expect(await partial.text()).toBe('file')
+    })
+
+    await test.step('Authorize the app once and route native workspace requests through the same Gateway', async () => {
+      const approval = await page.context().newPage()
+      const app = await browser.newContext()
+      try {
+        const api = gateway.publicURL + '/api/desktop'
+        const verifier = randomBytes(32).toString('base64url')
+        const state = randomBytes(32).toString('base64url')
+        const start = await app.request.post(api + '/authorizations', {
+          headers,
+          data: { state, challenge: createHash('sha256').update(verifier).digest('base64url') },
+        })
+        const { requestId } = await start.json()
+        await approval.setViewportSize({ width: 390, height: 750 })
+        await approval.goto(gateway.publicURL + '/desktop/authorize?request=' + requestId)
+        await expect(approval.getByText('Work PC', { exact: true })).toBeVisible()
+        await expect(approval.getByText(/records the restored screen/)).toBeVisible()
+        expect(await approval.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+        const decision = approval.waitForResponse(
+          r => r.url().endsWith('/' + requestId) && r.request().method() === 'POST',
+        )
+        await approval.getByRole('button', { name: 'Connect app' }).click()
+        const callback = parseDesktopLoginCallback((await (await decision).json()).callback)
+        expect(callback.state).toBe(state)
+        const login = await app.request.post(api + '/token', { headers, data: { code: callback.code, verifier } })
+        const { token, account, gateway: directory } = await login.json()
+        const [srv] = directory.servers
+        expect(srv).toMatchObject({ name: 'Work PC', online: true, acknowledged: true })
+        const auth = { ...headers, authorization: 'Bearer ' + token }
+        const scoped = {
+          ...auth,
+          'x-outpost-server': srv.id,
+          'x-outpost-revision': srv.revision,
+          'x-outpost-version': outpostVersion,
+        }
+        expect((await app.request.get(api + '/targets', { headers: auth })).status()).toBe(403)
+        expect(
+          (await app.request.get(api + '/targets', { headers: { ...scoped, 'x-outpost-version': '' } })).status(),
+        ).toBe(426)
+        const sessions = api + '/targets/' + target.id + '/sessions'
+        expect(await (await app.request.get(sessions, { headers: scoped })).json()).toContainEqual(
+          expect.objectContaining({ sessionId: session.id }),
+        )
+        const launch = await app.request.post(sessions + '/' + session.id + '/connect', { headers: scoped })
+        expect(await launch.json()).toMatchObject({
+          server: gateway.publicURL,
+          accountId: account.id,
+          sessionId: session.id,
+          loginId: expect.stringMatching(/^desktop:/),
+        })
+        expect((await app.request.post(api + '/logout', { headers: auth })).status()).toBe(204)
+        expect((await app.request.get(sessions, { headers: scoped })).status()).toBe(401)
+        await approval.goto(gateway.publicURL + '/?server=' + srv.id + '&target=' + target.id)
+        await expect(approval.getByRole('row').filter({ hasText: session.name })).toBeVisible()
+        await expect(approval).toHaveURL(gateway.publicURL + '/?target=' + target.id)
+      } finally {
+        await approval.close()
+        await app.close()
+      }
     })
 
     await page.goto(gateway.origin)
@@ -428,11 +589,15 @@ test('a paired workspace uses the standard client and records remote terminal ac
         bytes: 12 * 1024 * 1024,
       })
       expect(events.some(e => e.operation === 'WS /api/chat input')).toBe(true)
+      expect(
+        events.some(e => e.operation === 'POST /api/desktop/targets/{target_id}/sessions/{session_id}/connect'),
+      ).toBe(true)
       const journal = await readFile(gateway.database)
       for (const value of [
         'Review 构建记录',
         'private-preview.html',
         'private-payload.bin',
+        'private-transfer.bin',
         'publish report.txt',
         'Fixture file report.txt',
       ]) {

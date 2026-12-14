@@ -57,6 +57,7 @@ pub enum WireEvent {
     Opened,
     Text(String),
     Binary(Bytes),
+    Rejected(CloseReason, &'static str),
     /// The close code (1006 when the connection failed) and reason.
     Closed(u16, String),
 }
@@ -136,7 +137,11 @@ pub async fn answer(
 impl Socket {
     pub fn new(launch: &DesktopLaunch, start: StartPolicy) -> Self {
         Self {
-            origin: launch.session.server.clone(),
+            origin: launch
+                .gateway
+                .as_ref()
+                .map_or(&launch.session.server, |route| &route.origin)
+                .clone(),
             token: launch.token.clone(),
             scrollback: None,
             attempts: 0,
@@ -239,6 +244,7 @@ impl Pane {
         let task = tokio::spawn(run_wire(
             url,
             self.socket.origin.clone(),
+            self.launch.gateway.as_ref().map(|route| route.headers.clone()),
             id,
             self.inbox.clone(),
             outgoing,
@@ -704,6 +710,7 @@ impl Pane {
                 self.socket.received_at = Instant::now();
                 self.text(attempt, &text);
             }
+            WireEvent::Rejected(reason, message) => self.lost(attempt, reason, message.into()),
             WireEvent::Closed(code, reason) => {
                 let (reason, message) = if code == 1008 {
                     let message =
@@ -790,6 +797,7 @@ impl Pane {
 async fn run_wire(
     url: String,
     origin: String,
+    gateway: Option<reqwest::header::HeaderMap>,
     attempt: u64,
     inbox: mpsc::UnboundedSender<Input>,
     mut frames: mpsc::UnboundedReceiver<Message>,
@@ -801,6 +809,10 @@ async fn run_wire(
     let Ok(mut request) = url.into_client_request() else {
         return report(WireEvent::Closed(1006, String::new()));
     };
+    let routed = gateway.is_some();
+    if let Some(headers) = gateway {
+        request.headers_mut().extend(headers);
+    }
     if let Ok(origin) = HeaderValue::from_str(&origin) {
         request.headers_mut().insert(ORIGIN, origin);
     }
@@ -808,9 +820,23 @@ async fn run_wire(
         WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE));
     // A redirect is a failed upgrade: it is never followed. Disable Nagle so
     // interactive keystrokes do not stall on Windows's 200ms delayed ACK.
-    let Ok((socket, _)) = tokio_tungstenite::connect_async_with_config(request, Some(config), true).await
-    else {
-        return report(WireEvent::Closed(1006, String::new()));
+    let socket = match tokio_tungstenite::connect_async_with_config(request, Some(config), true).await {
+        Ok((socket, _)) => socket,
+        // A retry with the same login and policy revision cannot fix an
+        // admission rejection. Keep retrying transient failures, including 503.
+        Err(tokio_tungstenite::tungstenite::Error::Http(response)) if routed => {
+            let event = match response.status().as_u16() {
+                401 => WireEvent::Rejected(CloseReason::Expired, "Sign in to the Gateway again."),
+                403 | 412 => WireEvent::Rejected(
+                    CloseReason::Unavailable,
+                    "Refresh your server list and review Gateway access.",
+                ),
+                426 => WireEvent::Rejected(CloseReason::Outdated, "Update Outpost before reconnecting."),
+                _ => WireEvent::Closed(1006, String::new()),
+            };
+            return report(event);
+        }
+        Err(_) => return report(WireEvent::Closed(1006, String::new())),
     };
     report(WireEvent::Opened);
     let (mut sink, mut stream) = socket.split();

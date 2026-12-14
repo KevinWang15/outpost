@@ -49,12 +49,8 @@ struct Attempt {
 
 impl Attempt {
     fn add_session(&mut self, intent: &Entry) -> Result<()> {
-        let Some(place) = &intent.session else { return Ok(()) };
-        let session = SessionRef {
-            server: intent.server.clone(),
-            account_id: intent.account_id.clone().unwrap_or_default(),
-            target_id: place.target_id.clone(),
-            session_id: place.session_id.clone(),
+        let Some(session) = &intent.session else {
+            return Ok(());
         };
         let key = session.key();
         if self.sessions.iter().any(|(known, _)| *known == key) {
@@ -63,7 +59,7 @@ impl Attempt {
         if self.sessions.len() >= LIMIT {
             return Err(ServiceError::new("Too many sessions waiting for sign-in."));
         }
-        self.sessions.push((key, session));
+        self.sessions.push((key, session.clone()));
         Ok(())
     }
 }
@@ -298,15 +294,18 @@ impl Accounts {
                     .unwrap_or_else(|| Err(api::aborted()))?;
                 let login = SavedLogin {
                     origin: origin.clone(),
-                    token: answer.token,
-                    expires_at: answer.expires_at,
-                    account: answer.account,
+                    credential: answer.into(),
                 };
                 let login = credential.insert(login).clone();
                 let previous = {
                     let mut state = self.state();
-                    let Some(attempt) = state.sign_ins.current(&origin, serial) else { return Ok(None) };
-                    if account_id.as_ref().is_some_and(|id| *id != login.account.id) {
+                    let Some(attempt) = state.sign_ins.current(&origin, serial) else {
+                        return Ok(None);
+                    };
+                    if account_id
+                        .as_ref()
+                        .is_some_and(|id| *id != login.credential.account.id)
+                    {
                         return Err(ServiceError::new(
                             "Sign in with the same browser account as the website that opened the app.",
                         ));
@@ -314,13 +313,13 @@ impl Accounts {
                     // Nothing waits between the last cancellation check and the commit.
                     attempt.timer.abort();
                     attempt.phase = Phase::Saving;
-                    self.logins.get(&origin)
+                    self.logins.account(&origin)
                 };
                 self.snapshot();
                 self.logins.put(login.clone()).await?;
                 saved = true;
                 if let Some(previous) = &previous {
-                    api::revoke(&self.client, &previous.origin, &previous.token);
+                    api::revoke(&self.client, &previous.origin, &previous.credential.token);
                 }
                 self.accepted(&login, previous.as_ref()).await?;
                 let sessions = self
@@ -336,7 +335,7 @@ impl Accounts {
                 self.state().sign_ins.forget_handled(&proof, &code_for_cleanup);
             }
             if let Some(login) = credential.filter(|_| !saved) {
-                api::revoke(&self.client, &login.origin, &login.token);
+                api::revoke(&self.client, &login.origin, &login.credential.token);
             }
             match result {
                 Err(_) if abort.is_cancelled() => Ok(None),

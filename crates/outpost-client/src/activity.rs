@@ -170,19 +170,23 @@ impl Decoder {
 
 /// One authenticated subscription per active account. Clients must disable
 /// redirects, as in api::client. A closed consumer stops the request.
-pub async fn watch<F, Fut>(client: &reqwest::Client, origin: &str, token: &str, mut emit: F)
+pub async fn watch<F, Fut>(client: &reqwest::Client, workspace: &crate::workspace::Workspace, mut emit: F)
 where
     F: FnMut(Feed) -> Fut,
     Fut: Future<Output = bool>,
 {
-    let url = format!("{origin}/api/desktop/events");
+    if workspace.unavailable().is_some() {
+        return;
+    }
+    let Ok(headers) = workspace.headers() else { return };
+    let url = format!("{}/api/desktop/events", workspace.origin);
     let mut backoff = INITIAL_RETRY;
     let mut transitions = Transitions::default();
     loop {
         let request = client
             .get(&url)
             .header(reqwest::header::ACCEPT, "text/event-stream")
-            .bearer_auth(token)
+            .headers(headers.clone())
             .send();
         if let Ok(Ok(response)) = tokio::time::timeout(Duration::from_secs(30), request).await {
             match response.status() {

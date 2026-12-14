@@ -160,6 +160,16 @@ const names = {
   'WS /api/terminal remove': 'Remove terminal file',
   'GET /api/targets': 'List machines',
   'GET /api/targets/{target_id}/sessions': 'List sessions',
+  'POST /api/targets/{target_id}/sessions': 'Create session',
+  'GET /api/targets/{target_id}/sessions/{session_id}': 'View session',
+  'PATCH /api/targets/{target_id}/sessions/{session_id}': 'Update session',
+  'POST /api/targets/{target_id}/sessions/{session_id}/connect': 'Connect to session',
+  'POST /api/targets/{target_id}/sessions/{session_id}/terminate': 'Terminate session',
+  'GET /api/targets/{target_id}/sessions/{session_id}/files': 'List session files',
+  'POST /api/targets/{target_id}/sessions/{session_id}/files': 'Upload file',
+  'GET /api/targets/{target_id}/sessions/{session_id}/files/{file_id}': 'Download file',
+  'POST /api/targets/{target_id}/sessions/{session_id}/files/{file_id}/view': 'Create preview link',
+  'DELETE /api/targets/{target_id}/sessions/{session_id}/files/{file_id}': 'Remove file',
   'GET /api/history/status': 'Index status',
   'POST /api/history/search': 'History search',
   'POST /api/history/context': 'Read context',
@@ -171,7 +181,7 @@ const explanations = {
   activity: 'WebSocket activity recorded before forwarding. Message contents are excluded.',
   request:
     'Recorded before dispatch. A request without a matching response may still be running or have an uncertain outcome.',
-  response: 'Recorded before release. A response does not confirm delivery to the browser.',
+  response: 'Recorded before release. A response does not confirm delivery to the client.',
   acknowledgement: 'The notice fingerprint identifies the configured employee notice at the time of acknowledgement.',
 }
 
@@ -211,6 +221,7 @@ async function review(row) {
     row.time.slice(0, 19).replace('T', ' ') + ' UTC',
   ].join(' · ')
   el('review-context').textContent = context
+  el('review-size').hidden = true
   el('review-bottom').hidden = true
   message('review-message', 'Reading recording…')
   dialog.showModal()
@@ -247,6 +258,12 @@ async function review(row) {
   }
 }
 
+function identity(tag, name, id) {
+  const label = node(tag, name || (id.length > 16 ? id.slice(0, 8) + '…' + id.slice(-4) : id))
+  label.title = name || id
+  return label
+}
+
 function render() {
   if (!page) return
   const filter = el('filter').value.toLowerCase().trim()
@@ -255,18 +272,20 @@ function render() {
   rows.replaceChildren()
   for (const row of page.events) {
     const recording = row.sessionId != null && row.phase !== 'activity'
-    const name = recording ? 'Remote terminal' : (names[row.operation] ?? row.operation)
+    const route = row.operation.replace(' /api/desktop/', ' /api/')
+    const name = recording ? 'Remote terminal' : (names[route] ?? row.operation)
+    const eventLabel = recording ? (row.phase === 'request' ? 'Attach' : 'Close') : phases[row.phase]
     if (phase && phase !== 'terminal' && row.phase !== phase) continue
-    if (filter && ![name, ...Object.values(row)].join(' ').toLowerCase().includes(filter)) continue
+    if (filter && ![name, eventLabel, ...Object.values(row)].join(' ').toLowerCase().includes(filter)) continue
     const tr = node('tr', '')
     const time = node('td', row.time.slice(11, 19))
     time.append(node('small', row.time.slice(0, 10)))
-    const actor = node('td', row.accountEmail || row.accountId)
-    actor.append(node('small', row.serverName || row.serverId))
+    const actor = node('td', '')
+    actor.append(identity('span', row.accountEmail, row.accountId), identity('small', row.serverName, row.serverId))
+    const operation = node('td', name)
+    operation.title = row.operation
     const type = node('td', '')
-    type.append(
-      node('span', recording ? (row.phase === 'request' ? 'Attach' : 'Close') : phases[row.phase], 'tag ' + row.phase),
-    )
+    type.append(node('span', eventLabel, 'tag ' + row.phase))
     const outcome = node('td', row.status ?? '—', row.status >= 400 ? 'bad' : '')
     if (recording) {
       outcome.textContent = row.reason || 'Live or interrupted'
@@ -278,7 +297,7 @@ function render() {
     const button = node('button', 'Details')
     button.setAttribute('aria-label', 'Details for event ' + row.seq)
     if (recording) {
-      const play = node('button', 'Replay')
+      const play = node('button', 'Replay', 'replay')
       play.onclick = event => {
         event.stopPropagation()
         void review(row)
@@ -286,7 +305,7 @@ function render() {
       open.append(play)
     }
     open.append(button)
-    tr.append(time, actor, node('td', name), type, outcome, open)
+    tr.append(time, actor, operation, type, outcome, open)
     tr.onclick = () => details(row)
     rows.append(tr)
   }

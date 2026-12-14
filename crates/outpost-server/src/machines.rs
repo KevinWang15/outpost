@@ -133,19 +133,25 @@ impl MachineStream {
             return Err(ServerError::bad_gateway("Stream is closed."));
         }
         for chunk in data.chunks(STREAM_CHUNK_BYTES) {
-            if let Some(ref sem) = self.send_credit {
-                let permit = sem
-                    .acquire_many(chunk.len() as u32)
-                    .await
-                    .map_err(|_| ServerError::bad_gateway("Stream is closed."))?;
-                permit.forget();
-            }
+            // A cancelled HTTP request may resume on this stream. Only
+            // consume credit once the frame has entered the writer queue.
+            let credit = match &self.send_credit {
+                Some(sem) => Some(
+                    sem.acquire_many(chunk.len() as u32)
+                        .await
+                        .map_err(|_| ServerError::bad_gateway("Stream is closed."))?,
+                ),
+                None => None,
+            };
             let frame = encode_stream_data(self.id, chunk)
                 .map_err(|e| ServerError::internal(e.to_string()))?;
             self.write_tx
                 .send(frame)
                 .await
                 .map_err(|_| ServerError::bad_gateway("The connection to the machine was lost."))?;
+            if let Some(credit) = credit {
+                credit.forget();
+            }
         }
         Ok(())
     }
@@ -191,8 +197,8 @@ impl MachineStream {
     }
 
     /// Await the remote close outcome (error or final data payload, e.g. committed upload).
-    pub async fn wait_close(self) -> Result<Option<Value>, ServerError> {
-        match self.close_rx.await {
+    pub async fn wait_close(&mut self) -> Result<Option<Value>, ServerError> {
+        match (&mut self.close_rx).await {
             Ok(info) => match info.error {
                 Some(e) => Err(e),
                 None => Ok(info.data),

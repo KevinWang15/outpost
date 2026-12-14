@@ -1,7 +1,7 @@
 import type { ImagePasteMode } from '../terminalFiles'
 import type { Scrollback } from '../terminalService'
 import { terminalFileChunk, type TerminalFileReader } from '../terminalFiles'
-import { maxSessionFiles, maxUploadBytes, parseSessionFile } from '../sessionFiles'
+import { maxSessionFiles, parseSessionFile } from '../sessionFiles'
 import type { ClientMessage, DeliveryWaitReason, ServerMessage } from '../protocol'
 import { maxInputMessage, maxInputQueue, protocolVersion, terminalConnectionPolicy } from '../protocol'
 import { imageProblem } from '../images'
@@ -664,53 +664,6 @@ export class TerminalSocket {
     await Promise.all(pending)
     if (failed) throw failed
     return transfer
-  }
-
-  /** Upload a file to the session as it is read, in order, with a few chunks in flight,
-   * and store it on the machine. Answers with the stored file and its path there.
-   * Aborting stops the upload; the machine deletes what arrived. */
-  async uploadFile(name: string, file: Blob, signal: AbortSignal, progress?: (sent: number) => void) {
-    if (!this.connected) throw new Error('Connect the terminal before uploading a file.')
-    if (file.size > maxUploadBytes) throw new Error(`${name} is larger than 512 MiB.`)
-    const socket = this.socket
-    const transfer = crypto.randomUUID()
-    const changed = () => !this.connected || this.socket !== socket
-    const inFlight: Promise<void>[] = []
-    let sent = 0
-    try {
-      for (let offset = 0; offset === 0 || offset < file.size; offset += terminalFileChunk) {
-        const bytes = new Uint8Array(await file.slice(offset, offset + terminalFileChunk).arrayBuffer())
-        signal.throwIfAborted()
-        if (changed()) throw new Error('The terminal reconnected during the upload. Upload the file again.')
-        // Sent in order now; only the answers are awaited out of turn.
-        const reply = this.request({
-          type: 'file-write',
-          id: crypto.randomUUID(),
-          transfer,
-          name,
-          size: file.size,
-          offset,
-          chunk: base64(bytes),
-        }).then(result => {
-          if (!result.ok) throw new Error(result.message || 'The upload failed.')
-          sent += bytes.length
-          progress?.(sent)
-        })
-        inFlight.push(reply)
-        if (inFlight.length >= uploadWindow) await inFlight.shift()
-        if (file.size === 0) break
-      }
-      await Promise.all(inFlight.splice(0))
-      signal.throwIfAborted()
-      if (changed()) throw new Error('The terminal reconnected during the upload. Upload the file again.')
-      const result = await this.request({ type: 'file-commit', id: crypto.randomUUID(), transfer }, 120_000)
-      if (!result.ok || !result.file || !result.path) throw new Error(result.message || 'The upload failed.')
-      return { file: result.file, path: result.path }
-    } catch (error) {
-      await Promise.allSettled(inFlight)
-      if (!changed()) void this.request({ type: 'file-cancel', id: crypto.randomUUID(), transfer }).catch(() => {})
-      throw error
-    }
   }
 
   /** Paste text into the coding tool, as bracketed paste when it asks for it. */

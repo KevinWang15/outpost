@@ -2294,7 +2294,12 @@ textarea.code,
   place-items: center;
   padding: 24px;
   .auth-card {
-    width: min(100%, 560px);
+    max-width: 560px;
+    min-width: 0;
+  }
+  .gateway-policy p {
+    margin: 0;
+    font-size: 14px;
   }
   p {
     margin-block: 18px;

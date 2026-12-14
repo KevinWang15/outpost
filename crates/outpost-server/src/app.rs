@@ -191,6 +191,7 @@ pub struct AppState {
     pub installations: Arc<Installations>,
     pub sessions: SessionClient,
     pub files: SessionFileClient,
+    pub(crate) uploads: Arc<crate::routes::uploads::Uploads>,
     pub tokens: Arc<ConnectTokens>,
     pub file_views: Arc<FileViews>,
     pub broker: Arc<TerminalBroker>,
@@ -202,7 +203,6 @@ pub struct AppState {
     pub history: Arc<HistoryHub>,
     pub(crate) web: WebState,
     pub multiplex_dir: Option<PathBuf>,
-    pub desktop_limits: Arc<RateLimit>,
     pub enroll_limits: Arc<RateLimit>,
     pub preview_limiter: TransferLimiter,
     pub chat_upload_limiter: TransferLimiter,
@@ -243,7 +243,15 @@ impl AppState {
         let installations = Arc::new(Installations::new(software.clone(), activity.clone()));
         let tokens = Arc::new(ConnectTokens::new(deployment.secret.clone()));
         let file_views = Arc::new(FileViews::new(deployment.secret.clone()));
-        let desktop = Arc::new(DesktopAccess::new(deployment.clone()));
+        let shutdown = CancellationToken::new();
+
+        let web = WebState::new(
+            deployment.clone(),
+            options.trust_proxy,
+            options.client_dir,
+            shutdown.clone(),
+        );
+        let desktop = web.desktop.clone();
         let broker = TerminalBroker::new(
             deployment.clone(),
             desktop.clone(),
@@ -295,14 +303,6 @@ impl AppState {
         });
         machines.configure(Some(on_agent), Some(on_events));
 
-        let shutdown = CancellationToken::new();
-
-        let web = WebState::new(
-            deployment.clone(),
-            options.trust_proxy,
-            options.client_dir,
-            shutdown.clone(),
-        );
         let state = Self {
             web,
             deployment,
@@ -313,6 +313,7 @@ impl AppState {
             installations,
             sessions: SessionClient,
             files: SessionFileClient,
+            uploads: crate::routes::uploads::Uploads::new(),
             tokens,
             file_views,
             broker,
@@ -323,7 +324,6 @@ impl AppState {
             chat_server,
             history,
             multiplex_dir,
-            desktop_limits: Arc::new(RateLimit::new()),
             enroll_limits: Arc::new(RateLimit::new()),
             preview_limiter: TransferLimiter::new(
                 2,
@@ -424,6 +424,8 @@ pub(crate) struct WebState {
     client_dir: Option<PathBuf>,
     pub account_mail: AccountMailQueue,
     pub auth_limits: Arc<RateLimit>,
+    pub desktop: Arc<DesktopAccess>,
+    pub desktop_limits: Arc<RateLimit>,
 }
 
 impl WebState {
@@ -453,6 +455,8 @@ impl WebState {
 
         let account_mail = AccountMailQueue::start(deployment.clone(), shutdown);
         Self {
+            desktop: Arc::new(DesktopAccess::new(deployment.clone())),
+            desktop_limits: Arc::new(RateLimit::new()),
             deployment,
             trust_proxy: Arc::new(trust_proxy),
             client_dir,

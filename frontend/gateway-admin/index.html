@@ -39,24 +39,39 @@
         <p class="banner" id="failed" role="alert" hidden>Auditing failed. Remote workspace access is blocked until storage is repaired and the Gateway is restarted.</p>
         <section id="log" aria-labelledby="log-title">
           <div class="heading">
-            <div><h1 id="log-title">Audit log</h1><p>Remote workspace operations, terminal recordings and notice acknowledgements</p></div>
+            <div><h1 id="log-title">Audit log</h1><p>Workspace activity, terminal recordings and notice acknowledgements</p></div>
             <button id="refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6v5h-5M4 18v-5h5M5 9a8 8 0 0 1 15 2M4 13a8 8 0 0 0 15 2"/></svg>Refresh</button>
           </div>
           <div class="card">
             <div class="toolbar">
-              <input type="search" id="filter" aria-label="Filter this page" placeholder="Filter this page">
-              <select id="phase" aria-label="Event type">
-                <option value="">All events</option>
-                <option value="terminal">Terminal recordings</option>
-                <option value="activity">WebSocket activity</option>
-                <option value="acknowledgement">Acknowledgements</option>
-                <option value="request">Requests</option>
-                <option value="response">Responses</option>
-              </select>
+              <div class="search">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
+                <input type="search" id="filter" aria-label="Filter this page" placeholder="Filter this page">
+              </div>
+              <div class="select-field">
+                <select id="phase" aria-label="Event type">
+                  <option value="">All events</option>
+                  <option value="terminal">Terminal recordings</option>
+                  <option value="activity">WebSocket activity</option>
+                  <option value="acknowledgement">Acknowledgements</option>
+                  <option value="request">Requests</option>
+                  <option value="response">Responses</option>
+                </select>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </div>
             </div>
             <p class="empty" id="empty" role="status">Loading events…</p>
             <table id="events" hidden>
-              <thead><tr><th>Time (UTC)</th><th>Account / server</th><th>Operation</th><th>Event</th><th>Outcome</th><th></th></tr></thead>
+              <thead>
+                <tr>
+                  <th class="time">Time (UTC)</th>
+                  <th>Account / server</th>
+                  <th>Operation</th>
+                  <th class="event">Event</th>
+                  <th class="outcome">Outcome</th>
+                  <th class="controls">Actions</th>
+                </tr>
+              </thead>
               <tbody id="rows"></tbody>
             </table>
             <footer>
@@ -84,7 +99,7 @@
               </div>
               <div class="group">
                 <label for="minimum">Minimum Outpost version</label>
-                <p>Applies to browsers and paired servers. Enter <code>none</code> to allow any supported version.</p>
+                <p>Applies to browsers, native apps and paired servers. Enter <code>none</code> to allow any supported version.</p>
                 <input id="minimum" type="text" required maxlength="64" placeholder="1.0.12" autocapitalize="off" spellcheck="false">
               </div>
               <div class="group">
@@ -113,6 +128,7 @@
             <h2 id="review-title">Terminal recording</h2>
             <span id="review-context"></span>
           </div>
+          <button id="review-size" hidden></button>
           <button id="review-close" aria-label="Close recording"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
         </div>
         <div id="review-frame">
@@ -139,9 +155,12 @@
             <button id="review-forward" aria-label="Forward 5 seconds"><svg viewBox="0 0 24 24"><path d="m4 19 7-7-7-7m9 14 7-7-7-7"/></svg></button>
             <span id="review-time"></span>
             <span id="review-grid"></span>
-            <select id="review-speed" aria-label="Playback speed">
-              <option>0.5×</option><option selected>1×</option><option>1.5×</option><option>2×</option><option>4×</option><option>8×</option>
-            </select>
+            <div class="select-field">
+              <select id="review-speed" aria-label="Playback speed">
+                <option>0.5×</option><option selected>1×</option><option>1.5×</option><option>2×</option><option>4×</option><option>8×</option>
+              </select>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </div>
           </div>
           <div class="review-foot"><span id="review-summary"></span><span id="review-state"></span></div>
         </div>

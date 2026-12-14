@@ -1,5 +1,6 @@
-//! Maintain one shared activity subscription for each connected Desktop login.
-use super::{Accounts, logins::SavedLogin};
+//! Maintain one activity subscription for each connected workspace.
+use outpost_client::workspace::Workspace;
+use super::Accounts;
 use outpost_client::activity::{self, Feed};
 use serde_json::json;
 use std::sync::Arc;
@@ -13,36 +14,37 @@ impl Accounts {
             return;
         };
         let logins = self.logins.list();
-        let mut to_spawn: Vec<(SavedLogin, CancellationToken)> = Vec::new();
+        let mut to_spawn: Vec<(Workspace, CancellationToken)> = Vec::new();
         {
             let mut state = self.state();
             if !state.background {
                 return;
             }
-            let connected: Vec<SavedLogin> = logins
+            let connected: Vec<Workspace> = logins
                 .into_iter()
+                .filter(|login| login.unavailable().is_none())
                 .filter(|login| {
                     state
                         .connections
-                        .get(&login.origin)
+                        .get(&login.key)
                         .is_some_and(|conn| conn.is_connected(login))
                 })
                 .collect();
-            state.event_streams.retain(|origin, (token, cancel)| {
+            state.event_streams.retain(|origin, (subscription, cancel)| {
                 let keep = connected
                     .iter()
-                    .any(|login| login.origin == *origin && login.token == *token);
+                    .any(|login| login.key == *origin && login.same_route(subscription));
                 if !keep {
                     cancel.cancel();
                 }
                 keep
             });
             for login in connected {
-                if !state.event_streams.contains_key(&login.origin) {
+                if !state.event_streams.contains_key(&login.key) {
                     let cancel = self.lifetime.child_token();
                     state
                         .event_streams
-                        .insert(login.origin.clone(), (login.token.clone(), cancel.clone()));
+                        .insert(login.key.clone(), (login.clone(), cancel.clone()));
                     to_spawn.push((login, cancel));
                 }
             }
@@ -55,8 +57,8 @@ impl Accounts {
         }
     }
 
-    async fn watch_events(self: Arc<Self>, login: SavedLogin, cancel: CancellationToken) {
-        let feed = activity::watch(&self.client, &login.origin, &login.token, |event| {
+    async fn watch_events(self: Arc<Self>, login: Workspace, cancel: CancellationToken) {
+        let feed = activity::watch(&self.client, &login, |event| {
             if self.outbox.closing() || !self.valid(&login) {
                 return std::future::ready(false);
             }
@@ -66,7 +68,7 @@ impl Accounts {
                 alert,
             } = event
             {
-                let key = change.session(&login.origin, &login.account.id).key();
+                let key = change.session(&login.key, &login.credential.account.id).key();
                 use outpost_protocol::activity::ActivityState;
                 if change.status.needs_attention() || change.status.state == ActivityState::Working
                 {
@@ -75,7 +77,7 @@ impl Accounts {
                 self.outbox.emit(
                     "sessionActivity",
                     json!({
-                        "key": key, "server": login.origin, "accountId": login.account.id,
+                        "key": key, "server": login.key, "accountId": login.credential.account.id,
                         "targetId": change.target_id, "targetName": change.target_name,
                         "sessionId": change.session_id, "sessionName": change.session_name,
                         "state": change.status.state, "previous": change.previous,

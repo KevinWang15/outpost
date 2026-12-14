@@ -10,6 +10,7 @@ use outpost_client::{
     creation,
     error::Result,
     types::{BoxFuture, DesktopLaunch, PaneHost, RecentEntry, Scrollback, SessionRef},
+    workspace::{self, Workspace},
 };
 use std::{
     sync::Arc,
@@ -70,20 +71,14 @@ impl SignIn {
         }
         let login =
             api::exchange(&self.client, &self.origin, &code, &self.verifier, now_ms()).await?;
-        Ok(Arc::new(Account {
-            client: self.client,
-            origin: self.origin,
-            login: Arc::new(login),
-            scrollback: outpost_protocol::terminal::DEFAULT_SCROLLBACK,
-        }))
+        Ok(Account::new(self.client, &self.origin, login, None))
     }
 }
 
 #[derive(Clone)]
 pub struct Account {
     client: reqwest::Client,
-    origin: String,
-    login: Arc<Credential>,
+    workspace: Workspace,
     scrollback: u32,
 }
 
@@ -96,8 +91,67 @@ pub struct Catalogue {
 }
 
 impl Account {
+    fn new(
+        client: reqwest::Client,
+        origin: &str,
+        login: Credential,
+        selected: Option<&str>,
+    ) -> Arc<Self> {
+        let mut all = Workspace::all(origin, Arc::new(login));
+        let index = selected
+            .and_then(|id| {
+                all.iter()
+                    .position(|w| w.server.as_ref().is_some_and(|s| s.id == id))
+            })
+            .or_else(|| all.iter().position(|w| w.unavailable().is_none()))
+            .unwrap_or(0);
+        Arc::new(Self {
+            client,
+            workspace: all.swap_remove(index),
+            scrollback: outpost_protocol::terminal::DEFAULT_SCROLLBACK,
+        })
+    }
+
     pub fn record(&self) -> serde_json::Value {
-        serde_json::json!({"origin":self.origin, "credential":&*self.login})
+        let mut record =
+            serde_json::json!({"origin":self.server(), "credential":&*self.workspace.credential});
+        if let Some(server) = &self.workspace.server {
+            record["selectedServer"] = server.id.clone().into();
+        }
+        record
+    }
+
+    pub fn workspaces(&self) -> Vec<Arc<Self>> {
+        Workspace::all(self.server(), self.workspace.credential.clone())
+            .into_iter()
+            .map(|workspace| {
+                Arc::new(Self {
+                    workspace,
+                    ..self.clone()
+                })
+            })
+            .collect()
+    }
+
+    pub async fn refreshed(&self) -> Result<Option<Arc<Self>>> {
+        let saved = &*self.workspace.credential;
+        if saved.gateway.is_none() {
+            return Ok(None);
+        }
+        let gateway = workspace::check(&self.client, self.server(), saved).await?;
+        if gateway == saved.gateway {
+            return Ok(None);
+        }
+        let selected = self.workspace.server.as_ref().map(|s| s.id.as_str());
+        Ok(Some(Self::new(
+            self.client.clone(),
+            self.server(),
+            Credential {
+                gateway,
+                ..saved.clone()
+            },
+            selected,
+        )))
     }
 
     pub fn restore(encoded: &str) -> Option<Arc<Self>> {
@@ -110,12 +164,12 @@ impl Account {
         if !login.valid_at(now_ms()) {
             return None;
         }
-        Some(Arc::new(Self {
-            client: api::client().ok()?,
-            origin,
-            login: Arc::new(login),
-            scrollback: outpost_protocol::terminal::DEFAULT_SCROLLBACK,
-        }))
+        Some(Self::new(
+            api::client().ok()?,
+            &origin,
+            login,
+            value["selectedServer"].as_str(),
+        ))
     }
 
     pub fn with_history(&self, lines: u32) -> Arc<Self> {
@@ -125,33 +179,69 @@ impl Account {
         })
     }
     pub fn same_account(&self, other: &Self) -> bool {
-        self.origin == other.origin && self.login.account.id == other.login.account.id
+        self.server() == other.server()
+            && self.workspace.credential.account.id == other.workspace.credential.account.id
+    }
+    pub fn same_workspace(&self, other: &Self) -> bool {
+        self.same_account(other) && self.workspace.key == other.workspace.key
     }
     pub fn owns_key(&self, key: &str) -> bool {
-        serde_json::from_str::<[String; 4]>(key)
-            .is_ok_and(|[server, id, _, _]| self.origin == server && self.login.account.id == id)
+        auth::saved_session(key).is_some_and(|s| {
+            s.account_id == self.workspace.credential.account.id
+                && self
+                    .workspace
+                    .credential
+                    .owns_server(self.server(), &s.server)
+        })
     }
     pub fn valid(&self) -> bool {
-        self.login.valid_at(now_ms())
+        self.workspace.credential.valid_at(now_ms())
     }
-
     pub fn name(&self) -> &str {
-        &self.login.account.name
+        self.workspace
+            .server
+            .as_ref()
+            .map_or(&self.workspace.credential.account.name, |s| &s.name)
     }
-
     pub fn server(&self) -> &str {
-        &self.origin
+        &self.workspace.origin
+    }
+    pub fn is_gateway(&self) -> bool {
+        self.workspace.credential.gateway.is_some()
+    }
+    pub fn subtitle(&self) -> String {
+        let status = match &self.workspace.server {
+            Some(s) if !s.acknowledged => "Review access",
+            Some(s) if !s.online => "Offline",
+            Some(_) => &self.workspace.credential.account.name,
+            None => return self.server().to_owned(),
+        };
+        format!("{status} · {}", self.server())
+    }
+    pub fn review(&self) -> Option<(&'static str, &str)> {
+        match &self.workspace.server {
+            Some(s) if !s.acknowledged => Some(("Review access", &self.workspace.key)),
+            None if self.is_gateway() => Some(("Pair a server", self.server())),
+            _ => None,
+        }
     }
 
     pub async fn logout(&self) -> Result<()> {
-        self.request(Call::post("/logout")).await.map(drop)
+        api::send(
+            &self.client,
+            self.server(),
+            Some(&self.workspace.credential.token),
+            &Call::post("/logout"),
+        )
+        .await
+        .map(drop)
     }
 
     pub(crate) async fn request(&self, call: Call) -> Result<Option<serde_json::Value>> {
-        if self.login.expires_at <= now_ms() {
+        if self.workspace.credential.expires_at <= now_ms() {
             return Err(ServiceError::new("Your sign-in expired. Sign in again."));
         }
-        api::send(&self.client, &self.origin, Some(&self.login.token), &call).await
+        self.workspace.request(&self.client, &call).await
     }
 
     pub fn remote(&self, session: &SessionRef) -> Result<outpost_client::session::RemoteSession> {
@@ -164,13 +254,20 @@ impl Account {
     }
 
     pub fn session_key(&self, change: &activity::Change) -> String {
-        change.session(&self.origin, &self.login.account.id).key()
+        change
+            .session(&self.workspace.key, &self.workspace.credential.account.id)
+            .key()
     }
 
     pub async fn watch(&self, tx: async_channel::Sender<Feed>) {
-        let expires =
-            Duration::from_millis(self.login.expires_at.saturating_sub(now_ms()).max(0) as u64);
-        let watch = activity::watch(&self.client, &self.origin, &self.login.token, |event| {
+        let expires = Duration::from_millis(
+            self.workspace
+                .credential
+                .expires_at
+                .saturating_sub(now_ms())
+                .max(0) as u64,
+        );
+        let watch = activity::watch(&self.client, &self.workspace, |event| {
             let tx = tx.clone();
             async move { tx.send(event).await.is_ok() }
         });
@@ -207,7 +304,11 @@ impl Account {
                 Ok(rows) => {
                     for row in rows {
                         let status = row.activity.as_ref().map(Status::from);
-                        let choice = row.choice(&self.origin, &self.login.account.id, &machine);
+                        let choice = row.choice(
+                            &self.workspace.key,
+                            &self.workspace.credential.account.id,
+                            &machine,
+                        );
                         if let Some(status) = status {
                             list.activity.insert(choice.id.clone(), status);
                         }
@@ -235,7 +336,11 @@ impl Account {
     ) -> Result<SessionChoice> {
         let call = creation::create_call(&machine.id, &input, &request_id)?;
         let session = creation::created(&machine.id, self.request(call).await)?;
-        Ok(session.choice(&self.origin, &self.login.account.id, &machine.name))
+        Ok(session.choice(
+            &self.workspace.key,
+            &self.workspace.credential.account.id,
+            &machine.name,
+        ))
     }
 }
 
@@ -247,7 +352,7 @@ impl outpost_client::profiles::ProfileHost for Account {
 
 impl PaneHost for Account {
     fn owns_session(&self, session: &SessionRef) -> bool {
-        session.server == self.origin && session.account_id == self.login.account.id
+        self.workspace.owns(session)
     }
     fn launch(&self, session: SessionRef) -> BoxFuture<Result<DesktopLaunch>> {
         let account = self.clone();
@@ -258,7 +363,7 @@ impl PaneHost for Account {
                 ));
             }
             let answer = account.request(api::launch_call(&session)).await?;
-            api::checked_launch(&session, answer)
+            account.workspace.launch(&session, answer)
         })
     }
     fn scrollback(&self) -> Scrollback {

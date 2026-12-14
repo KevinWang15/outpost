@@ -9,7 +9,7 @@
 use crate::db::MachineDb;
 use crate::drivers::driver_status;
 use crate::error::{MachineError, MachineResult};
-use crate::files::{list_files, read_file, remove_file, StoredFile};
+use crate::files::{content_path, list_files, read_file, remove_file, StoredFile};
 use crate::history::{
     catalog_async, read_batch_async, read_message_async, HistoryBatchItemRequest,
     HistoryReadMessageRequest,
@@ -33,11 +33,12 @@ use crate::state::{restrict_umask, StateDir};
 use crate::wsl_keepalive::WslKeepalive;
 use bytes::{BufMut, Bytes, BytesMut};
 use futures_util::StreamExt;
-use outpost_protocol::files::{SessionFileSource, MAX_SESSION_FILE_BYTES};
+use outpost_protocol::files::{SessionFileSource, MAX_SESSION_FILE_BYTES, MAX_UPLOAD_BYTES};
+use outpost_protocol::harness::DriverKind;
 use outpost_protocol::frame::{Frame, FrameKind};
 use outpost_protocol::machine::{
-    ChatStreamArgs, FileReadArgs, FileReceiveArgs, MachineMessage, RemoteError, StreamKind,
-    TerminalStreamArgs, MACHINE_PROTOCOL_VERSION, NODE_MAGIC, STREAM_CHUNK_BYTES,
+    ChatStreamArgs, FileReadArgs, FileReadReply, FileReceiveArgs, MachineMessage, RemoteError, StreamKind,
+    TerminalStreamArgs, TerminalUpload, MACHINE_PROTOCOL_VERSION, NODE_MAGIC, STREAM_CHUNK_BYTES,
     STREAM_WINDOW_BYTES,
 };
 use outpost_protocol::osc::is_standalone_agent_tool;
@@ -49,7 +50,7 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot, Mutex, Notify};
 use tokio_util::codec::FramedRead;
 use uuid::Uuid;
@@ -520,12 +521,22 @@ async fn open_stream(
             let _ = MachineDb::open(&node.state)?.require_session(&parsed.session)?;
             let (file, path) = read_file(&node.state, &parsed.session, &parsed.file)?;
             let mut f = tokio::fs::File::open(&path).await?;
+            let range = parsed.range.map(|r| r.resolve(file.size));
+            let (reply, length) = if let Some(range) = range {
+                f.seek(std::io::SeekFrom::Start(range.start)).await?;
+                let length = range.end - range.start;
+                (FileReadReply::Partial { file, range }, length)
+            } else {
+                let length = file.size;
+                (FileReadReply::Full(file), length)
+            };
+            let mut f = f.take(length);
             let pacer = CreditPacer::new(stream_id, node.out_tx.clone());
             let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<StreamCommand>();
             node.streams.lock().await.insert(stream_id, cmd_tx);
             node.send_control(&MachineMessage::Opened {
                 stream: stream_id,
-                data: serde_json::to_value(&file)?,
+                data: serde_json::to_value(reply)?,
             })
             .await;
 
@@ -566,73 +577,71 @@ async fn open_stream(
         }
         StreamKind::FileReceive => {
             let parsed: FileReceiveArgs = serde_json::from_value(args)?;
-            if parsed.size > MAX_SESSION_FILE_BYTES {
-                return Err(MachineError::payload_too_large(
-                    "Session files can be up to 256 MiB.",
-                ));
+            let (source, limit) = if parsed.terminal {
+                (SessionFileSource::Uploaded, MAX_UPLOAD_BYTES)
+            } else {
+                (SessionFileSource::Received, MAX_SESSION_FILE_BYTES)
+            };
+            if parsed.size > limit {
+                return Err(MachineError::payload_too_large("File exceeds the upload limit."));
             }
             let _ = MachineDb::open(&node.state)?.require_session(&parsed.session)?;
             let mut stored = StoredFile::create(
                 &node.state,
                 &parsed.session,
                 &parsed.name,
-                SessionFileSource::Received,
+                source,
             )?;
             let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<StreamCommand>();
             node.streams.lock().await.insert(stream_id, cmd_tx);
             node.send_control(&MachineMessage::Opened {
                 stream: stream_id,
-                data: Value::Null,
+                data: if parsed.terminal { json!({ "terminal": true }) } else { Value::Null },
             })
             .await;
 
             let mut received: u64 = 0;
-            let mut failed: Option<MachineError> = None;
-            let mut close_error: Option<RemoteError> = None;
-
-            while let Some(cmd) = cmd_rx.recv().await {
-                match cmd {
-                    StreamCommand::Data(bytes) => {
-                        if failed.is_some() {
-                            continue;
-                        }
+            let error = loop {
+                match cmd_rx.recv().await {
+                    Some(StreamCommand::Data(bytes)) => {
                         let len = bytes.len();
                         received += len as u64;
-                        if let Err(err) = stored.write_chunk(&bytes) {
-                            failed = Some(err);
-                        } else {
-                            node.send_control(&MachineMessage::Credit {
-                                stream: stream_id,
-                                bytes: len as u32,
-                            })
-                            .await;
+                        if received > parsed.size {
+                            break Some(MachineError::bad_request("Upload exceeded its declared size.").to_remote_error());
                         }
+                        if let Err(err) = stored.write_chunk(&bytes) {
+                            break Some(err.to_remote_error());
+                        }
+                        node.send_control(&MachineMessage::Credit {
+                            stream: stream_id,
+                            bytes: len as u32,
+                        })
+                        .await;
                     }
-                    StreamCommand::Close(err) => {
-                        close_error = err;
-                        break;
-                    }
-                    StreamCommand::Credit(_) => {}
+                    Some(StreamCommand::Credit(_)) => {}
+                    Some(StreamCommand::Close(Some(error))) => break Some(error),
+                    Some(StreamCommand::Close(None)) if received == parsed.size => break None,
+                    _ => break Some(MachineError::bad_request("Incomplete file upload").to_remote_error()),
                 }
-            }
+            };
 
-            if failed.is_none() && close_error.is_none() && received != parsed.size {
-                failed = Some(MachineError::bad_request("Incomplete file upload"));
-            }
-
-            if close_error.is_some() || failed.is_some() {
+            if let Some(error) = error {
                 stored.abort();
-                let err = close_error.or_else(|| failed.map(|e| e.to_remote_error()));
-                node.close_stream(stream_id, err, None).await;
+                node.close_stream(stream_id, Some(error), None).await;
             } else {
                 match stored.commit().await {
                     Ok(file) => {
-                        node.close_stream(
-                            stream_id,
-                            None,
-                            serde_json::to_value(&file).ok(),
-                        )
-                        .await;
+                        let reply = if parsed.terminal {
+                            let path = content_path(&node.state, &parsed.session, &file)
+                                .to_string_lossy().into_owned();
+                            crate::commands::files_changed(
+                                &node.state, &parsed.session, DriverKind::Terminal, &file,
+                            ).await;
+                            serde_json::to_value(TerminalUpload { file, path })?
+                        } else {
+                            serde_json::to_value(file)?
+                        };
+                        node.close_stream(stream_id, None, Some(reply)).await;
                     }
                     Err(e) => {
                         node.close_stream(stream_id, Some(e.to_remote_error()), None)

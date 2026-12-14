@@ -3,12 +3,12 @@
 //! All form validation, start-command preview, JSON source formatting/parsing,
 //! and diff computation run locally in Rust via `outpost-protocol`, talking
 //! directly to `outpost-server`'s typed `/api/desktop/*` endpoints.
+use outpost_client::workspace::Workspace;
 use super::{
     Accounts,
     api::Call,
     auth::SessionChoice,
     catalogue::{Target, parse_targets},
-    logins::SavedLogin,
 };
 use crate::service::{
     ServiceError,
@@ -260,7 +260,7 @@ pub(super) fn local_read_source(source: &str) -> Result<EditForm> {
 /// Requests with one saved login.
 pub(super) struct SessionServer<'a> {
     accounts: &'a Accounts,
-    login: SavedLogin,
+    login: Workspace,
 }
 
 impl ProfileHost for SessionServer<'_> {
@@ -270,7 +270,7 @@ impl ProfileHost for SessionServer<'_> {
 }
 
 impl<'a> SessionServer<'a> {
-    pub(super) fn new(accounts: &'a Accounts, login: SavedLogin) -> Self {
+    pub(super) fn new(accounts: &'a Accounts, login: Workspace) -> Self {
         Self { accounts, login }
     }
 
@@ -310,7 +310,7 @@ impl<'a> SessionServer<'a> {
     ) -> Result<SessionChoice> {
         let call = creation::create_call(target_id, input, request_id)?;
         let session = creation::created(target_id, self.call(call, None).await)?;
-        Ok(session.choice(&self.login.origin, &self.login.account.id, ""))
+        Ok(session.choice(&self.login.key, &self.login.credential.account.id, ""))
     }
 
     /// Fetch the session and build Edit session's form locally.

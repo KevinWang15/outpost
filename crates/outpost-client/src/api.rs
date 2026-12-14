@@ -3,7 +3,7 @@
 //! redirects or keep cookies, and give up after 30 seconds unless they allow longer.
 use super::{
     auth::{self, server_origin},
-    types::{DesktopLaunch, SessionRef},
+    types::SessionRef,
 };
 use crate::{ServiceError, error::Result};
 use reqwest::{Method, StatusCode};
@@ -68,18 +68,21 @@ pub fn approval_url(origin: &str, answer: Option<Value>) -> Result<String> {
 }
 
 /// A short-lived authorization code is exchanged for an app-specific login.
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Credential {
     pub token: String,
     pub expires_at: i64,
     pub account: auth::Account,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gateway: Option<crate::workspace::Directory>,
 }
 
 impl Credential {
     pub fn valid_at(&self, now_ms: i64) -> bool {
         auth::valid_app_token(&self.token)
             && auth::valid_login(&self.account, self.expires_at)
+            && self.gateway.as_ref().is_none_or(|g| g.valid())
             && self.expires_at > now_ms
     }
 }
@@ -105,14 +108,6 @@ pub fn launch_call(session: &SessionRef) -> Call {
         encode(&session.target_id),
         encode(&session.session_id)
     ))
-}
-
-pub fn checked_launch(session: &SessionRef, answer: Option<Value>) -> Result<DesktopLaunch> {
-    let launch = auth::parse_launch(answer)?;
-    if launch.session != *session {
-        return Err(ServiceError::new("The server returned a different session. Connect again."));
-    }
-    Ok(launch)
 }
 
 /// Resolve a typed server address before asking for trust or starting sign-in.
@@ -194,13 +189,36 @@ pub async fn send(
     token: Option<&str>,
     call: &Call,
 ) -> Result<Option<Value>> {
+    send_with(
+        client,
+        origin,
+        token.map(bearer).transpose()?.unwrap_or_default(),
+        call,
+    )
+    .await
+}
+
+pub(crate) fn bearer(token: &str) -> Result<reqwest::header::HeaderMap> {
+    use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
+    let mut headers = HeaderMap::new();
+    let mut value = HeaderValue::from_str(&format!("Bearer {token}"))
+        .map_err(|_| ServiceError::new("Invalid app token."))?;
+    value.set_sensitive(true);
+    headers.insert(AUTHORIZATION, value);
+    Ok(headers)
+}
+
+pub(crate) async fn send_with(
+    client: &reqwest::Client,
+    origin: &str,
+    headers: reqwest::header::HeaderMap,
+    call: &Call,
+) -> Result<Option<Value>> {
     let exchange = async {
         let mut request = client
             .request(call.method.clone(), format!("{origin}{}", call.path))
-            .header("x-outpost-request", "1");
-        if let Some(token) = token {
-            request = request.bearer_auth(token);
-        }
+            .header("x-outpost-request", "1")
+            .headers(headers);
         if let Some(body) = &call.body {
             request = request.json(body);
         }

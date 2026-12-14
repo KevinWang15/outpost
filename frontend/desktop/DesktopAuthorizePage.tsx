@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
 import { CheckCircle2, LoaderCircle, ShieldCheck } from 'lucide-react'
 import { validDesktopProof } from '../../shared/desktopAuth'
-import { api } from '../api'
+import { acknowledgeServer, api } from '../api'
+import { Notice } from '../gateway/GatewayPage'
 import { useAuth } from '../auth/useAuth'
 import { useShowError } from '../ui/error-context'
 
 export default function DesktopAuthorizePage({ requestId }: { requestId: string }) {
-  const { user, signOut } = useAuth()
+  const { user, signOut, gateway } = useAuth()
   const [ready, setReady] = useState(false)
   const [expectedAccount, setExpectedAccount] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -36,6 +37,11 @@ export default function DesktopAuthorizePage({ requestId }: { requestId: string 
   async function decide(allow: boolean) {
     setBusy(true)
     try {
+      if (allow && gateway) {
+        for (const server of gateway.servers) {
+          if (!server.acknowledged) await acknowledgeServer(server)
+        }
+      }
       const { callback } = await api<{ callback: string }>(`/desktop/authorizations/${requestId}`, 'POST', {
         allow,
         accountId: user?.id ?? 'local',
@@ -75,9 +81,20 @@ export default function DesktopAuthorizePage({ requestId }: { requestId: string 
               Signed in as <strong>{user ? `${user.name} (${user.email})` : 'Local workspace'}</strong>.
             </p>
             <p>
-              The app will be able to list, create and open your terminal sessions on this server for 30 days. You can
-              sign out in the app at any time.
+              The app can list, create and open terminal sessions{' '}
+              {gateway ? 'on all servers paired with your account' : 'on this server'} for 30 days. You can sign out in
+              the app at any time.
             </p>
+            {gateway && (
+              <>
+                {gateway.servers.length > 0 && (
+                  <p>
+                    <strong>{gateway.servers.map(s => s.name).join(' · ')}</strong>
+                  </p>
+                )}
+                <Notice notice={gateway.notice} />
+              </>
+            )}
             <p>
               <ShieldCheck size={18} /> Only approve this if you started sign-in in the Outpost app.
             </p>

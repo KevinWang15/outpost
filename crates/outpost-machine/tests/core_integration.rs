@@ -327,6 +327,30 @@ async fn pty_serve_checkpoint_restore_osc7501_files_and_orphan_exit() {
         .unwrap();
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn version_probe_can_open_the_enrollment_database_before_the_node_starts() {
+    use outpost_protocol::{software::posix_inspection_script, target::SoftwareId};
+    let home = tempfile::tempdir().unwrap();
+    let state = StateDir::from_path(home.path().join(".outpost"));
+    state.ensure_private().unwrap();
+    let socket = format!("run/node-{}.sock", "a".repeat(32));
+    enroll_ssh(&state, &socket, false).await.unwrap();
+    std::fs::create_dir_all(state.path("bin")).unwrap();
+    std::os::unix::fs::symlink(
+        env!("CARGO_BIN_EXE_outpost-terminal"),
+        state.path("bin/outpost-terminal"),
+    ).unwrap();
+    let script = posix_inspection_script(&[SoftwareId::OutpostTerminal], "probe", Some(&socket));
+    let report = std::process::Command::new("sh")
+        .args(["-c", &script])
+        .env("HOME", home.path())
+        .output()
+        .unwrap();
+    let output = String::from_utf8_lossy(&report.stdout);
+    assert!(report.status.success() && output.contains("\x000\0outpost-terminal "), "{output:?}");
+}
+
 #[tokio::test]
 async fn node_mux_rpcs_streaming_files_and_reverse_agent_call() {
     let tmp = tempfile::tempdir().unwrap();

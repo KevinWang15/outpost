@@ -11,6 +11,7 @@ import { RemoteWorkspace } from '../workspace/useWorkspace'
 import { Confirm } from '../ui/Dialog'
 import { useShowError } from '../ui/error-context'
 import { GatewayPage, Notice } from './GatewayPage'
+import { acknowledgeServer } from '../api'
 
 function Pair({ access }: { access: GatewayAccess }) {
   const { refresh } = useAuth()
@@ -128,8 +129,20 @@ export default function ServerSelection({ access, children }: { access: GatewayA
   // Each tab (including a new terminal window) owns its selection. Always
   // obtain the current revision and acknowledgement from the signed-in session.
   const selection = 'outpost.gateway.server'
-  const [id, setId] = useState(() => sessionStorage.getItem(selection) ?? '')
+  const [id, setId] = useState(
+    () => new URLSearchParams(window.location.search).get('server') ?? sessionStorage.getItem(selection) ?? '',
+  )
   const server = access.servers.find(s => s.id === id)
+  // Native machine and review links select this tab, even if a previous
+  // workspace was open. Leave the rest of the URL to the normal router.
+  useEffect(() => {
+    const url = new URL(window.location.href)
+    if (!url.searchParams.has('server')) return
+    if (server) sessionStorage.setItem(selection, server.id)
+    else sessionStorage.removeItem(selection)
+    url.searchParams.delete('server')
+    replaceUrl(url.href)
+  }, [server])
   const revision = server?.revision
   const client = useMemo(() => {
     if (!revision) return
@@ -146,9 +159,7 @@ export default function ServerSelection({ access, children }: { access: GatewayA
   function acknowledge(selected: GatewayServer) {
     run(async () => {
       try {
-        await api('/gateway/servers/' + selected.id + '/acknowledge', 'POST', {
-          revision: selected.revision,
-        })
+        await acknowledgeServer(selected)
         await refresh()
       } catch (error) {
         if (error instanceof ApiError && error.status === 409) await refresh(false).catch(() => {})

@@ -169,6 +169,22 @@ impl Phone {
                     }),
             )
             .when_some(self.notice.clone(), |s, msg| s.child(self.banner(msg, cx)))
+            .when_some(account.review(), |s, (label, link)| {
+                let link = link.to_owned();
+                s.child(
+                    div()
+                        .id("review-server")
+                        .py(px(14.))
+                        .text_center()
+                        .text_color(rgb(TEXT))
+                        .child(label)
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            if let Some(platform) = s.platform {
+                                (platform.open)(&link, cx);
+                            }
+                        })),
+                )
+            })
             .when(!empty, |s| s.child(list))
             .when(empty, |s| {
                 s.child(
@@ -236,7 +252,7 @@ impl Phone {
                                     .text_color(rgb(MUTED))
                                     .text_size(px(13.))
                                     .truncate()
-                                    .child(account.server().to_owned()),
+                                    .child(account.subtitle()),
                             ),
                     )
                     .child(

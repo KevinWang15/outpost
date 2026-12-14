@@ -1,11 +1,11 @@
 //! Server and machine health tracking for Outpost Desktop:
 //! history search / embedding status, per-machine indexing errors, outbound connectivity,
 //! cached software readiness, and running/failed software installation jobs.
+use outpost_client::workspace::Workspace;
 use super::{
     Accounts,
     api::{self, Call},
     auth::valid_id,
-    logins::SavedLogin,
 };
 use crate::service::{ServiceError, error::Result};
 use outpost_client::health::{HealthNotice, HistoryHealth, SoftwareHealth, TargetSoftware};
@@ -58,10 +58,10 @@ impl Accounts {
         &self,
         queue: &Semaphore,
         signal: &CancellationToken,
-        login: &SavedLogin,
+        login: &Workspace,
         inspect_stale: bool,
     ) {
-        if !self.valid(login) || signal.is_cancelled() || self.is_starting_local_server_for(&login.origin) {
+        if !self.valid(login) || signal.is_cancelled() || self.is_starting_local_server_for(&login.key) {
             return;
         }
         let resp = match self.queued(queue, signal, login, "/status".into()).await {
@@ -84,7 +84,7 @@ impl Accounts {
             .collect();
         {
             let mut state = self.state();
-            let entry = state.server_health.entry(login.origin.clone()).or_default();
+            let entry = state.server_health.entry(login.key.clone()).or_default();
             entry.history = parsed.history;
             let session_errors = entry.session_errors.clone();
             let prev_software: HashMap<String, SoftwareHealth> = entry
@@ -122,7 +122,7 @@ impl Accounts {
             }
             {
                 let mut state = self.state();
-                if let Some(entry) = state.server_health.get_mut(&login.origin)
+                if let Some(entry) = state.server_health.get_mut(&login.key)
                     && let Some(machine) = entry.machines.iter_mut().find(|m| m.id == target_id)
                 {
                     machine.software = Some(parsed.software);
@@ -151,11 +151,11 @@ impl Accounts {
             if self.lifetime.run_until_cancelled(tokio::time::sleep(interval)).await.is_none() {
                 return;
             }
-            let logins: Vec<SavedLogin> = self
+            let logins: Vec<Workspace> = self
                 .logins
                 .list()
                 .into_iter()
-                .filter(|login| self.valid(login) && !self.is_starting_local_server_for(&login.origin))
+                .filter(|login| self.valid(login) && !self.is_starting_local_server_for(&login.key))
                 .collect();
             if logins.is_empty() {
                 continue;
@@ -177,7 +177,7 @@ impl Accounts {
             && let Ok(history) = serde_json::from_value::<HistoryHealth>(val)
         {
             let mut state = self.state();
-            state.server_health.entry(login.origin.clone()).or_default().history = Some(history);
+            state.server_health.entry(login.key.clone()).or_default().history = Some(history);
         }
         self.snapshot();
         Ok(())
@@ -203,15 +203,15 @@ impl Accounts {
         let mut notices: Vec<HealthNotice> = Vec::new();
         let mut by_origin: serde_json::Map<String, Value> = serde_json::Map::new();
         for login in self.logins.list() {
-            let Some(health) = state.server_health.get(&login.origin) else {
+            let Some(health) = state.server_health.get(&login.key) else {
                 continue;
             };
-            let server_notices = health.notices(&login.origin);
+            let server_notices = health.notices(&login.key);
             let error_count = server_notices.iter().filter(|n| n.severity == "error").count();
             let warning_count = server_notices.iter().filter(|n| n.severity == "warning").count();
             let info_count = server_notices.iter().filter(|n| n.severity == "info").count();
             by_origin.insert(
-                login.origin.clone(),
+                login.key.clone(),
                 json!({
                     "errorCount": error_count,
                     "warningCount": warning_count,

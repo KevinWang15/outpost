@@ -66,7 +66,7 @@ function AuthenticatedRoutes({ location, isPending }: { location: RouteLocation;
   }
   const { pathname, search } = location
 
-  if (!gateway && pathname === pagePaths.desktopAuthorize) {
+  if (pathname === pagePaths.desktopAuthorize) {
     return (
       <Suspense fallback={<PageFallback />}>
         <DesktopAuthorizePage requestId={new URLSearchParams(search).get('request') ?? ''} />

@@ -165,10 +165,14 @@ impl Phone {
     }
     pub(super) fn accounts_view(&self, cx: &mut Context<Self>) -> Div {
         let mut list = group();
-        for (i, (account, remember)) in self.logins.0.iter().enumerate() {
-            let a = account.clone();
-            let remember = *remember;
-            let selected = self.account.as_ref().is_some_and(|v| v.same_account(&a));
+        let servers = self.logins.0.iter().flat_map(|(account, remember)| {
+            account
+                .workspaces()
+                .into_iter()
+                .map(move |a| (a, *remember))
+        });
+        for (i, (a, remember)) in servers.enumerate() {
+            let selected = self.account.as_ref().is_some_and(|v| v.same_workspace(&a));
             list = list.child(
                 div()
                     .id(("account", i))
@@ -194,7 +198,7 @@ impl Phone {
                                     .mt(px(4.))
                                     .text_color(rgb(MUTED))
                                     .truncate()
-                                    .child(a.server().to_owned()),
+                                    .child(a.subtitle()),
                             ),
                     )
                     .when(selected, |d| {
@@ -232,7 +236,7 @@ impl Phone {
                     },
                 )),
             )
-            .child(hint("Live alerts follow the selected account."))
+            .child(hint("Live alerts follow the selected server."))
             .child(section("Remote machines"))
             .child(
                 group()
@@ -277,10 +281,18 @@ impl Phone {
             )
             .child(
                 group().mt(px(20.)).child(
-                    row("logout", LucideIcon::LogOut, "Sign out of current account")
-                        .when(!self.storing, |d| {
-                            d.on_click(cx.listener(|s, _, w, cx| s.logout(w, cx)))
-                        }),
+                    row(
+                        "logout",
+                        LucideIcon::LogOut,
+                        if self.account.as_ref().is_some_and(|a| a.is_gateway()) {
+                            "Sign out of Gateway"
+                        } else {
+                            "Sign out of current account"
+                        },
+                    )
+                    .when(!self.storing, |d| {
+                        d.on_click(cx.listener(|s, _, w, cx| s.logout(w, cx)))
+                    }),
                 ),
             );
         self.panel("Accounts and settings", Self::close_settings, cx)
@@ -302,6 +314,35 @@ mod tests {
         });
         Account::restore(&record.to_string()).unwrap()
     }
+    #[test]
+    fn server_selection_survives_restart_with_one_saved_gateway_credential() {
+        outpost_client::api::install_tls();
+        let mut record = account("https://gw.example", "one").record();
+        record["credential"]["gateway"] = serde_json::json!({
+            "servers": (["Offline", "Studio", "Work"]).map(|name| serde_json::json!({
+                "id": outpost_client::auth::random_uuid(), "name": name, "online": name != "Offline",
+                "revision": outpost_client::auth::random_uuid(), "acknowledged": true
+            }))
+        });
+        let first = Account::from_record(record).unwrap();
+        assert_eq!(first.name(), "Studio");
+        let work = first.workspaces().pop().unwrap();
+        let mut logins = Logins::default();
+        logins.select(first.clone(), true);
+        logins.select(work.clone(), true);
+        let LoginOperation::Write(data) = logins.stored() else {
+            panic!()
+        };
+        assert_eq!(data.matches("op_app_").count(), 1);
+        let mut restored = Logins::restore(&data);
+        assert_eq!(restored.0[0].0.name(), "Work");
+        assert!(restored.0[0].0.same_workspace(&work));
+        assert!(!restored.0[0].0.same_workspace(&first));
+        assert_eq!(restored.0[0].0.workspaces().len(), 3);
+        restored.remove(&first);
+        assert!(matches!(restored.stored(), LoginOperation::Clear));
+    }
+
     #[test]
     fn secrets_only_persist_by_opt_in_and_sign_out_is_scoped() {
         outpost_client::api::install_tls();

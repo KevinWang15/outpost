@@ -467,7 +467,7 @@ impl Workspace {
                     .text_color(rgb(0x7c7c7c)),
             )
             .child(text(
-                picker::display_server(&self.proxies.origin).to_owned(),
+                self.server_label(&self.proxies.origin).to_owned(),
                 12.,
                 0x9a9a9a,
             ))

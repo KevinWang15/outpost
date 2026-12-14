@@ -14,7 +14,7 @@ use outpost_protocol::validate::{is_base64url_43, is_valid_name};
 use parking_lot::Mutex;
 use rusqlite::params;
 use semver::Version;
-use serde::Serialize;
+use outpost_protocol::auth::GatewayServer;
 use std::{
     collections::HashMap,
     sync::Arc,
@@ -24,9 +24,8 @@ use subtle::ConstantTimeEq;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-pub(super) const VERSION_HEADER: &str = "x-outpost-version";
-pub(super) const SERVER_HEADER: &str = "x-outpost-server";
-pub(super) const REVISION_HEADER: &str = "x-outpost-revision";
+pub(super) use outpost_protocol::auth::{REVISION_HEADER, SERVER_HEADER, VERSION_HEADER};
+
 const TTL: Duration = Duration::from_secs(300);
 
 pub(super) fn single<'a>(headers: &'a HeaderMap, key: &str) -> Option<&'a str> {
@@ -65,28 +64,25 @@ pub(super) struct Workstation {
     pub revision: Uuid,
 }
 
-#[derive(Serialize)]
-pub(super) struct ServerInfo {
-    id: String,
-    name: String,
-    revision: String,
-    acknowledged: bool,
-    online: bool,
-}
-
 // Temporary disconnects preserve acknowledgement of the current policy.
 pub(super) struct ServerState {
     pub status: Status,
     pub acknowledged: bool,
-    last_browser: Option<Version>,
+    last_client: Option<(&'static str, Option<Version>)>,
 }
 
 impl ServerState {
-    pub fn observe_browser(&mut self, id: &str, version: Option<&Version>, admitted: bool) {
-        if self.last_browser.as_ref() != version {
-            tracing::info!(workstation = %id, ?version, admitted,
-                gateway_version = outpost_protocol::WORKSPACE_VERSION, "Gateway browser version");
-            self.last_browser = version.cloned();
+    pub fn observe_client(
+        &mut self,
+        id: &str,
+        kind: &'static str,
+        version: Option<&Version>,
+        admitted: bool,
+    ) {
+        if self.last_client.as_ref().map(|(k, v)| (*k, v.as_ref())) != Some((kind, version)) {
+            tracing::info!(workstation = %id, kind, ?version, admitted,
+                gateway_version = outpost_protocol::WORKSPACE_VERSION, "Gateway client version");
+            self.last_client = Some((kind, version.cloned()));
         }
     }
 }
@@ -138,7 +134,7 @@ impl Policy {
         })
     }
 
-    pub fn servers(&self, account: &str) -> Vec<ServerInfo> {
+    pub fn servers(&self, account: &str) -> Vec<GatewayServer> {
         let mut list: Vec<_> = self
             .servers
             .lock()
@@ -146,7 +142,7 @@ impl Policy {
             .filter(|ws| ws.account == account)
             .map(|ws| {
                 let state = ws.state.lock();
-                ServerInfo {
+                GatewayServer {
                     id: ws.id.clone(),
                     name: ws.name.clone(),
                     revision: ws.revision.to_string(),
@@ -271,7 +267,7 @@ impl Workstation {
             state: Mutex::new(ServerState {
                 status: Status::Offline,
                 acknowledged: false,
-                last_browser: None,
+                last_client: None,
             }),
             revision: Uuid::new_v4(),
         }

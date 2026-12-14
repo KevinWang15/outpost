@@ -7,13 +7,13 @@ use crate::error::{ServerError, ServerResult};
 use crate::sessions::{
     describe_session_changes, issue_terminal_launch, log_session_created, session_creation_key,
 };
-use crate::signed::{build_file_view_response, encode_rfc5987_filename, FileAction, ViewedFile};
+use crate::signed::{build_file_view_response, FileAction, ViewedFile};
 use crate::terminal::TerminalQuery;
 use axum::Json;
 use axum::body::Body;
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use outpost_protocol::files::{
@@ -577,6 +577,7 @@ async fn upload_session_file_streaming(
 }
 
 async fn download_session_file_streaming(
+    headers: HeaderMap,
     State(state): State<AppState>,
     owner: Owner,
     Path((target_id, session_id, file_id)): Path<(String, String, String)>,
@@ -589,31 +590,15 @@ async fn download_session_file_streaming(
             return Err(ServerError::bad_request("Invalid session file ID."));
         }
         let ctx = state.resolve(&owner, &target_id).await?;
-        let (file, stream) = state
+        let range = super::download::requested(&headers, &file_id);
+        let (file, range, stream) = state
             .files
-            .open_read_stream(&ctx, &session_id, &file_id, None)
+            .open_download(&ctx, &session_id, &file_id, range, None)
             .await?;
-        Ok(attachment_response(&file, Body::from_stream(stream)))
+        Ok(super::download::attachment(&file, range, Body::from_stream(stream)))
     }
     .await;
     respond(&state, res)
-}
-
-pub(super) fn attachment_response(file: &SessionFile, body: Body) -> Response {
-    let mut resp = Response::new(body);
-    let encoded = encode_rfc5987_filename(&file.name);
-    resp.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_str(file.media_type.as_str())
-            .unwrap_or(HeaderValue::from_static("application/octet-stream")),
-    );
-    if let Ok(v) = HeaderValue::from_str(&file.size.to_string()) {
-        resp.headers_mut().insert(header::CONTENT_LENGTH, v);
-    }
-    if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename*=UTF-8''{encoded}")) {
-        resp.headers_mut().insert(header::CONTENT_DISPOSITION, v);
-    }
-    resp
 }
 
 async fn remove_session_file(

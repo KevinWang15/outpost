@@ -176,6 +176,25 @@ export async function openReview(signal: AbortSignal, read: Read) {
   let pending: Frame[] = []
   let screen: ReturnType<typeof replayScreen> | undefined
   let rendered: (() => void) | undefined
+  const size = field<HTMLButtonElement>('size')
+  let actualSize = false
+
+  function showSize() {
+    size.textContent = actualSize ? 'Fit' : '1:1'
+    size.title = actualSize ? 'Fit to window' : 'Show at actual size'
+    size.setAttribute('aria-label', size.title)
+  }
+  showSize()
+  size.hidden = false
+  size.addEventListener(
+    'click',
+    () => {
+      actualSize = !actualSize
+      screen?.setActualSize(actualSize)
+      showSize()
+    },
+    { signal },
+  )
 
   function paused() {
     playing = false
@@ -213,7 +232,7 @@ export async function openReview(signal: AbortSignal, read: Read) {
   function reset() {
     screen?.dispose()
     host.replaceChildren()
-    screen = replayScreen(host, error)
+    screen = replayScreen(host, error, actualSize)
     seq = lastTime = 0
     pending = []
     ready = false

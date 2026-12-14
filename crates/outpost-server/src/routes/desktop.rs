@@ -4,14 +4,14 @@
 //! are intentionally removed — Outpost Desktop 2.0 validates forms locally via `outpost-protocol`.
 
 use crate::activity_bus::LogInput;
-use crate::app::{respond, AppState, ClientIp};
+use crate::app::{respond, AppState, ClientIp, WebState};
 use crate::auth::Owner;
 use crate::error::{ServerError, ServerResult};
 use crate::history::EmbeddingConfigInput;
 use crate::routes::sessions::create_session_with_idempotency;
 use crate::sessions::{
     build_session_form_options, describe_session_changes, desktop_session_view,
-    inspect_target_software, issue_terminal_launch, TargetContext,
+    inspect_target_software, issue_terminal_launch,
 };
 use crate::software::SoftwareSummary;
 use axum::extract::{Path, Query, State};
@@ -19,7 +19,8 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
+use crate::gateway::GatewayAccounts;
 use outpost_protocol::activity::ActivityState;
 use outpost_protocol::auth::{is_valid_desktop_proof, DesktopLaunch, DesktopTarget};
 use outpost_protocol::harness::preview_start_command;
@@ -36,7 +37,9 @@ use std::convert::Infallible;
 use std::time::Duration;
 use tokio::sync::broadcast::error::RecvError;
 
-pub fn router() -> Router<AppState> {
+// Sign-in and revocation terminate at the public origin. These routes never
+// enter the workspace tunnel.
+pub(super) fn account_routes() -> Router<WebState> {
     Router::new()
         .route("/api/desktop/authorizations", post(start_authorization))
         .route(
@@ -45,80 +48,114 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/desktop/token", post(exchange_token))
         .route("/api/desktop/account", get(describe_account))
-        .route("/api/desktop/events", get(desktop_events_sse))
-        .route("/api/desktop/events/{id}/presented", post(presented))
-        .route("/api/desktop/status", get(get_desktop_status))
-        .route("/api/desktop/history/retry", post(retry_desktop_history))
-        .route("/api/desktop/history/config", put(update_desktop_history_config))
-        .route("/api/desktop/history/refresh", post(refresh_desktop_history))
         .route("/api/desktop/logout", post(logout_desktop))
-        .route("/api/desktop/targets", get(list_desktop_targets))
-        .route(
-            "/api/desktop/targets/{target_id}/software",
-            get(get_desktop_target_software),
-        )
-        .route(
-            "/api/desktop/targets/{target_id}/installations",
-            delete(dismiss_desktop_installations),
-        )
-        .route(
-            "/api/desktop/targets/{target_id}/session-options",
-            get(get_desktop_session_options),
-        )
-        .route(
-            "/api/desktop/targets/{target_id}/proxies",
-            get(list_desktop_proxies).post(create_desktop_proxy),
-        )
-        .route(
-            "/api/desktop/targets/{target_id}/proxies/{proxy_id}",
-            put(update_desktop_proxy).delete(delete_desktop_proxy),
-        )
-        .route(
-            "/api/desktop/targets/{target_id}/proxies/{proxy_id}/test",
-            post(test_desktop_proxy),
-        )
-        .route(
-            "/api/desktop/targets/{target_id}/providers",
-            get(list_desktop_providers).post(create_desktop_provider),
-        )
-        .route(
-            "/api/desktop/targets/{target_id}/providers/{provider_id}",
-            put(update_desktop_provider).delete(delete_desktop_provider),
-        )
-        .route(
-            "/api/desktop/targets/{target_id}/directories",
-            get(list_desktop_directories),
-        )
-        .route(
-            "/api/desktop/targets/{target_id}/sessions",
-            get(list_desktop_sessions).post(create_desktop_session),
-        )
-        .route(
-            "/api/desktop/targets/{target_id}/sessions/{session_id}",
-            get(get_desktop_session).patch(update_desktop_session),
-        )
-        .route(
-            "/api/desktop/targets/{target_id}/sessions/{session_id}/terminate",
-            post(terminate_desktop_session),
-        )
-        .route(
-            "/api/desktop/targets/{target_id}/sessions/{session_id}/connect",
-            post(connect_desktop_session),
-        )
-        .route(
-            "/api/desktop/targets/{target_id}/sessions/{session_id}/todo",
-            get(get_desktop_session_todo).put(put_desktop_session_todo),
-        )
 }
 
-async fn app_context(
-    state: &AppState,
-    headers: &HeaderMap,
-    target_id: &str,
-) -> ServerResult<(Owner, TargetContext)> {
-    let owner = state.desktop.authorize(headers)?;
-    let ctx = state.resolve(&owner, target_id).await?;
-    Ok((owner, ctx))
+pub(super) fn workspace_routes() -> super::Routes {
+    vec![
+        ("/api/desktop/events", get(desktop_events_sse)),
+        ("/api/desktop/events/{id}/presented", post(presented)),
+        ("/api/desktop/status", get(get_desktop_status)),
+        ("/api/desktop/history/retry", post(retry_desktop_history)),
+        (
+            "/api/desktop/history/config",
+            put(update_desktop_history_config),
+        ),
+        (
+            "/api/desktop/history/refresh",
+            post(refresh_desktop_history),
+        ),
+        ("/api/desktop/targets", get(list_desktop_targets)),
+        (
+            "/api/desktop/targets/{target_id}/software",
+            get(get_desktop_target_software),
+        ),
+        (
+            "/api/desktop/targets/{target_id}/installations",
+            delete(dismiss_desktop_installations),
+        ),
+        (
+            "/api/desktop/targets/{target_id}/session-options",
+            get(get_desktop_session_options),
+        ),
+        (
+            "/api/desktop/targets/{target_id}/proxies",
+            get(list_desktop_proxies).post(create_desktop_proxy),
+        ),
+        (
+            "/api/desktop/targets/{target_id}/proxies/{proxy_id}",
+            put(update_desktop_proxy).delete(delete_desktop_proxy),
+        ),
+        (
+            "/api/desktop/targets/{target_id}/proxies/{proxy_id}/test",
+            post(test_desktop_proxy),
+        ),
+        (
+            "/api/desktop/targets/{target_id}/providers",
+            get(list_desktop_providers).post(create_desktop_provider),
+        ),
+        (
+            "/api/desktop/targets/{target_id}/providers/{provider_id}",
+            put(update_desktop_provider).delete(delete_desktop_provider),
+        ),
+        (
+            "/api/desktop/targets/{target_id}/directories",
+            get(list_desktop_directories),
+        ),
+        (
+            "/api/desktop/targets/{target_id}/sessions",
+            get(list_desktop_sessions).post(create_desktop_session),
+        ),
+        (
+            "/api/desktop/targets/{target_id}/sessions/{session_id}",
+            get(get_desktop_session).patch(update_desktop_session),
+        ),
+        (
+            "/api/desktop/targets/{target_id}/sessions/{session_id}/terminate",
+            post(terminate_desktop_session),
+        ),
+        (
+            "/api/desktop/targets/{target_id}/sessions/{session_id}/connect",
+            post(connect_desktop_session),
+        ),
+        (
+            "/api/desktop/targets/{target_id}/sessions/{session_id}/todo",
+            get(get_desktop_session_todo).put(put_desktop_session_todo),
+        ),
+    ]
+}
+
+// Workspace operations run as the paired owner. Launch grants identify the
+// public account and app login the client actually signed in to.
+#[derive(Clone)]
+pub(crate) struct AppSession {
+    pub owner: Owner,
+    pub server: String,
+    pub account_id: String,
+    pub login_id: String,
+}
+
+impl axum::extract::FromRequestParts<AppState> for AppSession {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &AppState,
+    ) -> Result<Self, Response> {
+        if let Some(session) = parts.extensions.get::<Self>() {
+            return Ok(session.clone());
+        }
+        let owner = state
+            .desktop
+            .authorize(&parts.headers)
+            .map_err(|e| e.into_response_for_mode(state.deployment.mode()))?;
+        Ok(Self {
+            server: state.deployment.origin_for_request(&parts.headers),
+            account_id: owner.user_id.clone(),
+            login_id: owner.login_id.clone(),
+            owner,
+        })
+    }
 }
 
 fn ensure_app_active(state: &AppState, owner: &Owner) -> ServerResult<()> {
@@ -137,7 +174,7 @@ struct StartAuthBody {
 }
 
 async fn start_authorization(
-    State(state): State<AppState>,
+    State(state): State<WebState>,
     ClientIp(ip): ClientIp,
     headers: HeaderMap,
     Json(body): Json<StartAuthBody>,
@@ -162,11 +199,11 @@ async fn start_authorization(
         Ok(Json(serde_json::to_value(auth)?))
     }
     .await;
-    respond(&state, res)
+    state.respond(res)
 }
 
 async fn describe_authorization(
-    State(state): State<AppState>,
+    State(state): State<WebState>,
     ClientIp(ip): ClientIp,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -178,7 +215,7 @@ async fn describe_authorization(
         Ok(Json(json!({ "expiresAt": expires_at, "accountId": account_id })))
     }
     .await;
-    respond(&state, res)
+    state.respond(res)
 }
 
 #[derive(Deserialize)]
@@ -189,7 +226,7 @@ struct ApproveBody {
 }
 
 async fn approve_authorization(
-    State(state): State<AppState>,
+    State(state): State<WebState>,
     ClientIp(ip): ClientIp,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -210,7 +247,7 @@ async fn approve_authorization(
         Ok(Json(json!({ "callback": callback })))
     }
     .await;
-    respond(&state, res)
+    state.respond(res)
 }
 
 #[derive(Deserialize)]
@@ -221,7 +258,8 @@ struct ExchangeBody {
 }
 
 async fn exchange_token(
-    State(state): State<AppState>,
+    gateway: Option<Extension<GatewayAccounts>>,
+    State(state): State<WebState>,
     ClientIp(ip): ClientIp,
     Json(body): Json<ExchangeBody>,
 ) -> Response {
@@ -231,28 +269,53 @@ async fn exchange_token(
         }
         state.desktop_limits.consume(&format!("exchange:{ip}"), 60)?;
         let cred = state.desktop.exchange(&body.code, &body.verifier).await?;
-        Ok(Json(serde_json::to_value(cred)?))
+        login_response(&cred, &cred.account.id, gateway)
     }
     .await;
-    respond(&state, res)
+    state.respond(res)
 }
 
-async fn describe_account(State(state): State<AppState>, headers: HeaderMap) -> Response {
+async fn describe_account(
+    State(state): State<WebState>,
+    headers: HeaderMap,
+    gateway: Option<Extension<GatewayAccounts>>,
+) -> Response {
     let res: ServerResult<Json<Value>> = async {
         let owner = state.desktop.authorize(&headers)?;
         let login = state.desktop.describe_login(&owner)?;
-        Ok(Json(serde_json::to_value(login)?))
+        login_response(&login, &login.account.id, gateway)
     }
     .await;
-    respond(&state, res)
+    state.respond(res)
+}
+
+async fn logout_desktop(State(state): State<WebState>, headers: HeaderMap) -> Response {
+    let res: ServerResult<StatusCode> = async {
+        let owner = state.desktop.authorize(&headers)?;
+        state.desktop.revoke(&owner).await?;
+        Ok(StatusCode::NO_CONTENT)
+    }
+    .await;
+    state.respond(res)
+}
+
+fn login_response(
+    login: &impl serde::Serialize,
+    account: &str,
+    gateway: Option<Extension<GatewayAccounts>>,
+) -> ServerResult<Json<Value>> {
+    let mut value = serde_json::to_value(login)?;
+    if let Some(Extension(gateway)) = gateway {
+        value["gateway"] = gateway.info(Some(account));
+    }
+    Ok(Json(value))
 }
 
 /// Native Axum Server-Sent Events stream for Desktop notifications (replaces `reply.hijack()`).
-async fn desktop_events_sse(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let owner = match state.desktop.authorize(&headers) {
-        Ok(o) => o,
-        Err(e) => return e.into_response_for_mode(state.deployment.mode()),
-    };
+async fn desktop_events_sse(
+    State(state): State<AppState>,
+    AppSession { owner, .. }: AppSession,
+) -> Response {
     if !state.desktop.active(&owner) {
         return ServerError::unauthorized("App sign-in expired.")
             .into_response_for_mode(state.deployment.mode());
@@ -330,9 +393,12 @@ async fn desktop_events_sse(State(state): State<AppState>, headers: HeaderMap) -
     resp
 }
 
-async fn presented(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+async fn presented(
+    State(state): State<AppState>,
+    AppSession { owner, .. }: AppSession,
+    Path(id): Path<String>,
+) -> Response {
     let res: ServerResult<StatusCode> = async {
-        let owner = state.desktop.authorize(&headers)?;
         if !outpost_protocol::validate::is_base64url_43(&id) {
             return Err(ServerError::bad_request("Invalid occurrence ID."));
         }
@@ -342,19 +408,11 @@ async fn presented(State(state): State<AppState>, headers: HeaderMap, Path(id): 
     respond(&state, res)
 }
 
-async fn logout_desktop(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let res: ServerResult<StatusCode> = async {
-        let owner = state.desktop.authorize(&headers)?;
-        state.desktop.revoke(&owner).await?;
-        Ok(StatusCode::NO_CONTENT)
-    }
-    .await;
-    respond(&state, res)
-}
-
-async fn list_desktop_targets(State(state): State<AppState>, headers: HeaderMap) -> Response {
+async fn list_desktop_targets(
+    State(state): State<AppState>,
+    AppSession { owner, .. }: AppSession,
+) -> Response {
     let res: ServerResult<Json<Vec<DesktopTarget>>> = async {
-        let owner = state.desktop.authorize(&headers)?;
         let targets = state.deployment.db.list_targets(owner.user_id.clone()).await?;
         ensure_app_active(&state, &owner)?;
         Ok(Json(
@@ -386,9 +444,11 @@ fn active_installations(state: &AppState, owner: &Owner, target_id: &str) -> Vec
         .collect()
 }
 
-async fn get_desktop_status(State(state): State<AppState>, headers: HeaderMap) -> Response {
+async fn get_desktop_status(
+    State(state): State<AppState>,
+    AppSession { owner, .. }: AppSession,
+) -> Response {
     let res: ServerResult<Json<Value>> = async {
-        let owner = state.desktop.authorize(&headers)?;
         let (targets, history) = tokio::try_join!(
             state.deployment.db.list_targets(owner.user_id.clone()),
             state.history.status(&owner),
@@ -437,12 +497,12 @@ struct DesktopSoftwareQuery {
 
 async fn get_desktop_target_software(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    AppSession { owner, .. }: AppSession,
     Path(target_id): Path<String>,
     Query(query): Query<DesktopSoftwareQuery>,
 ) -> Response {
     let res: ServerResult<Json<Value>> = async {
-        let (owner, ctx) = app_context(&state, &headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let summary = if !query.force
             && let Some((cached, true)) = state.software.cached_summary(&owner.user_id, &target_id)
         {
@@ -474,11 +534,11 @@ async fn get_desktop_target_software(
 
 async fn dismiss_desktop_installations(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    AppSession { owner, .. }: AppSession,
     Path(target_id): Path<String>,
 ) -> Response {
     let res: ServerResult<StatusCode> = async {
-        let (owner, _ctx) = app_context(&state, &headers, &target_id).await?;
+        let _ctx = state.resolve(&owner, &target_id).await?;
         state.installations.dismiss(&owner, &target_id, None).await?;
         ensure_app_active(&state, &owner)?;
         Ok(StatusCode::NO_CONTENT)
@@ -487,9 +547,11 @@ async fn dismiss_desktop_installations(
     respond(&state, res)
 }
 
-async fn retry_desktop_history(State(state): State<AppState>, headers: HeaderMap) -> Response {
+async fn retry_desktop_history(
+    State(state): State<AppState>,
+    AppSession { owner, .. }: AppSession,
+) -> Response {
     let res: ServerResult<Json<Value>> = async {
-        let owner = state.desktop.authorize(&headers)?;
         let status = state.history.retry_embeddings(&owner).await?;
         ensure_app_active(&state, &owner)?;
         Ok(Json(serde_json::to_value(status)?))
@@ -500,11 +562,10 @@ async fn retry_desktop_history(State(state): State<AppState>, headers: HeaderMap
 
 async fn update_desktop_history_config(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    AppSession { owner, .. }: AppSession,
     Json(input): Json<EmbeddingConfigInput>,
 ) -> Response {
     let res: ServerResult<Json<Value>> = async {
-        let owner = state.desktop.authorize(&headers)?;
         let status = state.history.update_embedding_config(&owner, input).await?;
         ensure_app_active(&state, &owner)?;
         Ok(Json(serde_json::to_value(status)?))
@@ -513,9 +574,11 @@ async fn update_desktop_history_config(
     respond(&state, res)
 }
 
-async fn refresh_desktop_history(State(state): State<AppState>, headers: HeaderMap) -> Response {
+async fn refresh_desktop_history(
+    State(state): State<AppState>,
+    AppSession { owner, .. }: AppSession,
+) -> Response {
     let res: ServerResult<Json<Value>> = async {
-        let owner = state.desktop.authorize(&headers)?;
         let status = state.history.refresh_status(&owner).await?;
         ensure_app_active(&state, &owner)?;
         Ok(Json(serde_json::to_value(status)?))
@@ -526,11 +589,11 @@ async fn refresh_desktop_history(State(state): State<AppState>, headers: HeaderM
 
 async fn get_desktop_session_options(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    AppSession { owner, .. }: AppSession,
     Path(target_id): Path<String>,
 ) -> Response {
     let res: ServerResult<Json<Value>> = async {
-        let (owner, ctx) = app_context(&state, &headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         state
             .installations
             .wait_for_core(&ctx.owner, ctx.target.id(), None)
@@ -565,11 +628,11 @@ async fn get_desktop_session_options(
 
 async fn list_desktop_proxies(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    AppSession { owner, .. }: AppSession,
     Path(target_id): Path<String>,
 ) -> Response {
     let res: ServerResult<Json<Value>> = async {
-        let (owner, ctx) = app_context(&state, &headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let proxies = state.sessions.list_proxies(&ctx, None).await?;
         ensure_app_active(&state, &owner)?;
         let items: Vec<Value> = proxies
@@ -605,12 +668,12 @@ async fn list_desktop_proxies(
 
 async fn create_desktop_proxy(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    AppSession { owner, .. }: AppSession,
     Path(target_id): Path<String>,
     Json(input): Json<ProxyInput>,
 ) -> Response {
     let res: ServerResult<(StatusCode, Json<Value>)> = async {
-        let (owner, ctx) = app_context(&state, &headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let saved = state.sessions.save_proxy(&ctx, &input, None).await?;
         ensure_app_active(&state, &owner)?;
         Ok((StatusCode::CREATED, Json(serde_json::to_value(saved)?)))
@@ -621,7 +684,7 @@ async fn create_desktop_proxy(
 
 async fn update_desktop_proxy(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    AppSession { owner, .. }: AppSession,
     Path((target_id, proxy_id)): Path<(String, String)>,
     Json(input): Json<ProxyInput>,
 ) -> Response {
@@ -629,7 +692,7 @@ async fn update_desktop_proxy(
         if !is_proxy_id(&proxy_id) {
             return Err(ServerError::bad_request("Invalid proxy ID."));
         }
-        let (owner, ctx) = app_context(&state, &headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let saved = state.sessions.save_proxy(&ctx, &input, Some(&proxy_id)).await?;
         ensure_app_active(&state, &owner)?;
         Ok(Json(serde_json::to_value(saved)?))
@@ -640,14 +703,14 @@ async fn update_desktop_proxy(
 
 async fn delete_desktop_proxy(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    AppSession { owner, .. }: AppSession,
     Path((target_id, proxy_id)): Path<(String, String)>,
 ) -> Response {
     let res: ServerResult<StatusCode> = async {
         if !is_proxy_id(&proxy_id) {
             return Err(ServerError::bad_request("Invalid proxy ID."));
         }
-        let (owner, ctx) = app_context(&state, &headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         state.sessions.remove_proxy(&ctx, &proxy_id).await?;
         ensure_app_active(&state, &owner)?;
         Ok(StatusCode::NO_CONTENT)
@@ -658,14 +721,14 @@ async fn delete_desktop_proxy(
 
 async fn test_desktop_proxy(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    AppSession { owner, .. }: AppSession,
     Path((target_id, proxy_id)): Path<(String, String)>,
 ) -> Response {
     let res: ServerResult<Json<Value>> = async {
         if !is_proxy_id(&proxy_id) {
             return Err(ServerError::bad_request("Invalid proxy ID."));
         }
-        let (owner, ctx) = app_context(&state, &headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let result = state.sessions.test_proxy(&ctx, &proxy_id).await?;
         ensure_app_active(&state, &owner)?;
         Ok(Json(json!({
@@ -680,11 +743,11 @@ async fn test_desktop_proxy(
 
 async fn list_desktop_providers(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    AppSession { owner, .. }: AppSession,
     Path(target_id): Path<String>,
 ) -> Response {
     let res: ServerResult<Json<Value>> = async {
-        let (owner, ctx) = app_context(&state, &headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let providers = state.sessions.list_providers(&ctx, None).await?;
         ensure_app_active(&state, &owner)?;
         let items: Vec<Value> = providers
@@ -706,12 +769,12 @@ async fn list_desktop_providers(
 
 async fn create_desktop_provider(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    AppSession { owner, .. }: AppSession,
     Path(target_id): Path<String>,
     Json(input): Json<ProviderInput>,
 ) -> Response {
     let res: ServerResult<(StatusCode, Json<Value>)> = async {
-        let (owner, ctx) = app_context(&state, &headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let saved = state.sessions.save_provider(&ctx, &input, None).await?;
         ensure_app_active(&state, &owner)?;
         Ok((StatusCode::CREATED, Json(serde_json::to_value(saved)?)))
@@ -722,7 +785,7 @@ async fn create_desktop_provider(
 
 async fn update_desktop_provider(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    AppSession { owner, .. }: AppSession,
     Path((target_id, provider_id)): Path<(String, String)>,
     Json(input): Json<ProviderInput>,
 ) -> Response {
@@ -730,7 +793,7 @@ async fn update_desktop_provider(
         if !is_provider_id(&provider_id) {
             return Err(ServerError::bad_request("Invalid provider ID."));
         }
-        let (owner, ctx) = app_context(&state, &headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let saved = state
             .sessions
             .save_provider(&ctx, &input, Some(&provider_id))
@@ -744,14 +807,14 @@ async fn update_desktop_provider(
 
 async fn delete_desktop_provider(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    AppSession { owner, .. }: AppSession,
     Path((target_id, provider_id)): Path<(String, String)>,
 ) -> Response {
     let res: ServerResult<StatusCode> = async {
         if !is_provider_id(&provider_id) {
             return Err(ServerError::bad_request("Invalid provider ID."));
         }
-        let (owner, ctx) = app_context(&state, &headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         state.sessions.remove_provider(&ctx, &provider_id).await?;
         ensure_app_active(&state, &owner)?;
         Ok(StatusCode::NO_CONTENT)
@@ -767,7 +830,7 @@ struct DirQuery {
 
 async fn list_desktop_directories(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    AppSession { owner, .. }: AppSession,
     Path(target_id): Path<String>,
     Query(query): Query<DirQuery>,
 ) -> Response {
@@ -775,7 +838,7 @@ async fn list_desktop_directories(
         if query.path.len() > 4096 || query.path.contains('\0') {
             return Err(ServerError::bad_request("Invalid directory path."));
         }
-        let (owner, ctx) = app_context(&state, &headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let dirs = state.sessions.directories(&ctx, &query.path, None).await?;
         ensure_app_active(&state, &owner)?;
         Ok(Json(serde_json::to_value(dirs)?))
@@ -786,11 +849,11 @@ async fn list_desktop_directories(
 
 async fn list_desktop_sessions(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    AppSession { owner, .. }: AppSession,
     Path(target_id): Path<String>,
 ) -> Response {
     let res: ServerResult<Json<Value>> = async {
-        let (owner, ctx) = app_context(&state, &headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let (mut sessions, counts) = tokio::try_join!(
             state.sessions.list(&ctx, None),
             state.deployment.db.pending_prompt_counts(
@@ -823,7 +886,7 @@ struct DesktopCreateSessionBody {
 
 async fn create_desktop_session(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    AppSession { owner, .. }: AppSession,
     Path(target_id): Path<String>,
     Json(body): Json<DesktopCreateSessionBody>,
 ) -> Response {
@@ -831,7 +894,7 @@ async fn create_desktop_session(
         if !is_uuid_lower(&body.request_id) {
             return Err(ServerError::bad_request("Invalid requestId."));
         }
-        let (owner, ctx) = app_context(&state, &headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let created = create_session_with_idempotency(
             &state,
             &ctx,
@@ -852,11 +915,11 @@ async fn create_desktop_session(
 
 async fn get_desktop_session(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    AppSession { owner, .. }: AppSession,
     Path((target_id, session_id)): Path<(String, String)>,
 ) -> Response {
     let res: ServerResult<Json<Value>> = async {
-        let (owner, ctx) = app_context(&state, &headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let session = state.sessions.get(&ctx, &session_id, None).await?;
         ensure_app_active(&state, &owner)?;
         let mut conversations: BTreeMap<String, String> = BTreeMap::new();
@@ -888,12 +951,12 @@ async fn get_desktop_session(
 
 async fn update_desktop_session(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    AppSession { owner, .. }: AppSession,
     Path((target_id, session_id)): Path<(String, String)>,
     Json(update): Json<SessionUpdate>,
 ) -> Response {
     let res: ServerResult<Json<Value>> = async {
-        let (owner, ctx) = app_context(&state, &headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let restart_needed = update.tool.is_set()
             || update.root_dir.is_set()
             || update.conversation.is_set()
@@ -949,11 +1012,11 @@ async fn update_desktop_session(
 
 async fn terminate_desktop_session(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    AppSession { owner, .. }: AppSession,
     Path((target_id, session_id)): Path<(String, String)>,
 ) -> Response {
     let res: ServerResult<Json<Value>> = async {
-        let (owner, ctx) = app_context(&state, &headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let sess = state.sessions.terminate(&ctx, &session_id).await?;
         ensure_app_active(&state, &owner)?;
         state
@@ -967,11 +1030,16 @@ async fn terminate_desktop_session(
 
 async fn connect_desktop_session(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    AppSession {
+        owner,
+        server,
+        account_id,
+        login_id,
+    }: AppSession,
     Path((target_id, session_id)): Path<(String, String)>,
 ) -> Response {
     let res: ServerResult<Json<DesktopLaunch>> = async {
-        let (owner, ctx) = app_context(&state, &headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let (session, pending_prompts) = tokio::try_join!(
             state.sessions.get(&ctx, &session_id, None),
             state.deployment.db.pending_prompt_count(
@@ -987,14 +1055,13 @@ async fn connect_desktop_session(
             &session,
         )?;
         ensure_app_active(&state, &owner)?;
-        let server = server_origin(&state.deployment.origin_for_request(&headers))
-            .map_err(ServerError::bad_request)?;
+        let server = server_origin(&server).map_err(ServerError::bad_request)?;
         Ok(Json(DesktopLaunch {
             server,
-            account_id: ctx.owner.user_id,
+            account_id,
             target_id: ctx.target.id().to_owned(),
             session_id,
-            login_id: ctx.owner.login_id,
+            login_id,
             token: launch.token,
             title,
             pending_prompts,
@@ -1006,14 +1073,14 @@ async fn connect_desktop_session(
 
 async fn get_desktop_session_todo(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    AppSession { owner, .. }: AppSession,
     Path((target_id, session_id)): Path<(String, String)>,
 ) -> Response {
     let res: ServerResult<Json<SessionTodo>> = async {
         if !is_uuid_lower(&session_id) {
             return Err(ServerError::bad_request("Invalid session ID."));
         }
-        let (owner, ctx) = app_context(&state, &headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let todo = state
             .deployment
             .db
@@ -1032,7 +1099,7 @@ async fn get_desktop_session_todo(
 
 async fn put_desktop_session_todo(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    AppSession { owner, .. }: AppSession,
     Path((target_id, session_id)): Path<(String, String)>,
     Json(input): Json<SessionTodoInput>,
 ) -> Response {
@@ -1040,7 +1107,7 @@ async fn put_desktop_session_todo(
         if !is_uuid_lower(&session_id) {
             return Err(ServerError::bad_request("Invalid session ID."));
         }
-        let (owner, ctx) = app_context(&state, &headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         ensure_app_active(&state, &owner)?;
         let saved = state
             .deployment

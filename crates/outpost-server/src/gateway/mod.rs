@@ -21,7 +21,7 @@ use self::{
 };
 use crate::{
     app::WebState,
-    auth::{Deployment, Owner, hash_password},
+    auth::{DESKTOP_OWNER_PREFIX, Deployment, Owner, hash_password},
     db::{ServerDb, random_token_b64url},
     loopback::TrustProxy,
     rate_limit::{TransferLimiter, TransferPermit},
@@ -277,6 +277,18 @@ impl FromRequestParts<Arc<Service>> for Owner {
     type Rejection = Response;
 
     async fn from_request_parts(parts: &mut Parts, s: &Arc<Service>) -> Result<Self, Response> {
+        // App credentials terminate here. Browser cookies and Chat's own
+        // bearer grants never authenticate a native workspace request.
+        let path = parts.uri.path();
+        if path.starts_with("/api/desktop/")
+            || (path == TERMINAL && parts.headers.contains_key("authorization"))
+        {
+            return s
+                .web
+                .desktop
+                .authorize(&parts.headers)
+                .map_err(|e| e.into_response_for_mode(DeploymentMode::Hosted));
+        }
         s.web
             .deployment
             .owner_from_headers(&parts.headers)
@@ -355,7 +367,9 @@ fn unavailable() -> Rejection {
 }
 
 fn upgrade(component: &str, observed: Option<&Version>, minimum: Option<&Version>) -> Rejection {
-    let message = if component == "workstation" {
+    let message = if component == "app" {
+        "Update the Outpost app to connect."
+    } else if component == "workstation" {
         "Update the selected Outpost server."
     } else {
         "Reload the page to update Outpost. If this persists, contact your administrator."
@@ -371,7 +385,7 @@ fn upgrade(component: &str, observed: Option<&Version>, minimum: Option<&Version
 
 impl Service {
     // HTTP and WebSocket handshakes must present the active
-    // policy revision and browser version for this exact account and server.
+    // policy revision and client version for this exact account and server.
     fn admit(
         &self,
         owner: &Owner,
@@ -380,13 +394,18 @@ impl Service {
         revision: Option<&str>,
     ) -> Result<(String, uuid::Uuid, Arc<Link>), Rejection> {
         let ws = id.and_then(|id| self.policy.owned(&owner.user_id, id)).ok_or_else(unbound)?;
-        let web = release.and_then(version);
+        let client = release.and_then(version);
         let minimum = self.policy.minimum.as_ref();
-        let admitted = web.as_ref().is_some_and(|v| self.policy.admits(v));
+        let admitted = client.as_ref().is_some_and(|v| self.policy.admits(v));
         let mut state = ws.state.lock();
-        state.observe_browser(&ws.id, web.as_ref(), admitted);
+        let kind = if owner.login_id.starts_with(DESKTOP_OWNER_PREFIX) {
+            "app"
+        } else {
+            "web"
+        };
+        state.observe_client(&ws.id, kind, client.as_ref(), admitted);
         if !admitted {
-            return Err(upgrade("web", web.as_ref(), minimum));
+            return Err(upgrade(kind, client.as_ref(), minimum));
         }
         // Another tab may have acknowledged a newer notice. A stale tab must
         // refresh its own view of the policy before sending any more operations.
@@ -429,7 +448,7 @@ impl Service {
         if self.shutdown.is_cancelled() || link.is_some_and(|l| l.closed.is_cancelled()) {
             return Err(offline());
         }
-        if !self.web.deployment.active_web_owner(owner) {
+        if !self.web.desktop.active(owner) {
             return Err(reject(StatusCode::UNAUTHORIZED, "Sign in to continue."));
         }
         Ok(())

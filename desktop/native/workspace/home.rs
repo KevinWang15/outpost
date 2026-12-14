@@ -1,4 +1,5 @@
 use super::*;
+use outpost_client::workspace::machine_link;
 use crate::service::accounts::{LOCAL_SERVER_ORIGIN, is_local_server_origin};
 
 impl Workspace {
@@ -264,7 +265,7 @@ impl Workspace {
                 let (server, machine) = recent_place(item);
                 let mut parts = vec![picker::split_session_title(&raw_title).0.to_owned()];
                 parts.extend(machine);
-                parts.push(picker::display_server(&server).to_owned());
+                parts.push(self.server_label(&server).to_owned());
                 parts.join(" · ")
             })
             .collect()
@@ -317,7 +318,7 @@ impl Workspace {
         }
         let label = match current {
             None => "Filter by".to_owned(),
-            Some(RecentFilter::Server(server)) => picker::display_server(server).to_owned(),
+            Some(RecentFilter::Server(server)) => self.server_label(server).to_owned(),
             Some(RecentFilter::Machine { machine, .. }) => machine.clone(),
         };
         let choose = |filter: Option<RecentFilter>| {
@@ -337,7 +338,7 @@ impl Workspace {
         for server in &servers {
             let filter = RecentFilter::Server(server.clone());
             entries.push(MenuEntry::checkbox_item(
-                picker::display_server(server).to_owned(),
+                self.server_label(server).to_owned(),
                 current == Some(&filter),
                 choose(Some(filter)),
             ));
@@ -352,7 +353,7 @@ impl Workspace {
                 };
                 // A machine's server tells apart machines of the same name.
                 let name = if servers.len() > 1 {
-                    format!("{machine} · {}", picker::display_server(server))
+                    format!("{machine} · {}", self.server_label(server))
                 } else {
                     machine.clone()
                 };
@@ -655,7 +656,7 @@ impl Workspace {
                 .child(text(title, 13., STRONG).font_weight(FontWeight::MEDIUM));
             if multi_server {
                 title_row = title_row.child(text(
-                    format!("· {}", picker::display_server(&origin)),
+                    format!("· {}", self.server_label(&origin)),
                     11.5,
                     FAINT,
                 ));
@@ -707,7 +708,7 @@ impl Workspace {
                         },
                     ));
                     if let Some(tid) = target_id.clone() {
-                        let url = format!("{origin}/?target={tid}");
+                        let url = machine_link(&origin, Some(&tid));
                         actions = actions.child(small_button(
                             SharedString::from(format!("health:machine:{id}")),
                             "Open machine",
@@ -734,7 +735,7 @@ impl Workspace {
                                 }));
                             },
                         ));
-                        let url = format!("{origin}/?target={tid}");
+                        let url = machine_link(&origin, Some(&tid));
                         actions = actions.child(small_button(
                             SharedString::from(format!("health:machine:{id}")),
                             "View log on web",
@@ -746,7 +747,7 @@ impl Workspace {
                 }
                 _ => {
                     let (label, url) = match target_id {
-                        Some(tid) => ("Open machine", format!("{origin}/?target={tid}")),
+                        Some(tid) => ("Open machine", machine_link(&origin, Some(&tid))),
                         None => ("Open web", origin.clone()),
                     };
                     actions = actions.child(small_button(
@@ -833,7 +834,7 @@ impl Workspace {
             let location = machine
                 .iter()
                 .map(String::as_str)
-                .chain([picker::display_server(&server)])
+                .chain([self.server_label(&server)])
                 .collect::<Vec<_>>()
                 .join(" · ");
             let mark = AgentMark::get(item["tool"].as_str());
@@ -949,6 +950,8 @@ impl Workspace {
         let mut list = list_card();
         for (index, acc) in items(&self.accounts["accounts"]).iter().enumerate() {
             let origin = strval(acc, "origin");
+            let login = acc["loginOrigin"].as_str().unwrap_or(&origin);
+            let gateway = acc["gateway"] == true;
             let account = strval(&acc["account"], "id");
             let name = strval(&acc["account"], "name");
             let error = strval(acc, "error");
@@ -994,7 +997,7 @@ impl Workspace {
             }
             let mut actions = row().flex_none().gap(px(6.));
             if status == "expired" {
-                let again = origin.clone();
+                let again = login.to_owned();
                 actions = actions.child(small_button(
                     SharedString::from(format!("{origin}:again")),
                     "Sign in again",
@@ -1006,7 +1009,13 @@ impl Workspace {
                 let machines = origin.clone();
                 actions = actions.child(small_button(
                     SharedString::from(format!("{origin}:machines")),
-                    "Machines",
+                    if acc["review"] == true {
+                        "Review access"
+                    } else if gateway && acc["serverName"].is_null() {
+                        "Pair a server"
+                    } else {
+                        "Machines"
+                    },
                     Some((LucideIcon::ExternalLink, true)),
                     cx,
                     move |_, _, cx| cx.open_url(&machines),
@@ -1022,12 +1031,16 @@ impl Workspace {
                     ));
                 }
             }
-            let out = origin.clone();
+            let out = login.to_owned();
             // Sign out is the least used action on a server: quiet, not a button.
             actions = actions.child(
                 small_button(
                     SharedString::from(format!("{origin}:signout")),
-                    "Sign out",
+                    if gateway {
+                        "Sign out of Gateway"
+                    } else {
+                        "Sign out"
+                    },
                     None,
                     cx,
                     move |s, _, _| s.call(json!({"op":"logout","origin":out})),
@@ -1076,7 +1089,11 @@ impl Workspace {
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .text_color(rgb(STRONG))
                                                     .child(
-                                                        picker::display_server(&origin).to_owned(),
+                                                        if let Some(name) = acc["serverName"].as_str() {
+                                                            format!("{name} · {}", picker::display_server(login))
+                                                        } else {
+                                                            picker::display_server(login).to_owned()
+                                                        },
                                                     ),
                                             )
                                             .when(server_issues > 0 && status == "connected", |r| {
@@ -1176,11 +1193,7 @@ impl Workspace {
                             .flex_1()
                             .min_w_0()
                             .gap(px(2.))
-                            .child(text(
-                                picker::display_server(&origin).to_owned(),
-                                13.,
-                                STRONG,
-                            ))
+                            .child(text(self.server_label(&origin).to_owned(), 13., STRONG))
                             .child(text(phase, 12., MUTED)),
                     )
                     .child(small_button(

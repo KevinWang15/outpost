@@ -21,6 +21,7 @@ struct Seen {
     method: String,
     path: String,
     authorization: Option<String>,
+    server: Option<String>,
     outpost: Option<String>,
     body: Value,
 }
@@ -115,6 +116,7 @@ async fn serve(mut stream: TcpStream, handler: Handler, seen: Arc<Mutex<Vec<Seen
         method,
         path,
         authorization: header("authorization"),
+        server: header("x-outpost-server"),
         outpost: header("x-outpost-request"),
         body: serde_json::from_slice(&body).unwrap_or(Value::Null),
     };
@@ -522,6 +524,93 @@ async fn local_server_state_command_toggles_starting_flag() {
 
     h.send(json!({ "op": "localServerState", "starting": false }));
     h.wait(|e| e["event"] == "accounts" && e["localServerStarting"] == false).await;
+    h.quit().await;
+}
+
+#[tokio::test]
+async fn gateway_has_one_login_and_independent_sessions_even_when_ids_match() {
+    let dir = tempfile::tempdir().unwrap();
+    let servers = ["Alpha", "Beta", "Offline"].map(|name| {
+        json!({
+            "id": random_uuid(),
+            "name": name,
+            "revision": random_uuid(),
+            "online": name != "Offline",
+            "acknowledged": true,
+        })
+    });
+    let directory = Arc::new(Mutex::new(json!({ "servers": servers })));
+    let active = directory.clone();
+    let server = Server::answering(move |origin, req| {
+        let mut identity = login("me");
+        identity["gateway"] = active.lock().unwrap().clone();
+        match req.path.as_str() {
+            "/api/desktop/account" => Reply::Json(200, identity),
+            "/api/desktop/targets" => Reply::Json(200, json!([{ "id": "m", "name": "box" }])),
+            "/api/desktop/targets/m/sessions" => Reply::Json(200, json!([listed("m", "s", "work", "codex")])),
+            "/api/desktop/targets/m/sessions/s/connect" => {
+                Reply::Json(200, launch(origin, "me", "m", "s", "work", "fixture.grant"))
+            }
+            "/api/desktop/logout" => Reply::Empty(204),
+            _ => Reply::Empty(404),
+        }
+    })
+    .await;
+    seed(dir.path(), &[(&server.origin, &token('g'), "me")]);
+    let file = dir.path().join("server-logins.json");
+    let mut data = read(&file);
+    data[0]["gateway"] = directory.lock().unwrap().clone();
+    std::fs::write(&file, data.to_string()).unwrap();
+    let h = Harness::start(dir.path()).await;
+    h.accounts.refresh().await;
+    let summaries = h.accounts.summaries(&h.accounts.state());
+    assert_eq!(summaries.len(), 3);
+    assert_eq!(summaries[0]["serverName"], "Alpha");
+    assert_eq!(summaries[2]["status"], "offline");
+    let seen = server.seen();
+    assert_eq!(
+        seen.iter()
+            .filter(|r| r.path == "/api/desktop/account" && r.server.is_none())
+            .count(),
+        1
+    );
+    assert_eq!(
+        seen.iter().filter(|r| r.path == "/api/desktop/targets").count(),
+        2
+    );
+    assert!(
+        seen.iter()
+            .all(|r| r.path == "/api/desktop/account" || r.server.is_some())
+    );
+    let sessions: Vec<_> = h
+        .accounts
+        .state()
+        .catalogue
+        .iter()
+        .map(|row| row.session.clone())
+        .collect();
+    assert_eq!(sessions.len(), 2);
+    assert_ne!(sessions[0].key(), sessions[1].key());
+    for session in &sessions {
+        assert_eq!(h.accounts.launch(session, None).await.unwrap().session, *session);
+        h.panes.insert(session.clone());
+    }
+    let alpha = directory.lock().unwrap()["servers"]
+        .as_array_mut()
+        .unwrap()
+        .remove(0);
+    h.accounts.refresh().await;
+    let beta = sessions
+        .iter()
+        .find(|session| !session.server.ends_with(alpha["id"].as_str().unwrap()))
+        .unwrap();
+    assert_eq!(h.panes.open.lock().unwrap().len(), 1);
+    assert!(h.panes.is_open(&beta.key()));
+    assert_eq!(read(&file)[0]["gateway"], *directory.lock().unwrap());
+    h.accounts.logout(&beta.server).await.unwrap();
+    assert!(h.panes.open.lock().unwrap().is_empty());
+    assert!(h.accounts.logins.list().is_empty());
+    assert_eq!(read(&file), json!([]));
     h.quit().await;
 }
 

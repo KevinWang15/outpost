@@ -1,4 +1,5 @@
 import { serverOrigin } from './serverOrigin'
+import type { GatewayAccess } from './auth'
 import type { HarnessId } from './harnesses'
 
 /** First-party native app login. Passwords and browser cookies never enter the app. */
@@ -14,6 +15,7 @@ export interface DesktopAccount {
   email: string | null
 }
 export interface DesktopLogin {
+  gateway?: GatewayAccess
   account: DesktopAccount
   expiresAt: number
 }
@@ -51,13 +53,14 @@ export function desktopLoginCallback(state: string, code: string) {
 /** Session links identify their owner. A public download link only identifies its server. */
 export type DesktopEntry = { server: string } & (
   | { accountId?: never; session?: never }
-  | { accountId: string; session?: Pick<DesktopSessionReference, 'targetId' | 'sessionId'> }
+  | { accountId: string; session?: Pick<DesktopSessionReference, 'targetId' | 'sessionId'> & { serverId?: string } }
 )
 export function desktopEntryUrl(entry: DesktopEntry): string {
   const url = new URL('outpost://server')
   url.searchParams.set('origin', serverOrigin(entry.server))
   if (entry.accountId !== undefined) url.searchParams.set('account', entry.accountId)
   if (entry.session) {
+    if (entry.session.serverId) url.searchParams.set('server', entry.session.serverId)
     url.searchParams.set('target', entry.session.targetId)
     url.searchParams.set('session', entry.session.sessionId)
   }

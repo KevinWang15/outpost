@@ -19,7 +19,7 @@ import { isApple, touchInput } from '../browser'
 import { attachBell } from './bell'
 import { openBrowserTab } from './browser'
 import { attachClipboard, type DroppedFiles } from './clipboard'
-import { uploadBatch, type UploadProgress } from '../../shared/terminal/uploads'
+import { uploadBatch, type UploadProgress } from './uploads'
 import { TerminalGeometry } from './geometry'
 import { terminalKey, type TerminalModifiers } from './keys'
 import { attachTerminalLinks } from './links'
@@ -67,7 +67,7 @@ export class TerminalSession {
   private geometry: TerminalGeometry
   private activity: TerminalActivity
   private info: { id: string; name: string }
-  private target: { id: string; name: string } | null = null
+  private target: { id: string; name: string; sessionId: string } | null = null
   private lastOpenSession: { id: string; at: number } | null = null
   private modifiers: TerminalModifiers = {}
   private cleanups: (() => void)[] = []
@@ -153,7 +153,7 @@ export class TerminalSession {
         {
           state,
           hello: message => {
-            this.target = message.target
+            this.target = { ...message.target, sessionId: message.session.id }
             this.setTitle(
               `${message.target.id}/${message.session.id}`,
               `${message.session.name} · ${message.target.name}`,
@@ -304,19 +304,28 @@ export class TerminalSession {
       if (!this.disposed) this.options.uploadChanged(progress)
     }
     try {
-      await uploadBatch(
-        this.connection,
-        files.map(file => ({ name: file.name, size: file.size, contents: async () => file })),
-        controller.signal,
-        report,
-      )
+      const target = this.target
+      if (!target || !this.connection.connected) throw new Error('Connect the terminal before uploading a file.')
+      const paths = await uploadBatch(this.options.client, target, files, controller.signal, report)
+      if (controller.signal.aborted) return
+      // Each hello establishes a new attachment, even for the same session.
+      if (this.target !== target || !this.connection.connected) {
+        return this.notice(
+          'Upload complete. The terminal connection changed. Open Session files to find the files.',
+          true,
+        )
+      }
+      await this.connection.paste(paths)
     } catch (error) {
       // Cancelling is not a failure.
       if (!controller.signal.aborted && !this.disposed)
         this.options.failed(files.length > 1 ? 'Could not upload the files' : 'Could not upload the file', error)
     } finally {
       this.upload = null
-      if (!this.disposed) this.options.uploadChanged(null)
+      if (!this.disposed) {
+        this.options.uploadChanged(null)
+        this.options.filesChanged()
+      }
     }
   }
 

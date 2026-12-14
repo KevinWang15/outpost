@@ -13,15 +13,6 @@ export default function ConnectionPreferences({ onClose }: { onClose: () => void
   const id = useId()
   const toast = useToast()
 
-  if (remote)
-    return (
-      <Dialog title="Connection preferences" size="small" onClose={onClose}>
-        <p>Connect opens the web terminal through this Gateway. Desktop sign-in is available on direct connections.</p>
-        <button className="button" onClick={remote.switchServer}>
-          Switch server
-        </button>
-      </Dialog>
-    )
   function save() {
     try {
       setPreferredTerminal(terminal)
@@ -60,12 +51,19 @@ export default function ConnectionPreferences({ onClose }: { onClose: () => void
           <option value="desktop">Open Outpost Desktop</option>
         </select>
         <small>
-          This choice applies to all sessions on this server in this browser. Choose “Ask every time” to clear it.
+          This choice applies to all sessions on this site in this browser. Choose “Ask every time” to clear it.
         </small>
       </label>
-      <a href={pagePaths.gatewayConnect} target="_blank" rel="noreferrer">
-        Gateway connection
-      </a>
+      {remote ? (
+        <p>
+          To connect from an Outpost app, add <strong>{window.location.origin}</strong> in the app. Sign in once to see
+          all your paired servers.
+        </p>
+      ) : (
+        <a href={pagePaths.gatewayConnect} target="_blank" rel="noreferrer">
+          Gateway connection
+        </a>
+      )}
     </Dialog>
   )
 }

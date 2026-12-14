@@ -134,7 +134,7 @@ struct State {
     /// Background watchers (catalogue refresh, SSE event streams) started via `begin()`.
     background: bool,
     /// Live `/api/desktop/events` SSE streams per connected server origin.
-    event_streams: HashMap<String, (String, CancellationToken)>,
+    event_streams: HashMap<String, (outpost_client::workspace::Workspace, CancellationToken)>,
     /// Per-server history/software/machine health tracked for Desktop attention UI.
     server_health: HashMap<String, status::ServerHealth>,
     serial: u64,

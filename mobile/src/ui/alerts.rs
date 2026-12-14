@@ -113,7 +113,17 @@ impl Phone {
             return;
         };
         let revision = self.alerts.activity.revision();
-        let job = CLIENT.spawn(async move { account.catalogue().await });
+        enum Refresh {
+            Directory(Arc<Account>),
+            Sessions(Catalogue),
+        }
+        let check_servers = !silent && self.page == Page::Sessions;
+        let job = CLIENT.spawn(async move {
+            if check_servers && let Some(next) = account.refreshed().await? {
+                return Ok(Refresh::Directory(next));
+            }
+            account.catalogue().await.map(Refresh::Sessions)
+        });
         if !silent && self.page != Page::Terminal {
             self.notice = None;
         }
@@ -123,7 +133,14 @@ impl Phone {
                 s.alerts.loading = None;
                 let silent = silent || s.page != Page::Sessions;
                 match result {
-                    Ok(Ok(mut list)) => {
+                    Ok(Ok(Refresh::Directory(next))) if !silent && s.job.is_none() => {
+                        if let Some(old) = &s.account {
+                            s.drafts
+                                .retain(|key, _| !old.owns_key(key) || next.owns_key(key));
+                        }
+                        s.save_login(next, cx);
+                    }
+                    Ok(Ok(Refresh::Sessions(mut list))) => {
                         if !silent {
                             s.notice = list.errors.first().cloned();
                         }

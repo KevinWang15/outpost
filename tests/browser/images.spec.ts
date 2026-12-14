@@ -96,6 +96,9 @@ test('a drop asks first: other files and several images offer only the upload, a
   page,
 }) => {
   let uploads = 0
+  page.on('request', request => {
+    if (request.url().endsWith('/uploads')) uploads++
+  })
   page.on('websocket', socket =>
     socket.on('framesent', ({ payload }) => {
       const type = typeof payload === 'string' ? JSON.parse(payload).type : ''
@@ -194,33 +197,109 @@ test('an upload shows its progress while the terminal stays usable, and Cancel s
   const gate = new Promise<void>(resolve => {
     release = resolve
   })
-  let commits = 0
-  await page.routeWebSocket(/\/api\/terminal\?/, socket => {
-    const server = socket.connectToServer()
-    socket.onMessage(async frame => {
-      const type = typeof frame === 'string' ? JSON.parse(frame).type : ''
-      if (type === 'file-commit') commits++
-      if (type === 'file-write') await gate
-      server.send(frame)
-    })
+  await page.route('**/uploads/*?offset=*', async route => {
+    await gate
+    await route.abort()
   })
   const session = await openSession(page)
+  const sending = page.waitForRequest(r => r.method() === 'PUT' && r.url().includes('/uploads/'))
   await gesture(page, 'drop', [
     { name: 'big.bin', type: 'application/octet-stream', data: [...Buffer.alloc(300_000, 7)] },
   ])
   await page.getByRole('menuitem', { name: /^Upload to/ }).click()
+  const url = (await sending).url().split('?')[0]
   const progress = page.getByRole('status', { name: 'Upload progress' })
   await expect(progress).toContainText('Uploading big.bin')
   await page.getByRole('textbox', { name: 'Terminal input' }).pressSequentially('typing-during-upload')
   await expect
     .poll(() => readFile(join(session.rootDir, 'input.bin'), 'utf8').catch(() => ''))
     .toBe('typing-during-upload')
+  const removed = page.waitForResponse(r => r.url() === url && r.request().method() === 'DELETE')
   await progress.getByRole('button', { name: 'Cancel upload' }).click()
   release()
+  expect((await removed).status()).toBe(204)
   await expect(progress).toBeHidden()
-  await page.waitForTimeout(300)
-  expect(commits).toBe(0)
   expect(await readFile(join(session.rootDir, 'input.bin'), 'utf8')).toBe('typing-during-upload')
+  await expect(page.getByRole('button', { name: /Session files/ })).toHaveCount(0)
+})
+
+test('an empty file can commit, and a failed second file rolls back the whole batch', async ({ page }) => {
+  const session = await openSession(page)
+  const target = new URL(page.url()).searchParams.get('target')
+  const files = `/api/targets/${target}/sessions/${session.id}/files`
+  let requests = 0
+  await page.route('**/uploads/*?offset=*', async route => {
+    if (++requests === 1) {
+      const result = await route.fetch()
+      expect((await result.json()).stored.file.size).toBe(0)
+      return route.fulfill({ response: result })
+    }
+    await route.fulfill({ status: 409, json: { message: 'Test upload rejected' } })
+  })
+  await gesture(page, 'drop', [
+    { name: 'empty.bin', type: 'application/octet-stream', data: [] },
+    { name: 'second.bin', type: 'application/octet-stream', data: [1] },
+  ])
+  await page.getByRole('menuitem', { name: /^Upload 2 files/ }).click()
+  await expect(page.getByRole('alertdialog')).toContainText('Test upload rejected')
+  expect(requests).toBe(2)
+  expect(await (await page.request.get(files)).json()).toEqual([])
+  expect(await readFile(join(session.rootDir, 'input.bin'), 'utf8').catch(() => '')).toBe('')
+})
+
+test('a lost final upload response retries just that part and pastes one path', async ({ page }) => {
+  const session = await openSession(page)
+  const parts: number[] = []
+  await page.route('**/uploads/*?offset=*', async route => {
+    const offset = Number(new URL(route.request().url()).searchParams.get('offset'))
+    parts.push(offset)
+    // Lose the acknowledgement after a real machine commit.
+    if (parts.length === 2) {
+      const response = await route.fetch()
+      expect(response.status()).toBe(200)
+      return route.abort('connectionreset')
+    }
+    return route.continue()
+  })
+  await page.locator('.xterm').evaluate(element => {
+    const transfer = new DataTransfer()
+    transfer.items.add(new File([new Uint8Array(4 * 1024 * 1024).fill(9), 'end'], 'resume.bin'))
+    element.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }))
+  })
+  await page.getByRole('menuitem', { name: /^Upload to/ }).click()
+  const input = () => readFile(join(session.rootDir, 'input.bin'), 'utf8').catch(() => '')
+  await expect.poll(input).toContain('resume.bin')
+  expect(parts).toEqual([0, 4 * 1024 * 1024, 4 * 1024 * 1024])
+  expect((await input()).match(/resume[.]bin/g)).toHaveLength(1)
+  await expect(page.getByRole('button', { name: 'Session files (1)' })).toBeVisible()
+  const sessionRoot = '/api/targets/' + new URL(page.url()).searchParams.get('target') + '/sessions/' + session.id
+  const [stored] = await (await page.request.get(sessionRoot + '/files')).json()
+  expect(stored.source).toBe('uploaded')
+  const content = await (await page.request.get(sessionRoot + '/files/' + stored.id)).body()
+  expect(content.equals(Buffer.concat([Buffer.alloc(4 * 1024 * 1024, 9), Buffer.from('end')]))).toBe(true)
+})
+
+test('a completed upload never pastes into a reconnected terminal', async ({ page }) => {
+  let disconnect!: () => Promise<void>
+  let opens = 0
+  await page.routeWebSocket(/\/api\/terminal\?/, socket => {
+    socket.connectToServer()
+    opens++
+    disconnect = () => socket.close({ code: 1012 })
+  })
+  const session = await openSession(page)
+  await page.route('**/uploads/*?offset=*', async route => {
+    const response = await route.fetch()
+    await disconnect()
+    await expect.poll(() => opens).toBe(2)
+    await expect(page.getByRole('status', { name: 'Connected', exact: true })).toBeVisible()
+    await route.fulfill({ response })
+  })
+  await gesture(page, 'drop', [{ name: 'reconnect.txt', type: 'text/plain' }])
+  await page.getByRole('menuitem', { name: /^Upload to/ }).click()
+  await expect(page.getByText(/Upload complete. The terminal connection changed/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Session files (1)' })).toBeVisible()
+  expect(await readFile(join(session.rootDir, 'input.bin'), 'utf8').catch(() => '')).toBe('')
 })
 
 test('an inline image a program shows can be opened in the image viewer', async ({ page }) => {

@@ -8,7 +8,8 @@ use super::{
 };
 use crate::{
     app::AppState,
-    auth::Owner,
+    auth::{DESKTOP_OWNER_PREFIX, Owner},
+    routes::desktop::AppSession,
     routes::{BODY_LIMIT, FILE_VIEW, ResultCount, workspace_router},
 };
 use axum::{
@@ -28,6 +29,8 @@ use tokio_util::sync::CancellationToken;
 
 const RESULTS: &str = "x-outpost-results";
 const LOGIN: &str = "x-outpost-login-id";
+const APP_ORIGIN: &str = "x-outpost-app-origin";
+const APP_ACCOUNT: &str = "x-outpost-app-account";
 
 pub(super) fn workstation(
     state: &AppState,
@@ -47,10 +50,30 @@ pub(super) fn workstation(
                 if !valid {
                     return StatusCode::FORBIDDEN.into_response();
                 }
-                let Some(login) = single(req.headers(), LOGIN).filter(|v| is_uuid_lower(v)) else {
+                let Some(login) = single(req.headers(), LOGIN) else {
                     return StatusCode::FORBIDDEN.into_response();
                 };
+                let app = login.strip_prefix(DESKTOP_OWNER_PREFIX);
+                if !is_uuid_lower(app.unwrap_or(login)) {
+                    return StatusCode::FORBIDDEN.into_response();
+                }
                 let owner = Owner::gateway(user_id, &server, login);
+                if req.uri().path().starts_with("/api/desktop/") {
+                    let (Some(_), Some(origin), Some(account)) = (
+                        app,
+                        single(req.headers(), APP_ORIGIN),
+                        single(req.headers(), APP_ACCOUNT),
+                    ) else {
+                        return StatusCode::FORBIDDEN.into_response();
+                    };
+                    let session = AppSession {
+                        owner: owner.clone(),
+                        server: origin.to_owned(),
+                        account_id: account.to_owned(),
+                        login_id: login.to_owned(),
+                    };
+                    req.extensions_mut().insert(session);
+                }
                 req.extensions_mut().insert(owner);
                 let mut response = next.run(req).await;
                 if let Some(ResultCount(n)) = response.extensions_mut().remove() {
@@ -153,7 +176,21 @@ pub(super) async fn forward(
     // Build a new request instead of forwarding browser credentials, proxy
     // headers, hop-by-hop options or a user-supplied authority.
     let mut request = access.request(req.method().clone());
-    for key in ["content-type", "content-length", "x-file-name"] {
+    if template.starts_with("/api/desktop/") {
+        request = request
+            .header(
+                APP_ORIGIN,
+                s.web.deployment.origin_for_request(req.headers()),
+            )
+            .header(APP_ACCOUNT, &access.event.owner.user_id);
+    }
+    for key in [
+        "content-type",
+        "content-length",
+        "x-file-name",
+        "range",
+        "if-range",
+    ] {
         if let Some(value) = req.headers().get(key) {
             request = request.header(key, value);
         }
@@ -257,8 +294,15 @@ fn response_for_browser(template: &str, reply: hyper::Response<hyper::body::Inco
             _ => "text/plain; charset=utf-8",
         }
     };
-    if let Some(length) = h.get(header::CONTENT_LENGTH) {
-        result = result.header(header::CONTENT_LENGTH, length);
+    for key in [
+        header::CONTENT_LENGTH,
+        header::ACCEPT_RANGES,
+        header::CONTENT_RANGE,
+        header::ETAG,
+    ] {
+        if let Some(value) = h.get(&key) {
+            result = result.header(key, value);
+        }
     }
     result
         .header(header::CONTENT_TYPE, content_type)

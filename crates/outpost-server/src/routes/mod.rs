@@ -4,11 +4,12 @@
 pub mod auth;
 pub mod chat;
 pub mod desktop;
+mod download;
 pub mod enrollment;
 pub mod history;
 pub mod logs;
-
 pub mod sessions;
+pub(crate) mod uploads;
 pub mod workspace;
 
 use crate::app::{AppState, WebState, request_guard, serve_frontend_fallback};
@@ -40,7 +41,9 @@ type Routes = Vec<(&'static str, MethodRouter<AppState>)>;
 pub(crate) fn workspace_routes() -> impl Iterator<Item = (&'static str, MethodRouter<AppState>)> {
     [
         workspace::routes(),
+        desktop::workspace_routes(),
         sessions::routes(),
+        uploads::routes(),
         chat::routes(),
         history::routes(),
         logs::routes(),
@@ -83,7 +86,6 @@ pub fn build_router(state: AppState) -> Router {
     let workspace = workspace_router()
         .merge(workspace::public_routes())
         .merge(enrollment::machine_routes())
-        .merge(desktop::router())
         .with_state(state.clone());
     let routes =
         workspace.merge(crate::gateway::pairing_routes(&state)).merge(auth::account_routes(None));

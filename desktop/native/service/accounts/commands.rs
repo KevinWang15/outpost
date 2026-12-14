@@ -452,21 +452,21 @@ impl Accounts {
                 self.list_providers(&command).await?;
             }
             Command::HistoryRetry { origin } => {
-                let origin = server_origin(&origin)?;
+                let origin = outpost_client::workspace::address(&origin)?;
                 self.run_history_action(&origin, api::Call::post("/history/retry")).await?;
             }
             Command::HistoryUseMirror { origin } => {
-                let origin = server_origin(&origin)?;
+                let origin = outpost_client::workspace::address(&origin)?;
                 let call = api::Call::new(reqwest::Method::PUT, "/history/config")
                     .json(json!({ "source": "hf-mirror" }));
                 self.run_history_action(&origin, call).await?;
             }
             Command::HistoryRefresh { origin } => {
-                let origin = server_origin(&origin)?;
+                let origin = outpost_client::workspace::address(&origin)?;
                 self.run_history_action(&origin, api::Call::post("/history/refresh")).await?;
             }
             Command::DismissInstallations { origin, target } => {
-                let origin = server_origin(&origin)?;
+                let origin = outpost_client::workspace::address(&origin)?;
                 self.dismiss_installations(&origin, &target).await?;
             }
         }
@@ -611,17 +611,20 @@ impl Accounts {
         if !valid_uuid(session_id) {
             return Err(ServiceError::new("Invalid open-session request."));
         }
-        let preferred =
-            request.origin.as_deref().filter(|origin| !origin.trim().is_empty()).and_then(|o| server_origin(o).ok());
+        let preferred = request
+            .origin
+            .as_deref()
+            .filter(|origin| !origin.trim().is_empty())
+            .and_then(|o| outpost_client::workspace::address(o).ok());
         let (target_id, pane_server) = (filled(&request.target_id), filled(&request.pane_server));
         let signed_in = self.logins.list();
         // A machine enrolled outbound names its exact server and machine: try that first.
         if let (Some(origin), Some(target_id)) = (&preferred, &target_id)
-            && let Some(login) = signed_in.iter().find(|login| login.origin == *origin)
+            && let Some(login) = signed_in.iter().find(|login| login.key == *origin)
         {
             let session = SessionRef {
                 server: origin.clone(),
-                account_id: login.account.id.clone(),
+                account_id: login.credential.account.id.clone(),
                 target_id: target_id.clone(),
                 session_id: session_id.to_owned(),
             };

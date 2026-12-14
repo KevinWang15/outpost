@@ -111,7 +111,6 @@ function DeploymentBadge() {
 
 function SidebarFooter({ page }: { page: SidebarPage }) {
   const { mode, user, signOut } = useAuth()
-  const { remote } = useWorkspace()
   const { status, error } = useWorkspaceHistory()
   const showError = useShowError()
   const openDesktop = useDesktopEntry()
@@ -141,22 +140,20 @@ function SidebarFooter({ page }: { page: SidebarPage }) {
           <BookOpen size={16} /> User guide
         </Link>
       </nav>
-      {!remote && (
-        <button
-          type="button"
-          className="sidebar-link desktop-entry"
-          onClick={() => {
-            try {
-              openDesktop()
-            } catch (error) {
-              showError('Could not open Outpost Desktop', error)
-            }
-          }}
-        >
-          <Monitor size={16} />
-          Open in Outpost Desktop
-        </button>
-      )}
+      <button
+        type="button"
+        className="sidebar-link desktop-entry"
+        onClick={() => {
+          try {
+            openDesktop()
+          } catch (error) {
+            showError('Could not open Outpost Desktop', error)
+          }
+        }}
+      >
+        <Monitor size={16} />
+        Open in Outpost Desktop
+      </button>
       <button type="button" className="sidebar-link" onClick={() => setHistoryOpen(true)}>
         <Search size={16} />
         <span>History search</span>

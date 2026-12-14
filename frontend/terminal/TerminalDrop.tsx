@@ -5,7 +5,7 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { ImagePlus, Upload, X } from 'lucide-react'
 import { pasteProblem } from './imagePaste'
-import { uploadProblem, type UploadProgress } from '../../shared/terminal/uploads'
+import { uploadProblem, type UploadProgress } from './uploads'
 import { fileSize } from '../files/sessionFiles'
 import type { DroppedFiles } from './clipboard'
 

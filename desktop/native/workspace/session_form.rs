@@ -1,4 +1,5 @@
 use super::*;
+use outpost_client::workspace::machine_link;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
@@ -1073,12 +1074,12 @@ impl Workspace {
         let options: Vec<ComboBoxOption<String>> = servers
             .iter()
             .map(|(origin, account_id)| {
-                let display = picker::display_server(origin).to_owned();
+                let display = self.server_label(origin).to_owned();
                 let mut opt = ComboBoxOption::new(server_key(origin, account_id), display)
                     .icon(LucideIcon::Globe)
                     .keywords([origin.as_str()]);
-                if origin != picker::display_server(origin) {
-                    opt = opt.description(origin.clone());
+                if origin != self.server_label(origin) {
+                    opt = opt.description(outpost_client::workspace::origin(origin).to_owned());
                 }
                 opt
             })
@@ -1847,7 +1848,7 @@ impl Workspace {
                                 .text_color(rgb(0x7c7c7c)),
                         )
                         .child(text(
-                            picker::display_server(&self.form.origin).to_owned(),
+                            self.server_label(&self.form.origin).to_owned(),
                             12.,
                             0x9a9a9a,
                         )),
@@ -1862,7 +1863,7 @@ impl Workspace {
                 .justify_between()
                 .child(field_label("Machine"));
             if !self.form.origin.is_empty() && !target_list.is_empty() && !forking {
-                let url = format!("{}/?add=1", self.form.origin);
+                let url = machine_link(&self.form.origin, None);
                 label_row = label_row.child(subtle_action(
                     "add-machine-link",
                     LucideIcon::ExternalLink,
@@ -1875,7 +1876,7 @@ impl Workspace {
             body = body.child(label_row);
 
             if self.form.targets.is_array() && target_list.is_empty() {
-                let url = format!("{}/?add=1", self.form.origin);
+                let url = machine_link(&self.form.origin, None);
                 body = body.child(
                     row()
                         .w_full()
@@ -1919,7 +1920,7 @@ impl Workspace {
                 .justify_between()
                 .child(field_label("Coding tool"));
             if !self.form.target.is_empty() {
-                let url = format!("{}/?target={}", self.form.origin, self.form.target);
+                let url = machine_link(&self.form.origin, Some(&self.form.target));
                 label_row = label_row.child(
                     row()
                         .gap(px(6.))
@@ -1959,7 +1960,7 @@ impl Workspace {
 
             let opts_state = self.form_options_state();
             if opts_state == OptionsState::Failed && !self.form.target.is_empty() {
-                let url = format!("{}/?target={}", self.form.origin, self.form.target);
+                let url = machine_link(&self.form.origin, Some(&self.form.target));
                 body = body.child(warning_banner(
                     "open-machine-check-failed",
                     "Could not inspect software on this machine. Recheck or open the machine page.",
@@ -1969,7 +1970,7 @@ impl Workspace {
             } else if !creating {
                 // The session exists: only the tools matter, not whether a new one could start.
             } else if !missing.is_empty() {
-                let url = format!("{}/?target={}", self.form.origin, self.form.target);
+                let url = machine_link(&self.form.origin, Some(&self.form.target));
                 body = body.child(warning_banner(
                     "open-machine-missing",
                     format!(
@@ -1980,7 +1981,7 @@ impl Workspace {
                     cx,
                 ));
             } else if self.form.options.is_object() && available_tools.is_empty() {
-                let url = format!("{}/?target={}", self.form.origin, self.form.target);
+                let url = machine_link(&self.form.origin, Some(&self.form.target));
                 body = body.child(warning_banner(
                     "open-machine-empty",
                     "No coding tools detected on this machine yet. Set one up from its machine page.",
@@ -2017,7 +2018,7 @@ impl Workspace {
                     });
                 }
                 if !sw_issues.is_empty() {
-                    let url = format!("{}/?target={}", self.form.origin, self.form.target);
+                    let url = machine_link(&self.form.origin, Some(&self.form.target));
                     body = body.child(warning_banner(
                         "open-machine-software-issues",
                         sw_issues.join(" · "),

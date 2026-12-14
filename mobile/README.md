@@ -1,6 +1,6 @@
 # Outpost for iOS and Android
 
-Both apps run the same Rust phone UI and terminal renderer. They connect to an existing Outpost server. Shells and agents run on the enrolled machine. Use **Preview terminal** from the sign-in screen to exercise rendering, gestures, search, copy and draft composition offline.
+Both apps run the same Rust phone UI and terminal renderer. They connect to an existing Outpost server or [Gateway](../docs/GATEWAY.md#connect-a-native-app). Shells and agents run on the enrolled machine. Use **Preview terminal** from the sign-in screen to exercise rendering, gestures, search, copy and draft composition offline.
 
 ## Connect
 
@@ -8,7 +8,7 @@ Use the same release on the phone, server and machine. The phone, desktop and br
 
 **Server update needed** identifies a protocol mismatch before the server contacts the machine. Update the server and machine service, restart existing terminal processes when their work is saved, then tap **Try again**.
 
-1. Enter the server address. Use HTTPS with a trusted certificate. An HTTP loopback address works for local development. On a physical phone, `localhost` refers to the phone.
+1. Enter the server address or the public web address of your Gateway. Use HTTPS with a trusted certificate. An HTTP loopback address works for local development. On a physical phone, `localhost` refers to the phone.
 2. Choose **Stay signed in** if desired. Approve the request in your browser and return to Outpost. A saved login uses iOS Keychain or an Android Keystore key and private encrypted app storage. The default is memory only. Signing out removes the current account on this phone and requests server revocation. Other logins remain available.
 3. Open a session or tap **+** to choose a machine, name the session, browse or enter the working directory and select an installed tool. Enable **Create folder if missing** to make a new directory. **Create and start** launches the new session. Existing stopped sessions require **Start session**.
 4. The active terminal reflows to the available space at a default of 10.125 pt when you open it, rotate or show the keyboard. Pinch or tap **−** and **+** to zoom locally, then swipe to pan or read history. Tap the dimensions to fit the full grid again. The down arrow returns to live output without changing zoom.
@@ -18,6 +18,8 @@ Use the same release on the phone, server and machine. The phone, desktop and br
 Drafts survive rotation, backgrounding and navigation between sessions while the app process lives. Signing out discards drafts for that account. Ending the app process discards all drafts. App controls use the neutral Desktop palette. Terminal programs retain their original ANSI colors.
 
 ## Remote workspace
+
+With a Gateway login, the account list shows all paired servers. Select a server to view its sessions and receive its live alerts. Refresh **Sessions** after pairing or removing a server. Signing out of that Gateway on this phone removes access to all of its servers.
 
 Tap the account at the bottom of **Sessions** to add or switch accounts, check **Server status**, manage a remote machine’s **Providers and proxies**, or change device settings. **Terminal preferences** controls text size, scrollback and clipboard image quality.
 

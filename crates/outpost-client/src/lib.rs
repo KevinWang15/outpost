@@ -10,6 +10,7 @@ pub mod panes;
 pub mod profiles;
 pub mod session;
 pub mod types;
+pub mod workspace;
 
 use bytes::Bytes;
 pub use error::ServiceError;

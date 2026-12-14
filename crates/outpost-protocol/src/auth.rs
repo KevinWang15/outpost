@@ -9,6 +9,20 @@ use url::Url;
 pub const DESKTOP_LOGIN_LIFETIME_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 pub const DESKTOP_AUTHORIZATION_LIFETIME_MS: u64 = 10 * 60 * 1000;
 
+/// Selection metadata is public. It never grants access without a login.
+pub const VERSION_HEADER: &str = "x-outpost-version";
+pub const SERVER_HEADER: &str = "x-outpost-server";
+pub const REVISION_HEADER: &str = "x-outpost-revision";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GatewayServer {
+    pub id: String,
+    pub name: String,
+    pub revision: String,
+    pub acknowledged: bool,
+    pub online: bool,
+}
+
 pub fn is_valid_desktop_proof(value: &str) -> bool {
     is_base64url_43(value)
 }

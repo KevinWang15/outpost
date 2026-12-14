@@ -94,13 +94,7 @@ pub fn server_origin(value: &str) -> Result<String> {
 pub struct Entry {
     pub server: String,
     pub account_id: Option<String>,
-    pub session: Option<EntrySession>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EntrySession {
-    pub target_id: String,
-    pub session_id: String,
+    pub session: Option<SessionRef>,
 }
 
 impl Entry {
@@ -121,6 +115,7 @@ pub fn parse_entry(value: &str) -> Result<Entry> {
         url.query_pairs().map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
     let get = |key: &str| pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
     let (account_id, target_id, session_id) = (get("account"), get("target"), get("session"));
+    let paired = get("server");
     let valid = |id: &Option<String>| id.as_deref().is_some_and(valid_id);
     if url.scheme() != "outpost"
         || url.host_str() != Some("server")
@@ -131,9 +126,10 @@ pub fn parse_entry(value: &str) -> Result<Entry> {
         || url.password().is_some()
         || url.port().is_some()
         || pairs.iter().any(|(key, _)| {
-            !["origin", "account", "target", "session"].contains(&key.as_str())
+            !["origin", "account", "target", "session", "server"].contains(&key.as_str())
                 || pairs.iter().filter(|(other, _)| other == key).count() != 1
         })
+        || paired.as_ref().is_some_and(|id| !valid_uuid(id) || session_id.is_none())
         || account_id.is_some() && !valid(&account_id)
         || (target_id.is_some() || session_id.is_some())
             && (account_id.is_none() || !valid(&target_id) || !valid(&session_id))
@@ -144,9 +140,19 @@ pub fn parse_entry(value: &str) -> Result<Entry> {
     let Some(account_id) = account_id else {
         return Ok(Entry::server(server));
     };
-    let session =
-        target_id.zip(session_id).map(|(target_id, session_id)| EntrySession { target_id, session_id });
-    Ok(Entry { server, account_id: Some(account_id), session })
+    let session = target_id
+        .zip(session_id)
+        .map(|(target_id, session_id)| SessionRef {
+            server: paired.map_or_else(|| server.clone(), |id| crate::workspace::key(&server, &id)),
+            account_id: account_id.clone(),
+            target_id,
+            session_id,
+        });
+    Ok(Entry {
+        server,
+        account_id: Some(account_id),
+        session,
+    })
 }
 
 /// The `outpost://login/<state>/<code>` link a browser approval opens
@@ -177,11 +183,12 @@ pub struct Account {
 pub struct Login {
     pub account: Account,
     pub expires_at: i64,
+    pub gateway: Option<crate::workspace::Directory>,
 }
 
 impl Login {
     pub fn valid(&self) -> bool {
-        valid_login(&self.account, self.expires_at)
+        valid_login(&self.account, self.expires_at) && self.gateway.as_ref().is_none_or(|g| g.valid())
     }
 }
 
@@ -311,6 +318,7 @@ pub fn parse_launch(value: Option<Value>) -> Result<DesktopLaunch> {
             target_id: data.target_id,
             session_id: data.session_id,
         },
+        gateway: None,
         login_id: data.login_id,
         token: data.token,
         title: data.title,
@@ -324,7 +332,7 @@ pub fn saved_session(key: &str) -> Option<SessionRef> {
     if ![&account_id, &target_id, &session_id].iter().all(|id| valid_id(id)) {
         return None;
     }
-    if server_origin(&server).ok()? != server {
+    if crate::workspace::address(&server).ok()? != server {
         return None;
     }
     Some(SessionRef { server, account_id, target_id, session_id })
@@ -403,12 +411,32 @@ mod tests {
             }
         );
         assert_eq!(
-            parse_entry(&format!("outpost://server?origin={origin}&account=a1&target=m&session=s"))
-                .unwrap()
-                .session,
-            Some(EntrySession { target_id: "m".into(), session_id: "s".into() })
+            parse_entry(&format!(
+                "outpost://server?origin={origin}&account=a1&target=m&session=s"
+            ))
+            .unwrap()
+            .session,
+            Some(SessionRef {
+                server: "https://outpost.example.com".into(),
+                account_id: "a1".into(),
+                target_id: "m".into(),
+                session_id: "s".into()
+            })
         );
+        let paired = random_uuid();
+        let link = format!("outpost://server?origin={origin}&account=a1&target=m&session=s&server={paired}");
+        let entry = parse_entry(&link).unwrap();
+        assert_eq!(entry.server, "https://outpost.example.com");
+        let session = entry.session.unwrap();
+        assert_eq!(
+            session.server,
+            format!("https://outpost.example.com/?server={paired}")
+        );
+        assert_eq!(saved_session(&session.key()), Some(session));
         for value in [
+            format!("outpost://server?origin={origin}&server={paired}"),
+            format!("outpost://server?origin={origin}&account=a&target=m&session=s&server=bad"),
+            format!("{link}&server={paired}"),
             format!("outpost://other?origin={origin}"),
             format!("outpost://server/path?origin={origin}"),
             format!("outpost://server?origin={origin}#x"),

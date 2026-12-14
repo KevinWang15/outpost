@@ -1,3 +1,4 @@
+import type { GatewayServer } from '../shared/auth'
 import { outpostVersion } from '../shared/outpostRelease'
 import type { InstallationEvent } from '../shared/model'
 import { errorDetails, type ErrorDetails, type ErrorField, type ErrorCode } from '../shared/errors'
@@ -117,4 +118,8 @@ export async function streamInstallation(
     await reader.cancel().catch(() => {})
     reader.releaseLock()
   }
+}
+
+export function acknowledgeServer(server: GatewayServer) {
+  return api('/gateway/servers/' + server.id + '/acknowledge', 'POST', { revision: server.revision })
 }

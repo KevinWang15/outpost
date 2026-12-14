@@ -1,28 +1,22 @@
-//! Saved app logins, one per server. Each change is written
+//! Saved app logins, one per trusted origin. Each change is written
 //! before the app uses it; only trusted servers' logins load.
-use super::{
-    auth::{Account, server_origin, valid_app_token, valid_login},
-    json_store::JsonStore,
-};
+use super::{auth::server_origin, json_store::JsonStore};
 use crate::service::{ServiceError, error::Result, types::SessionRef};
+use outpost_client::{api::Credential, workspace::Workspace};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
-/// An app login on a server (`SavedServerLogin`). Its token is never shown.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedLogin {
     pub origin: String,
-    pub token: String,
-    pub expires_at: i64,
-    pub account: Account,
+    #[serde(flatten)]
+    pub credential: Arc<Credential>,
 }
 
 impl SavedLogin {
-    /// A well-formed login and app token, for a token response or a saved login.
-    pub fn valid(&self) -> bool {
-        valid_login(&self.account, self.expires_at) && valid_app_token(&self.token)
+    pub fn workspaces(&self) -> Vec<Workspace> {
+        Workspace::all(&self.origin, self.credential.clone())
     }
 }
 
@@ -32,22 +26,50 @@ pub struct LoginStore {
 
 impl LoginStore {
     pub fn new(path: PathBuf) -> Self {
-        Self { store: JsonStore::new(path, Vec::new()) }
+        Self {
+            store: JsonStore::new(path, Vec::new()),
+        }
     }
 
-    pub fn list(&self) -> Vec<SavedLogin> {
+    pub fn accounts(&self) -> Vec<SavedLogin> {
         self.store.read(Vec::clone)
     }
 
-    pub fn get(&self, origin: &str) -> Option<SavedLogin> {
-        self.store.read(|logins| logins.iter().find(|login| login.origin == origin).cloned())
+    pub fn account(&self, origin: &str) -> Option<SavedLogin> {
+        self.store
+            .read(|logins| logins.iter().find(|login| login.origin == origin).cloned())
     }
 
-    /// Whether a saved login's account owns the session (`hasAccount`).
+    pub fn list(&self) -> Vec<Workspace> {
+        self.store
+            .read(|logins| logins.iter().flat_map(SavedLogin::workspaces).collect())
+    }
+
+    pub fn get(&self, key: &str) -> Option<Workspace> {
+        let origin = outpost_client::workspace::origin(key);
+        Workspace::find(origin, &self.account(origin)?.credential, key)
+    }
+
     pub fn owns(&self, session: &SessionRef) -> bool {
         self.store.read(|logins| {
-            logins.iter().any(|login| login.origin == session.server && login.account.id == session.account_id)
+            logins.iter().any(|login| {
+                login.credential.account.id == session.account_id
+                    && login.credential.owns_server(&login.origin, &session.server)
+            })
         })
+    }
+
+    /// A directory response cannot restore a signed-out or replaced login.
+    pub async fn refresh(&self, old: &SavedLogin, login: SavedLogin) -> Result<()> {
+        self.store
+            .change(|logins| {
+                let mut next = logins.clone();
+                if let Some(entry) = next.iter_mut().find(|l| *l == old) {
+                    *entry = login;
+                }
+                next
+            })
+            .await
     }
 
     /// Read the logins of servers `allowed` accepts, skipping malformed entries.
@@ -59,9 +81,13 @@ impl LoginStore {
                 };
                 let mut logins = Vec::new();
                 for item in items.into_iter().filter(Value::is_object) {
-                    let Ok(login) = SavedLogin::deserialize(item) else { continue };
-                    let Ok(origin) = server_origin(&login.origin) else { continue };
-                    if login.valid() && allowed(&origin) {
+                    let Ok(login) = SavedLogin::deserialize(item) else {
+                        continue;
+                    };
+                    let Ok(origin) = server_origin(&login.origin) else {
+                        continue;
+                    };
+                    if login.credential.valid_at(0) && allowed(&origin) {
                         replace(&mut logins, SavedLogin { origin, ..login });
                     }
                 }
@@ -82,7 +108,17 @@ impl LoginStore {
 
     /// Remove this login, unless another has replaced it.
     pub async fn remove(&self, login: &SavedLogin) -> Result<()> {
-        self.store.change(|logins| logins.iter().filter(|saved| *saved != login).cloned().collect()).await
+        self.store
+            .change(|logins| {
+                logins
+                    .iter()
+                    .filter(|saved| {
+                        saved.credential.token != login.credential.token || saved.origin != login.origin
+                    })
+                    .cloned()
+                    .collect()
+            })
+            .await
     }
 }
 
@@ -123,11 +159,18 @@ mod tests {
         let logins = store.list();
         assert_eq!(logins.len(), 1);
         assert_eq!(logins[0].origin, "https://a.example");
-        assert!(logins[0].token.ends_with('b'), "a later entry for a server replaces the earlier");
+        assert!(
+            logins[0].credential.token.ends_with('b'),
+            "a later entry for a server replaces the earlier"
+        );
 
         std::fs::write(&path, "{}").unwrap();
         assert_eq!(
-            LoginStore::new(path.clone()).load(|_| true).await.unwrap_err().message,
+            LoginStore::new(path.clone())
+                .load(|_| true)
+                .await
+                .unwrap_err()
+                .message,
             "Invalid app server login file."
         );
         std::fs::write(&path, "[").unwrap();

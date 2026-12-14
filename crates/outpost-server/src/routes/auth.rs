@@ -23,7 +23,7 @@ use std::net::IpAddr;
 use uuid::Uuid;
 
 pub(crate) fn account_routes(gateway: Option<GatewayAccounts>) -> Router<WebState> {
-    let mut routes = Router::new()
+    let mut routes = super::desktop::account_routes()
         .route("/api/auth/session", get(get_session))
         .route("/api/auth/login", post(login))
         .route("/api/auth/logout", post(logout))

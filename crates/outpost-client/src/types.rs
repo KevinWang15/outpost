@@ -39,6 +39,9 @@ impl SessionRef {
 pub struct DesktopLaunch {
     #[serde(flatten)]
     pub session: SessionRef,
+    /// Supplied only after checking the launch against the selected workspace.
+    #[serde(skip)]
+    pub(crate) gateway: Option<crate::workspace::GatewayRoute>,
     pub login_id: String,
     pub token: String,
     pub title: String,

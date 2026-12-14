@@ -47,6 +47,9 @@ const PROTOCOL: &str = "outpost.gateway.v2";
 const PAIR: &str = "/v2/pair";
 const HANDSHAKE: Duration = Duration::from_secs(10);
 const HEARTBEAT: Duration = Duration::from_secs(20);
+// Bound how far a single transfer can queue ahead of an interactive
+// stream in the same TCP connection. This is a rolling credit, not a file cap.
+const STREAM_WINDOW: u32 = 512 * 1024;
 const FRAME_LIMIT: usize = 256 * 1024;
 pub(super) const READY: &str = "/ready";
 
@@ -140,6 +143,7 @@ impl Listener {
         let mut builder = client::Builder::new(TokioExecutor::new());
         builder
             .timer(TokioTimer::new())
+            .initial_stream_window_size(STREAM_WINDOW)
             .keep_alive_interval(HEARTBEAT)
             .keep_alive_timeout(HANDSHAKE)
             .keep_alive_while_idle(true)
@@ -524,6 +528,7 @@ impl Connector {
         // again. A lost network may never deliver the Gateway's close frame.
         builder
             .timer(TokioTimer::new())
+            .initial_stream_window_size(STREAM_WINDOW)
             .keep_alive_interval(HEARTBEAT)
             .keep_alive_timeout(HANDSHAKE)
             .max_concurrent_streams(32)

@@ -65,6 +65,8 @@ struct Script {
 
 #[derive(Default)]
 struct ServerState {
+    headers: Vec<reqwest::header::HeaderMap>,
+    policy_changed: bool,
     connections: Vec<(HashMap<String, String>, Option<String>)>,
     received: Vec<Value>,
     acknowledged: Vec<String>,
@@ -111,6 +113,14 @@ async fn serve(listener: TcpListener, script: Script, state: Arc<Mutex<ServerSta
             #[allow(clippy::result_large_err)]
             let callback =
                 |r: &server::Request, response: server::Response| -> Result<_, server::ErrorResponse> {
+                    let mut state = state.lock().unwrap();
+                    if state.policy_changed {
+                        return Err(tokio_tungstenite::tungstenite::http::Response::builder()
+                            .status(412)
+                            .body(None)
+                            .unwrap());
+                    }
+                    state.headers.push(r.headers().clone());
                     request = Some((
                         r.uri().to_string(),
                         r.headers().get("origin").map(|o| o.to_str().unwrap().to_owned()),
@@ -298,6 +308,7 @@ impl Harness {
 
     fn launch(&self, token: &str, login: &str) -> DesktopLaunch {
         DesktopLaunch {
+            gateway: None,
             session: SessionRef {
                 server: self.origin.clone(),
                 account_id: "account".into(),
@@ -417,6 +428,55 @@ impl Harness {
     fn sent(&self, kind: &str) -> Vec<Value> {
         self.server().received.iter().filter(|m| m["type"] == kind).cloned().collect()
     }
+}
+
+#[tokio::test]
+async fn gateway_terminal_keeps_the_route_on_resume_and_credentials_out_of_links() {
+    use crate::{api::Credential, auth, workspace::Workspace};
+    let mut h = Harness::new(Script::default()).await;
+    let id = auth::random_uuid();
+    let revision = auth::random_uuid();
+    let token = format!("op_app_{}", auth::random_proof());
+    let login: Credential = serde_json::from_value(json!({
+        "token": token, "expiresAt": 4102444800000_i64, "account": {"id":"account", "name":"Test", "email": null},
+        "gateway":{"servers":[{"id": id, "revision": revision, "name":"Box", "online":true, "acknowledged":true}]}
+    })).unwrap();
+    let ws = Workspace::all(&h.origin, Arc::new(login)).pop().unwrap();
+    let direct = h.launch("fixture.grant", "one");
+    let session = SessionRef {
+        server: ws.key.clone(),
+        ..direct.session.clone()
+    };
+    let reply = Some(json!(direct));
+    assert!(ws.launch(&direct.session, reply.clone()).is_err());
+    let launch = ws.launch(&session, reply).unwrap();
+    assert!(!serde_json::to_string(&launch).unwrap().contains(&token));
+    h.panes.attach(launch, AttachOnly, Some(1), None).await.unwrap();
+    let opened = h.named("opened").await;
+    assert_eq!(opened["sessionKey"], session.key());
+    h.resize(opened["pane"].as_u64().unwrap(), 100, 30);
+    h.connected().await;
+    h.server().clients[0].send(Control::Drop).ok().unwrap();
+    h.connected().await;
+    {
+        let mut server = h.server();
+        assert_eq!(server.headers.len(), 2);
+        for (headers, (query, origin)) in server.headers.iter().zip(&server.connections) {
+            assert_eq!(origin.as_ref(), Some(&h.origin));
+            assert_eq!(headers["authorization"], format!("Bearer {token}"));
+            assert_eq!(headers["x-outpost-server"], id);
+            assert_eq!(headers["x-outpost-revision"], revision);
+            assert_eq!(headers["x-outpost-version"], outpost_protocol::WORKSPACE_VERSION);
+            assert!(!query.values().any(|value| value.contains(&token)));
+        }
+        server.policy_changed = true;
+        server.clients.last().unwrap().send(Control::Drop).ok().unwrap();
+    }
+    let closed = h
+        .event(|e| e["event"] == "connection" && e["state"]["kind"] == "closed")
+        .await;
+    assert_eq!(closed["state"]["reason"], "unavailable");
+    assert!(closed["state"]["message"].as_str().unwrap().contains("review"));
 }
 
 #[tokio::test]

@@ -25,7 +25,8 @@ pub(super) fn split_session_title(raw: &str) -> (&str, Option<&str>) {
     (raw, None)
 }
 
-pub(super) fn display_server(origin: &str) -> &str {
+pub(super) fn display_server(address: &str) -> &str {
+    let origin = outpost_client::workspace::origin(address);
     origin
         .strip_prefix("https://")
         .or_else(|| origin.strip_prefix("http://"))
@@ -210,6 +211,14 @@ fn picker_child_index(entries: &[PickerItem], choose: bool, item_index: usize) -
 }
 
 impl Workspace {
+    pub(super) fn server_label<'a>(&'a self, address: &'a str) -> &'a str {
+        items(&self.accounts["accounts"])
+            .iter()
+            .find(|a| a["origin"] == address)
+            .and_then(|a| a["serverName"].as_str())
+            .unwrap_or_else(|| display_server(address))
+    }
+
     pub(super) fn creatable_accounts(&self) -> Vec<(String, String)> {
         items(&self.accounts["accounts"])
             .iter()
@@ -287,7 +296,10 @@ impl Workspace {
             if !choose && open_pane.is_some() {
                 continue;
             }
-            let haystack = format!("{raw_title} {server} {detail}");
+            let haystack = format!(
+                "{raw_title} {server} {detail} {}",
+                self.server_label(&server)
+            );
             if !matches_terms(&haystack, &terms) {
                 continue;
             }
@@ -528,7 +540,7 @@ impl Workspace {
                     let subtitle = pane
                         .server
                         .as_deref()
-                        .map(display_server)
+                        .map(|key| self.server_label(key))
                         .unwrap_or("Local terminal")
                         .to_owned();
                     let leading = pane.mark.map_or_else(
@@ -582,7 +594,7 @@ impl Workspace {
                     }
                     let id = id.clone();
                     let open_pane = *open_pane;
-                    let host = display_server(server);
+                    let host = self.server_label(server);
                     let subtitle = match machine {
                         Some(m) => format!("{m} · {host}"),
                         None => host.to_owned(),

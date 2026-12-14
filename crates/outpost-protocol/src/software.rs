@@ -121,7 +121,12 @@ probe() {{
   rm -f "$work/finished"
   set -- --version
   {socket_clause}
-  (ulimit -f 32; exec "$path" "$@") >"$work/output" 2>&1 < /dev/null &
+  (
+    # Outpost checks its enrollment in SQLite. A process-wide file limit
+    # here also prevents SQLite from creating its shared-memory file.
+    if [ "$tool" != outpost-terminal ]; then ulimit -f 32; fi
+    exec "$path" "$@"
+  ) >"$work/output" 2>&1 < /dev/null &
   pid=$!
   (
     sleeper=''

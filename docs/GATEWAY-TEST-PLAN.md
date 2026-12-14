@@ -19,13 +19,15 @@ For a focused rerun after rebuilding the server, run the following.
 
 ```sh
 cargo test --locked -p outpost-server --lib gateway::
+cargo test --locked -p outpost-client -p outpost-desktop -p outpost-mobile --features outpost-mobile/ui --lib
 cargo test --locked -p outpost-server --test gateway_audit
 npx playwright test tests/browser/gateway.spec.ts tests/browser/gateway-admin.spec.ts
 ```
 
 | Coverage | What the checks establish |
 | --- | --- |
-| [Paired browser](../tests/browser/gateway-admin.spec.ts) | Pair a real server over pinned TLS. Compare the same machine on both origins. Use the normal Connect popup, a live PTY and the admin player. Create a session while following live logs, round-trip a 12 MiB file, check preview isolation, start Chat and download a published file. Check the audit database for excluded payloads. |
+| [Native clients](../crates/outpost-client/src/panes/tests.rs) | Reconnect the native socket with the same selection and a fresh resume token. Keep login secrets out of links. Check [Desktop](../desktop/native/service/accounts/tests.rs) with duplicate session IDs and an offline server. Restore the selected [mobile server](../mobile/src/ui/login.rs) with one saved credential. |
+| [Paired browser](../tests/browser/gateway-admin.spec.ts) | Pair a real server over pinned TLS. Approve a native login, exchange its code, check server selection, version admission, audit and revocation. Compare the same machine on both origins. Use the normal Connect popup, a live PTY and the admin player. Create a session while following live logs, round-trip a 12 MiB file, check preview isolation, start Chat and download a published file. Check the audit database for excluded payloads. |
 | [Workspace browser](../tests/browser/gateway.spec.ts) | Exercise both audit policies, password setup, pairing review, phone width, Chinese search, offline retry and stale policy refresh. Switch between servers with identical machine and session IDs. Drop a wake probe and verify reconnect cannot replay input. |
 | [Gateway and tunnel](../crates/outpost-server/src/gateway/tests.rs) | Check single-use tokens, independent credentials, TLS names and pins, versions, password changes, revocation, two local histories and hosted workspace isolation. Hold one HTTP/2 body unread while transferring 16 MiB and exchanging 64 WebSocket messages. Simulate a silent network partition and verify reconnection. |
 | [Grant scope](../crates/outpost-server/src/signed.rs) | Rejection on another login, pairing or direct route preserves the legitimate single-use launch. Resumes stay scoped to the original login. |
@@ -36,6 +38,12 @@ npx playwright test tests/browser/gateway.spec.ts tests/browser/gateway-admin.sp
 ## Manual verification before rollout
 
 Run the same browser build directly, with auditing off and with auditing required. Repeat on a hosted server with two users. Include an installation without any pairing. The following checks complement the automated suite.
+
+### Native clients
+
+1. Enter the public Gateway address on Windows, macOS, Linux, Android and iOS. Verify that cancelling browser approval leaves no saved login. Approve a login with two paired servers and check that both names appear without re-entering the address. Check a direct account alongside them.
+2. Start a terminal on each server. Verify live activity, input, restore, file transfers, session creation and the Desktop browser handoff. Confirm the replay contains output from the correct terminal when recording is required. Repeat with recording off.
+3. Disconnect one server, refresh, and use the other. Remove a pairing and refresh again. Confirm that its sessions disappear. Pair another server, review the policy, then restart the Gateway and check that a stale revision cannot be used. Sign out and verify that the Gateway rejects the app token and closes active streams.
 
 ### Pairing and access
 
@@ -50,8 +58,10 @@ Run the same browser build directly, with auditing off and with auditing require
 - Compare the URL, machine details, Software, Proxies, Providers, session actions, launch settings, status and navigation. Add, edit, start, stop and remove a disposable session. Verify effects from the direct client.
 - Exercise Chat prompts, approvals, file publishing, schedules, session TODOs and webhooks. Follow activity and installation streams during a download. Verify incremental updates and cancellation on tab close or revocation.
 - Run Chinese and English searches over a frozen corpus on two machines. Compare keyword, substring, semantic and mixed results, context paging and long messages. Verify the Gateway directory has no history index or model. Exercise agent-side MCP search with the Gateway stopped.
-- Upload, preview, cancel and download files over HTTP, terminal and Chat. Test empty files, current limits, one byte over, signed link expiry, slow recipients and interrupted transfers. Compare SHA-256 and ensure interrupted transfers report failure. Check the HTTPS ingress for buffering, length limits and timeout settings.
-- Confirm a direct installation without pairing makes no Gateway connection and retains the ordinary web, Desktop and machine workflows. Native Gateway authentication needs separate client coverage before enabling it.
+- Upload, preview, cancel and download files over HTTP, terminal and Chat. Test empty files, current limits, one byte over, signed link expiry and slow recipients. Check the HTTPS ingress for buffering, length limits and timeout settings.
+- Break the tunnel during a terminal drop and lose the final acknowledgement separately. Verify one file, matching SHA-256 and no paste into a replacement terminal. Reject offset gaps and attempts to continue an upload from another login. Resume an interrupted MCP download with `Range` and `If-Range`, verify the reassembled hash and check full responses for stale validators.
+- Measure terminal echo latency while idle and during transfers in both directions. Compare throughput on a saturated link and on an uncapped link at the same round-trip time with recording enabled.
+- Confirm a direct installation without pairing makes no Gateway connection and retains the ordinary web, Desktop and machine workflows.
 
 ### Audit and playback
 

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Session, Target } from '../../shared/model'
 import { pagePaths } from '../../shared/pages'
-import { useWorkspace } from '../workspace/useWorkspace'
 import { standaloneBrowser } from '../browser'
 import { useDesktopEntry } from '../desktop/useDesktopEntry'
 import { preferredTerminal, setPreferredTerminal, type TerminalChoice } from './preference'
@@ -17,7 +16,6 @@ export interface ConnectionState {
  * authentication and connection; no network request belongs in this chooser. */
 export function useConnect(target: Pick<Target, 'id' | 'name'>, onClose: () => void) {
   const [connection, setConnection] = useState<ConnectionState | null>(null)
-  const { remote } = useWorkspace()
   const openDesktop = useDesktopEntry()
   const showError = useShowError()
   const handoff = useRef<(() => void) | null>(null)
@@ -67,7 +65,7 @@ export function useConnect(target: Pick<Target, 'id' | 'name'>, onClose: () => v
   }
   function connect(session: Session) {
     cancelHandoff()
-    const terminal = remote ? 'web' : preferredTerminal()
+    const terminal = preferredTerminal()
     if (terminal) launch(session, terminal, false)
     else setConnection({ session, phase: 'choose' })
   }

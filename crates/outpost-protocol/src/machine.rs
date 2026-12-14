@@ -167,6 +167,36 @@ pub struct ChatStreamArgs {
 pub struct FileReadArgs {
     pub session: String,
     pub file: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<FileRange>,
+}
+
+/// A single byte range, resolved by the machine that owns the snapshot.
+/// The end is exclusive. An empty selection is unsatisfiable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FileRange {
+    From { start: u64, end: Option<u64> },
+    Suffix(u64),
+}
+
+impl FileRange {
+    pub fn resolve(self, size: u64) -> std::ops::Range<u64> {
+        match self {
+            Self::From { start, end } => {
+                let end = end.unwrap_or(size).min(size);
+                start.min(end)..end
+            }
+            Self::Suffix(n) => size.saturating_sub(n)..size,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum FileReadReply {
+    Partial { file: SessionFile, range: std::ops::Range<u64> },
+    Full(SessionFile),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -175,4 +205,12 @@ pub struct FileReceiveArgs {
     pub session: String,
     pub name: String,
     pub size: u64,
+    #[serde(default)]
+    pub terminal: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TerminalUpload {
+    pub file: SessionFile,
+    pub path: String,
 }

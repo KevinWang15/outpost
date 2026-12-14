@@ -18,8 +18,7 @@ const labels = {
   revoked: 'Server access revoked',
 }
 type Connection =
-  | { state: 'disconnected' }
-  | { state: keyof typeof labels; terminal?: boolean; address: string; email: string; name: string }
+  { state: 'disconnected' } | { state: keyof typeof labels; address: string; email: string; name: string }
 
 export default function GatewayConnect() {
   const { user } = useAuth()
@@ -27,7 +26,6 @@ export default function GatewayConnect() {
   const [connection, setConnection] = useState<Connection>()
   const [token, setToken] = useState('')
   const [name, setName] = useState('')
-  const [terminal, setTerminal] = useState(false)
   const [preview, setPreview] = useState<Preview>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -65,14 +63,13 @@ export default function GatewayConnect() {
         await api('/gateway/connection', 'DELETE')
         setConnection({ state: 'disconnected' })
       } else if (!preview) {
-        setTerminal(false)
         setPreview(await api<Preview>('/gateway/preview', 'POST', { token }))
         setToken('')
       } else {
         await api('/gateway/connection', 'POST', {
           reviewId: preview.reviewId,
           name,
-          ...(terminal && { terminal: true }),
+          workspace: true,
         })
         setPreview(undefined)
         setName('')
@@ -98,10 +95,7 @@ export default function GatewayConnect() {
               <strong>{connection.name}</strong> · {connection.address}
             </p>
             <p>Gateway account · {connection.email}</p>
-            {connection.terminal && <p>Remote terminal access allowed</p>}
-            {connection.state === 'connected' && (
-              <p>Return to the Gateway and open this server to view your machines, sessions and history.</p>
-            )}
+            {connection.state === 'connected' && <p>Open this server on the Gateway to use your workspace.</p>}
             <p>
               Disconnecting stops remote access and clears the connection on this server. Remove the server on the
               Gateway to revoke its credential.
@@ -124,19 +118,12 @@ export default function GatewayConnect() {
               )}
             </p>
             <p>
-              The Gateway account <strong>{preview.email}</strong> will be able to view machines and session summaries,
-              including project paths, and search all indexed conversations in this workspace, including tool output.
-              Continue only if you recognize this account and Gateway.
+              <strong>{preview.email}</strong> will have <strong>full workspace access</strong> with your permissions.
+              This includes managing machines, providers and sessions, running commands, transferring files, reading
+              Chat and searching all indexed conversations and tool output.
             </p>
-            <label className="gateway-terminal-opt">
-              <input type="checkbox" checked={terminal} onChange={event => setTerminal(event.target.checked)} />
-              <span>
-                Allow remote terminal access
-                <br />
-                <small>This account can see and type into running terminals with your permissions.</small>
-              </span>
-            </label>
-            <Notice notice={preview.notice} terminal={terminal} />
+            <p>Continue only if you recognize this account and Gateway.</p>
+            <Notice notice={preview.notice} />
             <label className="field">
               <span className="label">Server name</span>
               <input

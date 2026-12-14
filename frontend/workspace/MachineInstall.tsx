@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { quote } from '../../shared/shell'
-import { api } from '../api'
+import { useWorkspace } from './useWorkspace'
 import { CopyField } from '../ui/CopyField'
 import { useShowError } from '../ui/error-context'
 
@@ -9,6 +9,7 @@ const psQuote = (value: string) => "'" + value.replaceAll("'", "''") + "'"
 type Enrollment = { code: string; expiresAt: string; origin: string }
 
 export default function MachineInstall({ id, onReady }: { id: string; onReady: (ready: boolean) => void }) {
+  const { api } = useWorkspace()
   const [setup, setSetup] = useState<Enrollment | null>(null)
   const [enrolled, setEnrolled] = useState(false)
   const [connected, setConnected] = useState(false)
@@ -43,7 +44,7 @@ export default function MachineInstall({ id, onReady }: { id: string; onReady: (
       controller.abort()
       if (poll) clearInterval(poll)
     }
-  }, [path, setup, connected, onReady])
+  }, [api, path, setup, connected, onReady])
   useEffect(() => {
     if (!setup) return
     const timer = setTimeout(

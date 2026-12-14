@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { coreSoftware, type Installation, type SoftwareId, type SoftwareReport } from '../../shared/model'
-import { api } from '../api'
-import { useAuth } from '../auth/useAuth'
+import { useWorkspace } from './useWorkspace'
 import { useShowError } from '../ui/error-context'
 import { getCachedSoftware, setCachedSoftware } from './cache'
 
@@ -16,8 +15,7 @@ function normalizeInstallations(data: InstallationsResponse): Installation[] {
 }
 
 export function useSoftware(targetId: string, enabled = true) {
-  const { user } = useAuth()
-  const accountKey = user?.id ?? 'local'
+  const { api, accountKey } = useWorkspace()
   const cached = enabled ? getCachedSoftware(accountKey, targetId) : null
   const [report, setReport] = useState<SoftwareReport | null>(cached)
   const [jobs, setJobs] = useState<Installation[]>([])
@@ -63,7 +61,7 @@ export function useSoftware(targetId: string, enabled = true) {
         }
       }
     },
-    [accountKey, base, enabled, targetId],
+    [api, accountKey, base, enabled, targetId],
   )
   useEffect(() => {
     inspectedJobs.current = null

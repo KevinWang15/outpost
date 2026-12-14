@@ -2,13 +2,14 @@
 
 use crate::activity_bus::LogInput;
 use crate::app::{respond, AppState};
+use crate::auth::Owner;
 use crate::error::{ServerError, ServerResult};
 use crate::machine_assets::{machine_installer_sh, windows_machine_installer_ps1};
 use crate::sessions::{available_machine_methods, inspect_target_software};
 use crate::signed::now_iso;
 use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
 use axum::routing::{delete, get};
 use axum::{Json, Router};
@@ -18,34 +19,37 @@ use serde_json::{json, Value};
 use tokio_util::io::ReaderStream;
 use uuid::Uuid;
 
-pub fn router() -> Router<AppState> {
+pub(super) fn public_routes() -> Router<AppState> {
     Router::new()
         .route("/health", get(|| async { Json(json!({ "status": "ok" })) }))
         .route("/api/install/machine.sh", get(get_machine_sh))
         .route("/api/install/machine.ps1", get(get_machine_ps1))
         .route("/api/install/{platform}/binary", get(get_platform_binary))
         .route("/api/install/{platform}/sha256", get(get_platform_sha256))
-        .route("/api/environment", get(get_environment))
-        .route(super::reads::TARGETS, axum::routing::post(add_target))
-        .route(
-            "/api/targets/{target_id}",
-            axum::routing::patch(edit_target).delete(delete_target),
-        )
-        .route("/api/targets/{target_id}/software", get(get_software))
-        .route(
+}
+
+pub(super) fn routes() -> super::Routes {
+    vec![
+        ("/api/account/ssh-key", get(get_ssh_key)),
+        ("/api/environment", get(get_environment)),
+        ("/api/targets", get(list_targets).post(add_target)),
+        ("/api/targets/{target_id}", axum::routing::patch(edit_target).delete(delete_target)),
+        ("/api/targets/{target_id}/software", get(get_software)),
+        (
             "/api/targets/{target_id}/installations",
             get(list_installations)
                 .post(start_installation)
                 .delete(dismiss_failed_installations),
-        )
-        .route(
+        ),
+        (
             "/api/targets/{target_id}/installations/{installation_id}",
             delete(dismiss_one_installation),
-        )
-        .route(
+        ),
+        (
             "/api/targets/{target_id}/installations/{installation_id}/events",
             get(stream_installation_events),
-        )
+        ),
+    ]
 }
 
 async fn get_machine_sh() -> Response {
@@ -108,9 +112,8 @@ async fn get_platform_sha256(
     respond(&state, res)
 }
 
-async fn get_environment(State(state): State<AppState>, headers: HeaderMap) -> Response {
+async fn get_environment(State(state): State<AppState>, owner: Owner) -> Response {
     let res: ServerResult<Json<Environment>> = async {
-        let owner = state.deployment.owner_from_headers(&headers).await?;
         let existing = state.deployment.db.list_targets(owner.user_id).await?;
         let methods = available_machine_methods(state.deployment.local_targets(), &existing).await;
         Ok(Json(Environment { mode: state.deployment.mode(), methods }))
@@ -121,12 +124,11 @@ async fn get_environment(State(state): State<AppState>, headers: HeaderMap) -> R
 
 async fn add_target(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Json(input): Json<TargetInput>,
 ) -> Response {
     let res: ServerResult<(StatusCode, Json<Target>)> = async {
         input.validate()?;
-        let owner = state.deployment.owner_from_headers(&headers).await?;
         let id = Uuid::new_v4().to_string();
         let created_at = now_iso();
         let target = match input {
@@ -194,13 +196,13 @@ async fn add_target(
 
 async fn edit_target(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path(target_id): Path<String>,
     Json(body): Json<TargetUpdate>,
 ) -> Response {
     let res: ServerResult<Json<Target>> = async {
         body.validate()?;
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let edited = state
             .deployment
             .db
@@ -223,11 +225,11 @@ async fn edit_target(
 
 async fn delete_target(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path(target_id): Path<String>,
 ) -> Response {
     let res: ServerResult<StatusCode> = async {
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let db = state.deployment.db.clone();
         let uid = ctx.owner.user_id.clone();
         let tid = ctx.target.id().to_owned();
@@ -261,11 +263,11 @@ async fn delete_target(
 
 async fn get_software(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path(target_id): Path<String>,
 ) -> Response {
     let res: ServerResult<Json<Value>> = async {
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let report = inspect_target_software(
             &state.software,
             |o| state.is_owner_active(o),
@@ -281,7 +283,7 @@ async fn get_software(
 
 async fn start_installation(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path(target_id): Path<String>,
     body: axum::body::Bytes,
 ) -> Response {
@@ -294,7 +296,7 @@ async fn start_installation(
             input.validate()?;
             input.software
         };
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let inst = state.installations.start(ctx, requested).await?;
         Ok((StatusCode::ACCEPTED, Json(serde_json::to_value(inst)?)))
     }
@@ -304,11 +306,11 @@ async fn start_installation(
 
 async fn list_installations(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path(target_id): Path<String>,
 ) -> Response {
     let res: ServerResult<Json<Value>> = async {
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         Ok(Json(json!({
             "installation": state.installations.latest(&ctx.owner, ctx.target.id()),
             "installations": state.installations.list(&ctx.owner, ctx.target.id()),
@@ -320,11 +322,11 @@ async fn list_installations(
 
 async fn dismiss_failed_installations(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path(target_id): Path<String>,
 ) -> Response {
     let res: ServerResult<StatusCode> = async {
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         state.installations.dismiss(&ctx.owner, ctx.target.id(), None).await?;
         Ok(StatusCode::NO_CONTENT)
     }
@@ -334,11 +336,11 @@ async fn dismiss_failed_installations(
 
 async fn dismiss_one_installation(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path((target_id, installation_id)): Path<(String, String)>,
 ) -> Response {
     let res: ServerResult<StatusCode> = async {
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         state
             .installations
             .dismiss(&ctx.owner, ctx.target.id(), Some(&installation_id))
@@ -351,11 +353,11 @@ async fn dismiss_one_installation(
 
 async fn stream_installation_events(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path((target_id, installation_id)): Path<(String, String)>,
 ) -> Response {
     let res: ServerResult<Response> = async {
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let stream = state
             .installations
             .events(&ctx.owner, ctx.target.id(), &installation_id)?;
@@ -370,4 +372,27 @@ async fn stream_installation_events(
     }
     .await;
     respond(&state, res)
+}
+
+async fn get_ssh_key(State(state): State<AppState>, owner: Owner) -> Response {
+    let res: ServerResult<Json<Value>> = async {
+        let hosted =
+            state.deployment.hosted().ok_or_else(|| ServerError::not_found("Not found"))?;
+        let key = hosted.ssh_keys.public_key(&owner.user_id).await?;
+        Ok(Json(serde_json::to_value(key)?))
+    }
+    .await;
+    respond(&state, res)
+}
+
+async fn list_targets(State(state): State<AppState>, owner: Owner) -> Response {
+    respond(
+        &state,
+        state
+            .deployment
+            .db
+            .list_targets(owner.user_id)
+            .await
+            .map(|targets| (axum::Extension(super::ResultCount(targets.len())), Json(targets))),
+    )
 }

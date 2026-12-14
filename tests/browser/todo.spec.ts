@@ -43,12 +43,12 @@ test('session TODO persists across Web UI, Web Terminal, and Chat, types into te
     'Notes for Billing API refactor:\n- Keep webhook idempotency keys backwards compatible\n- Verify Stripe retry backoff in staging',
   )
 
-  await modal.getByRole('button', { name: 'Add prompt' }).click()
+  await modal.getByRole('button', { name: 'Add prompt', exact: true }).click()
   const prompt1 = modal.getByRole('textbox', { name: 'Pending prompt 1' })
   await expect(prompt1).toBeFocused()
   await prompt1.fill('Run cargo test -p billing-api and summarize any failing webhook cases')
 
-  await modal.getByRole('button', { name: 'Add prompt' }).click()
+  await modal.getByRole('button', { name: 'Add prompt', exact: true }).click()
   const prompt2 = modal.getByRole('textbox', { name: 'Pending prompt 2' })
   const multiLinePrompt =
     'Audit the invoice retry handler:\n1. Check idempotency key collision handling\n2. Ensure 429 responses honor Retry-After\n3. Add a regression test for duplicate callbacks'
@@ -60,7 +60,7 @@ test('session TODO persists across Web UI, Web Terminal, and Chat, types into te
   expect(h2).toBeGreaterThan(h1 + 20)
 
   // Add a third prompt we will delete via Popconfirm.
-  await modal.getByRole('button', { name: 'Add prompt' }).click()
+  await modal.getByRole('button', { name: 'Add prompt', exact: true }).click()
   const prompt3 = modal.getByRole('textbox', { name: 'Pending prompt 3' })
   await prompt3.fill('Temporary scratch prompt to delete')
 
@@ -214,7 +214,7 @@ test('session TODO in Chat types a pending prompt into the chat composer', async
 
   const modal = page.getByRole('dialog', { name: /Session TODO/ })
   await expect(modal).toBeVisible()
-  await modal.getByRole('button', { name: 'Add prompt' }).click()
+  await modal.getByRole('button', { name: 'Add prompt', exact: true }).click()
   await modal.getByRole('textbox', { name: 'Pending prompt 1' }).fill('Summarize the current git diff')
   await modal.getByRole('button', { name: 'Type In' }).first().click()
 

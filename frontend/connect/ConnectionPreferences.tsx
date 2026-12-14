@@ -1,4 +1,5 @@
 import { useId, useState } from 'react'
+import { useWorkspace } from '../workspace/useWorkspace'
 import { pagePaths } from '../../shared/pages'
 import { Dialog } from '../ui/Dialog'
 import { useToast } from '../ui/toast-context'
@@ -6,11 +7,21 @@ import { preferredTerminal, setPreferredTerminal, terminalChoices, type Terminal
 import { useShowError } from '../ui/error-context'
 
 export default function ConnectionPreferences({ onClose }: { onClose: () => void }) {
+  const { remote } = useWorkspace()
   const [terminal, setTerminal] = useState<TerminalChoice | null>(preferredTerminal)
   const showError = useShowError()
   const id = useId()
   const toast = useToast()
 
+  if (remote)
+    return (
+      <Dialog title="Connection preferences" size="small" onClose={onClose}>
+        <p>Connect opens the web terminal through this Gateway. Desktop sign-in is available on direct connections.</p>
+        <button className="button" onClick={remote.switchServer}>
+          Switch server
+        </button>
+      </Dialog>
+    )
   function save() {
     try {
       setPreferredTerminal(terminal)

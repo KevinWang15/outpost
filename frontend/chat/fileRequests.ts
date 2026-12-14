@@ -1,6 +1,8 @@
+import type { WorkspaceClient } from '../api'
 import { maxSessionFiles, parseSessionFile, type SessionFile } from '../../shared/sessionFiles'
 
 interface SessionFileAuthorization {
+  request: WorkspaceClient['request']
   token: string
   base: string
 }
@@ -8,12 +10,11 @@ interface SessionFileAuthorization {
 /** Attachment requests never expose the chat file grant in a URL. */
 export async function fileRequest(auth: SessionFileAuthorization, path: string, signal: AbortSignal, method = 'GET') {
   const request = () =>
-    fetch(auth.base + path, {
+    auth.request(auth.base + path, {
       method,
       signal,
       redirect: 'error',
-      cache: 'no-store',
-      headers: { Authorization: `Bearer ${auth.token}`, 'X-Outpost-Request': '1' },
+      headers: { Authorization: `Bearer ${auth.token}` },
     })
   let response = await request()
   for (let attempt = 0; method === 'GET' && response.status === 429 && attempt < 3; attempt++) {

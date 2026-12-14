@@ -1,3 +1,4 @@
+import { useWorkspace } from '../workspace/useWorkspace'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { MessagesSquare, Plus } from 'lucide-react'
 import { sessionKey } from '../../shared/chatApi'
@@ -142,7 +143,8 @@ function Shell() {
 }
 
 export default function ChatApp() {
-  const client = useMemo(() => new ChatClient(), [])
+  const { client: workspace } = useWorkspace()
+  const client = useMemo(() => new ChatClient(workspace), [workspace])
   useEffect(() => {
     client.connect()
     const wake = () => document.visibilityState === 'visible' && client.wake()

@@ -640,8 +640,13 @@ async fn two_real_workspaces_search_and_audit_are_isolated() {
         );
         assert_eq!(post(i, &path, ack).send().await.unwrap().status(), StatusCode::NO_CONTENT);
         assert_eq!(status(i).send().await.unwrap().status(), StatusCode::SERVICE_UNAVAILABLE);
-        attach(&policy, &tls, &clients[i], super::read::workstation(&state, Owner::local(), None))
-            .await;
+        attach(
+            &policy,
+            &tls,
+            &clients[i],
+            super::proxy::workstation(&state, "local", &clients[i].id, || true),
+        )
+        .await;
         let targets: Value = remote(i, "targets")
             .send()
             .await
@@ -661,17 +666,12 @@ async fn two_real_workspaces_search_and_audit_are_isolated() {
                 .status(),
             StatusCode::NOT_FOUND
         );
-        assert_eq!(
-            post(i, "targets", json!({})).send().await.unwrap().status(),
-            StatusCode::METHOD_NOT_ALLOWED
-        );
+        let invalid = post(i, "targets", json!({})).send().await.unwrap();
+        assert_eq!(invalid.status(), StatusCode::UNPROCESSABLE_ENTITY);
         let health: Value =
             status(i).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
-        assert_eq!(health["mode"], "hosted");
-        assert_eq!(health["canConfigure"], false);
+        assert_eq!(health["mode"], "local");
         assert_eq!(health["machines"][0]["name"], marker);
-        assert_eq!(health["machines"][0]["host"], "");
-        assert!(health["embedding"].is_null());
         let hits = post(i, "history/search", query.clone())
             .send()
             .await
@@ -751,7 +751,7 @@ async fn two_real_workspaces_search_and_audit_are_isolated() {
     assert_eq!(missing.status(), StatusCode::FORBIDDEN);
     let journal = rusqlite::Connection::open(&db).unwrap();
     let events = super::read_audit(&db, None, 100).unwrap();
-    assert_eq!(events.len(), 28);
+    assert_eq!(events.len(), 32);
     for (i, client) in clients.iter().enumerate() {
         let server: Vec<_> = events.iter().filter(|e| e["serverId"] == client.id).collect();
         let ack = server[0];
@@ -769,7 +769,7 @@ async fn two_real_workspaces_search_and_audit_are_isolated() {
         }
         let search = server
             .iter()
-            .find(|e| e["operation"] == "/api/history/search" && e["status"] == 200)
+            .find(|e| e["operation"] == "POST /api/history/search" && e["status"] == 200)
             .unwrap();
         assert_eq!(search["resultCount"], 1);
     }
@@ -835,6 +835,12 @@ async fn two_real_workspaces_search_and_audit_are_isolated() {
     assert_eq!(revoked.status(), StatusCode::UNAUTHORIZED);
     assert!(!revoked.text().await.unwrap().contains("private"));
 
+    // An already-admitted, idle event stream must also stop when the audit
+    // writer fails, even though no new application event wakes the stream.
+    let logs = remote(0, "logs/stream").send().await.unwrap();
+    assert_eq!(logs.status(), StatusCode::OK);
+    assert_eq!(logs.headers()["content-type"], "text/event-stream");
+
     // Simulate losing durable storage between dispatch and release.
     journal
         .execute_batch(
@@ -845,9 +851,10 @@ async fn two_real_workspaces_search_and_audit_are_isolated() {
     let failed = post(0, "history/search", query.clone()).send().await.unwrap();
     assert_eq!(failed.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert!(!failed.text().await.unwrap().contains("Private alpha"));
+    assert!(timeout(Duration::from_secs(1), logs.bytes()).await.unwrap().is_err());
     journal.execute_batch("DROP TRIGGER fail_response").unwrap();
     let last = super::read_audit(&db, None, 1).unwrap();
-    assert_eq!(last[0]["operation"], "/api/history/search");
+    assert_eq!(last[0]["operation"], "POST /api/history/search");
     assert_eq!(last[0]["phase"], "request");
     assert_eq!(status(1).send().await.unwrap().status(), StatusCode::SERVICE_UNAVAILABLE);
     assert!(received.try_recv().is_err());
@@ -910,45 +917,70 @@ fn version_policy_is_numeric_explicit_and_independent_of_build_metadata() {
 async fn invalid_tokens_and_unreviewed_operations_are_rejected() {
     let secret = random_token_b64url();
     for address in ["https://example.org", "host/path", "host:123?x", "a:b@host", "host#x", ""] {
-        assert!(Destination::parse(&format!("op1|{address}|{secret}|{secret}")).is_err());
+        assert!(Destination::parse(&format!("op2|{address}|{secret}|{secret}")).is_err());
     }
-    for code in ["", "op1|localhost|x|y", "op1|localhost|x", "op1|host|x|y|z"] {
+    for code in ["", "op2|localhost|x|y", "op2|localhost|x", "op2|host|x|y|z"] {
         assert!(Destination::parse(code).is_err());
     }
-    for (method, path, size, expected) in [
-        ("POST", "/api/history/config", 0, StatusCode::NOT_FOUND),
-        ("POST", "/api/history/refresh", 0, StatusCode::NOT_FOUND),
-        ("POST", "/api/targets", 0, StatusCode::METHOD_NOT_ALLOWED),
-        ("GET", "/api/targets?query=text", 0, StatusCode::NOT_FOUND),
-        ("GET", "/api/targets/%61/sessions", 0, StatusCode::NOT_FOUND),
-        ("GET", "/api/targets/abc/sessions", 0, StatusCode::NOT_FOUND),
-        (
-            "GET",
-            "/api/targets/00000000-0000-0000-0000-000000000000/sessions?extra",
-            0,
-            StatusCode::NOT_FOUND,
-        ),
-        (
-            "POST",
-            "/api/targets/00000000-0000-0000-0000-000000000000/sessions",
-            0,
-            StatusCode::METHOD_NOT_ALLOWED,
-        ),
-        ("GET", "/api/history/status?query=text", 0, StatusCode::NOT_FOUND),
-        ("POST", "/api/history/%73earch", 0, StatusCode::NOT_FOUND),
-        ("GET", "/api/history/search", 0, StatusCode::METHOD_NOT_ALLOWED),
-        ("HEAD", "/api/history/status", 0, StatusCode::METHOD_NOT_ALLOWED),
-        ("GET", "/api/history/status", 1, StatusCode::PAYLOAD_TOO_LARGE),
-        ("POST", "/api/history/context", 32_769, StatusCode::PAYLOAD_TOO_LARGE),
+    // Even an authenticated tunnel cannot reach account management,
+    // credential minting, machine listeners, pairing or the admin console.
+    use tower::ServiceExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let state = local(tmp.path(), "private").await;
+    let server = Uuid::new_v4().to_string();
+    let login = Uuid::new_v4().to_string();
+    let router = super::proxy::workstation(&state, "local", &server, || true);
+    for path in [
+        "/api/gateway/connection",
+        "/api/gateway/preview",
+        "/api/gateway/token",
+        "/api/auth/session",
+        "/api/account/password",
+        "/api/desktop/authorizations",
+        "/api/machine/enroll",
+        "/api/machine/connect",
+        "/api/install/machine.sh",
+        "/api/gateway/admin",
+        "/api/gateway/terminal",
+        "/api/admin/audit",
     ] {
-        let req = Request::builder()
-            .method(method)
-            .uri(path)
-            .header("content-type", "application/json")
-            .body(Body::from(vec![0; size]))
-            .unwrap();
-        assert_eq!(super::Read::parse(req).await.unwrap_err(), expected);
+        let req =
+            Request::get(path).header("x-outpost-login-id", &login).body(Body::empty()).unwrap();
+        assert_eq!(
+            router.clone().oneshot(req).await.unwrap().status(),
+            StatusCode::NOT_FOUND,
+            "{path}"
+        );
     }
+    let req = Request::get("/api/targets").body(Body::empty()).unwrap();
+    assert_eq!(router.clone().oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN);
+    // The machine installer must target the paired server. A local server
+    // without a machine origin cannot infer a reachable URL from a tunnel.
+    let add = Request::post("/api/targets")
+        .header("content-type", "application/json")
+        .header("x-outpost-login-id", &login)
+        .body(Body::from(r#"{"kind":"outbound","name":"Build host"}"#))
+        .unwrap();
+    let response = router.clone().oneshot(add).await.unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let target: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    let issue =
+        Request::post(format!("/api/targets/{}/enrollment", target["id"].as_str().unwrap()))
+            .header("x-outpost-login-id", &login)
+            .body(Body::empty())
+            .unwrap();
+    let rejected = router.clone().oneshot(issue).await.unwrap();
+    assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
+    assert!(state.pending_enrollments.lock().is_empty());
+
+    let req = Request::post("/api/history/context")
+        .header("content-type", "application/json")
+        .header("x-outpost-login-id", &login)
+        .body(Body::from(vec![0; 32_769]))
+        .unwrap();
+    assert_eq!(router.oneshot(req).await.unwrap().status(), StatusCode::PAYLOAD_TOO_LARGE);
+    state.close().await;
 }
 
 #[tokio::test]
@@ -1012,9 +1044,13 @@ async fn restarting_with_required_audit_rechecks_saved_logins_and_revokes_old_gr
             };
             gateway.router.clone().oneshot(req.unwrap())
         };
-        let link =
-            attach(&policy, &tls, &client, super::read::workstation(&state, Owner::local(), None))
-                .await;
+        let link = attach(
+            &policy,
+            &tls,
+            &client,
+            super::proxy::workstation(&state, "local", &client.id, || true),
+        )
+        .await;
         let ack = &format!("/api/gateway/servers/{}/acknowledge", client.id);
         let status = "/api/history/status";
         let rev =
@@ -1258,7 +1294,17 @@ async fn hosted_pairing_belongs_only_to_the_workspace_that_confirmed_it() {
     assert_eq!(preview.status(), StatusCode::OK);
     let review: Value =
         serde_json::from_slice(&to_bytes(preview.into_body(), 2048).await.unwrap()).unwrap();
-    let confirm = json!({"reviewId":review["reviewId"],"name":"Selected workspace"});
+    let mut confirm = json!({"reviewId":review["reviewId"],"name":"Selected workspace"});
+    // A stale browser must not grant more than its user reviewed or use up the invitation.
+    for read_only in [None, Some(false)] {
+        if let Some(value) = read_only {
+            confirm["workspace"] = json!(value);
+        }
+        let response = request(&api, &a, "POST", "connection", confirm.clone()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+    assert!(policy.servers(&employee.user_id).is_empty());
+    confirm["workspace"] = json!(true);
     assert_eq!(
         request(&api, &b, "POST", "connection", confirm.clone()).await.unwrap().status(),
         StatusCode::CONFLICT
@@ -1293,29 +1339,54 @@ async fn hosted_pairing_belongs_only_to_the_workspace_that_confirmed_it() {
     let first = online().await;
     state.close().await;
     timeout(WAIT, first.closed.cancelled()).await.unwrap();
+
+    // Old read-only and terminal-only grants must never be promoted.
+    let key = format!("gateway_connection:{}", alice.user_id);
+    let saved = dep.db.get_setting_sync(&key).unwrap().unwrap();
+    let mut binding: Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(binding["workspace"], true);
+    binding.as_object_mut().unwrap().remove("workspace");
+    binding["terminal"] = json!(true);
+    dep.db.set_setting(key.clone(), binding.to_string()).await.unwrap();
+    let legacy = workspace(dep.clone()).await;
+    assert_eq!(status(&router(&legacy), &a).await, json!({"state":"disconnected"}));
+    legacy.close().await;
+    dep.db.set_setting(key, saved).await.unwrap();
     let restored = workspace(dep.clone()).await;
     let api = router(&restored);
     let link = online().await;
+    assert_eq!(status(&api, &a).await["state"], "connected");
     assert_eq!(status(&api, &b).await, json!({"state":"disconnected"}));
-    let read = |path: String| async {
-        let req = Request::get(path).body(Body::empty()).unwrap();
-        super::Read::parse(req).await.unwrap().send(&link, &employee.login_id, Uuid::new_v4()).await
+    let read = |path: String| {
+        let mut sender = link.sender.clone();
+        let req = Request::get(format!("https://workstation{path}"))
+            .header("x-outpost-login-id", &employee.login_id)
+            .header("cookie", &b)
+            .body(Body::empty())
+            .unwrap();
+        async move { sender.send_request(req).await }
     };
     let machines = read("/api/targets".into()).await.unwrap();
-    assert_eq!(machines.results, Some(1));
-    let listed: Value = serde_json::from_slice(&machines.bytes).unwrap();
+    let listed: Value =
+        serde_json::from_slice(&to_bytes(Body::new(machines.into_body()), 4096).await.unwrap())
+            .unwrap();
+    assert_eq!(listed.as_array().unwrap().len(), 1);
     assert_eq!(listed[0]["name"], "Alice machine");
     let other = dep.db.list_targets(bob.user_id.clone()).await.unwrap();
     let other_id = Uuid::parse_str(other[0].id()).unwrap();
     let denied = read(format!("/api/targets/{other_id}/sessions")).await.unwrap();
-    assert_eq!(denied.status, StatusCode::NOT_FOUND);
+    assert_eq!(denied.status(), StatusCode::NOT_FOUND);
     let status = || read("/api/history/status".into());
-    let response: Value = serde_json::from_slice(&status().await.unwrap().bytes).unwrap();
+    let response: Value = serde_json::from_slice(
+        &to_bytes(Body::new(status().await.unwrap().into_body()), 65536).await.unwrap(),
+    )
+    .unwrap();
     assert_eq!(response["machines"].as_array().unwrap().len(), 1);
     assert_eq!(response["machines"][0]["name"], "Alice machine");
     dep.db.change_password(alice.user_id, "new".into(), "unused".into()).await.unwrap();
-    assert!(!matches!(status().await, Ok(reply) if reply.status == StatusCode::OK));
+    assert!(!status().await.is_ok_and(|response| response.status().is_success()));
     timeout(WAIT, link.closed.cancelled()).await.unwrap();
+    assert!(status().await.is_err());
     restored.close().await;
     stop.cancel();
 }
@@ -1530,60 +1601,46 @@ async fn terminal_is_recorded_before_delivery_in_both_directions() {
     let client = destination.register(&tls, &token, &preview, "Work".into()).await.unwrap();
     let binding = policy.owned(&owner.user_id, &client.id).unwrap();
     let (tx, mut rx) = tokio::sync::mpsc::channel(2);
-    let router = Router::new()
-        .route(
-            READY,
-            get(|| async { (StatusCode::NO_CONTENT, [(super::terminal::CAPABILITY, "1")]) }),
-        )
-        .route(
-            "/v1/terminal",
-            any(move |socket: WebSocketUpgrade| async move {
-                socket.on_upgrade(move |ws| async move {
-                    tx.send(ws).await.unwrap();
-                })
-            }),
-        );
-    let ack = |revision: String, terminal: bool| {
-        reqwest::Client::new()
-            .post(format!("{origin}/api/gateway/servers/{}/acknowledge", client.id))
-            .header("cookie", &cookie)
-            .header("x-outpost-request", "1")
-            .json(&json!({"revision":revision,"terminal":terminal}))
-            .send()
-    };
-    let offline = binding.state.lock().revision.to_string();
-    assert_eq!(ack(offline.clone(), false).await.unwrap().status(), StatusCode::NO_CONTENT);
+    let endpoint = any(move |socket: WebSocketUpgrade| async move {
+        socket.on_upgrade(move |ws| async move {
+            tx.send(ws).await.unwrap();
+        })
+    });
+    let router = ready().route("/api/terminal", endpoint.clone()).route("/api/chat", endpoint);
     let _link = attach(&policy, &tls, &client, router).await;
     let revision = binding.state.lock().revision.to_string();
-    assert_ne!(revision, offline);
-    assert_eq!(ack(offline, false).await.unwrap().status(), StatusCode::CONFLICT);
-    assert_eq!(ack(revision.clone(), false).await.unwrap().status(), StatusCode::CONFLICT);
-    let url = format!("ws://{addr}{}", super::terminal::PATH);
-    let request = || {
+    let request = |path: &str| {
+        let url = format!(
+            "ws://{addr}/api/{path}?token=private&protocol=1&_outpost={}.{}.{WORKSPACE_VERSION}",
+            client.id, revision
+        );
         let mut request = url.as_str().into_client_request().unwrap();
         request.headers_mut().insert("cookie", cookie.parse().unwrap());
         request
     };
-    assert!(tokio_tungstenite::connect_async(request()).await.is_err());
-    let open = || async {
-        let mut req = request();
+    let open = |path: &str| {
+        let mut req = request(path);
         req.headers_mut().insert("origin", origin.parse().unwrap());
-        let (mut socket, _) = tokio_tungstenite::connect_async(req).await.unwrap();
-        let first = json!({"serverId":client.id,"revision":revision,
-            "version":WORKSPACE_VERSION,"targetId":Uuid::new_v4().to_string(),
-            "sessionId":Uuid::new_v4().to_string()});
-        socket.send(Message::Text(first.to_string().into())).await.unwrap();
-        socket
+        tokio_tungstenite::connect_async(req)
     };
-    let mut rejected = open().await;
-    assert!(timeout(WAIT, rejected.next()).await.unwrap().unwrap().unwrap().is_text());
+    assert!(open("terminal").await.is_err());
     assert!(rx.try_recv().is_err());
-    assert_eq!(ack(revision.clone(), true).await.unwrap().status(), StatusCode::NO_CONTENT);
+    let ack = reqwest::Client::new()
+        .post(format!("{origin}/api/gateway/servers/{}/acknowledge", client.id))
+        .header("cookie", &cookie)
+        .header("x-outpost-request", "1")
+        .json(&json!({"revision":revision}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ack.status(), StatusCode::NO_CONTENT);
+    assert!(tokio_tungstenite::connect_async(request("terminal")).await.is_err());
     let lock = rusqlite::Connection::open(&db).unwrap();
     let begin = || lock.execute_batch("BEGIN IMMEDIATE").unwrap();
     let release = || lock.execute_batch("COMMIT").unwrap();
     let stall = Duration::from_millis(120);
     let restore = [
+        r#"{"type":"hello","resume":"private-resume","target":{"id":"machine","name":"Office"},"session":{"id":"session","name":"Build","tool":"codex"}}"#,
         r#"{"type":"restore","checkpoint":{"phase":"begin","version":1,"cols":80,"rows":24,"altScreen":false}}"#,
         r#"{"type":"restore","checkpoint":{"phase":"data","buffer":"normal","data":"hello"}}"#,
         r#"{"type":"restore","checkpoint":{"phase":"end","footer":""}}"#,
@@ -1593,7 +1650,7 @@ async fn terminal_is_recorded_before_delivery_in_both_directions() {
     ];
     for i in 0..2 {
         begin();
-        let mut viewer = open().await;
+        let (mut viewer, _) = open("terminal").await.unwrap();
         assert!(timeout(stall, rx.recv()).await.is_err(), "dispatched before journal start");
         release();
         let mut remote = timeout(WAIT, rx.recv()).await.unwrap().unwrap();
@@ -1607,11 +1664,8 @@ async fn terminal_is_recorded_before_delivery_in_both_directions() {
         let nonce = Uuid::new_v4().to_string();
         let ping = serde_json::json!({"type":"ping","id":nonce});
         viewer.send(Message::Text(ping.to_string().into())).await.unwrap();
-        let pong = timeout(WAIT, viewer.next()).await.unwrap().unwrap().unwrap();
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(pong.to_text().unwrap()).unwrap(),
-            serde_json::json!({"type":"result","id":nonce,"ok":true})
-        );
+        let received = timeout(WAIT, remote.recv()).await.unwrap().unwrap().unwrap();
+        assert_eq!(received.to_text().unwrap(), ping.to_string());
         begin();
         let output = Bytes::from_static(b"\x1b[31m\xf0\x9f");
         remote.send(Remote::Binary(output.clone())).await.unwrap();
@@ -1632,6 +1686,9 @@ async fn terminal_is_recorded_before_delivery_in_both_directions() {
         );
         let page = super::audit::read_recording(&db, id, 0, false).unwrap().unwrap();
         let frames = page["frames"].as_array().unwrap();
+        assert_eq!(page["targetId"], "machine");
+        assert_eq!(page["sessionId"], "session");
+        assert!(!page.to_string().contains("private-resume"));
         assert_eq!(frames.len(), 8);
         assert_eq!(frames[0]["data"]["checkpoint"]["cols"], 80);
         assert_eq!(
@@ -1656,17 +1713,31 @@ async fn terminal_is_recorded_before_delivery_in_both_directions() {
             assert_eq!(page["frames"].as_array().unwrap().len(), 1);
             assert_eq!(page["reason"], "viewer disconnected");
         } else {
+            // Chat shares the journal and the failure latch. Block its input
+            // until the commit, then fail a terminal write while both are live.
+            let (mut chat, _) = open("chat").await.unwrap();
+            let mut broker = timeout(WAIT, rx.recv()).await.unwrap().unwrap();
+            begin();
+            chat.send(Message::Text("private chat".into())).await.unwrap();
+            assert!(timeout(stall, broker.recv()).await.is_err());
+            release();
+            let msg = timeout(WAIT, broker.recv()).await.unwrap().unwrap().unwrap();
+            assert_eq!(msg.to_text().unwrap(), "private chat");
             lock.execute_batch("CREATE TRIGGER fail_frame BEFORE INSERT ON gateway_frames BEGIN SELECT RAISE(ABORT, 'full'); END;").unwrap();
             remote.send(Remote::Binary(Bytes::from_static(b"must never arrive"))).await.unwrap();
             let blocked = timeout(WAIT, viewer.next()).await.unwrap().unwrap().unwrap();
             assert!(blocked.to_text().unwrap().contains("unavailable"));
+            let error = timeout(WAIT, chat.next()).await.unwrap().unwrap().unwrap();
+            let packet: outpost_protocol::chat::ChatServerMessage =
+                serde_json::from_str(error.to_text().unwrap()).unwrap();
+            assert!(matches!(packet, outpost_protocol::chat::ChatServerMessage::Closed { .. }));
+            let close = timeout(WAIT, chat.next()).await.unwrap().unwrap().unwrap();
+            assert!(matches!(close, Message::Close(Some(frame)) if u16::from(frame.code) == 1008));
             lock.execute_batch("DROP TRIGGER fail_frame").unwrap();
             let page = super::audit::read_recording(&db, id, 8, false).unwrap().unwrap();
             assert_eq!(page["frames"], json!([]));
             assert!(page["reason"].is_null());
-            let mut retry = request();
-            retry.headers_mut().insert("origin", origin.parse().unwrap());
-            assert!(tokio_tungstenite::connect_async(retry).await.is_err());
+            assert!(open("terminal").await.is_err());
         }
     }
     stop.cancel();

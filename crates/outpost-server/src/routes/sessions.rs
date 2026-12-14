@@ -2,19 +2,20 @@
 
 use crate::activity_bus::LogInput;
 use crate::app::{respond, AppState};
+use crate::auth::Owner;
 use crate::error::{ServerError, ServerResult};
 use crate::sessions::{
     describe_session_changes, issue_terminal_launch, log_session_created, session_creation_key,
 };
 use crate::signed::{build_file_view_response, encode_rfc5987_filename, FileAction, ViewedFile};
 use crate::terminal::TerminalQuery;
+use axum::Json;
 use axum::body::Body;
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
-use axum::{Json, Router};
 use outpost_protocol::files::{
     is_session_file_id, is_valid_session_file_name, preview_limit, PreviewKind, SessionFile,
     MAX_SESSION_FILE_BYTES,
@@ -29,91 +30,70 @@ use outpost_protocol::validate::is_uuid_lower;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-pub fn router() -> Router<AppState> {
-    Router::new()
-        // Sessions
-        .route(super::reads::SESSIONS, post(create_session_route))
-        .route(
+pub(super) fn routes() -> super::Routes {
+    vec![
+        ("/api/targets/{target_id}/sessions", get(list_sessions).post(create_session_route)),
+        (
             "/api/targets/{target_id}/sessions/{session_id}",
             get(get_session)
                 .patch(update_session_route)
                 .delete(delete_session_route),
-        )
-        .route(
-            "/api/targets/{target_id}/sessions/{session_id}/switch",
-            post(switch_session_route),
-        )
-        .route(
+        ),
+        ("/api/targets/{target_id}/sessions/{session_id}/switch", post(switch_session_route)),
+        (
             "/api/targets/{target_id}/sessions/{session_id}/conversations",
             post(new_conversation_route),
-        )
-        .route(
-            "/api/targets/{target_id}/sessions/{session_id}/terminate",
-            post(terminate_session_route),
-        )
-        .route(
+        ),
+        ("/api/targets/{target_id}/sessions/{session_id}/terminate", post(terminate_session_route)),
+        (
             "/api/targets/{target_id}/sessions/{session_id}/acknowledge",
             post(acknowledge_session_route),
-        )
-        .route(
-            "/api/targets/{target_id}/sessions/{session_id}/connect",
-            post(connect_session_route),
-        )
-        .route(
+        ),
+        ("/api/targets/{target_id}/sessions/{session_id}/connect", post(connect_session_route)),
+        (
             "/api/targets/{target_id}/sessions/{session_id}/todo",
             get(get_session_todo_route).put(put_session_todo_route),
-        )
-        .route("/api/targets/{target_id}/directories", get(list_directories))
+        ),
+        ("/api/targets/{target_id}/directories", get(list_directories)),
         // Streaming session files and bounded previews
-        .route(
+        (
             "/api/targets/{target_id}/sessions/{session_id}/files",
             get(list_session_files)
                 .post(upload_session_file_streaming)
                 .layer(DefaultBodyLimit::disable()),
-        )
-        .route(
+        ),
+        (
             "/api/targets/{target_id}/sessions/{session_id}/files/{file_id}",
             get(download_session_file_streaming).delete(remove_session_file),
-        )
-        .route(
+        ),
+        (
             "/api/targets/{target_id}/sessions/{session_id}/files/{file_id}/view",
             post(create_file_view_url),
-        )
-        .route("/api/file-views/{token}", get(serve_file_view))
+        ),
+        (super::FILE_VIEW, get(serve_file_view)),
         // Providers
-        .route(
-            "/api/targets/{target_id}/providers",
-            get(list_providers).post(create_provider),
-        )
-        .route(
+        ("/api/targets/{target_id}/providers", get(list_providers).post(create_provider)),
+        (
             "/api/targets/{target_id}/providers/{provider_id}",
             put(update_provider).delete(delete_provider),
-        )
+        ),
         // Proxies
-        .route(
-            "/api/targets/{target_id}/proxies",
-            get(list_proxies).post(create_proxy),
-        )
-        .route(
-            "/api/targets/{target_id}/proxies/{proxy_id}",
-            put(update_proxy).delete(delete_proxy),
-        )
-        .route(
-            "/api/targets/{target_id}/proxies/{proxy_id}/test",
-            post(test_proxy),
-        )
+        ("/api/targets/{target_id}/proxies", get(list_proxies).post(create_proxy)),
+        ("/api/targets/{target_id}/proxies/{proxy_id}", put(update_proxy).delete(delete_proxy)),
+        ("/api/targets/{target_id}/proxies/{proxy_id}/test", post(test_proxy)),
         // Terminal WebSocket
-        .route("/api/terminal", get(terminal_ws))
+        (super::TERMINAL, get(terminal_ws).connect(terminal_ws)),
+    ]
 }
 
 async fn create_session_route(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path(target_id): Path<String>,
     Json(input): Json<SessionInput>,
 ) -> Response {
     let res: ServerResult<(StatusCode, Json<Session>)> = async {
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         if !state.is_owner_active(&ctx.owner) {
             return Err(ServerError::unauthorized(
                 "Sign in again to create a session.",
@@ -173,11 +153,11 @@ pub async fn create_session_with_idempotency(
 
 async fn get_session(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path((target_id, session_id)): Path<(String, String)>,
 ) -> Response {
     let res: ServerResult<Json<Session>> = async {
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let (mut session, pending_prompts) = tokio::try_join!(
             state.sessions.get(&ctx, &session_id, None),
             state.deployment.db.pending_prompt_count(
@@ -195,12 +175,12 @@ async fn get_session(
 
 async fn update_session_route(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path((target_id, session_id)): Path<(String, String)>,
     Json(update): Json<SessionUpdate>,
 ) -> Response {
     let res: ServerResult<Json<Session>> = async {
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let session = state.sessions.update(&ctx, &session_id, &update).await?;
         let changed = describe_session_changes(&update);
         if !changed.is_empty() {
@@ -233,7 +213,7 @@ struct SwitchBody {
 
 async fn switch_session_route(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path((target_id, session_id)): Path<(String, String)>,
     Json(body): Json<SwitchBody>,
 ) -> Response {
@@ -241,7 +221,7 @@ async fn switch_session_route(
         if body.conversation.is_empty() || body.conversation.len() > 128 {
             return Err(ServerError::bad_request("Invalid conversation ID."));
         }
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let session = state
             .sessions
             .switch(&ctx, &session_id, &body.conversation, body.reclaim)
@@ -266,7 +246,7 @@ async fn switch_session_route(
 
 async fn new_conversation_route(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path((target_id, session_id)): Path<(String, String)>,
     body: axum::body::Bytes,
 ) -> Response {
@@ -277,7 +257,7 @@ async fn new_conversation_route(
                 return Err(ServerError::bad_request("Expected empty JSON object."));
             }
         }
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let session = state.sessions.new_conversation(&ctx, &session_id).await?;
         let mut log = LogInput::info(
             LogKind::Session,
@@ -298,11 +278,11 @@ async fn new_conversation_route(
 
 async fn delete_session_route(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path((target_id, session_id)): Path<(String, String)>,
 ) -> Response {
     let res: ServerResult<StatusCode> = async {
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let existing = state.sessions.get(&ctx, &session_id, None).await.ok();
         state.sessions.remove(&ctx, &session_id).await?;
         let _ = state
@@ -347,11 +327,11 @@ async fn delete_session_route(
 
 async fn terminate_session_route(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path((target_id, session_id)): Path<(String, String)>,
 ) -> Response {
     let res: ServerResult<Json<Session>> = async {
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let session = state.sessions.terminate(&ctx, &session_id).await?;
         state
             .broker
@@ -370,7 +350,7 @@ struct AcknowledgeBody {
 
 async fn acknowledge_session_route(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path((target_id, session_id)): Path<(String, String)>,
     Json(body): Json<AcknowledgeBody>,
 ) -> Response {
@@ -378,7 +358,7 @@ async fn acknowledge_session_route(
         if !outpost_protocol::validate::is_hex_lower(&body.completion_id, 64) {
             return Err(ServerError::bad_request("Invalid completion ID."));
         }
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         Ok(Json(
             state
                 .sessions
@@ -392,7 +372,7 @@ async fn acknowledge_session_route(
 
 async fn connect_session_route(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path((target_id, session_id)): Path<(String, String)>,
     body: axum::body::Bytes,
 ) -> Response {
@@ -403,7 +383,7 @@ async fn connect_session_route(
                 return Err(ServerError::bad_request("Expected empty JSON object."));
             }
         }
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let session = state.sessions.get(&ctx, &session_id, None).await?;
         let (launch, _) = issue_terminal_launch(
             &state.tokens,
@@ -419,14 +399,14 @@ async fn connect_session_route(
 
 async fn get_session_todo_route(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path((target_id, session_id)): Path<(String, String)>,
 ) -> Response {
     let res: ServerResult<Json<SessionTodo>> = async {
         if !is_uuid_lower(&session_id) {
             return Err(ServerError::bad_request("Invalid session ID."));
         }
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let todo = state
             .deployment
             .db
@@ -444,7 +424,7 @@ async fn get_session_todo_route(
 
 async fn put_session_todo_route(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path((target_id, session_id)): Path<(String, String)>,
     Json(input): Json<SessionTodoInput>,
 ) -> Response {
@@ -452,7 +432,7 @@ async fn put_session_todo_route(
         if !is_uuid_lower(&session_id) {
             return Err(ServerError::bad_request("Invalid session ID."));
         }
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let saved = state
             .deployment
             .db
@@ -482,7 +462,7 @@ struct DirQuery {
 
 async fn list_directories(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path(target_id): Path<String>,
     Query(query): Query<DirQuery>,
 ) -> Response {
@@ -490,7 +470,7 @@ async fn list_directories(
         if query.path.len() > 4096 || query.path.contains('\0') {
             return Err(ServerError::bad_request("Invalid directory path."));
         }
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         Ok(Json(state.sessions.directories(&ctx, &query.path, None).await?))
     }
     .await;
@@ -503,14 +483,14 @@ async fn list_directories(
 
 async fn list_session_files(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path((target_id, session_id)): Path<(String, String)>,
 ) -> Response {
     let res: ServerResult<Json<Vec<SessionFile>>> = async {
         if !is_uuid_lower(&session_id) {
             return Err(ServerError::bad_request("Invalid session."));
         }
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         Ok(Json(state.files.list(&ctx, &session_id, None).await?))
     }
     .await;
@@ -523,8 +503,9 @@ struct UploadQuery {
 }
 
 async fn upload_session_file_streaming(
-    State(state): State<AppState>,
     headers: HeaderMap,
+    State(state): State<AppState>,
+    owner: Owner,
     Path((target_id, session_id)): Path<(String, String)>,
     Query(query): Query<UploadQuery>,
     body: Body,
@@ -555,7 +536,7 @@ async fn upload_session_file_streaming(
                 "Files must be at most 256 MiB.",
             ));
         }
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let data_stream = body.into_data_stream();
         let stored = state
             .files
@@ -569,7 +550,7 @@ async fn upload_session_file_streaming(
 
 async fn download_session_file_streaming(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path((target_id, session_id, file_id)): Path<(String, String, String)>,
 ) -> Response {
     let res: ServerResult<Response> = async {
@@ -579,7 +560,7 @@ async fn download_session_file_streaming(
         if !is_session_file_id(&file_id) {
             return Err(ServerError::bad_request("Invalid session file ID."));
         }
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let (file, stream) = state
             .files
             .open_read_stream(&ctx, &session_id, &file_id, None)
@@ -609,7 +590,7 @@ pub(super) fn attachment_response(file: &SessionFile, body: Body) -> Response {
 
 async fn remove_session_file(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path((target_id, session_id, file_id)): Path<(String, String, String)>,
 ) -> Response {
     let res: ServerResult<StatusCode> = async {
@@ -619,7 +600,7 @@ async fn remove_session_file(
         if !is_session_file_id(&file_id) {
             return Err(ServerError::bad_request("Invalid session file ID."));
         }
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         state.files.remove(&ctx, &session_id, &file_id).await?;
         Ok(StatusCode::NO_CONTENT)
     }
@@ -629,7 +610,7 @@ async fn remove_session_file(
 
 async fn create_file_view_url(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path((target_id, session_id, file_id)): Path<(String, String, String)>,
 ) -> Response {
     let res: ServerResult<Json<Value>> = async {
@@ -639,7 +620,7 @@ async fn create_file_view_url(
         if !is_session_file_id(&file_id) {
             return Err(ServerError::bad_request("Invalid session file ID."));
         }
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let url = state.file_views.url(
             &ctx.owner,
             &ViewedFile::Session { target_id, session_id, file_id },
@@ -652,6 +633,7 @@ async fn create_file_view_url(
 }
 
 async fn serve_file_view(
+    scope: super::GrantScope,
     State(state): State<AppState>,
     Path(token): Path<String>,
 ) -> Response {
@@ -661,7 +643,7 @@ async fn serve_file_view(
                 "This preview expired. Open the file again.",
             ));
         };
-        if !state.is_owner_active(&owner) {
+        if !scope.permits(&owner) || !state.is_owner_active(&owner) {
             return Err(ServerError::unauthorized(
                 "This preview expired. Open the file again.",
             ));
@@ -695,11 +677,11 @@ async fn serve_file_view(
 
 async fn list_providers(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path(target_id): Path<String>,
 ) -> Response {
     let res: ServerResult<Json<Vec<ProviderView>>> = async {
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         Ok(Json(state.sessions.list_providers(&ctx, None).await?))
     }
     .await;
@@ -708,12 +690,12 @@ async fn list_providers(
 
 async fn create_provider(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path(target_id): Path<String>,
     Json(input): Json<ProviderInput>,
 ) -> Response {
     let res: ServerResult<(StatusCode, Json<ProviderView>)> = async {
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let saved = state.sessions.save_provider(&ctx, &input, None).await?;
         Ok((StatusCode::CREATED, Json(saved)))
     }
@@ -723,7 +705,7 @@ async fn create_provider(
 
 async fn update_provider(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path((target_id, provider_id)): Path<(String, String)>,
     Json(input): Json<ProviderInput>,
 ) -> Response {
@@ -731,7 +713,7 @@ async fn update_provider(
         if !is_provider_id(&provider_id) {
             return Err(ServerError::bad_request("Invalid provider ID."));
         }
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         Ok(Json(
             state
                 .sessions
@@ -745,14 +727,14 @@ async fn update_provider(
 
 async fn delete_provider(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path((target_id, provider_id)): Path<(String, String)>,
 ) -> Response {
     let res: ServerResult<StatusCode> = async {
         if !is_provider_id(&provider_id) {
             return Err(ServerError::bad_request("Invalid provider ID."));
         }
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         state.sessions.remove_provider(&ctx, &provider_id).await?;
         Ok(StatusCode::NO_CONTENT)
     }
@@ -762,11 +744,11 @@ async fn delete_provider(
 
 async fn list_proxies(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path(target_id): Path<String>,
 ) -> Response {
     let res: ServerResult<Json<Vec<ProxyView>>> = async {
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         Ok(Json(state.sessions.list_proxies(&ctx, None).await?))
     }
     .await;
@@ -775,12 +757,12 @@ async fn list_proxies(
 
 async fn create_proxy(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path(target_id): Path<String>,
     Json(input): Json<ProxyInput>,
 ) -> Response {
     let res: ServerResult<(StatusCode, Json<ProxyView>)> = async {
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         let saved = state.sessions.save_proxy(&ctx, &input, None).await?;
         Ok((StatusCode::CREATED, Json(saved)))
     }
@@ -790,7 +772,7 @@ async fn create_proxy(
 
 async fn update_proxy(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path((target_id, proxy_id)): Path<(String, String)>,
     Json(input): Json<ProxyInput>,
 ) -> Response {
@@ -798,7 +780,7 @@ async fn update_proxy(
         if !is_proxy_id(&proxy_id) {
             return Err(ServerError::bad_request("Invalid proxy ID."));
         }
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         Ok(Json(
             state.sessions.save_proxy(&ctx, &input, Some(&proxy_id)).await?,
         ))
@@ -809,14 +791,14 @@ async fn update_proxy(
 
 async fn delete_proxy(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path((target_id, proxy_id)): Path<(String, String)>,
 ) -> Response {
     let res: ServerResult<StatusCode> = async {
         if !is_proxy_id(&proxy_id) {
             return Err(ServerError::bad_request("Invalid proxy ID."));
         }
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         state.sessions.remove_proxy(&ctx, &proxy_id).await?;
         Ok(StatusCode::NO_CONTENT)
     }
@@ -826,14 +808,14 @@ async fn delete_proxy(
 
 async fn test_proxy(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path((target_id, proxy_id)): Path<(String, String)>,
 ) -> Response {
     let res: ServerResult<Json<ProxyTestResult>> = async {
         if !is_proxy_id(&proxy_id) {
             return Err(ServerError::bad_request("Invalid proxy ID."));
         }
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         Ok(Json(state.sessions.test_proxy(&ctx, &proxy_id).await?))
     }
     .await;
@@ -845,6 +827,7 @@ async fn test_proxy(
 // ------------------------------------------------------------------------------------------------
 
 async fn terminal_ws(
+    scope: super::GrantScope,
     State(state): State<AppState>,
     Query(query): Query<TerminalQuery>,
     ws: WebSocketUpgrade,
@@ -852,6 +835,34 @@ async fn terminal_ws(
     let broker = state.broker.clone();
     ws.max_message_size(512 * 1024)
         .max_frame_size(512 * 1024)
-        .on_upgrade(move |socket| broker.accept(socket, query))
+        .on_upgrade(move |socket| broker.accept(socket, query, scope))
         .into_response()
+}
+
+async fn list_sessions(
+    State(state): State<AppState>,
+    owner: Owner,
+    Path(target_id): Path<String>,
+) -> Response {
+    let result = async {
+        let ctx = state.resolve(&owner, &target_id).await?;
+        let (mut sessions, counts) = tokio::try_join!(
+            state.sessions.list(&ctx, None),
+            state.deployment.db.pending_prompt_counts(
+                ctx.owner.user_id.clone(),
+                Some(ctx.target.id().to_owned()),
+            ),
+        )?;
+        for session in &mut sessions {
+            if let Some(&count) = counts.get(&(ctx.target.id().to_owned(), session.id.clone())) {
+                session.pending_prompts = count;
+            }
+        }
+        Ok((
+            axum::Extension(super::ResultCount(sessions.len())),
+            Json(json!({ "sessions": sessions })),
+        ))
+    }
+    .await;
+    respond(&state, result)
 }

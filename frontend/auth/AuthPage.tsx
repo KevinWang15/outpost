@@ -148,8 +148,7 @@ export default function AuthPage({ path }: { path: string }) {
             <>
               <h1>Connect to your own Outpost server.</h1>
               <p>
-                Pair a server once, then search its session history from your browser. Your history index stays on that
-                server.
+                Pair your server to open your full workspace from this browser. Your history index stays on the server.
               </p>
             </>
           ) : (

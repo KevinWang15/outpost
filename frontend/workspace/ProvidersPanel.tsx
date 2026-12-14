@@ -11,12 +11,13 @@ import {
   type ProviderApi,
   type ProviderView,
 } from '../../shared/providers'
-import { api } from '../api'
+import { useWorkspace } from './useWorkspace'
 import { Confirm, Dialog } from '../ui/Dialog'
 import { useShowError } from '../ui/error-context'
 import type { useProviders } from './useProviders'
 
 export function ProvidersPanel({ targetId, state }: { targetId: string; state: ReturnType<typeof useProviders> }) {
+  const { api } = useWorkspace()
   const { providers, error, refresh } = state
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState<ProviderView | 'new' | null>(null)
@@ -131,6 +132,7 @@ function ProviderDialog({
   onSaved: () => void
   onClose: () => void
 }) {
+  const { api } = useWorkspace()
   const showError = useShowError()
   const id = useId()
   const [apiProtocol, setApiProtocol] = useState<ProviderApi>(provider?.api ?? 'anthropic')

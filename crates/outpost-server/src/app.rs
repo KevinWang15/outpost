@@ -401,11 +401,6 @@ impl AppState {
         Ok(ctx)
     }
 
-    pub async fn context(&self, headers: &HeaderMap, target_id: &str) -> ServerResult<TargetContext> {
-        let owner = self.deployment.owner_from_headers(headers).await?;
-        self.resolve(&owner, target_id).await
-    }
-
     pub async fn close(&self) {
         self.shutdown.cancel();
         self.chat_server.close();

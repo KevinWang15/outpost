@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ProviderView } from '../../shared/providers'
-import { api } from '../api'
+import { useWorkspace } from './useWorkspace'
 
 /** A machine's 3rd-party providers, as its session forms and Providers panel show them. */
 export function useProviders(targetId: string | null | undefined, enabled = true) {
+  const { api } = useWorkspace()
   const [providers, setProviders] = useState<ProviderView[] | null>(null)
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
@@ -20,7 +21,7 @@ export function useProviders(targetId: string | null | undefined, enabled = true
       },
     )
     return () => controller.abort()
-  }, [targetId, enabled, revision])
+  }, [api, targetId, enabled, revision])
   const refresh = useCallback(() => setRevision(value => value + 1), [])
   return { providers, error, refresh }
 }

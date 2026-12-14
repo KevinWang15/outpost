@@ -15,13 +15,14 @@ import {
   type ProxyType,
   type ProxyView,
 } from '../../shared/proxies'
-import { api } from '../api'
+import { useWorkspace } from './useWorkspace'
 import { Confirm, Dialog } from '../ui/Dialog'
 import { useShowError } from '../ui/error-context'
 import { useToast } from '../ui/toast-context'
 import type { useProxies } from './useProxies'
 
 export function ProxiesPanel({ targetId, state }: { targetId: string; state: ReturnType<typeof useProxies> }) {
+  const { api } = useWorkspace()
   const { proxies, error, refresh } = state
   const showError = useShowError()
   const toast = useToast()
@@ -160,6 +161,7 @@ function ProxyDialog({
   onSaved: () => void
   onClose: () => void
 }) {
+  const { api } = useWorkspace()
   const showError = useShowError()
   const id = useId()
   const [type, setType] = useState<ProxyType>(proxy?.type ?? 'http')

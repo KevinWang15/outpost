@@ -147,17 +147,7 @@ fn map_terminal_failure(err: &ServerError) -> (CloseReason, String) {
     (reason, err.message.clone())
 }
 
-// A paired attachment has no browser resume token. Its authority lasts at
-// most as long as the binding and the workspace account revision.
-pub(crate) type PairingActive = Arc<dyn Fn() -> bool + Send + Sync>;
-
-enum Access {
-    Direct(String),
-    Paired(PairingActive),
-}
-
 struct ActiveConn {
-    pairing: Option<PairingActive>,
     grant: TerminalGrant,
     close_tx: mpsc::UnboundedSender<(CloseReason, String)>,
 }
@@ -208,10 +198,7 @@ impl TerminalBroker {
                         let expired: Vec<mpsc::UnboundedSender<(CloseReason, String)>> = b
                             .connections
                             .iter()
-                            .filter(|entry| match &entry.value().pairing {
-                                Some(current) => !current(),
-                                None => !b.desktop.active(&entry.value().grant.owner),
-                            })
+                            .filter(|entry| !b.desktop.active(&entry.value().grant.owner))
                             .map(|entry| entry.value().close_tx.clone())
                             .collect();
                         for tx in expired {
@@ -230,7 +217,7 @@ impl TerminalBroker {
     pub fn activate(&self, grant: &TerminalGrant, token: &str) -> bool {
         !self.stopped.load(Ordering::Relaxed)
             && self.desktop.active(&grant.owner)
-            && self.tokens.redeem(token, Some(grant)).is_some()
+            && self.tokens.activate(token, grant)
     }
 
     pub fn close_target(&self, owner: &Owner, target_id: &str, session_id: Option<&str>) {
@@ -264,7 +251,12 @@ impl TerminalBroker {
         self.connections.clear();
     }
 
-    pub async fn accept(self: Arc<Self>, mut socket: WebSocket, query: TerminalQuery) {
+    pub(crate) async fn accept(
+        self: Arc<Self>,
+        mut socket: WebSocket,
+        query: TerminalQuery,
+        scope: crate::auth::GrantScope,
+    ) {
         if query.protocol.as_deref() != Some(&TERMINAL_PROTOCOL_VERSION.to_string()) {
             send_reject(
                 &mut socket,
@@ -289,7 +281,7 @@ impl TerminalBroker {
         let redeemed = if self.stopped.load(Ordering::Relaxed) {
             None
         } else {
-            self.tokens.redeem(query.token.as_deref().unwrap_or(""), None)
+            self.tokens.redeem(query.token.as_deref().unwrap_or(""), &scope)
         };
         let Some(redeemed) = redeemed else {
             send_reject(&mut socket, CloseReason::Expired, CLOSED_EXPIRED).await;
@@ -306,25 +298,8 @@ impl TerminalBroker {
             start: query.start.as_deref() == Some("1"),
             scrollback,
         };
-        self.connect(socket, grant, args, Access::Direct(redeemed.id), redeemed.kind == ConnectTokenKind::Resume).await;
-    }
-
-    pub(crate) async fn accept_paired(
-        self: Arc<Self>,
-        socket: WebSocket,
-        grant: TerminalGrant,
-        current: PairingActive,
-    ) {
-        if !current() || self.stopped.load(Ordering::Relaxed) {
-            return;
-        }
-        let args = TerminalStreamArgs {
-            session: grant.session_id.clone(),
-            attachment: TerminalAttachment::Follow,
-            start: false,
-            scrollback: Some(Scrollback::Lines(0)),
-        };
-        self.connect(socket, grant, args, Access::Paired(current), false).await;
+        self.connect(socket, grant, args, redeemed.id, redeemed.kind == ConnectTokenKind::Resume)
+            .await;
     }
 
     async fn connect(
@@ -332,7 +307,7 @@ impl TerminalBroker {
         mut socket: WebSocket,
         grant: TerminalGrant,
         args: TerminalStreamArgs,
-        access: Access,
+        token_id: String,
         resuming: bool,
     ) {
         let user_conns = self
@@ -353,14 +328,10 @@ impl TerminalBroker {
 
         let conn_id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (close_tx, mut close_rx) = mpsc::unbounded_channel::<(CloseReason, String)>();
-        let pairing = match &access {
-            Access::Paired(current) => Some(current.clone()),
-            Access::Direct(_) => None,
-        };
-        self.connections.insert(conn_id, ActiveConn { grant: grant.clone(), close_tx, pairing });
+        self.connections.insert(conn_id, ActiveConn { grant: grant.clone(), close_tx });
 
         let cancel = CancellationToken::new();
-        self.run_connection(socket, grant, access, args, &mut close_rx, cancel).await;
+        self.run_connection(socket, grant, token_id, args, &mut close_rx, cancel).await;
 
         self.connections.remove(&conn_id);
     }
@@ -369,7 +340,7 @@ impl TerminalBroker {
         &self,
         socket: WebSocket,
         grant: TerminalGrant,
-        access: Access,
+        token_id: String,
         args: TerminalStreamArgs,
         external_close: &mut mpsc::UnboundedReceiver<(CloseReason, String)>,
         cancel: CancellationToken,
@@ -402,9 +373,8 @@ impl TerminalBroker {
             }
         };
 
-        let paired = matches!(access, Access::Paired(_));
-        if let Access::Direct(token_id) = &access {
-            let resume = self.tokens.resume(token_id, &grant);
+        {
+            let resume = self.tokens.resume(&token_id, &grant);
             let hello = ServerMessage::Hello {
                 resume,
                 session: TerminalSessionMeta {
@@ -422,11 +392,6 @@ impl TerminalBroker {
             {
                 return;
             }
-        } else if session.driver != Some(outpost_protocol::harness::DriverKind::Terminal)
-            || matches!(&access, Access::Paired(current) if !current())
-        {
-            send_close_split(&mut ws_tx, CloseReason::Unavailable, "Open a running terminal.").await;
-            return;
         }
 
         let stream: MachineStream = match self
@@ -567,11 +532,6 @@ impl TerminalBroker {
                                     break 'main;
                                 };
                                 let mtype = obj.get("type").and_then(Value::as_str).unwrap_or("");
-                                // No activity details, transfers, resume secrets or agent signals
-                                // may cross the terminal-only tunnel.
-                                if paired && !matches!(mtype, "restore" | "geometry" | "clear" | "ready" | "result" | "error" | "exit" | "signal") {
-                                    continue;
-                                }
                                 match mtype {
                                     "restore" => {
                                         if !started {
@@ -723,7 +683,6 @@ impl TerminalBroker {
                                             }
                                             continue;
                                         }
-                                        if paired { continue; }
                                         let pending = transfers.remove(id);
                                         let transfer = pending.as_ref().map(|request| request.kind);
                                         let msg = obj.get("message").and_then(Value::as_str).map(str::to_owned);
@@ -825,10 +784,6 @@ impl TerminalBroker {
                                             }
                                         };
 
-                                        if paired {
-                                            reply_sig(false, Some("Unavailable through the Gateway."));
-                                            continue;
-                                        }
                                         let now = Instant::now();
                                         if sig_until <= now {
                                             sig_count = 0;
@@ -876,9 +831,6 @@ impl TerminalBroker {
                     let Some(Ok(msg)) = ws_msg else {
                         break 'main;
                     };
-                    if matches!(&access, Access::Paired(current) if !current()) {
-                        break 'main;
-                    }
                     match msg {
                         Message::Pong(_) => {
                             alive = true;
@@ -897,10 +849,9 @@ impl TerminalBroker {
                                 let _ = ws_tx.send(Message::Close(Some(CloseFrame { code: 1008, reason: "Input rate exceeded".into() }))).await;
                                 break 'main;
                             }
-                            if paired && !started { break 'main; }
                             if let Ok(f) = encode_frame(FrameKind::Input, &data) {
                                 if started {
-                                    if !stream_wr.try_write(&f) && paired { break 'main; }
+                                    stream_wr.try_write(&f);
                                 } else if pending_bytes + f.len() <= MAX_INPUT_MESSAGE_BYTES && pending_frames.len() < 256 {
                                     pending_bytes += f.len();
                                     pending_frames.push(f);
@@ -928,9 +879,6 @@ impl TerminalBroker {
                                 break 'main;
                             }
 
-                            if paired && !matches!(client_msg, ClientMessage::Ack { .. }) {
-                                break 'main;
-                            }
                             match &client_msg {
                                 ClientMessage::Ack { bytes } => {
                                     let ack = *bytes as usize;

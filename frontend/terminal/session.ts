@@ -1,3 +1,4 @@
+import type { WorkspaceClient } from '../api'
 import type { ImagePasteMode } from '../../shared/terminalFiles'
 import { Terminal } from '@xterm/xterm'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
@@ -28,6 +29,7 @@ import { clearScreenShortcut } from './shortcuts'
 import { attachTouchScroll } from './touch'
 
 interface SessionOptions {
+  client: WorkspaceClient
   surface: HTMLElement
   container: HTMLElement
   title: string
@@ -144,38 +146,44 @@ export class TerminalSession {
         if (next.kind === 'connected') inlineImages.retry()
         if (next.kind === 'connected' && !touchInput()) this.focus()
       }
-      this.connection = new TerminalSocket(options.token, size, rendering, {
-        state,
-        hello: message => {
-          this.target = message.target
-          this.setTitle(
-            `${message.target.id}/${message.session.id}`,
-            `${message.session.name} · ${message.target.name}`,
-          )
-          const tool = message.session.tool
-          if (!this.disposed) options.toolChanged(tool)
+      this.connection = new TerminalSocket(
+        options.token,
+        size,
+        rendering,
+        {
+          state,
+          hello: message => {
+            this.target = message.target
+            this.setTitle(
+              `${message.target.id}/${message.session.id}`,
+              `${message.session.name} · ${message.target.name}`,
+            )
+            const tool = message.session.tool
+            if (!this.disposed) options.toolChanged(tool)
+          },
+          activity: value => {
+            if (!this.disposed) this.activity.update(value)
+          },
+          deliveries: (waiting, reason) => {
+            if (!this.disposed) options.deliveries(waiting, reason ?? null)
+          },
+          signal: ({ signal }) => {
+            if (signal.type === 'files.changed') {
+              if (!this.disposed) options.filesChanged()
+              return
+            }
+            if (signal.type !== 'browser.open') return
+            let url: string
+            try {
+              url = browserUrl(signal.payload)
+            } catch {
+              return
+            }
+            if (!openBrowserTab(url)) options.blockedLink(url)
+          },
         },
-        activity: value => {
-          if (!this.disposed) this.activity.update(value)
-        },
-        deliveries: (waiting, reason) => {
-          if (!this.disposed) options.deliveries(waiting, reason ?? null)
-        },
-        signal: ({ signal }) => {
-          if (signal.type === 'files.changed') {
-            if (!this.disposed) options.filesChanged()
-            return
-          }
-          if (signal.type !== 'browser.open') return
-          let url: string
-          try {
-            url = browserUrl(signal.payload)
-          } catch {
-            return
-          }
-          if (!openBrowserTab(url)) options.blockedLink(url)
-        },
-      })
+        { origin: window.location.origin, open: options.client.open },
+      )
       this.own(() => this.connection.close())
       this.geometry = new TerminalGeometry(term, options.surface, (cols, rows) => this.connection.resize(cols, rows))
       this.own(() => this.geometry.dispose())

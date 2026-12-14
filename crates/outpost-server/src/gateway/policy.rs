@@ -72,15 +72,12 @@ pub(super) struct ServerInfo {
     revision: String,
     acknowledged: bool,
     online: bool,
-    terminal: bool,
 }
 
-// One lock couples the published permissions, consent and the tunnel they
-// authorize. A temporary disconnect preserves the last confirmed permissions.
+// Temporary disconnects preserve acknowledgement of the current policy.
 pub(super) struct ServerState {
     pub status: Status,
     pub revision: Uuid,
-    pub terminal: bool,
     pub acknowledged: bool,
 }
 
@@ -92,7 +89,6 @@ pub(super) enum Status {
 
 pub(super) struct Link {
     pub version: Version,
-    pub terminal: bool,
     pub sender: hyper::client::conn::http2::SendRequest<axum::body::Body>,
     pub closed: CancellationToken,
 }
@@ -146,7 +142,6 @@ impl Policy {
                     revision: state.revision.to_string(),
                     acknowledged: state.acknowledged,
                     online: matches!(state.status, Status::Connected(_)),
-                    terminal: state.terminal,
                 }
             })
             .collect();
@@ -269,7 +264,6 @@ impl Workstation {
             state: Mutex::new(ServerState {
                 status: Status::Offline,
                 revision: Uuid::new_v4(),
-                terminal: false,
                 acknowledged: false,
             }),
             last_browser: Mutex::new(None),
@@ -293,13 +287,6 @@ impl Workstation {
         }
         if let Status::Connected(old) = &state.status {
             old.closed.cancel();
-        }
-        // On restart only the paired server knows its saved terminal grant.
-        // An offline review of read access must never authorize that upgrade.
-        if state.terminal != link.terminal {
-            state.terminal = link.terminal;
-            state.revision = Uuid::new_v4();
-            state.acknowledged = false;
         }
         state.status = Status::Connected(link);
         true

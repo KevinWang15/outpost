@@ -7,6 +7,8 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { outpostVersion } from '../../shared/outpostRelease'
+import { newSession } from './chat-fixture'
 import { useDomRenderer } from './terminal-fixture'
 
 async function stop(proc: ChildProcess) {
@@ -221,7 +223,7 @@ test('Gateway admin reviews the journal and saves policy without changing live a
   expect(await page.evaluate(() => localStorage.length + sessionStorage.length)).toBe(0)
 })
 
-test('a paired terminal replays the same restored screen and live output in the admin console', async ({
+test('a paired workspace uses the standard client and records remote terminal activity', async ({
   page,
   browser,
   gateway,
@@ -229,6 +231,7 @@ test('a paired terminal replays the same restored screen and live output in the 
   // Give just this disposable Outpost server the test trust root. All machines
   // and agent processes come from the normal browser suite's offline fixture.
   const context = await browser.newContext()
+  await page.context().addInitScript(useDomRenderer)
   const local = spawn(process.execPath, ['--import', 'tsx', 'tests/browser/server.ts'], {
     env: { ...process.env, PORT: '0', SSL_CERT_FILE: gateway.certificate },
     stdio: ['ignore', 'pipe', 'inherit'],
@@ -245,6 +248,13 @@ test('a paired terminal replays the same restored screen and live output in the 
     const url = log.match(/Outpost local mode listening at (http:\/\/127\.0\.0\.1:\d+)/)![1]
     const headers = { 'x-outpost-request': '1' }
     const [target] = await (await direct.request.get(url + '/api/targets')).json()
+    // Initial setup can replace the fixture machine while the session is being created.
+    await expect
+      .poll(async () => {
+        const result = await direct.request.get(url + '/api/targets/' + target.id + '/installations')
+        return (await result.json()).installation?.status
+      })
+      .not.toBe('running')
     const created = await direct.request.post(url + '/api/targets/' + target.id + '/sessions', {
       headers,
       data: { name: 'Build review', rootDir: '~/gateway-test', tool: 'claude', createDirectory: true },
@@ -271,7 +281,7 @@ test('a paired terminal replays the same restored screen and live output in the 
     await pairing.getByLabel('Pairing token').fill(token)
     await pairing.getByRole('button', { name: 'Review connection' }).click()
     await pairing.getByLabel('Server name').fill('Work PC')
-    await pairing.getByRole('checkbox').check()
+    await expect(pairing.getByText(/records the restored screen/)).toBeVisible()
     await pairing.getByRole('button', { name: 'Connect server' }).click()
     await expect(pairing.getByRole('heading', { name: 'Connected to Gateway' })).toBeVisible()
 
@@ -280,21 +290,164 @@ test('a paired terminal replays the same restored screen and live output in the 
     await click('Open')
     await expect(page.getByText(/records the restored screen/)).toBeVisible()
     await click('I understand, continue')
-    await click('Open terminal')
-    const remote = page.locator('.gateway-screen .xterm-rows')
+    await expect(page).toHaveURL(gateway.publicURL + '/?target=' + target.id)
+    const row = page.getByRole('row').filter({ hasText: session.name })
+    await expect(row.getByRole('button', { name: 'Connect', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'New session', exact: true })).toBeEnabled()
+    for (const label of ['Software', 'Providers', 'Proxies']) {
+      await expect(page.getByRole('button', { name: new RegExp('^' + label) }).first()).toBeVisible()
+    }
+    await page.reload()
+    await test.step('Compare the same machine on both origins', async () => {
+      const control = await context.newPage()
+      await control.goto(url + '/?target=' + target.id)
+      for (const screen of [control, page]) {
+        await expect(screen.getByRole('region', { name: 'Software' })).toContainText('Ready')
+        await expect(
+          screen
+            .getByRole('row')
+            .filter({ hasText: session.name })
+            .getByRole('button', { name: 'Connect', exact: true }),
+        ).toBeVisible()
+      }
+      // Compare the controls and labels without depending on changing activity times.
+      for (const selector of [
+        '.target-view h1',
+        '.target-view .software-summary strong',
+        '.target-view [role=columnheader]',
+      ]) {
+        const labels = await control.locator(selector).allTextContents()
+        expect(labels.length).toBeGreaterThan(0)
+        await expect(page.locator(selector)).toHaveText(labels)
+      }
+      await control.close()
+    })
+    await test.step('Save a pending edit to the paired workspace when the editor closes', async () => {
+      await row.getByRole('button', { name: 'More actions for Build review' }).click()
+      await page.getByRole('menuitem', { name: 'Session TODO' }).click()
+      const modal = page.getByRole('dialog', { name: /Session TODO/ })
+      const path = '/api/targets/' + target.id + '/sessions/' + session.id + '/todo'
+      const saved = page.waitForResponse(r => r.url().endsWith(path) && r.request().method() === 'PUT')
+      await modal.getByRole('textbox', { name: 'Scratch pad' }).fill('Review 构建记录')
+      await modal.getByRole('button', { name: 'Close dialog' }).click()
+      expect((await saved).ok()).toBe(true)
+      expect(await (await direct.request.get(url + path)).json()).toMatchObject({ scratchpad: 'Review 构建记录' })
+    })
+    const popup = page.waitForEvent('popup')
+    await row.getByRole('button', { name: 'Connect', exact: true }).click()
+    const terminal = await popup
+    await expect(terminal).toHaveURL(new RegExp('/terminal\\?target=' + target.id + '&session=' + session.id))
+    const remote = terminal.locator('.xterm-rows')
     await expect(remote).toContainText('OUTPOST_FIXTURE_READY')
-    await expect(page.getByRole('dialog').getByRole('status')).toHaveText('Connected')
+    await expect(terminal.getByRole('button', { name: 'Close terminal' })).toBeVisible()
     // The fixture replies to this marker. The PTY has echo disabled.
-    await page.keyboard.insertText('OUTPOST_KEYS_END')
+    await terminal.keyboard.insertText('OUTPOST_KEYS_END')
     await expect(remote).toContainText('OUTPOST_KEYBOARD_COMPLETE:1!')
     await expect(direct.locator('.xterm-rows')).toContainText('OUTPOST_KEYBOARD_COMPLETE:1!')
-    await click('Disconnect')
+    await terminal.getByRole('button', { name: 'Close terminal' }).click()
+
+    await test.step('Follow live session events and transfer large and signed files', async () => {
+      const api = gateway.publicURL + '/api'
+      const auth = await (await page.request.get(api + '/auth/session')).json()
+      const [srv] = auth.gateway.servers
+      const scoped = {
+        ...headers,
+        'x-outpost-server': srv.id,
+        'x-outpost-version': outpostVersion,
+        'x-outpost-revision': srv.revision,
+      }
+      const sessions = api + '/targets/' + target.id + '/sessions'
+      const events = page.waitForResponse(r => r.url().includes('/api/logs/stream?'))
+      await page.getByRole('link', { name: 'Logs and webhooks' }).click()
+      expect((await events).ok()).toBeTruthy()
+      const remoteSession = await page.request.post(sessions, {
+        headers: scoped,
+        data: { name: 'Remote build', rootDir: session.rootDir, tool: 'claude' },
+      })
+      expect(remoteSession.status()).toBe(201)
+      await expect(page.getByRole('region', { name: 'Activity log' })).toContainText('Remote build')
+      const files = sessions + '/' + session.id + '/files'
+      const upload = async (name: string, data: Buffer) => {
+        const response = await page.request.post(files + '?name=' + name, { headers: scoped, data })
+        expect(response.status()).toBe(201)
+        return files + '/' + (await response.json()).id
+      }
+      const bytes = Buffer.alloc(12 * 1024 * 1024, 0x61)
+      const file = await upload('private-payload.bin', bytes)
+      const response = await page.request.get(file, { headers: scoped })
+      expect(response.status()).toBe(200)
+      expect((await response.body()).equals(bytes)).toBe(true)
+      const report = await upload('private-preview.html', Buffer.from('<html>report</html>'))
+      const view = await page.request.post(report + '/view', { headers: scoped })
+      expect(view.status()).toBe(200)
+      const path = (await view.json()).url
+      expect((await direct.request.get(url + path)).status()).toBe(401)
+      const preview = await page.request.get(
+        gateway.publicURL + path + '?_outpost=' + [srv.id, srv.revision, outpostVersion].join('.'),
+      )
+      expect(preview.status()).toBe(200)
+      expect(preview.headers()['content-security-policy']).toContain('sandbox')
+      expect(await preview.text()).toContain('<html>report</html>')
+    })
+    await test.step('Launch a new terminal through the Gateway', async () => {
+      await page.goto(gateway.publicURL + '/?target=' + target.id)
+      const fresh = page.getByRole('row').filter({ hasText: 'Remote build' })
+      const opened = page.waitForEvent('popup')
+      await fresh.getByRole('button', { name: 'Connect', exact: true }).click()
+      const launched = await opened
+      await expect(launched.locator('.xterm-rows')).toContainText('OUTPOST_FIXTURE_READY')
+      await expect(launched.getByTitle('Gateway recording required')).toBeVisible()
+      await launched.getByRole('button', { name: 'Close terminal' }).click()
+    })
+    await test.step('Use the normal Chat socket and download a file from a new session', async () => {
+      await page.getByRole('navigation', { name: 'Workspace tools' }).getByRole('link', { name: 'Chat' }).click()
+      await expect(page).toHaveURL(gateway.publicURL + '/chat')
+      await newSession(page, 'Remote coder', '~/gateway-chat')
+      const composer = page.getByRole('textbox', { name: 'Message' })
+      await composer.fill('publish report.txt')
+      await composer.press('Enter')
+      await expect(page.locator('.reply .file-card').last()).toContainText('report.txt')
+      await page.getByRole('button', { name: 'Files (1)' }).click()
+      const download = page.waitForEvent('download')
+      await page
+        .getByRole('complementary', { name: 'Session files' })
+        .getByRole('button', { name: 'Download report.txt' })
+        .click()
+      const report = await download
+      expect(report.url()).toContain(gateway.publicURL + '/api/chat/downloads/')
+      expect(await readFile(await report.path(), 'utf8')).toContain('Fixture file report.txt')
+    })
 
     await page.goto(gateway.origin)
+    // Metadata can identify the operation without copying payload or query text.
+    const archive = new DatabaseSync(gateway.database, { readOnly: true })
+    try {
+      const events = archive.prepare('SELECT operation, bytes FROM gateway_events').all()
+      expect(events).toContainEqual({
+        operation: 'POST /api/targets/{target_id}/sessions/{session_id}/files',
+        bytes: 12 * 1024 * 1024,
+      })
+      expect(events.some(e => e.operation === 'WS /api/chat input')).toBe(true)
+      const journal = await readFile(gateway.database)
+      for (const value of [
+        'Review 构建记录',
+        'private-preview.html',
+        'private-payload.bin',
+        'publish report.txt',
+        'Fixture file report.txt',
+      ]) {
+        expect(journal.includes(value)).toBe(false)
+      }
+    } finally {
+      archive.close()
+    }
     await page.getByLabel('Admin token').fill(gateway.token)
     await click('Unlock console')
     await page.getByLabel('Event type').selectOption('terminal')
-    // The unfiltered journal includes both the start and the close.
+    // Both normal launches and attachments have a recording. Replay the
+    // attachment to compare its restored screen with the original viewer.
+    await expect(page.getByRole('button', { name: 'Replay' })).toHaveCount(2)
+    await page.getByLabel('Filter this page').fill(session.id)
     await expect(page.getByRole('button', { name: 'Replay' })).toHaveCount(1)
     await click('Replay')
     const review = page.getByRole('dialog', { name: 'Terminal recording' })

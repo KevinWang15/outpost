@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ProxyView } from '../../shared/proxies'
-import { api } from '../api'
+import { useWorkspace } from './useWorkspace'
 
 /** A machine's proxies, as its session forms and Proxies panel show them. */
 export function useProxies(targetId: string | null | undefined, enabled = true) {
+  const { api } = useWorkspace()
   const [proxies, setProxies] = useState<ProxyView[] | null>(null)
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
@@ -20,7 +21,7 @@ export function useProxies(targetId: string | null | undefined, enabled = true) 
       },
     )
     return () => controller.abort()
-  }, [targetId, enabled, revision])
+  }, [api, targetId, enabled, revision])
   const refresh = useCallback(() => setRevision(value => value + 1), [])
   return { proxies, error, refresh }
 }

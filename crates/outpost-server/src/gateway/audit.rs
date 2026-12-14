@@ -1,12 +1,14 @@
-//! The Gateway journal stores metadata for workspace reads and separate display
+//! The Gateway journal stores metadata for workspace operations and separate display
 //! frames for remote terminals. Never copy search payloads into the journal.
 mod recording;
+mod socket;
 use crate::{auth::Owner, db::sha256_hex, signed::now_ms};
 use anyhow::{Context, Result, ensure};
 pub(super) use recording::{Frame, Recording, read_recording};
 use rusqlite::{Connection, OpenFlags, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+pub(super) use socket::SocketAudit;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -55,7 +57,7 @@ pub(super) struct Event {
     pub owner: Owner,
     revision: Uuid,
     workstation: String,
-    operation: &'static str,
+    operation: String,
     pub bytes: usize,
     pub status: Option<u16>,
     pub results: Option<usize>,
@@ -67,7 +69,7 @@ impl Event {
         owner: Owner,
         workstation: String,
         revision: Uuid,
-        operation: &'static str,
+        operation: String,
         bytes: usize,
     ) -> Self {
         Self {
@@ -91,7 +93,7 @@ impl Event {
     ) -> Self {
         Self {
             notice_sha256: Some(sha256_hex(notice.as_bytes())),
-            ..Self::request(owner, workstation, revision, super::ACKNOWLEDGE_PATH, 0)
+            ..Self::request(owner, workstation, revision, super::ACKNOWLEDGE_PATH.into(), 0)
         }
     }
 
@@ -303,7 +305,9 @@ pub(super) fn read_page(
     while let Some(row) = rows.next()? {
         let status: Option<u16> = row.get(9)?;
         let notice: Option<String> = row.get(11)?;
+        let operation: String = row.get(7)?;
         let phase = match (&notice, status) {
+            _ if operation.starts_with("WS ") => "activity",
             (Some(_), _) => "acknowledgement",
             (_, Some(_)) => "response",
             _ => "request",
@@ -317,7 +321,7 @@ pub(super) fn read_page(
             "loginId": row.get::<_, String>(4)?,
             "serverId": row.get::<_, String>(5)?,
             "revision": row.get::<_, String>(6)?,
-            "operation": row.get::<_, String>(7)?,
+            "operation": operation,
             "bytes": row.get::<_, usize>(8)?,
             "status": status,
             "resultCount": row.get::<_, Option<usize>>(10)?,
@@ -422,7 +426,7 @@ mod tests {
             owner: Owner::local(),
             revision: Uuid::new_v4(),
             workstation: "pc".into(),
-            operation: "/api/targets",
+            operation: "/api/targets".into(),
             bytes: 0,
             status: None,
             results: None,
@@ -435,10 +439,10 @@ mod tests {
         let dir = test_volume();
         let path = provision(dir.path()).unwrap();
         let audit = required(&path).unwrap();
-        let event = Event { operation: super::super::terminal::PATH, ..request() };
+        let event = Event { operation: crate::routes::TERMINAL.into(), ..request() };
         let id = event.id;
-        let rec =
-            Recording::begin(&audit, event, "machine".into(), "session".into()).await.unwrap();
+        let mut rec = Recording::begin(&audit, event).await.unwrap();
+        rec.identify(&audit, "machine".into(), "session".into()).await.unwrap();
         rec.push(&audit, vec![Frame::Output("abc".into()), Frame::Input(7)]).await.unwrap();
 
         // Simulate a disconnect while the next batch is waiting for the writer.
@@ -459,10 +463,10 @@ mod tests {
         let dir = test_volume();
         let path = provision(dir.path()).unwrap();
         let audit = required(&path).unwrap();
-        let event = Event { operation: super::super::terminal::PATH, ..request() };
+        let event = Event { operation: crate::routes::TERMINAL.into(), ..request() };
         let id = event.id;
-        let rec =
-            Recording::begin(&audit, event, "machine".into(), "session".into()).await.unwrap();
+        let mut rec = Recording::begin(&audit, event).await.unwrap();
+        rec.identify(&audit, "machine".into(), "session".into()).await.unwrap();
         let burst = || vec![Frame::Output("a".into()), Frame::Output("b".into())];
         rec.push(&audit, burst()).await.unwrap();
 

@@ -1,7 +1,7 @@
 //! Pair the workspace that the user opened. The browser supplies neither an
 //! owner nor a destination URL. Only a POST body can carry a pairing token.
 use super::{
-    read, tls,
+    proxy, tls,
     transport::{Connection, Connector, Destination, Preview, rejection},
 };
 use crate::{
@@ -12,9 +12,8 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{FromRequestParts, Request, State},
+    extract::{FromRequestParts, State},
     http::{StatusCode, request::Parts},
-    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -68,15 +67,14 @@ struct Review {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Binding {
-    #[serde(default)]
-    terminal: bool,
+    workspace: bool,
     revision: String,
     connection: Connection,
 }
 
 struct Active {
-    terminal: bool,
     address: String,
     name: String,
     email: String,
@@ -90,11 +88,11 @@ fn key(user_id: &str) -> String {
 
 impl Pairing {
     fn start(&self, user_id: &str, binding: Binding) -> anyhow::Result<Active> {
-        let Binding { revision, terminal, connection: c } = binding;
+        let Binding { workspace, revision, connection: c } = binding;
+        anyhow::ensure!(workspace, "workspace access was not granted");
         let (tx, state) = watch::channel("connecting");
         let stop = self.app.shutdown.child_token();
         let active = Active {
-            terminal,
             address: c.destination.address.clone(),
             name: c.name.clone(),
             email: c.email.clone(),
@@ -103,33 +101,30 @@ impl Pairing {
         };
         // A persistent connection outlives the browser login. As for Desktop
         // access, a hosted password change invalidates its account revision.
-        let owner = Owner::background(user_id);
         let deployment = self.app.deployment.clone();
-        let user = owner.user_id.clone();
+        let user = user_id.to_owned();
         let running = stop.clone();
-        let current: crate::terminal::PairingActive = Arc::new(move || {
+        let current = move || {
             !running.is_cancelled()
                 && deployment.account(&user).is_some_and(|a| a.revision == revision)
-        });
+        };
         anyhow::ensure!(current(), "workspace account changed");
+        let routes = proxy::workstation(&self.app, user_id, &c.id, current.clone());
         let connector = Connector::new(c, self.client.clone(), tx.clone())?;
-        let cancel = stop.clone();
-        let routes = read::workstation(&self.app, owner, terminal.then(|| current.clone())).layer(
-            middleware::from_fn(move |req: Request, next: Next| {
-                let valid = current() && !cancel.is_cancelled();
-                if !valid {
-                    tx.send_replace("revoked");
-                    cancel.cancel();
+        tokio::spawn(async move {
+            // Expire even idle WebSockets and downloads after a password change.
+            let revoked = async {
+                while current() {
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                 }
-                async move {
-                    if !valid {
-                        return StatusCode::FORBIDDEN.into_response();
-                    }
-                    next.run(req).await
-                }
-            }),
-        );
-        tokio::spawn(connector.run(routes, stop));
+                tx.send_replace("revoked");
+                stop.cancel();
+            };
+            tokio::select! {
+                _ = connector.run(routes, stop.clone()) => {},
+                _ = revoked => {},
+            }
+        });
         Ok(active)
     }
 
@@ -142,7 +137,9 @@ impl Pairing {
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })?;
         for (key, data) in saved {
-            let Some(user_id) = key.strip_prefix("gateway_connection:") else { continue };
+            let Some(user_id) = key.strip_prefix("gateway_connection:") else {
+                continue;
+            };
             let restore = || self.start(user_id, serde_json::from_str(&data)?);
             match restore() {
                 Ok(active) => {
@@ -182,7 +179,7 @@ async fn status(workspace: Workspace) -> Json<serde_json::Value> {
     let slot = workspace.slot.lock().await;
     Json(match slot.active.as_ref() {
         Some(c) => {
-            json!({"terminal":c.terminal,"address":c.address, "name":c.name, "email":c.email, "state":*c.state.borrow()})
+            json!({"address":c.address, "name":c.name, "email":c.email, "state":*c.state.borrow()})
         }
         None => json!({"state":"disconnected"}),
     })
@@ -198,7 +195,7 @@ struct Token {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Confirm {
     #[serde(default)]
-    terminal: bool,
+    workspace: bool,
     review_id: String,
     name: String,
 }
@@ -255,6 +252,13 @@ async fn connect(
     workspace: Workspace,
     Json(input): Json<Confirm>,
 ) -> Response {
+    // Never promote an earlier read or attachment grant to full workspace access.
+    if !input.workspace {
+        return super::error(
+            StatusCode::BAD_REQUEST,
+            "Pairing grants full workspace access. Reload the page and review the connection again.",
+        );
+    }
     let mut slot = workspace.slot.lock().await;
     let owner = workspace.owner;
     if slot.active.is_some() {
@@ -287,7 +291,7 @@ async fn connect(
         if !pairing.app.deployment.active_web_owner(&owner) {
             return Err(ServerError::unauthorized("Sign in again.").into());
         }
-        let binding = Binding { revision: account.revision, terminal: input.terminal, connection };
+        let binding = Binding { workspace: true, revision: account.revision, connection };
         pairing
             .app
             .deployment

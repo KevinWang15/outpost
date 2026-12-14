@@ -20,7 +20,7 @@ import { ChatJournal, type ChatInfo } from '../../shared/chatHost'
 import { transcript, type Transcript } from '../../shared/chatTranscript'
 import { parseSessionFile } from '../../shared/sessionFiles'
 import { SessionFiles } from '../files/sessionFiles'
-import { ApiError } from '../api'
+import { ApiError, type WorkspaceClient } from '../api'
 import { errorDetails, type ErrorDetails } from '../../shared/errors'
 
 interface Conversation {
@@ -64,6 +64,7 @@ export const plainRef = ({ targetId, sessionId }: SessionRef): SessionRef => ({ 
 type ClosedReason = Extract<ChatServerMessage, { type: 'closed' }>['reason']
 
 export class ChatClient {
+  constructor(private workspace: WorkspaceClient) {}
   version = 0
   status: Status = 'connecting'
   closedMessage: string | null = null
@@ -104,10 +105,10 @@ export class ChatClient {
   private fileAccess(key: string, base: string) {
     let files = this.sessionFiles.get(key)
     if (!files) {
-      const auth = () => ({ token: this.token, base })
+      const auth = () => ({ token: this.token, base, request: this.workspace.request })
       const link = async (id: string, action: 'view' | 'download') => {
         const response = await fileRequest(auth(), `/${id}/${action}`, AbortSignal.timeout(30_000), 'POST')
-        return ((await response.json()) as { url: string }).url
+        return this.workspace.url(((await response.json()) as { url: string }).url)
       }
       files = new SessionFiles({
         readFile: (file, signal) => sessionFileBlob(auth(), file, signal),
@@ -130,10 +131,9 @@ export class ChatClient {
       'channelId' in destination
         ? `/api/chat/channels/${destination.channelId}/files`
         : `/api/chat/files/${encodeURIComponent(destination.targetId)}/${destination.sessionId}`
-    const response = await fetch(`${base}?name=${encodeURIComponent(file.name)}`, {
+    const response = await this.workspace.request(`${base}?name=${encodeURIComponent(file.name)}`, {
       method: 'POST',
       headers: {
-        'x-outpost-request': '1',
         authorization: `Bearer ${this.token}`,
         'content-type': 'application/octet-stream',
       },
@@ -170,7 +170,7 @@ export class ChatClient {
     this.closedReason = null
     this.changed()
     const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
-    const socket = new WebSocket(`${scheme}://${location.host}/api/chat?protocol=${chatProtocol}`)
+    const socket = this.workspace.open(new URL(`${scheme}://${location.host}/api/chat?protocol=${chatProtocol}`))
     this.socket = socket
     socket.onmessage = event => {
       if (this.socket !== socket) return

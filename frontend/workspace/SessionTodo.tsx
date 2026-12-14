@@ -19,7 +19,8 @@ import {
   type SessionTodoPrompt,
 } from '../../shared/model'
 import { AutosaveScheduler } from '../../shared/autosave'
-import { api } from '../api'
+import type { WorkspaceClient } from '../api'
+import { useWorkspace } from './useWorkspace'
 import { Dialog } from '../ui/Dialog'
 
 const MAX_SCRATCHPAD_CHARS = 64_000
@@ -28,17 +29,17 @@ const MAX_PROMPT_CHARS = 16_000
 const AUTOSAVE_DEBOUNCE_MS = 500
 const AUTOSAVE_MAX_WAIT_MS = 3_000
 
-function keepaliveSave(path: string, payload: SessionTodoInput) {
-  const body = JSON.stringify(payload)
+function keepaliveSave(client: WorkspaceClient, path: string, payload: SessionTodoInput) {
+  const body = new Blob([JSON.stringify(payload)], { type: 'application/json' })
   // Browser fetch keepalive enforces a 64 KiB body ceiling; fall back to normal fetch for larger payloads.
-  const keepalive = body.length < 60_000
-  void fetch(`/api${path}`, {
-    method: 'PUT',
-    credentials: 'same-origin',
-    keepalive,
-    headers: { 'x-outpost-request': '1', 'content-type': 'application/json' },
-    body,
-  }).catch(() => {})
+  const keepalive = body.size < 60_000
+  void client
+    .request(`/api${path}`, {
+      method: 'PUT',
+      keepalive,
+      body,
+    })
+    .catch(() => {})
 }
 
 function newPromptId() {
@@ -393,6 +394,7 @@ function SessionTodoEditor({
   onPendingCountChange?: (count: number) => void
   flushRef?: React.MutableRefObject<(() => void) | null>
 }) {
+  const { api, client } = useWorkspace()
   const [scratchpad, setScratchpad] = useState('')
   const [prompts, setPrompts] = useState<SessionTodoPrompt[]>([])
   const [loaded, setLoaded] = useState(false)
@@ -465,7 +467,7 @@ function SessionTodoEditor({
       if (!loadedRef.current || !scheduler.hasPending || scheduler.currentValue === undefined) return
       const pending = scheduler.currentValue
       scheduler.dispose()
-      keepaliveSave(path, pending)
+      keepaliveSave(client, path, pending)
     }
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden' && loadedRef.current) {
@@ -505,9 +507,9 @@ function SessionTodoEditor({
       const pending = loadedRef.current && scheduler.hasPending ? scheduler.currentValue : undefined
       scheduler.dispose()
       if (schedulerRef.current === scheduler) schedulerRef.current = null
-      if (pending !== undefined) keepaliveSave(path, pending)
+      if (pending !== undefined) keepaliveSave(client, path, pending)
     }
-  }, [path, reloadTick])
+  }, [api, client, path, reloadTick])
 
   const updateScratchpad = (value: string) => {
     setScratchpad(value)

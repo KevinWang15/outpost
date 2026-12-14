@@ -1,6 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { historyIsBusy, type EmbeddingConfigInput, type HistoryStatus } from '../../shared/history'
-import { uploadBinary } from '../api'
 import { useWorkspace } from './useWorkspace'
 import { useShowError } from '../ui/error-context'
 import { useToast } from '../ui/toast-context'
@@ -16,7 +15,7 @@ export function useWorkspaceHistory(): HistoryController {
 }
 
 export function useHistory() {
-  const { api, can } = useWorkspace()
+  const { api } = useWorkspace()
   const [status, setStatus] = useState<HistoryStatus | null>(null)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -88,7 +87,6 @@ export function useHistory() {
   const refresh = useCallback(async () => {
     setRefreshing(true)
     try {
-      if (!can.manageIndex) return await load()
       const next = await api<HistoryStatus>('/history/refresh', 'POST')
       setStatus(next)
       setError('')
@@ -98,10 +96,9 @@ export function useHistory() {
     } finally {
       setRefreshing(false)
     }
-  }, [api, can.manageIndex, load, scheduleFollowUp, showError])
+  }, [api, scheduleFollowUp, showError])
 
   const retry = useCallback(async () => {
-    if (!can.manageIndex) return
     setSaving(true)
     try {
       const next = await api<HistoryStatus>('/history/retry', 'POST')
@@ -114,11 +111,10 @@ export function useHistory() {
     } finally {
       setSaving(false)
     }
-  }, [api, can.manageIndex, scheduleFollowUp, showError, toast])
+  }, [api, scheduleFollowUp, showError, toast])
 
   const saveConfig = useCallback(
     async (input: EmbeddingConfigInput) => {
-      if (!can.manageIndex) return false
       setSaving(true)
       try {
         const next = await api<HistoryStatus>('/history/config', 'PUT', input)
@@ -134,15 +130,14 @@ export function useHistory() {
         setSaving(false)
       }
     },
-    [api, can.manageIndex, scheduleFollowUp, showError, toast],
+    [api, scheduleFollowUp, showError, toast],
   )
 
   const uploadModelFile = useCallback(
     async (rel: string, file: File) => {
-      if (!can.manageIndex) return false
       setUploadingFile(rel)
       try {
-        const next = await uploadBinary<HistoryStatus>(`/history/model-file?file=${encodeURIComponent(rel)}`, file)
+        const next = await api<HistoryStatus>(`/history/model-file?file=${encodeURIComponent(rel)}`, 'PUT', file)
         setStatus(next)
         setError('')
         toast(`Verified and installed ${rel}`)
@@ -154,11 +149,10 @@ export function useHistory() {
         setUploadingFile(null)
       }
     },
-    [can.manageIndex, showError, toast],
+    [api, showError, toast],
   )
 
   return {
-    canManageIndex: can.manageIndex,
     status,
     loading,
     error,

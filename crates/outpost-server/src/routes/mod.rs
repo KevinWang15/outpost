@@ -7,28 +7,79 @@ pub mod desktop;
 pub mod enrollment;
 pub mod history;
 pub mod logs;
-pub(crate) mod reads;
+
 pub mod sessions;
 pub mod workspace;
 
 use crate::app::{AppState, WebState, request_guard, serve_frontend_fallback};
-use axum::extract::DefaultBodyLimit;
-use axum::{middleware, Router};
+use crate::auth::{GrantScope, Owner};
+use axum::extract::{DefaultBodyLimit, FromRequestParts};
+use axum::http::request::Parts;
+use axum::response::Response;
+use axum::routing::MethodRouter;
+use axum::{Router, middleware};
+
+// Only these routes are mounted on the outbound tunnel. The public Gateway
+// uses their templates to route requests and journal operations without URLs.
+pub(crate) const TERMINAL: &str = "/api/terminal";
+pub(crate) const CHAT: &str = "/api/chat";
+pub(crate) const FILE_VIEW: &str = "/api/file-views/{token}";
+
+#[derive(Clone)]
+pub(crate) struct ResultCount(pub usize);
+
+type Routes = Vec<(&'static str, MethodRouter<AppState>)>;
+
+pub(crate) fn workspace_routes() -> impl Iterator<Item = (&'static str, MethodRouter<AppState>)> {
+    [
+        workspace::routes(),
+        sessions::routes(),
+        chat::routes(),
+        history::routes(),
+        logs::routes(),
+        enrollment::routes(),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+pub(crate) fn workspace_router() -> Router<AppState> {
+    workspace_routes().fold(Router::new(), |router, (path, method)| router.route(path, method))
+}
+
+// Only the authenticated tunnel can insert a bound owner. A browser cannot
+// supply or override it with a header, cookie or token.
+impl FromRequestParts<AppState> for Owner {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
+        if let Some(owner) = parts.extensions.get::<Owner>() {
+            return Ok(owner.clone());
+        }
+        state
+            .deployment
+            .owner_from_headers(&parts.headers)
+            .await
+            .map_err(|e| e.into_response_for_mode(state.deployment.mode()))
+    }
+}
+
+impl FromRequestParts<AppState> for GrantScope {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &AppState) -> Result<Self, Self::Rejection> {
+        Ok(Self(parts.extensions.get::<Owner>().cloned()))
+    }
+}
 
 pub fn build_router(state: AppState) -> Router {
-    let workspace = Router::new()
-        .merge(reads::router())
-        .merge(workspace::router())
-        .merge(enrollment::router())
-        .merge(sessions::router())
+    let workspace = workspace_router()
+        .merge(workspace::public_routes())
+        .merge(enrollment::machine_routes())
         .merge(desktop::router())
-        .merge(chat::router())
-        .merge(history::router())
-        .merge(logs::router())
         .with_state(state.clone());
-    let routes = workspace
-        .merge(crate::gateway::pairing_routes(&state))
-        .merge(auth::account_routes(None));
+    let routes =
+        workspace.merge(crate::gateway::pairing_routes(&state)).merge(auth::account_routes(None));
     public_router(state.web, routes)
 }
 

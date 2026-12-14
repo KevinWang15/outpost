@@ -24,15 +24,18 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const MAX_PENDING_ENROLLMENTS: usize = 256;
 
-pub fn router() -> Router<AppState> {
+pub(super) fn machine_routes() -> Router<AppState> {
     Router::new()
-        .route(
-            "/api/targets/{target_id}/enrollment",
-            get(get_enrollment_status).post(issue_enrollment_code),
-        )
         .route("/api/machine/enroll", post(redeem_enrollment))
         .route("/api/machine/revoke", post(revoke_enrollment))
         .route("/api/machine/connect", get(connect_outbound_ws))
+}
+
+pub(super) fn routes() -> super::Routes {
+    vec![(
+        "/api/targets/{target_id}/enrollment",
+        get(get_enrollment_status).post(issue_enrollment_code),
+    )]
 }
 
 fn require_outbound(target: &Target) -> ServerResult<()> {
@@ -92,11 +95,11 @@ fn enrollment_receipt(state: &AppState, saved: &StoredEnrollment) -> OutboundEnr
 
 async fn get_enrollment_status(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path(target_id): Path<String>,
 ) -> Response {
     let res: ServerResult<Json<Value>> = async {
-        let ctx = state.context(&headers, &target_id).await?;
+        let ctx = state.resolve(&owner, &target_id).await?;
         require_outbound(&ctx.target)?;
         let saved = state.deployment.db.get_enrollment(target_id).await?;
         let enrolled = saved.as_ref().is_some_and(|s| s.user_id == ctx.owner.user_id);
@@ -112,12 +115,12 @@ async fn get_enrollment_status(
 async fn issue_enrollment_code(
     State(state): State<AppState>,
     ClientIp(ip): ClientIp,
+    owner: Owner,
     headers: HeaderMap,
     Path(target_id): Path<String>,
 ) -> Response {
     let res: ServerResult<Json<Value>> = async {
         state.enroll_limits.consume(&format!("issue:{ip}"), 60)?;
-        let owner = state.deployment.owner_from_headers(&headers).await?;
         let target = state
             .deployment
             .db
@@ -125,6 +128,17 @@ async fn issue_enrollment_code(
             .await?;
         require_outbound(&target)?;
 
+        // Installers connect to this deployment. An outbound tunnel has no
+        // direct browser Host from which to infer a local listener address.
+        let origin = match state.deployment.machine_origin() {
+            Some(origin) => origin,
+            None if state.deployment.hosted().is_some() || headers.contains_key(header::HOST) => {
+                state.deployment.origin_for_request(&headers)
+            }
+            None => return Err(ServerError::bad_request(
+                "Set OUTPOST_MACHINE_ORIGIN on the Outpost server or get the install command directly from that server.",
+            )),
+        };
         let now = now_ms();
         let code = random_token_b64url();
         let expires = now + 5 * 60_000;
@@ -147,10 +161,6 @@ async fn issue_enrollment_code(
         let expires_at = jiff::Timestamp::from_millisecond(expires)
             .map(|t| t.to_string())
             .unwrap_or_default();
-        let origin = state
-            .deployment
-            .machine_origin()
-            .unwrap_or_else(|| state.deployment.origin_for_request(&headers));
         Ok(Json(json!({
             "code": code,
             "expiresAt": expires_at,

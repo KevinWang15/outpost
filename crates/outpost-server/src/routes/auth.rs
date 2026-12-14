@@ -42,7 +42,7 @@ pub(crate) fn account_routes(gateway: Option<GatewayAccounts>) -> Router<WebStat
     }
     match gateway {
         Some(accounts) => routes.layer(Extension(accounts)),
-        None => routes.route("/api/account/ssh-key", get(get_ssh_key)),
+        None => routes,
     }
 }
 
@@ -454,20 +454,6 @@ async fn reset_password(
             Json(json!({ "message": "Password reset. Sign in with your new password." })),
         )
             .into_response())
-    }
-    .await;
-    state.respond(res)
-}
-
-async fn get_ssh_key(State(state): State<WebState>, headers: HeaderMap) -> Response {
-    let res: ServerResult<Json<Value>> = async {
-        let hosted = state
-            .deployment
-            .hosted()
-            .ok_or_else(|| ServerError::not_found("Not found"))?;
-        let owner = state.deployment.owner_from_headers(&headers).await?;
-        let key = hosted.ssh_keys.public_key(&owner.user_id).await?;
-        Ok(Json(serde_json::to_value(key)?))
     }
     .await;
     state.respond(res)

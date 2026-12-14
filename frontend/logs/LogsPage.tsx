@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Activity, ChevronRight, LoaderCircle, Plus, Webhook as WebhookIcon } from 'lucide-react'
 import type { Webhook } from '../types/generated/Webhook'
-import { api } from '../api'
-import { useAuth } from '../auth/useAuth'
+import { useWorkspace } from '../workspace/useWorkspace'
 import { useLocation } from '../router'
 import { SidebarBody } from '../ui/AppSidebar'
 import { getCachedWebhooks, setCachedWebhooks } from '../workspace/cache'
@@ -13,8 +12,7 @@ import '../styles/logs.scss'
 
 /** The account's native SQLite-backed activity log and its webhooks. */
 export default function LogsPage() {
-  const { user } = useAuth()
-  const accountKey = user?.id ?? 'local'
+  const { api, accountKey } = useWorkspace()
   const [webhooks, setWebhooks] = useState<Webhook[] | null>(() => getCachedWebhooks(accountKey))
   const [error, setError] = useState('')
   const { search, hash } = useLocation()
@@ -40,7 +38,7 @@ export default function LogsPage() {
       problem => !controller.signal.aborted && setError((problem as Error).message),
     )
     return () => controller.abort()
-  }, [accountKey])
+  }, [api, accountKey])
 
   return (
     <>

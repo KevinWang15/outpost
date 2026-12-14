@@ -42,9 +42,9 @@ use tokio_util::{
 use tower::Service;
 use url::Url;
 
-const PATH: &str = "/v1/tunnel";
-const PROTOCOL: &str = "outpost.gateway.v1";
-const PAIR: &str = "/v1/pair";
+const PATH: &str = "/v2/tunnel";
+const PROTOCOL: &str = "outpost.gateway.v2";
+const PAIR: &str = "/v2/pair";
 const HANDSHAKE: Duration = Duration::from_secs(10);
 const HEARTBEAT: Duration = Duration::from_secs(20);
 const FRAME_LIMIT: usize = 256 * 1024;
@@ -152,18 +152,17 @@ impl Listener {
         tokio::pin!(connection);
         let probe =
             Request::get(format!("https://workstation{READY}")).body(Body::empty()).unwrap();
-        let terminal = tokio::select! {
+        tokio::select! {
             _ = &mut connection => return,
             _ = stop.cancelled() => return,
             _ = sleep_until(expiry) => return,
             result = timeout(HANDSHAKE, sender.send_request(probe)) => {
                 let Ok(Ok(response)) = result else { return; };
                 if response.status() != StatusCode::NO_CONTENT { return; }
-                single(response.headers(), super::terminal::CAPABILITY) == Some("1")
             }
         };
         drop(permit);
-        let link = Arc::new(Link { version: release, terminal, sender, closed: stop });
+        let link = Arc::new(Link { version: release, sender, closed: stop });
         if !ws.attach(link.clone()) {
             return;
         }
@@ -323,12 +322,12 @@ pub(super) struct Destination {
 
 impl Destination {
     pub fn code(&self, secret: &str) -> String {
-        format!("op1|{}|{}|{secret}", self.address, self.pins.join(","))
+        format!("op2|{}|{}|{secret}", self.address, self.pins.join(","))
     }
 
     pub fn parse(code: &str) -> Result<(Self, &str)> {
         let mut parts = code.trim().split('|');
-        ensure!(code.len() <= 512 && parts.next() == Some("op1"), "invalid token");
+        ensure!(code.len() <= 512 && parts.next() == Some("op2"), "invalid token");
         let address = parts.next().context("missing Gateway")?.to_owned();
         let pins = parts.next().context("missing pin")?.split(',').map(str::to_string).collect();
         let secret = parts.next().context("missing token")?;

@@ -56,7 +56,7 @@ function sidebarPageFor(pathname: string): SidebarPage {
 function AuthenticatedRoutes({ location, isPending }: { location: RouteLocation; isPending: boolean }) {
   const { gateway } = useAuth()
   const connect = location.pathname === pagePaths.gatewayConnect
-  useEffect(() => (gateway || connect ? undefined : scheduleWorkspacePrefetch()), [gateway, connect])
+  useEffect(() => (connect ? undefined : scheduleWorkspacePrefetch()), [connect])
   if (!gateway && connect) {
     return (
       <Suspense fallback={<PageFallback />}>
@@ -74,17 +74,25 @@ function AuthenticatedRoutes({ location, isPending }: { location: RouteLocation;
     )
   }
 
-  if (!gateway && pathname === pagePaths.terminal) {
-    return (
+  const workspace =
+    pathname === pagePaths.terminal ? (
       <Suspense fallback={<PageFallback />}>
         <TerminalPage />
       </Suspense>
+    ) : (
+      <WorkspacePages location={location} isPending={isPending} />
     )
-  }
+  if (!gateway) return workspace
+  return (
+    <Suspense fallback={<PageFallback />}>
+      <ServerSelection access={gateway}>{workspace}</ServerSelection>
+    </Suspense>
+  )
+}
 
-  const page = gateway ? 'machines' : sidebarPageFor(pathname)
-
-  const workspace = (
+function WorkspacePages({ location, isPending }: { location: RouteLocation; isPending: boolean }) {
+  const page = sidebarPageFor(location.pathname)
+  return (
     <>
       {isPending && <div className="route-progress" role="progressbar" aria-label="Loading page" />}
       <WorkspaceShell page={page} location={location}>
@@ -103,12 +111,6 @@ function AuthenticatedRoutes({ location, isPending }: { location: RouteLocation;
         </Suspense>
       </WorkspaceShell>
     </>
-  )
-  if (!gateway) return workspace
-  return (
-    <Suspense fallback={<PageFallback />}>
-      <ServerSelection access={gateway}>{workspace}</ServerSelection>
-    </Suspense>
   )
 }
 

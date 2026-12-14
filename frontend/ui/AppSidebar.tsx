@@ -58,7 +58,6 @@ export function WorkspaceShell({
   children: ReactNode
 }) {
   const { accountKey, remote } = useWorkspace()
-  const { gateway } = useAuth()
   const [slot, setSlot] = useState<HTMLDivElement | null>(null)
 
   useEffect(() => {
@@ -80,10 +79,7 @@ export function WorkspaceShell({
                 <ArrowLeft size={15} />
                 <span>
                   <strong>Servers · {remote.server.name}</strong>
-                  <small>
-                    {remote.server.terminal ? 'Terminals' : 'Read only'} ·{' '}
-                    {gateway?.notice ? 'Auditing required' : 'Auditing off'}
-                  </small>
+                  <small>{remote.auditRequired ? 'Auditing required' : 'Auditing off'}</small>
                 </span>
               </button>
             )}
@@ -116,7 +112,7 @@ function DeploymentBadge() {
 
 function SidebarFooter({ page }: { page: SidebarPage }) {
   const { mode, user, signOut } = useAuth()
-  const { remote, can } = useWorkspace()
+  const { remote } = useWorkspace()
   const { status, error } = useWorkspaceHistory()
   const showError = useShowError()
   const openDesktop = useDesktopEntry()
@@ -128,36 +124,24 @@ function SidebarFooter({ page }: { page: SidebarPage }) {
   const historyLagging = historyHasHeavyLag(status)
   return (
     <div className="sidebar-footer">
-      {(!remote || can.openChat) && (
-        <nav className="workspace-tools" aria-label="Workspace tools">
-          {can.openChat && (
-            <Link className="sidebar-link" href={pagePaths.chat} aria-current={page === 'chat' ? 'page' : undefined}>
-              <MessagesSquare size={16} /> Chat
-            </Link>
-          )}
-          {!remote && (
-            <>
-              <Link className="sidebar-link" href={pagePaths.logs} aria-current={page === 'logs' ? 'page' : undefined}>
-                <ScrollText size={16} /> Logs and webhooks
-              </Link>
-              <Link
-                className="sidebar-link"
-                href={pagePaths.onboarding}
-                aria-current={page === 'onboarding' ? 'page' : undefined}
-              >
-                <Compass size={16} /> Getting started
-              </Link>
-              <Link
-                className="sidebar-link"
-                href={pagePaths.guide}
-                aria-current={page === 'guide' ? 'page' : undefined}
-              >
-                <BookOpen size={16} /> User guide
-              </Link>
-            </>
-          )}
-        </nav>
-      )}
+      <nav className="workspace-tools" aria-label="Workspace tools">
+        <Link className="sidebar-link" href={pagePaths.chat} aria-current={page === 'chat' ? 'page' : undefined}>
+          <MessagesSquare size={16} /> Chat
+        </Link>
+        <Link className="sidebar-link" href={pagePaths.logs} aria-current={page === 'logs' ? 'page' : undefined}>
+          <ScrollText size={16} /> Logs and webhooks
+        </Link>
+        <Link
+          className="sidebar-link"
+          href={pagePaths.onboarding}
+          aria-current={page === 'onboarding' ? 'page' : undefined}
+        >
+          <Compass size={16} /> Getting started
+        </Link>
+        <Link className="sidebar-link" href={pagePaths.guide} aria-current={page === 'guide' ? 'page' : undefined}>
+          <BookOpen size={16} /> User guide
+        </Link>
+      </nav>
       {!remote && (
         <button
           type="button"
@@ -187,12 +171,10 @@ function SidebarFooter({ page }: { page: SidebarPage }) {
           />
         ) : null}
       </button>
-      {!remote && (
-        <button type="button" className="sidebar-link" onClick={() => setPreferences(true)}>
-          <Settings2 size={16} />
-          Connection preferences
-        </button>
-      )}
+      <button type="button" className="sidebar-link" onClick={() => setPreferences(true)}>
+        <Settings2 size={16} />
+        Connection preferences
+      </button>
       {mode === 'hosted' && user ? (
         <Menu
           label="Account"

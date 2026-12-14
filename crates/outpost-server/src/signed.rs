@@ -1,6 +1,6 @@
 //! Purpose-bound HMAC-SHA256 tokens (`Signer`), terminal `ConnectTokens`, and `FileViews`.
 
-use crate::auth::Owner;
+use crate::auth::{GrantScope, Owner};
 use crate::error::{ServerError, ServerResult};
 use axum::body::Body;
 use axum::http::{header, HeaderValue, StatusCode};
@@ -208,15 +208,24 @@ impl ConnectTokens {
         ))
     }
 
-    pub fn redeem(
+    pub(crate) fn redeem(&self, token: &str, scope: &GrantScope) -> Option<RedeemedConnectToken> {
+        self.redeem_matching(token, |_, grant| scope.permits(&grant.owner))
+    }
+
+    pub(crate) fn activate(&self, token: &str, expected: &TerminalGrant) -> bool {
+        self.redeem_matching(token, |kind, grant| {
+            kind == ConnectTokenKind::Launch && grant == expected
+        })
+        .is_some()
+    }
+
+    fn redeem_matching(
         &self,
         token: &str,
-        expected_grant: Option<&TerminalGrant>,
+        matches: impl FnOnce(ConnectTokenKind, &TerminalGrant) -> bool,
     ) -> Option<RedeemedConnectToken> {
         let (id, kind, expires, grant) = self.verify(token)?;
-        if let Some(expected) = expected_grant
-            && (kind != ConnectTokenKind::Launch || &grant != expected)
-        {
+        if !matches(kind, &grant) {
             return None;
         }
         if kind == ConnectTokenKind::Launch && !self.signer.once(&id, expires) {
@@ -231,7 +240,7 @@ impl ConnectTokens {
 // ------------------------------------------------------------------------------------------------
 
 const VIEW_LIFETIME_MS: i64 = 10 * 60_000;
-const PAGE_SANDBOX: &str =
+pub(crate) const PAGE_SANDBOX: &str =
     "allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -404,15 +413,46 @@ mod tests {
             session_id: "s1".into(),
         };
         let issued = tokens.issue(&grant);
-        let first = tokens.redeem(&issued.token, None).expect("first redeem succeeds");
+        let direct = GrantScope(None);
+        let first = tokens.redeem(&issued.token, &direct).expect("first redeem succeeds");
         assert_eq!(first.kind, ConnectTokenKind::Launch);
         assert_eq!(first.grant, grant);
-        assert!(tokens.redeem(&issued.token, None).is_none(), "single-use launch cannot replay");
+        assert!(tokens.redeem(&issued.token, &direct).is_none(), "single-use launch cannot replay");
 
         let res = tokens.resume(&first.id, &grant);
-        assert!(tokens.redeem(&res, None).is_some());
-        assert!(tokens.redeem(&res, None).is_some(), "resume token is reusable");
-        assert!(tokens.redeem(&res, Some(&grant)).is_none(), "activate requires launch token");
+        assert!(tokens.redeem(&res, &direct).is_some());
+        assert!(tokens.redeem(&res, &direct).is_some(), "resume token is reusable");
+        assert!(!tokens.activate(&res, &grant), "activate requires launch token");
+    }
+
+    #[test]
+    fn launches_and_resumes_cannot_cross_pairings_or_logins() {
+        let tokens = ConnectTokens::new("scope-test");
+        let owner = |server, login| Owner::gateway("local".into(), server, login);
+        let grant = TerminalGrant {
+            owner: owner("work", "alex"),
+            target_id: "t1".into(),
+            session_id: "s1".into(),
+        };
+        let direct = GrantScope(None);
+        let bound = GrantScope(Some(grant.owner.clone()));
+        let launch = tokens.issue(&grant);
+        let resume = tokens.resume(&launch.id, &grant);
+        for token in [&launch.token, &resume] {
+            for scope in [
+                &direct,
+                &GrantScope(Some(owner("home", "alex"))),
+                &GrantScope(Some(owner("work", "other"))),
+            ] {
+                assert!(tokens.redeem(token, scope).is_none());
+            }
+            assert!(tokens.redeem(token, &bound).is_some());
+        }
+        assert!(tokens.redeem(&launch.token, &bound).is_none());
+        assert!(tokens.redeem(&resume, &bound).is_some());
+        let local = tokens.issue(&TerminalGrant { owner: Owner::local(), ..grant });
+        assert!(tokens.redeem(&local.token, &bound).is_none());
+        assert!(tokens.redeem(&local.token, &direct).is_some());
     }
 
     #[test]

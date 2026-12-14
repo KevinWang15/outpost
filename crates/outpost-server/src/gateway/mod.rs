@@ -1,13 +1,13 @@
 //! The Gateway authenticates people. Paired personal servers dial out and
-//! expose workspace reads and explicitly granted terminal access.
+//! serve the same workspace router as direct connections.
 mod admin;
 mod audit;
 pub use audit::read_audit;
 mod pairing;
 pub(crate) use pairing::pairing_routes;
 mod policy;
-mod read;
-mod terminal;
+mod proxy;
+mod socket;
 mod tls;
 mod transport;
 
@@ -16,10 +16,7 @@ mod tests;
 
 use self::{
     audit::{Audit, AuditConfig, Event},
-    policy::{
-        Link, Policy, REVISION_HEADER, SERVER_HEADER, Status, VERSION_HEADER, single, version,
-    },
-    read::Read,
+    policy::{Link, Policy, Status, VERSION_HEADER, single, version},
     transport::{Destination, Listener},
 };
 use crate::{
@@ -29,14 +26,14 @@ use crate::{
     loopback::TrustProxy,
     rate_limit::TransferLimiter,
     routes::auth::{account_routes, normalize_email},
-    routes::{public_router, reads},
+    routes::{CHAT, TERMINAL, public_router, workspace_routes},
     signed::{now_iso, now_ms},
 };
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json, Router,
-    extract::{FromRequestParts, Path as Param, Request, State},
-    http::{HeaderMap, StatusCode, header, request::Parts},
+    extract::{FromRequestParts, Path as Param, State},
+    http::{HeaderMap, StatusCode, request::Parts},
     response::{IntoResponse, Response},
     routing::{any, delete, post},
 };
@@ -49,9 +46,8 @@ use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
 };
-use tokio::{net::TcpListener, time::timeout};
+use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 const ACKNOWLEDGE_PATH: &str = "/api/gateway/servers/{id}/acknowledge";
@@ -172,8 +168,8 @@ struct Service {
     destination: Destination,
     policy: Arc<Policy>,
     audit: Audit,
-    reads: TransferLimiter,
-    terminals: TransferLimiter,
+    requests: TransferLimiter,
+    sockets: TransferLimiter,
     shutdown: CancellationToken,
 }
 
@@ -247,15 +243,15 @@ impl Gateway {
             policy: policy.clone(),
             audit,
             shutdown: shutdown.clone(),
-            terminals: TransferLimiter::new(4, 32, "Too many open remote terminals."),
-            reads: TransferLimiter::new(4, 32, "Too many concurrent workspace requests."),
+            sockets: TransferLimiter::new(12, 128, "Too many open remote connections."),
+            requests: TransferLimiter::new(24, 256, "Too many concurrent workspace requests."),
         });
         let accounts = GatewayAccounts { signup_open: config.signup_open, recovery, policy };
-        let workspace = reads::ROUTES
-            .iter()
-            .fold(Router::new(), |router, route| router.route(route.path, any(workspace_read)));
+        let workspace = workspace_routes().fold(Router::new(), |router, (path, _)| match path {
+            TERMINAL | CHAT => router.route(path, axum::routing::get(socket::upgrade)),
+            _ => router.route(path, any(proxy::forward)),
+        });
         let router = workspace
-            .route(terminal::PATH, axum::routing::get(terminal::upgrade))
             .route("/api/gateway/token", post(token))
             .route("/api/gateway/servers/{id}", delete(remove))
             .route(ACKNOWLEDGE_PATH, post(acknowledge))
@@ -312,8 +308,6 @@ async fn remove(State(s): State<Arc<Service>>, Param(id): Param<String>, owner: 
 #[serde(deny_unknown_fields)]
 struct Acknowledgement {
     revision: String,
-    #[serde(default)]
-    terminal: bool,
 }
 
 async fn acknowledge(
@@ -328,13 +322,13 @@ async fn acknowledge(
     let stale = || error(StatusCode::CONFLICT, "Gateway policy changed. Review access again.");
     let revision = {
         let state = ws.state.lock();
-        if state.revision.to_string() != ack.revision || state.terminal != ack.terminal {
+        if state.revision.to_string() != ack.revision {
             return stale();
         }
         state.revision
     };
     if let Some(notice) = &s.audit.notice {
-        let _permit = match s.reads.acquire(&owner.user_id) {
+        let _permit = match s.requests.acquire(&owner.user_id) {
             Ok(p) => p,
             Err(e) => return e.into_response_for_mode(DeploymentMode::Hosted),
         };
@@ -382,66 +376,8 @@ fn upgrade(component: &str, observed: Option<&Version>, minimum: Option<&Version
     }))).into_response()
 }
 
-async fn workspace_read(State(s): State<Arc<Service>>, owner: Owner, req: Request) -> Response {
-    let (id, revision, link) = match s.admit(
-        &owner,
-        single(req.headers(), SERVER_HEADER),
-        single(req.headers(), VERSION_HEADER),
-        single(req.headers(), REVISION_HEADER),
-    ) {
-        Ok(access) => access,
-        Err(e) => return e,
-    };
-    let _permit = match s.reads.acquire(&owner.user_id) {
-        Ok(p) => p,
-        Err(e) => return e.into_response_for_mode(DeploymentMode::Hosted),
-    };
-    let read = match timeout(Duration::from_secs(10), Read::parse(req)).await {
-        Ok(Ok(read)) => read,
-        Ok(Err(status)) => return error(status, "Unsupported workspace request."),
-        Err(_) => return error(StatusCode::REQUEST_TIMEOUT, "Request timed out."),
-    };
-    let mut event = Event::request(owner, id, revision, read.route.path, read.request.body().len());
-    // Both directions cross the same commit barrier. A pending commit or
-    // dropped request gives no permission to dispatch or release a response.
-    let forward = async {
-        if let Some(rejection) = s.barrier(Some(&link), &event).await {
-            return rejection;
-        }
-        let reply =
-            timeout(Duration::from_secs(45), read.send(&link, &event.owner.login_id, event.id))
-                .await;
-        let response = match reply {
-            Ok(Ok(r)) => {
-                event.bytes = r.bytes.len();
-                event.results = r.results;
-                (r.status, [(header::CONTENT_TYPE, "application/json")], r.bytes).into_response()
-            }
-            Ok(Err(_)) => {
-                event.bytes = 0;
-                error(
-                    StatusCode::BAD_GATEWAY,
-                    "The selected server could not complete this request.",
-                )
-            }
-            Err(_) => {
-                event.bytes = 0;
-                error(StatusCode::GATEWAY_TIMEOUT, "The selected server did not respond in time.")
-            }
-        };
-        event.status = Some(response.status().as_u16());
-        s.barrier(Some(&link), &event).await.unwrap_or(response)
-    };
-    tokio::select! {
-        biased;
-        _ = s.audit.failed.cancelled() => unavailable(),
-        _ = link.closed.cancelled() => offline(),
-        response = forward => response,
-    }
-}
-
 impl Service {
-    // Both HTTP and the first WebSocket message must present the active
+    // HTTP and WebSocket handshakes must present the active
     // policy revision and browser version for this exact account and server.
     #[allow(clippy::result_large_err)]
     fn admit(
@@ -465,7 +401,7 @@ impl Service {
             return Err(upgrade("web", web.as_ref(), minimum));
         }
         // Another tab may have acknowledged a newer notice. A stale tab must
-        // refresh its own view of the policy before sending any more reads.
+        // refresh its own view of the policy before sending any more operations.
         let state = ws.state.lock();
         if revision != Some(state.revision.to_string().as_str()) {
             return Err(error(

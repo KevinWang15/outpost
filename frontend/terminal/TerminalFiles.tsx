@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { TerminalSocket } from '../../shared/terminal/socket'
-import { api } from '../api'
+import { useWorkspace } from '../workspace/useWorkspace'
 import { Files, RefreshCw, X } from 'lucide-react'
 import { FileThumbnail } from '../files/FileThumbnail'
 import { FileViewer } from '../files/FileViewer'
@@ -22,6 +22,7 @@ export default function TerminalFiles({
   revision: number
   restoreFocus(): void
 }) {
+  const { api, client } = useWorkspace()
   const filesPath = `/targets/${encodeURIComponent(targetId)}/sessions/${encodeURIComponent(sessionId)}/files`
   const access = useMemo(
     () =>
@@ -29,10 +30,11 @@ export default function TerminalFiles({
         readFile: connection.readFile,
         listFiles: connection.listFiles,
         removeFile: connection.removeFile,
-        downloadUrl: file => `/api${filesPath}/${file.id}`,
-        viewFile: file => api<{ url: string }>(`${filesPath}/${file.id}/view`, 'POST', {}).then(view => view.url),
+        downloadUrl: file => client.url(`/api${filesPath}/${file.id}`),
+        viewFile: file =>
+          api<{ url: string }>(`${filesPath}/${file.id}/view`, 'POST', {}).then(view => client.url(view.url)),
       }),
-    [connection, filesPath],
+    [api, client, connection, filesPath],
   )
   const state = useSessionFiles(access, connected, revision, true)
   const { files, error } = state

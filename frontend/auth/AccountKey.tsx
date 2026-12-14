@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { KeyRound, RefreshCw } from 'lucide-react'
 import type { AccountSshKey } from '../../shared/auth'
-import { api } from '../api'
+import { useWorkspace } from '../workspace/useWorkspace'
 import { CopyField } from '../ui/CopyField'
 
 /** The account's public key, to authorize on each server (hosted mode). */
 export default function AccountKey() {
+  const { api } = useWorkspace()
   const [key, setKey] = useState<AccountSshKey | null>(null)
   const [error, setError] = useState(''),
     [attempt, setAttempt] = useState(0)
@@ -15,7 +16,7 @@ export default function AccountKey() {
       if (!controller.signal.aborted) setError(problem.message)
     })
     return () => controller.abort()
-  }, [attempt])
+  }, [api, attempt])
   return (
     <section className="account-key" aria-label="Your Outpost SSH key">
       <h3>

@@ -5,8 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Check } from 'lucide-react'
 import type { Target } from '../../shared/model'
 import { pagePaths } from '../../shared/pages'
-import { api } from '../api'
-import { useAuth } from '../auth/useAuth'
+import { useWorkspace } from '../workspace/useWorkspace'
 import { navigate, useLocation } from '../router'
 import { SidebarBody } from '../ui/AppSidebar'
 import { Link } from '../ui/Link'
@@ -27,8 +26,7 @@ function stepIndexFromSearch(search: string): number {
 
 /** The account's machines, so steps can describe what is already set up. Null until known. */
 function useMachines(): Target[] | null {
-  const { user } = useAuth()
-  const accountKey = user?.id ?? 'local'
+  const { api, accountKey } = useWorkspace()
   const [machines, setMachines] = useState(() => getCachedTargets(accountKey))
   useEffect(() => {
     const controller = new AbortController()
@@ -41,7 +39,7 @@ function useMachines(): Target[] | null {
       () => {},
     )
     return () => controller.abort()
-  }, [accountKey])
+  }, [api, accountKey])
   return machines
 }
 

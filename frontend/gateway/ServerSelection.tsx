@@ -1,8 +1,8 @@
-import { useEffect, useState, useTransition, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, useTransition, type ReactNode } from 'react'
 import { ArrowLeft, Monitor, Plus, ShieldCheck, Trash2 } from 'lucide-react'
 import type { GatewayAccess, GatewayServer } from '../../shared/auth'
 import { pagePaths } from '../../shared/pages'
-import { api, ApiError } from '../api'
+import { api, ApiError, createClient } from '../api'
 import { useAuth } from '../auth/useAuth'
 import { replaceUrl } from '../router'
 import { CopyField } from '../ui/CopyField'
@@ -125,10 +125,22 @@ export default function ServerSelection({ access, children }: { access: GatewayA
   const { refresh } = useAuth()
   const [busy, run] = useTransition()
   const showError = useShowError()
-  const [id, setId] = useState('')
+  // Each tab (including a new terminal window) owns its selection. Always
+  // obtain the current revision and acknowledgement from the signed-in session.
+  const selection = 'outpost.gateway.server'
+  const [id, setId] = useState(() => sessionStorage.getItem(selection) ?? '')
   const server = access.servers.find(s => s.id === id)
+  const revision = server?.revision
+  const client = useMemo(() => {
+    if (!revision) return
+    return createClient({ id, revision, onStale: () => void refresh(false).catch(() => {}) })
+  }, [id, revision, refresh])
   function select(next: string) {
-    replaceUrl(pagePaths.workspace)
+    if (next) sessionStorage.setItem(selection, next)
+    else {
+      sessionStorage.removeItem(selection)
+      replaceUrl(pagePaths.workspace)
+    }
     setId(next)
   }
   function acknowledge(selected: GatewayServer) {
@@ -136,7 +148,6 @@ export default function ServerSelection({ access, children }: { access: GatewayA
       try {
         await api('/gateway/servers/' + selected.id + '/acknowledge', 'POST', {
           revision: selected.revision,
-          ...(selected.terminal && { terminal: true }),
         })
         await refresh()
       } catch (error) {
@@ -146,9 +157,12 @@ export default function ServerSelection({ access, children }: { access: GatewayA
     })
   }
   useEffect(() => clearWorkspaceCache, [id, server?.revision, server?.acknowledged])
-  if (server?.acknowledged) {
+  if (server?.acknowledged && client) {
     return (
-      <RemoteWorkspace.Provider key={server.id + server.revision} value={{ server, switchServer: () => select('') }}>
+      <RemoteWorkspace.Provider
+        key={server.id + server.revision}
+        value={{ server, client, auditRequired: access.notice !== null, switchServer: () => select('') }}
+      >
         {children}
       </RemoteWorkspace.Provider>
     )
@@ -160,10 +174,9 @@ export default function ServerSelection({ access, children }: { access: GatewayA
           <ShieldCheck size={28} />
           <h1>Remote access</h1>
           <p>
-            View machines, sessions and history on <strong>{server.name}</strong> through{' '}
-            <strong>{window.location.host}</strong>.
+            Open the full workspace on <strong>{server.name}</strong> through <strong>{window.location.host}</strong>.
           </p>
-          <Notice notice={access.notice} terminal={server.terminal} />
+          <Notice notice={access.notice} />
           <p>You can sign out and keep using your Outpost server directly.</p>
           <div className="page-actions">
             <button className="button" onClick={() => select('')} disabled={busy}>

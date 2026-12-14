@@ -135,6 +135,9 @@
     border-radius: 50%;
     background: var(--term-faint);
   }
+  &.recording svg {
+    color: #fbbf24;
+  }
   &.connected i {
     background: #4ade80;
   }

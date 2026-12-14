@@ -2,14 +2,15 @@
 
 use crate::activity_bus::{kind_str, parse_kind, parse_level, ActivityFilter, LogInput};
 use crate::app::{respond, AppState};
+use crate::auth::Owner;
 use crate::error::{ServerError, ServerResult};
 use crate::signed::now_iso;
+use axum::Json;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
-use axum::{Json, Router};
 use futures_util::stream::Stream;
 use outpost_protocol::logs::{LogDetailValue, LogEvent, LogKind, LogLevel, WebhookInput};
 use outpost_protocol::validate::is_uuid_lower;
@@ -20,17 +21,15 @@ use std::time::Duration;
 use tokio_stream::wrappers::ReceiverStream;
 use uuid::Uuid;
 
-pub fn router() -> Router<AppState> {
-    Router::new()
-        .route("/api/logs/events", get(query_log_events))
-        .route("/api/logs/stream", get(stream_log_events))
-        .route("/api/logs/kinds", get(list_log_kinds))
-        .route("/api/webhooks", get(list_webhooks).post(create_webhook))
-        .route(
-            "/api/webhooks/{webhook_id}",
-            put(update_webhook).delete(delete_webhook),
-        )
-        .route("/api/webhooks/{webhook_id}/test", post(test_webhook))
+pub(super) fn routes() -> super::Routes {
+    vec![
+        ("/api/logs/events", get(query_log_events)),
+        ("/api/logs/stream", get(stream_log_events)),
+        ("/api/logs/kinds", get(list_log_kinds)),
+        ("/api/webhooks", get(list_webhooks).post(create_webhook)),
+        ("/api/webhooks/{webhook_id}", put(update_webhook).delete(delete_webhook)),
+        ("/api/webhooks/{webhook_id}/test", post(test_webhook)),
+    ]
 }
 
 fn parse_filter(raw_query: Option<&str>) -> ActivityFilter {
@@ -99,11 +98,10 @@ fn parse_filter(raw_query: Option<&str>) -> ActivityFilter {
 
 async fn query_log_events(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     RawQuery(raw_query): RawQuery,
 ) -> Response {
     let res: ServerResult<Response> = async {
-        let owner = state.deployment.owner_from_headers(&headers).await?;
         let filter = parse_filter(raw_query.as_deref());
         let page = state.activity.query(&owner.user_id, filter).await?;
         Ok(Json(page).into_response())
@@ -114,13 +112,9 @@ async fn query_log_events(
 
 async fn stream_log_events(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     RawQuery(raw_query): RawQuery,
 ) -> Response {
-    let owner = match state.deployment.owner_from_headers(&headers).await {
-        Ok(o) => o,
-        Err(e) => return e.into_response_for_mode(state.deployment.mode()),
-    };
     let filter = parse_filter(raw_query.as_deref());
     let mut rx = state.activity.subscribe(&owner.user_id);
     let shutdown = state.shutdown.clone();
@@ -130,6 +124,7 @@ async fn stream_log_events(
         loop {
             tokio::select! {
                 _ = shutdown.cancelled() => break,
+                _ = tx.closed() => break,
                 item = rx.recv() => match item {
                     Ok(ev) if filter.matches_event(&ev) => {
                         let id = ev
@@ -161,9 +156,8 @@ async fn stream_log_events(
         .into_response()
 }
 
-async fn list_log_kinds(State(state): State<AppState>, headers: HeaderMap) -> Response {
+async fn list_log_kinds(State(state): State<AppState>, _owner: Owner) -> Response {
     let res: ServerResult<Response> = async {
-        let _owner = state.deployment.owner_from_headers(&headers).await?;
         let kinds: Vec<_> = LogKind::ALL
             .iter()
             .map(|&k| json!({ "id": kind_str(k), "label": k.label() }))
@@ -181,9 +175,8 @@ fn require_webhook_id(id: &str) -> ServerResult<&str> {
     Ok(id)
 }
 
-async fn list_webhooks(State(state): State<AppState>, headers: HeaderMap) -> Response {
+async fn list_webhooks(State(state): State<AppState>, owner: Owner) -> Response {
     let res: ServerResult<Response> = async {
-        let owner = state.deployment.owner_from_headers(&headers).await?;
         let list = state.webhooks.list(&owner).await?;
         Ok(Json(list).into_response())
     }
@@ -193,11 +186,10 @@ async fn list_webhooks(State(state): State<AppState>, headers: HeaderMap) -> Res
 
 async fn create_webhook(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Json(input): Json<WebhookInput>,
 ) -> Response {
     let res: ServerResult<Response> = async {
-        let owner = state.deployment.owner_from_headers(&headers).await?;
         let webhook = state.webhooks.create(&owner, input).await?;
         state.activity.record(
             &owner,
@@ -216,12 +208,11 @@ async fn create_webhook(
 
 async fn update_webhook(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path(webhook_id): Path<String>,
     Json(input): Json<WebhookInput>,
 ) -> Response {
     let res: ServerResult<Response> = async {
-        let owner = state.deployment.owner_from_headers(&headers).await?;
         require_webhook_id(&webhook_id)?;
         let webhook = state.webhooks.update(&owner, &webhook_id, input).await?;
         let verb = if webhook.enabled {
@@ -246,11 +237,10 @@ async fn update_webhook(
 
 async fn delete_webhook(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path(webhook_id): Path<String>,
 ) -> Response {
     let res: ServerResult<Response> = async {
-        let owner = state.deployment.owner_from_headers(&headers).await?;
         require_webhook_id(&webhook_id)?;
         state.webhooks.remove(&owner, &webhook_id).await?;
         Ok(StatusCode::NO_CONTENT.into_response())
@@ -261,11 +251,10 @@ async fn delete_webhook(
 
 async fn test_webhook(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    owner: Owner,
     Path(webhook_id): Path<String>,
 ) -> Response {
     let res: ServerResult<Response> = async {
-        let owner = state.deployment.owner_from_headers(&headers).await?;
         require_webhook_id(&webhook_id)?;
         let event = LogEvent {
             seq: None,

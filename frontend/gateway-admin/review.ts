@@ -1,4 +1,4 @@
-import { remoteScreen } from '../terminal/remoteScreen'
+import { replayScreen } from './replayScreen'
 import type { ScreenUpdate } from '../../shared/terminal/rendering'
 import './review.css'
 
@@ -178,7 +178,7 @@ export async function openReview(signal: AbortSignal, read: Read) {
     lastTime = 0,
     ready = false
   let pending: Frame[] = []
-  let screen: ReturnType<typeof remoteScreen> | undefined
+  let screen: ReturnType<typeof replayScreen> | undefined
   let rendered: (() => void) | undefined
 
   function paused() {
@@ -217,7 +217,7 @@ export async function openReview(signal: AbortSignal, read: Read) {
   function reset() {
     screen?.dispose()
     host.replaceChildren()
-    screen = remoteScreen(host, false, error)
+    screen = replayScreen(host, error)
     seq = lastTime = 0
     pending = []
     ready = false

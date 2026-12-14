@@ -47,31 +47,3 @@
   border-radius: var(--radius);
   background: var(--surface-muted);
 }
-
-.gateway-terminal-opt {
-  display: flex;
-  align-items: start;
-  gap: 10px;
-  cursor: pointer;
-  small {
-    color: var(--muted);
-    font-size: 13px;
-  }
-}
-
-dialog.gateway-terminal {
-  width: min(1240px, 98vw);
-  max-width: 98vw;
-  .dialog-body {
-    background: #0f172a;
-    padding: 12px;
-    overflow: auto;
-  }
-  .dialog-footer {
-    justify-content: space-between;
-    flex-wrap: wrap;
-  }
-  .gateway-screen {
-    width: max-content;
-  }
-}

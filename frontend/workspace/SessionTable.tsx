@@ -16,7 +16,6 @@ export default function SessionTable({
   error,
   refreshing,
   onRefresh,
-  remoteTerminal,
   controls,
 }: {
   sessions: Session[] | null
@@ -24,8 +23,7 @@ export default function SessionTable({
   error: string
   refreshing: boolean
   onRefresh: () => void
-  remoteTerminal?: (session: Session) => void
-  controls?: {
+  controls: {
     canCreate: boolean
     checking: string[]
     onCreate: () => void
@@ -92,25 +90,23 @@ export default function SessionTable({
           <SquareTerminal size={28} strokeWidth={1.5} />
           <h3>No sessions yet</h3>
           <p>A session runs a coding tool on this machine and keeps running when you disconnect.</p>
-          {controls && (
-            <button className="button primary" disabled={!controls.canCreate} onClick={controls.onCreate}>
-              <Plus size={15} />
-              New session
-            </button>
-          )}
+          <button className="button primary" disabled={!controls.canCreate} onClick={controls.onCreate}>
+            <Plus size={15} />
+            New session
+          </button>
         </div>
       ) : (
-        <div className={controls ? 'table' : 'table read-only'} role="table" aria-label="Sessions">
+        <div className="table" role="table" aria-label="Sessions">
           <div className="table-row table-head" role="row">
             <span role="columnheader">Session</span>
             <span role="columnheader">Activity</span>
             <span role="columnheader">Agent interface</span>
             <span role="columnheader">Last activity</span>
-            {controls && <span role="columnheader" />}
+            <span role="columnheader" />
           </div>
           {visible.map(session => {
-            const main = controls?.primary(session)
-            const actions = controls?.actionsFor(session)
+            const main = controls.primary(session)
+            const actions = controls.actionsFor(session)
             const pending = session.runningRevision !== null && session.runningRevision !== session.config.revision
             const activeConv = session.conversation
               ? session.conversations.find(c => c.id === session.conversation && c.tool === session.tool)
@@ -136,16 +132,10 @@ export default function SessionTable({
                         <span>{providerLabel}</span>
                       </span>
                     )}
-                    {remoteTerminal && session.driver === 'terminal' && (
-                      <button className="button small" onClick={() => remoteTerminal(session)}>
-                        <SquareTerminal size={14} />
-                        Open terminal
-                      </button>
-                    )}
-                    {actions && <PendingPromptsBadge count={session.pendingPrompts ?? 0} onClick={actions.todo} />}
+                    <PendingPromptsBadge count={session.pendingPrompts ?? 0} onClick={actions.todo} />
                   </div>
                   <code title={session.rootDir}>{session.rootDir}</code>
-                  {pending && controls && (
+                  {pending && (
                     <span className="session-pending">
                       Changes apply at the next start
                       <button className="button small" onClick={() => controls.onRestart(session)}>
@@ -153,7 +143,7 @@ export default function SessionTable({
                       </button>
                     </span>
                   )}
-                  {moved && controls && (
+                  {moved && (
                     <span className="session-pending">
                       Its conversation continues in {moved.name}
                       <button className="button small" onClick={() => controls.onConversations(session)}>
@@ -165,8 +155,8 @@ export default function SessionTable({
                 <span role="cell">
                   <ActivityBadge
                     session={session}
-                    checking={controls?.checking.includes(session.id) ?? false}
-                    onCheck={controls?.onCheck}
+                    checking={controls.checking.includes(session.id)}
+                    onCheck={controls.onCheck}
                   />
                 </span>
                 <span role="cell" className={`status ${session.driver ?? ''} ${session.status}`}>
@@ -183,21 +173,19 @@ export default function SessionTable({
                 >
                   {relativeTime(sessionLastActivityAt(session))}
                 </span>
-                {main && actions && (
-                  <div className="row-actions" role="cell">
-                    {main.kind === 'chat' ? (
-                      <Link className="button small" href={main.href}>
-                        <MessagesSquare size={14} />
-                        Open in chat
-                      </Link>
-                    ) : (
-                      <button className="button primary small" onClick={main.connect}>
-                        Connect
-                      </button>
-                    )}
-                    <SessionMenu session={session} label={`More actions for ${session.name}`} actions={actions} />
-                  </div>
-                )}
+                <div className="row-actions" role="cell">
+                  {main.kind === 'chat' ? (
+                    <Link className="button small" href={main.href}>
+                      <MessagesSquare size={14} />
+                      Open in chat
+                    </Link>
+                  ) : (
+                    <button className="button primary small" onClick={main.connect}>
+                      Connect
+                    </button>
+                  )}
+                  <SessionMenu session={session} label={`More actions for ${session.name}`} actions={actions} />
+                </div>
               </div>
             )
           })}

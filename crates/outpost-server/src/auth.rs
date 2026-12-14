@@ -55,8 +55,29 @@ impl Owner {
         Self { user_id: "local".into(), login_id: "local".into() }
     }
 
+    pub(crate) fn gateway(user_id: String, server: &str, login: &str) -> Self {
+        Self { user_id, login_id: format!("gateway:{server}:{login}") }
+    }
+
+    fn via_gateway(&self) -> bool {
+        self.login_id.starts_with("gateway:")
+    }
+
     pub fn background(user_id: impl Into<String>) -> Self {
         Self { user_id: user_id.into(), login_id: "background".into() }
+    }
+}
+
+// Signed grants are valid only on the leg that issued them, including the
+// exact pairing and Gateway login. Direct clients keep their existing grants.
+pub(crate) struct GrantScope(pub(crate) Option<Owner>);
+
+impl GrantScope {
+    pub(crate) fn permits(&self, owner: &Owner) -> bool {
+        match &self.0 {
+            Some(bound) => owner == bound,
+            None => !owner.via_gateway(),
+        }
     }
 }
 
@@ -823,7 +844,7 @@ impl Deployment {
         match &self.kind {
             DeploymentKind::Local(_) => true,
             DeploymentKind::Hosted(_) => {
-                if owner.login_id == "background" {
+                if owner.login_id == "background" || owner.via_gateway() {
                     return self.account(&owner.user_id).is_some();
                 }
                 self.db.web_session_active_sync(&owner.user_id, &owner.login_id)

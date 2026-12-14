@@ -2,6 +2,7 @@ import type { ImagePasteMode } from '../../shared/terminalFiles'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Bell,
+  CircleDot,
   BellOff,
   BellRing,
   ImagePlus,
@@ -21,7 +22,7 @@ import { type CloseReason, type DeliveryWaitReason } from '../../shared/protocol
 import { imageMediaTypes } from '../../shared/images'
 import { harnessLabel, type HarnessId } from '../../shared/harnesses'
 import { countPendingPrompts, type SessionTodo } from '../../shared/model'
-import { api } from '../api'
+import { useWorkspace } from '../workspace/useWorkspace'
 import { ToolIcon } from '../ui/ToolIcon'
 import { openBrowserTab } from './browser'
 import { screenText } from './clipboard'
@@ -73,6 +74,7 @@ function savedToolbar() {
 }
 
 export default function TerminalView({ token, session: shown, title, onClose }: Props) {
+  const { api, client, remote } = useWorkspace()
   const container = useRef<HTMLDivElement>(null)
   useTerminalViewport(container)
   const surface = useRef<HTMLDivElement>(null),
@@ -147,7 +149,7 @@ export default function TerminalView({ token, session: shown, title, onClose }: 
       () => {},
     )
     return () => controller.abort()
-  }, [shown.targetId, shown.sessionId])
+  }, [api, shown.targetId, shown.sessionId])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -214,6 +216,7 @@ export default function TerminalView({ token, session: shown, title, onClose }: 
     let current: TerminalSession
     try {
       current = new TerminalSession({
+        client,
         surface: surface.current!,
         container: container.current!,
         title,
@@ -257,7 +260,7 @@ export default function TerminalView({ token, session: shown, title, onClose }: 
       session.current = null
       current.dispose()
     }
-  }, [token, title, mountAttempt, notify, showError, focusRecovery, attachSearch, bufferChanged])
+  }, [client, token, title, mountAttempt, notify, showError, focusRecovery, attachSearch, bufferChanged])
 
   const send = async (text: string) => {
     if (!session.current) throw new Error('The terminal is not available. Your draft is kept.')
@@ -290,6 +293,16 @@ export default function TerminalView({ token, session: shown, title, onClose }: 
             </span>
           )}
           <strong>{name}</strong>
+          {remote?.auditRequired && (
+            <span
+              className="terminal-state recording"
+              title="Gateway recording required"
+              aria-label="Gateway recording required"
+            >
+              <CircleDot size={13} aria-hidden />
+              <span className="terminal-state-label">Recording required</span>
+            </span>
+          )}
           <PendingPromptsBadge
             count={pendingPrompts}
             shortcut={todoShortcut.keys}

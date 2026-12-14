@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, Filter, LoaderCircle, Pause, Radio } from 'lucide-react'
 import type { LogEvent } from '../types/generated/LogEvent'
 import type { LogPage } from '../types/generated/LogPage'
-import { api } from '../api'
+import { useWorkspace } from '../workspace/useWorkspace'
 import LogFiltersBar from './LogFiltersBar'
 import { fieldPairs, filterParams, groupFields, navigateToFilters, readFilters } from './filters'
 
@@ -45,6 +45,7 @@ function eventFields(event: LogEvent): [string, string][] {
 }
 
 export default function ActivityLog({ search }: { search: string }) {
+  const { api, client } = useWorkspace()
   const filters = useMemo(() => readFilters(search), [search])
   const queryString = useMemo(() => filterParams(filters).toString(), [filters])
 
@@ -79,13 +80,13 @@ export default function ActivityLog({ search }: { search: string }) {
       },
     )
     return () => controller.abort()
-  }, [queryString])
+  }, [api, queryString])
 
   // Subscribe to live filtered SSE stream while following is enabled.
   useEffect(() => {
     if (!following) return
     const streamUrl = queryString ? `/api/logs/stream?${queryString}` : '/api/logs/stream'
-    const source = new EventSource(streamUrl)
+    const source = new EventSource(client.url(streamUrl))
     const onLog = (ev: MessageEvent) => {
       try {
         const parsed = JSON.parse(ev.data) as LogEvent
@@ -103,7 +104,7 @@ export default function ActivityLog({ search }: { search: string }) {
       source.removeEventListener('log', onLog)
       source.close()
     }
-  }, [following, queryString])
+  }, [client, following, queryString])
 
   const loadOlder = useCallback(async () => {
     const oldest = events.at(-1)?.seq
@@ -125,7 +126,7 @@ export default function ActivityLog({ search }: { search: string }) {
     } finally {
       setLoadingMore(false)
     }
-  }, [events, loadingMore, queryString])
+  }, [api, events, loadingMore, queryString])
 
   const addFieldFilter = useCallback(
     (key: string, value: string) => {

@@ -3,7 +3,7 @@ import { outpostVersion } from '../../shared/outpostRelease'
 import { terminalConnectionPolicy } from '../../shared/protocol'
 
 const user = { id: 'demo', name: 'Alex', email: 'test@example.org' }
-const target = { id: '13d1ef49-7424-4576-a04f-b1cf4c17a29b', name: 'Build machine', kind: 'outbound' }
+const target = { id: '13d1ef49-7424-4576-a04f-b1cf4c17a29b', name: 'Build machine', kind: 'local' }
 const status = { machines: [], coverage: { searchableChunks: 0, embeddedChunks: 0, pendingChunks: 0 } }
 function sessions(name: string) {
   return {
@@ -24,10 +24,16 @@ function sessions(name: string) {
   }
 }
 
+function machineData(path: string) {
+  const base = '/api/targets/' + target.id
+  if (path === base + '/proxies' || path === base + '/providers') return []
+  if (path === base + '/installations') return { installations: [] }
+  if (path === base + '/software') return { software: [], warnings: [] }
+  return null
+}
+
 for (const audited of [true, false]) {
-  test(`Gateway reviews access before opening the read-only workspace with auditing ${audited ? 'required' : 'off'}`, async ({
-    page,
-  }) => {
+  test(`Gateway exposes the standard workspace with auditing ${audited ? 'required' : 'off'}`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 800 })
     const server = { id: 'lab', name: 'Work PC', revision: 'current', acknowledged: false, online: true }
     const access = {
@@ -45,11 +51,12 @@ for (const audited of [true, false]) {
         expect(request.headers()['x-outpost-server']).toBe(server.id)
         expect(request.headers()['x-outpost-revision']).toBe(server.revision)
         expect(request.headers()['x-outpost-version']).toBe(outpostVersion)
-        expect(request.method()).toBe('GET')
+        expect(request.method()).toBe(path === '/api/history/refresh' ? 'POST' : 'GET')
       } else {
         expect(request.headers()['x-outpost-server']).toBeUndefined()
         expect(request.headers()['x-outpost-revision']).toBeUndefined()
       }
+      if (machineData(path)) return route.fulfill({ json: machineData(path) })
       switch (path) {
         case '/api/auth/session':
           return route.fulfill({
@@ -63,6 +70,7 @@ for (const audited of [true, false]) {
           return route.fulfill({ json: [target] })
         case '/api/targets/' + target.id + '/sessions':
           return route.fulfill({ json: sessions('Release review') })
+        case '/api/history/refresh':
         case '/api/history/status':
           return route.fulfill({ json: status })
         default:
@@ -70,7 +78,7 @@ for (const audited of [true, false]) {
           return route.fulfill({ status: 404 })
       }
     })
-    await page.goto('/chat?add=1')
+    await page.goto('/')
     await page.getByRole('button', { name: 'Open', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Remote access' })).toBeVisible()
     await expect(page.getByText(audited ? 'Auditing required' : 'Auditing off', { exact: true })).toBeVisible()
@@ -81,18 +89,20 @@ for (const audited of [true, false]) {
     await expect(page.getByRole('navigation', { name: 'Machines' })).toContainText('Build machine')
     const table = page.getByRole('table', { name: 'Sessions' })
     await expect(table).toContainText('Release review')
-    await expect(table.getByRole('button')).toHaveCount(0)
-    await expect(page.getByRole('link', { name: 'Chat' })).toHaveCount(0)
-    await expect(page.getByRole('button', { name: /New session|Add a machine|Connection preferences/ })).toHaveCount(0)
+    expect(new URL(page.url()).searchParams.get('target')).toEqual(target.id)
+    await expect(table.getByRole('button', { name: 'Connect' })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Chat' })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Logs and webhooks' })).toBeVisible()
+    await expect(page.getByRole('button', { name: /New session|Add a machine|Connection preferences/ })).toHaveCount(3)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
     const back = page.getByRole('button', { name: /Servers/ })
     await expect(back).toContainText(audited ? 'Auditing required' : 'Auditing off')
     await page.getByRole('button', { name: 'History search' }).click()
     const dialog = page.getByRole('dialog', { name: 'History search' })
     await expect(dialog.getByRole('searchbox')).toBeVisible()
-    await dialog.getByRole('button', { name: 'Index status', exact: true }).click()
+    await dialog.getByRole('button', { name: 'Index & settings', exact: true }).click()
     await expect(dialog.getByRole('button', { name: 'Download settings' })).toHaveCount(0)
-    await dialog.getByRole('button', { name: 'Reload index status' }).click()
+    await dialog.getByRole('button', { name: 'Refresh history index' }).click()
     await dialog.getByRole('button', { name: 'Close dialog' }).click()
     await page.getByRole('button', { name: 'Account' }).click()
     await page.getByText('Account settings', { exact: true }).click()
@@ -136,6 +146,7 @@ test('a stale workspace stops, refreshes the audit notice and never replays a se
     if (path === '/api/history/status') {
       return route.fulfill({ json: { ...status, embeddingError: 'Check indexing on your Outpost server.' } })
     }
+    if (machineData(path)) return route.fulfill({ json: machineData(path) })
     expect(path).toBe('/api/targets/' + target.id + '/sessions')
     return route.fulfill({ json: sessions(revision + ' session') })
   })
@@ -143,8 +154,7 @@ test('a stale workspace stops, refreshes the audit notice and never replays a se
   await page.getByRole('button', { name: 'Open', exact: true }).click()
   await expect(page.getByRole('table')).toContainText('old session')
   await expect(page.getByText('Auditing off', { exact: false })).toBeVisible()
-  await expect(page.getByText('Semantic search is unavailable.', { exact: false })).toBeVisible()
-  await expect(page.getByRole('button', { name: /Retry download|Use mirror|Download settings/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Retry download' })).toBeVisible()
   const history = page.getByRole('complementary').getByRole('button', { name: 'History search' })
   await history.click()
   await page.getByRole('searchbox').fill('old private query')
@@ -212,6 +222,7 @@ test('switching servers clears the workspace even when machine and session IDs m
         },
       })
     }
+    if (machineData(path)) return route.fulfill({ json: machineData(path) })
     expect(path).toBe('/api/targets/' + target.id + '/sessions')
     if (id === 'West') await paused
     return route.fulfill({ json: sessions(id + ' session') })
@@ -227,7 +238,7 @@ test('switching servers clears the workspace even when machine and session IDs m
   await page.getByRole('searchbox').fill('构建')
   await page.getByRole('searchbox').press('Enter')
   await expect(page.getByText('East result')).toBeVisible()
-  await expect(page.getByRole('link', { name: /Open in Chat/i })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: /Open in Chat/i })).toBeVisible()
   await page.getByRole('button', { name: 'Close dialog' }).click()
   await page.getByRole('button', { name: /Servers/ }).click()
   await page.getByRole('button', { name: 'Open', exact: true }).last().click()
@@ -330,6 +341,10 @@ test('hosted pairing returns to the chosen workspace after sign-in and identifie
   await expect(review).toContainText(user.email)
   await expect(review).toContainText('remote@example.org')
   await expect(review).toContainText('gateway.example.org')
+  await expect(review).toContainText('full workspace access')
+  await expect(review).toContainText('Auditing off')
+  await expect(review).not.toContainText('records the restored screen')
+  await expect(review.getByRole('checkbox')).toHaveCount(0)
   await expect(review).not.toContainText(/local server|all indexed conversations on this server/i)
 })
 
@@ -351,9 +366,11 @@ test('local pairing requires explicit review and can be cancelled or disconnecte
       return route.fulfill({ json: info })
     }
     if (req.method() === 'GET')
-      return route.fulfill({ json: active ? { state: 'connected', name, ...info } : { state: 'disconnected' } })
+      return route.fulfill({
+        json: active ? { state: 'connected', name, ...info } : { state: 'disconnected' },
+      })
     if (req.method() === 'POST') {
-      expect(req.postDataJSON()).toEqual({ reviewId: info.reviewId, name })
+      expect(req.postDataJSON()).toEqual({ reviewId: info.reviewId, name, workspace: true })
       active = true
     } else {
       expect(req.method()).toBe('DELETE')
@@ -369,13 +386,10 @@ test('local pairing requires explicit review and can be cancelled or disconnecte
     await expect(page.getByText(info.notice)).toBeVisible()
     await expect(page.getByText(info.email, { exact: true })).toBeVisible()
     expect(active).toBe(false)
-    const terminals = page.getByLabel('Allow remote terminal access')
-    await expect(terminals).not.toBeChecked()
-    if (cancel) {
-      await terminals.check()
-      await expect(page.getByText(/including any visible secrets/)).toBeVisible()
-      await page.getByRole('button', { name: 'Cancel' }).click()
-    }
+    await expect(page.getByRole('checkbox')).toHaveCount(0)
+    await expect(page.getByText('full workspace access')).toBeVisible()
+    await expect(page.getByText(/including any visible secrets/)).toBeVisible()
+    if (cancel) await page.getByRole('button', { name: 'Cancel' }).click()
   }
   await page.getByLabel('Server name').fill(name)
   await page.getByRole('button', { name: 'Connect server' }).click()
@@ -387,46 +401,46 @@ test('local pairing requires explicit review and can be cancelled or disconnecte
 
 test('a Gateway terminal recovers without replaying input and stops on a recording failure', async ({ page }) => {
   await page.clock.install()
-  const server = { id: 'lab', name: 'Work PC', revision: 'current', acknowledged: true, online: true, terminal: true }
+  const server = { id: 'lab', name: 'Work PC', revision: 'current', acknowledged: true, online: true }
   const gateway = { servers: [server], notice: 'IT records remote access.', signupOpen: false, recovery: false }
   await page.route('**/api/**', route => {
-    const path = new URL(route.request().url()).pathname
+    const req = route.request()
+    const path = new URL(req.url()).pathname
     if (path === '/api/auth/session') return route.fulfill({ json: { mode: 'hosted', user, gateway } })
-    if (path === '/api/targets') return route.fulfill({ json: [target] })
-    if (path === '/api/history/status') return route.fulfill({ json: status })
-    expect(path).toBe('/api/targets/' + target.id + '/sessions')
-    const list = sessions('Release review')
-    list.sessions.push({ ...list.sessions[0], id: 'other', name: 'Chat session', driver: 'chat' })
-    return route.fulfill({ json: list })
+    expect(req.headers()['x-outpost-server']).toBe('lab')
+    if (path.endsWith('/todo')) return route.fulfill({ json: { scratchpad: '', prompts: [] } })
+    expect(path).toBe('/api/targets/' + target.id + '/sessions/same-id/connect')
+    return route.fulfill({ json: { token: 'launch' } })
   })
   const input: Buffer[] = []
   let opens = 0
-  await page.routeWebSocket('**/api/gateway/terminal', socket => {
-    let opened = false
+  await page.routeWebSocket('**/api/terminal?*', socket => {
+    const query = new URL(socket.url()).searchParams
+    expect(query.get('_outpost')).toBe('lab.current.' + outpostVersion)
+    expect(query.get('token')).toBe(opens ? 'resume' : 'launch')
+    expect(query.get('start')).toBe(opens ? '0' : '1')
+    opens++
+    socket.send(
+      JSON.stringify({
+        type: 'hello',
+        resume: 'resume',
+        target,
+        session: { id: 'same-id', name: 'Release review', tool: 'codex' },
+      }),
+    )
+    for (const checkpoint of [
+      { phase: 'begin', version: 1, cols: 80, rows: 12, altScreen: false },
+      { phase: 'data', buffer: 'normal', data: 'Screen restored\r\n' },
+      { phase: 'end', footer: '' },
+    ])
+      socket.send(JSON.stringify({ type: 'restore', checkpoint }))
+    socket.send(JSON.stringify({ type: 'ready' }))
+    socket.send(Buffer.from('\x1b[32m发布准备完成\x1b[0m'))
     socket.onMessage(message => {
-      if (!opened) {
-        expect(JSON.parse(message.toString())).toEqual({
-          serverId: server.id,
-          revision: server.revision,
-          version: outpostVersion,
-          targetId: target.id,
-          sessionId: 'same-id',
-        })
-        opened = true
-        opens++
-        for (const checkpoint of [
-          { phase: 'begin', version: 1, cols: 80, rows: 12, altScreen: false },
-          { phase: 'data', buffer: 'normal', data: 'Screen restored\r\n' },
-          { phase: 'end', footer: '' },
-        ])
-          socket.send(JSON.stringify({ type: 'restore', checkpoint }))
-        socket.send(JSON.stringify({ type: 'ready' }))
-        socket.send(Buffer.from('\x1b[32m发布准备完成\x1b[0m'))
-      } else if (typeof message === 'string') {
+      if (typeof message === 'string') {
         const packet = JSON.parse(message)
-        if (packet.type === 'ping') {
-          if (opens > 1) socket.send(JSON.stringify({ type: 'result', id: packet.id, ok: true }))
-        } else expect(packet.type).toBe('ack')
+        if (packet.type === 'ping' && opens > 1)
+          socket.send(JSON.stringify({ type: 'result', id: packet.id, ok: true }))
       } else {
         input.push(message)
         if (opens === 1) return
@@ -436,27 +450,22 @@ test('a Gateway terminal recovers without replaying input and stops on a recordi
       }
     })
   })
-  await page.goto('/')
+  await page.goto('/terminal?target=' + target.id + '&session=same-id')
   await page.getByRole('button', { name: 'Open', exact: true }).click()
-  await page.getByRole('button', { name: 'Open terminal' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Release review' })
-  await expect(dialog).toContainText('Screen recording required')
-  await expect(dialog).toContainText('Screen restored')
-  await expect(dialog).toContainText('发布准备完成')
-  await expect(dialog.getByRole('status')).toHaveText('Connected')
+  await expect(page.locator('.xterm-rows')).toContainText('Screen restored')
+  await expect(page.locator('.xterm-rows')).toContainText('发布准备完成')
+  await expect(page.getByTitle('Gateway recording required')).toBeVisible()
   await page.keyboard.insertText('once')
   await expect.poll(() => Buffer.concat(input).toString()).toBe('once')
   await page.evaluate(() => window.dispatchEvent(new Event('pageshow')))
   await page.clock.fastForward(terminalConnectionPolicy.wakeProbeMs + 1)
   await expect.poll(() => opens).toBe(2)
-  await expect(dialog.getByRole('status')).toHaveText('Connected')
-  await expect(dialog.locator('.xterm')).toHaveCount(1)
+  await expect(page.getByRole('status', { name: 'Connected' })).toBeVisible()
+  await expect(page.locator('.xterm')).toHaveCount(1)
   await page.keyboard.insertText('test input')
-  await expect(dialog).toContainText('Gateway recording unavailable.')
+  await expect(page.getByText('Gateway recording unavailable.')).toBeVisible()
   await page.clock.fastForward(terminalConnectionPolicy.heartbeatMs * 2)
   expect(opens).toBe(2)
   await page.keyboard.insertText('must not be sent')
-  await dialog.getByRole('button', { name: 'Disconnect' }).click()
-  await expect(dialog).toHaveCount(0)
   expect(Buffer.concat(input).toString()).toBe('oncetest input')
 })

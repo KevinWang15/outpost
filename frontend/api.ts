@@ -19,63 +19,74 @@ function unauthorized(path: string, status: number) {
   if (status === 401 && !path.startsWith('/auth/')) window.dispatchEvent(new Event('outpost:unauthorized'))
 }
 
-export const api = createApi()
+export type WorkspaceClient = ReturnType<typeof createClient>
 
-export function createApi(server?: { id: string; revision: string; onStale: () => void }) {
-  return async function api<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
-    const response = await fetch(`/api${path}`, {
-      cache: 'no-store',
+// All operations, including cleanup saves, stay bound to the workspace that
+// created them even if a different server is selected while they're in flight.
+export function createClient(server?: { id: string; revision: string; onStale: () => void }) {
+  async function request(path: string, init: RequestInit = {}) {
+    const headers = new Headers(init.headers)
+    headers.set('x-outpost-request', '1')
+    headers.set('x-outpost-version', outpostVersion)
+    if (server) {
+      headers.set('x-outpost-server', server.id)
+      headers.set('x-outpost-revision', server.revision)
+    }
+    const response = await fetch(path, { cache: 'no-store', credentials: 'same-origin', ...init, headers })
+    if (response.status === 412 && !init.signal?.aborted) server?.onStale()
+    return response
+  }
+
+  // EventSource, WebSocket and native browser downloads cannot set headers.
+  function select(path: string) {
+    if (!server) return path
+    return (
+      path + (path.includes('?') ? '&' : '?') + '_outpost=' + [server.id, server.revision, outpostVersion].join('.')
+    )
+  }
+
+  function url(path: string) {
+    // Signed file links come from the paired server and must stay on this origin.
+    if (!path.startsWith('/api/')) throw new Error('Invalid workspace link.')
+    return select(path)
+  }
+
+  function open(endpoint: URL) {
+    return new WebSocket(select(endpoint.href))
+  }
+
+  async function api<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
+    const response = await request(`/api${path}`, {
       signal,
-      credentials: 'same-origin',
       method,
-      headers: {
-        'x-outpost-request': '1',
-        'x-outpost-version': outpostVersion,
-        ...(server ? { 'x-outpost-server': server.id, 'x-outpost-revision': server.revision } : {}),
-        ...(body ? { 'content-type': 'application/json' } : {}),
-      },
-      ...(body ? { body: JSON.stringify(body) } : {}),
+      ...(body instanceof Blob
+        ? { headers: { 'content-type': 'application/octet-stream' }, body }
+        : body
+          ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }
+          : {}),
     })
     if (!response.ok) {
-      if (response.status === 412 && !signal?.aborted) server?.onStale()
       const error = await response.json().catch(() => ({ message: response.statusText }))
       unauthorized(path, response.status)
       throw new ApiError(error.message, response.status, errorDetails(error))
     }
     return response.status === 204 ? (undefined as T) : response.json()
   }
+  return { api, request, url, open }
 }
 
-export async function uploadBinary<T>(path: string, file: Blob, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(`/api${path}`, {
-    cache: 'no-store',
-    signal,
-    credentials: 'same-origin',
-    method: 'PUT',
-    headers: {
-      'x-outpost-request': '1',
-      'content-type': 'application/octet-stream',
-    },
-    body: file,
-  })
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ message: response.statusText }))
-    unauthorized(path, response.status)
-    throw new ApiError(error.message, response.status, errorDetails(error))
-  }
-  return response.status === 204 ? (undefined as T) : response.json()
-}
+export const direct = createClient()
+export const { api } = direct
 
 export async function streamInstallation(
+  client: WorkspaceClient,
   targetId: string,
   jobId: string,
   onEvent: (event: InstallationEvent) => void,
   signal: AbortSignal,
 ) {
-  const response = await fetch(`/api/targets/${targetId}/installations/${jobId}/events`, {
-    cache: 'no-store',
+  const response = await client.request(`/api/targets/${targetId}/installations/${jobId}/events`, {
     signal,
-    headers: { 'x-outpost-request': '1' },
   })
   if (!response.ok) {
     const error = await response.json().catch(() => ({ message: response.statusText }))

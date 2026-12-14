@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowLeft, ArrowRight } from 'lucide-react'
 import type { Environment, MachineMethodOption, Target, TargetInput, TargetUpdate } from '../../shared/model'
-import { api } from '../api'
+import { useWorkspace } from './useWorkspace'
 import { useAuth } from '../auth/useAuth'
 import { Dialog } from '../ui/Dialog'
 import { useShowError } from '../ui/error-context'
@@ -25,7 +25,8 @@ export default function TargetDialog({
   onSave: (input: TargetInput | TargetUpdate) => Promise<void>
   onClose: () => void
 }) {
-  const hosted = useAuth().mode === 'hosted'
+  const { api, remote } = useWorkspace()
+  const [hosted, setHosted] = useState(useAuth().mode === 'hosted' && !remote)
   const [discoveredMethods, setDiscoveredMethods] = useState<readonly MachineMethodOption[] | null>(
     hosted ? remoteMachineMethods : null,
   )
@@ -65,13 +66,16 @@ export default function TargetDialog({
     if (target || hosted) return
     const controller = new AbortController()
     api<Environment>('/environment', 'GET', undefined, controller.signal).then(
-      environment => setDiscoveredMethods(environment.methods),
+      environment => {
+        setHosted(environment.mode === 'hosted')
+        setDiscoveredMethods(environment.methods)
+      },
       () => {
         if (!controller.signal.aborted) setDiscoveredMethods(remoteMachineMethods)
       },
     )
     return () => controller.abort()
-  }, [hosted, target])
+  }, [api, hosted, target])
 
   async function save(input: TargetInput | TargetUpdate) {
     if (busy) return

@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 use std::{path::Path, time::Instant};
 use uuid::Uuid;
 
-pub(super) const STARTS: &str = "operation='/api/gateway/terminal' AND status IS NULL";
+pub(super) const STARTS: &str =
+    "operation IN ('/api/terminal','/api/gateway/terminal') AND status IS NULL";
 
 pub(super) const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS gateway_recordings (
@@ -31,43 +32,50 @@ pub(in crate::gateway) enum Frame {
 pub(in crate::gateway) struct Recording {
     event: Event,
     start: Instant,
+    identified: bool,
 }
 
 impl Recording {
-    pub async fn begin(
-        audit: &Audit,
-        event: Event,
-        target: String,
-        session: String,
-    ) -> Result<Self> {
+    pub async fn begin(audit: &Audit, event: Event) -> Result<Self> {
         let start = Instant::now();
         let initial = event.clone();
         audit
             .write(move |tx| {
                 initial.append(tx)?;
                 let n = tx.execute(
-                    "INSERT INTO gateway_recordings(id,target,session,frame_count,display_bytes) VALUES (?1,?2,?3,0,0)",
-                    params![initial.id.to_string(), target, session],
+                    "INSERT INTO gateway_recordings(id,target,session,frame_count,display_bytes) VALUES (?1,'','',0,0)",
+                    [initial.id.to_string()],
                 )?;
                 ensure!(n == 1, "missing terminal recording");
                 Ok(())
             })
             .await?;
-        Ok(Self { event, start })
+        Ok(Self { event, start, identified: false })
     }
 
-    pub fn id(&self) -> Uuid {
-        self.event.id
+    pub async fn identify(&mut self, audit: &Audit, target: String, session: String) -> Result<()> {
+        ensure!(!self.identified, "duplicate terminal greeting");
+        let id = self.event.id.to_string();
+        audit
+            .write(move |tx| {
+                let n = tx.execute(
+                    "UPDATE gateway_recordings SET target=?1,session=?2 WHERE id=?3",
+                    params![target, session, id],
+                )?;
+                ensure!(n == 1, "missing recording");
+                Ok(())
+            })
+            .await?;
+        self.identified = true;
+        Ok(())
     }
 
     // A burst already waiting at the Gateway gets one timestamp and one
     // commit. Keep individual frame boundaries and sequence numbers for replay.
     pub async fn push(&self, audit: &Audit, frames: Vec<Frame>) -> Result<()> {
-        if audit.writer.is_none() {
-            return Ok(());
-        }
+        ensure!(self.identified, "terminal frame before greeting");
         let elapsed = self.start.elapsed().as_micros() as i64;
-        let id = self.id().to_string();
+        let id = self.event.id.to_string();
         // A blocking write may finish after the relay is cancelled. Keep both
         // counters in its transaction, so a later close always sees the same prefix.
         audit

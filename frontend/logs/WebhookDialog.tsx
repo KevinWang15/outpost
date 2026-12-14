@@ -9,7 +9,7 @@ import {
   type WebhookDelivery,
   type WebhookInput,
 } from '../../shared/logs'
-import { api } from '../api'
+import { useWorkspace } from '../workspace/useWorkspace'
 import { Dialog } from '../ui/Dialog'
 import { useShowError } from '../ui/error-context'
 
@@ -56,6 +56,7 @@ export default function WebhookDialog({
   onDeleted: (id: string) => void
   onClose: () => void
 }) {
+  const { api } = useWorkspace()
   const [kinds, setKinds] = useState<LogKind[]>(webhook?.kinds ?? [])
   const nextHeader = useRef(webhook?.headers.length ?? 0)
   const [headers, setHeaders] = useState(() =>

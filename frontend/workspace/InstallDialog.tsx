@@ -6,6 +6,7 @@ import {
   type Installation,
   type InstallationEvent,
 } from '../../shared/model'
+import { useWorkspace } from './useWorkspace'
 import { streamInstallation } from '../api'
 import { Dialog } from '../ui/Dialog'
 
@@ -24,6 +25,7 @@ export default function InstallDialog({
   installation: Installation
   onClose: () => void
 }) {
+  const { client } = useWorkspace()
   const [job, setJob] = useState(installation)
   const [error, setError] = useState(''),
     [log, setLog] = useState('')
@@ -34,6 +36,7 @@ export default function InstallDialog({
     const controller = new AbortController()
     let complete = false
     streamInstallation(
+      client,
       targetId,
       jobId,
       (event: InstallationEvent) => {
@@ -57,7 +60,7 @@ export default function InstallDialog({
         if (!controller.signal.aborted) setError(problem.message)
       })
     return () => controller.abort()
-  }, [targetId, jobId])
+  }, [client, targetId, jobId])
   useEffect(() => {
     if (output.current) output.current.scrollTop = output.current.scrollHeight
   }, [log])

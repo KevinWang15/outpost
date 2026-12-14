@@ -2,12 +2,13 @@ import { pagePaths } from '../../shared/pages'
 import { useEffect, useState } from 'react'
 import { LoaderCircle } from 'lucide-react'
 import type { TerminalTicket } from '../../shared/protocol'
-import { api } from '../api'
+import { useWorkspace } from '../workspace/useWorkspace'
 import { standaloneBrowser } from '../browser'
 import { Link } from '../ui/Link'
 import TerminalView from './TerminalView'
 
 export default function TerminalPage() {
+  const { api } = useWorkspace()
   const query = new URLSearchParams(window.location.search)
   const target = query.get('target'),
     session = query.get('session')
@@ -47,7 +48,7 @@ export default function TerminalPage() {
       clearTimeout(start)
       controller.abort()
     }
-  }, [target, session, attempt])
+  }, [api, target, session, attempt])
 
   if (token)
     return (

@@ -151,19 +151,26 @@ el('policy').onsubmit = event => {
   settings({ revision: view.revision, settings: next })
 }
 
-const terminal = '/api/gateway/terminal'
+const terminal = '/api/terminal'
 const names = {
   [terminal]: 'Remote terminal',
-  '/api/targets': 'List machines',
-  '/api/targets/{target_id}/sessions': 'List sessions',
-  '/api/history/status': 'Index status',
-  '/api/history/search': 'History search',
-  '/api/history/context': 'Read context',
-  '/api/history/message': 'Read message',
+  '/api/chat': 'Chat connection',
+  'WS /api/chat input': 'Chat input',
+  'WS /api/chat output': 'Chat output',
+  'WS /api/terminal download': 'Terminal download',
+  'WS /api/terminal upload': 'Terminal upload',
+  'WS /api/terminal remove': 'Remove terminal file',
+  'GET /api/targets': 'List machines',
+  'GET /api/targets/{target_id}/sessions': 'List sessions',
+  'GET /api/history/status': 'Index status',
+  'POST /api/history/search': 'History search',
+  'POST /api/history/context': 'Read context',
+  'POST /api/history/message': 'Read message',
   '/api/gateway/servers/{id}/acknowledge': 'Audit notice',
 }
-const phases = { request: 'Request', response: 'Response', acknowledgement: 'Acknowledged' }
+const phases = { activity: 'Activity', request: 'Request', response: 'Response', acknowledgement: 'Acknowledged' }
 const explanations = {
+  activity: 'WebSocket activity recorded before forwarding. Message contents are excluded.',
   request:
     'Recorded before dispatch. A request without a matching response may still be running or have an uncertain outcome.',
   response: 'Recorded before release. A response does not confirm delivery to the browser.',
@@ -249,8 +256,9 @@ function render() {
   const rows = el('rows')
   rows.replaceChildren()
   for (const row of page.events) {
-    const name = names[row.operation] ?? row.operation
-    if (phase === 'terminal' ? row.operation !== terminal || row.phase !== 'request' : phase && row.phase !== phase)
+    const operation = row.operation === '/api/gateway/terminal' ? terminal : row.operation
+    const name = names[operation] ?? operation
+    if (phase === 'terminal' ? operation !== terminal || row.phase !== 'request' : phase && row.phase !== phase)
       continue
     if (filter && ![name, ...Object.values(row)].join(' ').toLowerCase().includes(filter)) continue
     const tr = node('tr', '')
@@ -258,7 +266,7 @@ function render() {
     time.append(node('small', row.time.slice(0, 10)))
     const actor = node('td', row.accountEmail || row.accountId)
     actor.append(node('small', row.serverName || row.serverId))
-    const recording = row.operation === terminal
+    const recording = operation === terminal
     const type = node('td', '')
     type.append(
       node('span', recording ? (row.phase === 'request' ? 'Attach' : 'Close') : phases[row.phase], 'tag ' + row.phase),
@@ -273,7 +281,7 @@ function render() {
     const open = node('td', '')
     const button = node('button', 'Details')
     button.setAttribute('aria-label', 'Details for event ' + row.seq)
-    if (row.operation === terminal) {
+    if (operation === terminal) {
       const play = node('button', 'Replay')
       play.onclick = event => {
         event.stopPropagation()

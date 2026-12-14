@@ -145,6 +145,14 @@ async fn chat_keeps_the_selected_provider_when_the_model_is_also_builtin() {
                 let native = config(&terminal);
                 assert_eq!(native["mcp"]["outpost"]["command"], json!(["outpost-terminal", "mcp"]));
                 assert_eq!(native["model"], "outpost/gpt-4o");
+                assert_eq!(
+                    native["provider"]["outpost"]["models"]["gpt-4o"],
+                    json!({
+                        "name": "gpt-4o",
+                        "attachment": true,
+                        "modalities": { "input": ["text", "image"], "output": ["text"] }
+                    })
+                );
                 assert!(native["plugin"][0].as_str().unwrap().starts_with("file:"));
                 let acp = config(&chat);
                 assert_eq!(native["instructions"], acp["instructions"]);

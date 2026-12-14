@@ -180,7 +180,13 @@ impl Harness for OpenCodeHarness {
                 json!({
                     "name": provider.name, "npm": npm,
                     "options": { "baseURL": provider.base_url, "apiKey": "{env:OUTPOST_PROVIDER_API_KEY}" },
-                    "models": { (model): { "name": model } }
+                    "models": {
+                        (model): {
+                            "name": model,
+                            "attachment": true,
+                            "modalities": { "input": ["text", "image"], "output": ["text"] }
+                        }
+                    }
                 }),
             )?;
             let qualified = format!("outpost/{model}");

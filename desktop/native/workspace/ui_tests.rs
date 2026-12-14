@@ -3590,6 +3590,42 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             });
         })?;
         wait_for_output(&mut test, "LOCAL-PASTE=22")?;
+
+        // Exercise the focused pane and Readline with the characters GPUI
+        // reports on a US Mac keyboard. The shell owns word boundaries.
+        test.update_window(window.into(), |_, w, cx| {
+            p.update(cx, |pane, cx| {
+                let cmd = concat!(
+                    "INPUTRC=/dev/null /bin/bash --norc -c 'set -o emacs; ",
+                    r#"read -er -p "WORD-"READY line; printf "EDITED=<%s>\n" "$line"'"#,
+                );
+                pane.replace_text_in_range(None, cmd, w, cx);
+                pane.key_for_test("enter", w, cx);
+            });
+        })?;
+        wait_for_output(&mut test, "WORD-READY")?;
+        test.update_window(window.into(), |_, w, cx| {
+            let mut input = ElementInputHandler::new(p.read(cx).bounds_for_test(), p.clone());
+            input.replace_text_in_range(None, "one two", w, cx);
+            for (chord, text, insert) in [("alt-b", "∫", "x"), ("alt-f", "ƒ", "y")] {
+                let mut key = Keystroke::parse(chord).unwrap();
+                key.key_char = Some(text.into());
+                w.dispatch_event(
+                    PlatformInput::ModifiersChanged(ModifiersChangedEvent {
+                        modifiers: key.modifiers,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+                assert!(!input.prefers_ime_for_printable_keys(w, cx));
+                assert!(w.dispatch_keystroke(key, cx));
+                w.dispatch_event(PlatformInput::ModifiersChanged(Default::default()), cx);
+                assert!(input.prefers_ime_for_printable_keys(w, cx));
+                assert!(w.dispatch_keystroke(Keystroke::parse(insert).unwrap(), cx));
+            }
+            w.dispatch_keystroke(Keystroke::parse("enter").unwrap(), cx);
+        })?;
+        wait_for_output(&mut test, "EDITED=<one xtwoy>")?;
     }
     test.update_window(window.into(), |root, w, cx| {
         root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {

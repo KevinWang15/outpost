@@ -141,6 +141,16 @@ pub fn encode(k: &Keystroke, mode: TermMode) -> Option<Vec<u8>> {
             };
             return Some(if m.alt { vec![27, c] } else { vec![c] });
         }
+        // Option is Meta in the Mac terminal. GPUI's key_char already includes
+        // Option (e.g. ƒ), while key retains the layout's base key (f).
+        #[cfg(target_os = "macos")]
+        _ if m.alt && key.len() == 1 && key.is_ascii() => {
+            let mut byte = key.as_bytes()[0];
+            if m.shift {
+                byte.make_ascii_uppercase();
+            }
+            return Some(vec![0x1b, byte]);
+        }
         _ if m.alt => format!("\x1b{}", k.key_char.as_deref().unwrap_or(key)),
         _ => return None,
     };
@@ -153,6 +163,26 @@ mod tests {
     fn input(key: &'static str, mode: TermMode) -> Option<Vec<u8>> {
         encode(&Keystroke::parse(key).unwrap(), mode)
     }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn option_sends_meta_with_the_key_before_macos_translates_it() {
+        for (chord, text, expected) in [
+            ("alt-f", "ƒ", b"\x1bf"),
+            ("alt-b", "∫", b"\x1bb"),
+            ("alt-shift-f", "Ï", b"\x1bF"),
+            ("alt-2", "™", b"\x1b2"),
+        ] {
+            let mut key = Keystroke::parse(chord).unwrap();
+            key.key_char = Some(text.into());
+            assert_eq!(
+                encode(&key, TermMode::empty()).unwrap(),
+                expected,
+                "{chord}"
+            );
+        }
+    }
+
     #[test]
     fn shell_controls_and_application_cursor_keys() {
         assert_eq!(input("ctrl-c", TermMode::empty()), Some(vec![3]));

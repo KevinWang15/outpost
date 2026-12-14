@@ -85,6 +85,7 @@ Running `claude`, `codex`, `kimi`, `agy`, `pi`, `omp`, or `opencode` inside that
 | Split side by side (opens chooser) | `Cmd+D` | `Ctrl+Shift+D` |
 | Split top and bottom (opens chooser) | `Cmd+Shift+D` | `Ctrl+Alt+D` |
 | Focus another pane | `Cmd+Option+Arrow` | `Ctrl+Alt+Arrow` |
+| Move back / forward one word in shells with Emacs bindings | `Option+B` / `Option+F` | `Alt+B` / `Alt+F` |
 | Zoom or restore focused pane | `Cmd+Shift+Enter` | `Ctrl+Alt+Enter` |
 | Find in terminal | `Cmd+F` | `Ctrl+Shift+F` |
 | Session TODO | `Cmd+Shift+L` | `Ctrl+Shift+L` |

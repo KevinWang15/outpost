@@ -743,6 +743,13 @@ impl Render for Pane {
 }
 
 impl EntityInputHandler for Pane {
+    #[cfg(target_os = "macos")]
+    fn accepts_text_input(&self, w: &mut Window, _: &mut Context<Self>) -> bool {
+        // GPUI also uses this to route printable keys to an active IME first.
+        // Keep ongoing composition intact, but let Option reach the Meta encoder.
+        !w.modifiers().alt || !self.marked.is_empty()
+    }
+
     fn text_for_range(
         &mut self,
         r: Range<usize>,

@@ -3,18 +3,19 @@ use super::*;
 
 pub(super) fn section(title: impl Into<SharedString>) -> Div {
     div()
-        .mt(px(18.))
+        .mt(px(20.))
         .mb(px(8.))
         .flex_shrink_0()
         .text_size(px(14.))
-        .text_color(rgb(MUTED))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(0xc4c4c4))
         .child(title.into())
 }
 pub(super) fn hint(text: impl Into<SharedString>) -> Div {
     div()
         .mt(px(8.))
-        .text_size(px(14.))
-        .line_height(px(20.))
+        .text_size(px(13.))
+        .line_height(px(19.))
         .text_color(rgb(MUTED))
         .child(text.into())
 }
@@ -23,10 +24,83 @@ pub(super) fn group() -> Div {
         .flex()
         .flex_col()
         .flex_shrink_0()
-        .rounded(px(14.))
-        .bg(rgb(0x191919))
+        .rounded(px(16.))
+        .border_1()
+        .border_color(rgb(BORDER))
+        .bg(rgb(SURFACE))
         .overflow_hidden()
 }
+
+/// The enclosing row owns the label, accessibility state and full tap target.
+pub(super) fn toggle(enabled: bool) -> Div {
+    div()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .w(px(44.))
+        .h(px(26.))
+        .rounded_full()
+        .px(px(3.))
+        .bg(rgb(if enabled { WHITE } else { 0x434343 }))
+        .when(enabled, |s| s.justify_end())
+        .child(
+            div()
+                .size(px(20.))
+                .rounded_full()
+                .bg(rgb(if enabled { BLACK } else { WHITE })),
+        )
+}
+
+pub(super) fn toggle_row(
+    id: impl Into<ElementId>,
+    icon: LucideIcon,
+    label: &'static str,
+    enabled: bool,
+) -> Stateful<Div> {
+    row(id, icon, label)
+        .aria_selected(enabled)
+        .child(toggle(enabled))
+}
+
+pub(super) fn count_badge(count: usize, highlighted: bool) -> Div {
+    div()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .min_w(px(21.))
+        .h(px(21.))
+        .px(px(6.))
+        .rounded_full()
+        .text_size(px(12.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .bg(rgb(if highlighted { TEXT } else { 0x454545 }))
+        .text_color(rgb(if highlighted { BLACK } else { TEXT }))
+        .child(count.to_string())
+}
+
+pub(super) fn check(row: Stateful<Div>, selected: bool) -> Stateful<Div> {
+    row.aria_selected(selected).when(selected, |d| {
+        d.font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(WHITE))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(21.))
+                    .flex_shrink_0()
+                    .rounded_full()
+                    .bg(rgb(TEXT))
+                    .child(
+                        lucide_icon(LucideIcon::Check)
+                            .size(px(14.))
+                            .color(rgb(BLACK)),
+                    ),
+            )
+    })
+}
+
 pub(super) fn row(
     id: impl Into<ElementId>,
     icon: LucideIcon,
@@ -49,6 +123,16 @@ pub(super) fn row_with_icon(
         .gap(px(12.))
         .px(px(14.))
         .h(px(52.))
+        .relative()
+        .child(
+            div()
+                .absolute()
+                .bottom(px(-1.))
+                .left(px(45.))
+                .right(px(14.))
+                .h(px(1.))
+                .bg(rgb(0x292929)),
+        )
         .flex_shrink_0()
         .active(|d| d.bg(rgb(BORDER)))
         .child(icon)
@@ -72,6 +156,7 @@ pub(super) fn action(id: &'static str, label: &'static str, enabled: bool) -> St
         .font_weight(FontWeight::SEMIBOLD)
         .bg(rgb(if enabled { WHITE } else { BORDER }))
         .text_color(rgb(if enabled { BLACK } else { MUTED }))
+        .when(enabled, |d| d.active(|d| d.bg(rgb(0xc4c4c4))))
         .child(label)
 }
 pub(super) fn field(

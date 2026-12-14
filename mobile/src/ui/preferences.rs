@@ -47,6 +47,43 @@ impl TerminalPreferences {
         ((font << 3) | (history << 6) | (quality << 8)) as u16
     }
 }
+fn segmented<T: Copy + PartialEq + 'static>(
+    id: &'static str,
+    options: impl IntoIterator<Item = T>,
+    selected: T,
+    label: impl Fn(T) -> String,
+    update: fn(&mut TerminalPreferences, T),
+    cx: &mut Context<Phone>,
+) -> Div {
+    group()
+        .flex_row()
+        .p(px(4.))
+        .children(options.into_iter().enumerate().map(|(i, value)| {
+            let active = value == selected;
+            let text = label(value);
+            div()
+                .id((id, i))
+                .aria_label(text.clone())
+                .aria_selected(active)
+                .flex_1()
+                .h(px(44.))
+                .rounded(px(11.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(15.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .when(active, |d| d.bg(rgb(TEXT)).text_color(rgb(BLACK)))
+                .when(!active, |d| d.active(|s| s.bg(rgb(BORDER))))
+                .child(text)
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    let mut prefs = s.preferences;
+                    update(&mut prefs, value);
+                    s.update_preferences(prefs, cx);
+                }))
+        }))
+}
+
 impl Phone {
     pub(super) fn persist_preferences(&self) {
         if let Some(platform) = self.platform {
@@ -76,65 +113,44 @@ impl Phone {
         self.reset_view();
         cx.notify();
     }
-    pub(super) fn terminal_preferences(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn terminal_preferences(&self, width: Pixels, cx: &mut Context<Self>) -> Div {
         let prefs = self.preferences;
-        let mut sizes = group().flex_row().p(px(4.));
-        for (i, points) in [8., 9., Zoom::BASE_SIZE, 11., 12., 14.]
-            .into_iter()
-            .enumerate()
-        {
-            let active = prefs.font_size == points;
-            sizes = sizes.child(
+        let cell = outpost_terminal_view::paint::cell_size(prefs.font_size, cx.text_system());
+        let columns = (width - px(2. * super::terminal::GUTTER)) / cell.width;
+        let sample = div()
+            .mt(px(12.))
+            .px(px(14.))
+            .py(px(12.))
+            .rounded(px(13.))
+            .border_1()
+            .border_color(rgb(BORDER))
+            .font_family(FAMILY)
+            .text_size(px(prefs.font_size))
+            .line_height(cell.height)
+            .child(div().truncate().child("~ $ git status --short"))
+            .child(
                 div()
-                    .id(("font-size", i))
-                    .flex_1()
-                    .h(px(44.))
-                    .rounded(px(10.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .aria_selected(active)
-                    .when(active, |d| d.bg(rgb(TEXT)).text_color(rgb(BLACK)))
-                    .child(format!("{points:.0}"))
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.update_preferences(
-                            TerminalPreferences {
-                                font_size: points,
-                                ..prefs
-                            },
-                            cx,
-                        )
-                    })),
-            );
-        }
-        let mut history = group();
-        for (i, lines) in [2000, 10_000, 25_000, 50_000].into_iter().enumerate() {
-            let selected = prefs.history == lines;
-            history = history.child(
-                row(
-                    ("lines", i),
-                    LucideIcon::List,
-                    format!("{},000 lines", lines / 1000),
-                )
-                .aria_selected(selected)
-                .when(selected, |d| {
-                    d.child(
-                        lucide_icon(LucideIcon::Check)
-                            .size(px(17.))
-                            .color(rgb(TEXT)),
-                    )
-                })
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    s.update_preferences(
-                        TerminalPreferences {
-                            history: lines,
-                            ..prefs
-                        },
-                        cx,
-                    )
-                })),
-            );
-        }
+                    .truncate()
+                    .text_color(rgb(MUTED))
+                    .child(" M src/main.rs"),
+            )
+            .child("~ $ ▌");
+        let sizes = segmented(
+            "font-size",
+            [8., 9., Zoom::BASE_SIZE, 11., 12., 14.],
+            prefs.font_size,
+            |points| format!("{points:.0}"),
+            |p, points| p.font_size = points,
+            cx,
+        );
+        let history = segmented(
+            "lines",
+            [2000, 10_000, 25_000, 50_000],
+            prefs.history,
+            |lines| format!("{}k", lines / 1000),
+            |p, lines| p.history = lines,
+            cx,
+        );
         let mut quality = group();
         for (i, (setting, name)) in [
             (Auto, "Automatic"),
@@ -146,38 +162,43 @@ impl Phone {
         {
             let selected = prefs.quality == setting;
             quality = quality.child(
-                row(("quality", i), LucideIcon::Image, name)
-                    .aria_selected(selected)
-                    .when(selected, |d| {
-                        d.child(
-                            lucide_icon(LucideIcon::Check)
-                                .size(px(17.))
-                                .color(rgb(TEXT)),
-                        )
-                    })
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.update_preferences(
-                            TerminalPreferences {
-                                quality: setting,
-                                ..prefs
-                            },
-                            cx,
-                        )
-                    })),
+                check(
+                    row(
+                        ("quality", i),
+                        match setting {
+                            Auto => LucideIcon::Image,
+                            Original => LucideIcon::Maximize,
+                            Bandwidth => LucideIcon::Signal,
+                        },
+                        name,
+                    ),
+                    selected,
+                )
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    s.update_preferences(
+                        TerminalPreferences {
+                            quality: setting,
+                            ..prefs
+                        },
+                        cx,
+                    )
+                })),
             );
         }
         let reset = row("reset", LucideIcon::RotateCw, "Reset terminal preferences")
             .on_click(cx.listener(|s, _, _, cx| s.update_preferences(Default::default(), cx)));
         let body = div()
-            .child(section("Terminal text size"))
+            .child(div().flex().items_center().justify_between()
+                .child(section("Text size"))
+                .child(section(format!("{} columns", columns as u16)).text_color(rgb(MUTED)).font_weight(FontWeight::NORMAL)))
             .child(sizes)
-            .child(hint(
-                "Changes how many columns fit when the phone takes focus. Pinch to zoom without resizing.",
-            ))
-            .child(section("Scrollback history"))
+            .child(sample)
+            .child(hint("Text size sets the grid when this phone takes focus. Pinch to zoom without resizing."))
+            .child(section("Scrollback lines"))
             .child(history)
             .child(section("Clipboard images"))
             .child(quality)
+            .child(hint("Automatic keeps small images intact and compresses large screenshots before upload."))
             .child(group().mt(px(16.)).child(reset));
         self.panel("Terminal preferences", Self::close_preferences, cx)
             .child(scroll("terminal-preferences", body))

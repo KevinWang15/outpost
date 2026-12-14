@@ -8,6 +8,8 @@ use outpost_terminal_view::keys::{accumulate_scroll_steps, encode_mouse_sequence
 use outpost_terminal_view::paint::{Grid, cell_size};
 use outpost_vt::{colors, inline_image::MAX_CONCURRENT_LOADS};
 
+pub(super) const GUTTER: f32 = 12.;
+
 pub(super) enum ImageState {
     Loading,
     Ready(Bitmap),
@@ -144,13 +146,14 @@ impl Phone {
         }
         // Scale the measured cell and the glyphs together. Rounding each line
         // height back to whole points can push the last row off the screen.
+        let typing = matches!(self.tool, Tool::Compose | Tool::Direct);
         let Layout {
             scale,
             visible_cols,
             visible_rows,
         } = self
             .zoom
-            .layout_at(&self.screen.viewer, width, height, points);
+            .layout_at(&self.screen.viewer, width, height, points, typing);
         let font_size = points * scale;
         let cell = size(base.width * scale, base.height * scale);
         if std::mem::take(&mut self.inspection.reveal)
@@ -167,7 +170,7 @@ impl Phone {
             &mut self.screen.viewer,
             visible_cols,
             visible_rows,
-            self.tool == Tool::Compose,
+            typing,
         );
         let grid = Grid {
             origin: bounds.origin - point(cell.width * left, cell.height * top),
@@ -188,7 +191,7 @@ impl Phone {
                 cx,
             );
             self.paint_images(grid, w);
-            grid.paint_cursor(self.screen.viewer.term(), true, "", w, cx);
+            grid.paint_cursor(self.screen.viewer.term(), true, &self.ime.marked, w, cx);
         });
 
         // Indicate the visible columns when zoomed in.
@@ -210,13 +213,22 @@ impl Phone {
             .flex_1()
             .min_h_0()
             .bg(rgb(colors::BG))
-            .px(px(12.))
+            .px(px(GUTTER))
             .py(px(if tight { 4. } else { 12. }))
             .overflow_hidden()
             .child(
                 canvas(
                     |_, _, _| (),
                     move |bounds, _, w, cx| {
+                        let phone = view.read(cx);
+                        if phone.tool == Tool::Direct && phone.can_type() {
+                            let focus = phone.focus.clone();
+                            w.handle_input(
+                                &focus,
+                                ElementInputHandler::new(bounds, view.clone()),
+                                cx,
+                            );
+                        }
                         view.update(cx, |s, cx| s.paint(bounds, w, cx));
                     },
                 )
@@ -251,10 +263,12 @@ impl Phone {
         }
         surface
             .on_click(cx.listener(|s, e: &ClickEvent, w, cx| match s.tool {
-                Tool::None | Tool::Compose => s.compose(w, cx),
+                Tool::None | Tool::Direct | Tool::Compose => s.type_here(w, cx),
                 Tool::Find => s.dismiss_keyboard(w, cx),
                 Tool::Keys => {
-                    s.mouse_input(e.position(), None);
+                    if !s.mouse_input(e.position(), None) {
+                        s.type_here(w, cx);
+                    }
                 }
                 Tool::Select => {
                     let Some(grid) = s.grid else { return };
@@ -271,10 +285,10 @@ impl Phone {
             }))
             .on_scroll(cx.listener(|s, e: &ScrollEvent, w, cx| {
                 if s.tapped_during_scroll(e)
-                    && matches!(s.tool, Tool::None | Tool::Compose)
+                    && matches!(s.tool, Tool::None | Tool::Compose | Tool::Direct)
                     && s.screen.viewer.term().grid().display_offset() == 0
                 {
-                    s.compose(w, cx);
+                    s.type_here(w, cx);
                 }
                 let Some(Grid { cell, .. }) = s.grid else {
                     return;

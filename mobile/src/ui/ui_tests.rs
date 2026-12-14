@@ -5,6 +5,19 @@ use outpost_client::{activity::Status, auth::ListedSession};
 use outpost_protocol::activity::{ActivityState::*, BlockedKind::*};
 use serde_json::json;
 
+fn test_platform() -> PlatformHooks {
+    PlatformHooks {
+        login_store: Some(|_, _| Task::ready(Ok(None))),
+        open: |_, _| false,
+        dismiss: || {},
+        settings: |_| 0,
+        chime: || {},
+        show_keyboard: Window::request_virtual_keyboard,
+        storage: || None,
+        document: Some(|_, _, _| Task::ready(Ok(None))),
+    }
+}
+
 fn catalogue(w: &mut Window, cx: &mut Context<Phone>) -> Phone {
     let mut phone = Phone::empty(w, cx);
     phone.page = Page::Sessions;
@@ -47,6 +60,10 @@ fn catalogue(w: &mut Window, cx: &mut Context<Phone>) -> Phone {
         ("Build pipeline", "codex", "Linux", Error, None, None),
         ("Update docs", "codex", "Studio", Idle, None, None),
     ];
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as f64;
     for (i, (title, tool, machine, state, blocked_kind, progress)) in rows.into_iter().enumerate() {
         let choice = ListedSession {
             session_id: format!("session-{i}"),
@@ -54,7 +71,7 @@ fn catalogue(w: &mut Window, cx: &mut Context<Phone>) -> Phone {
             title: format!("{title} · {machine}"),
             tool: tool.into(),
             detail: String::new(),
-            last_used_at: None,
+            last_used_at: Some(now - [0., 60., 180., 720., 1860., 7200.][i] * 1000.),
             last_activity_at: None,
             pending_prompts: if i == 0 { 2 } else { 0 },
             activity: None,
@@ -75,9 +92,9 @@ fn catalogue(w: &mut Window, cx: &mut Context<Phone>) -> Phone {
 
 pub fn exercise_alerts(test: &mut HeadlessAppContext) {
     outpost_client::api::install_tls();
-    for width in [390., 320.] {
+    for (width, height) in [(390., 844.), (320., 844.), (750., 320.)] {
         let window = test
-            .open_window(size(px(width), px(844.)), |w, cx| {
+            .open_window(size(px(width), px(height)), |w, cx| {
                 cx.new(|cx| catalogue(w, cx))
             })
             .unwrap();
@@ -109,7 +126,69 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
             })
             .unwrap();
         };
+        if width > height {
+            let all = draw(test, "sessions");
+            tap(test, 225., 155.);
+            assert!(draw(test, "needs-you") != all);
+            tap(test, 97., height - 35.);
+            test.update_window(window.into(), |root, _, cx| {
+                let phone = root.downcast::<Phone>().unwrap();
+                let state = phone.read(cx);
+                assert!(state.alerts.activity.needs_only);
+                assert!(state.page == Page::Accounts);
+            })
+            .unwrap();
+            continue;
+        }
+        let account = test
+            .update_window(window.into(), |root, _, cx| {
+                root.downcast::<Phone>().unwrap().update(cx, |s, cx| {
+                    s.page = Page::Welcome;
+                    s.platform = Some(test_platform());
+                    cx.notify();
+                    s.account.take()
+                })
+            })
+            .unwrap();
+        let welcome = draw(test, "welcome");
+        tap(test, width - 53., 531.);
+        let remembered = draw(test, "remember");
+        test.update_window(window.into(), |root, _, cx| {
+            root.downcast::<Phone>().unwrap().update(cx, |s, cx| {
+                assert!(s.remember);
+                assert!(welcome != remembered);
+                s.platform = None;
+                s.account = account;
+                s.page = Page::Sessions;
+                cx.notify();
+            });
+        })
+        .unwrap();
         let full = draw(test, "sessions");
+        test.update_window(window.into(), |root, _, cx| {
+            let phone = root.downcast::<Phone>().unwrap();
+            phone
+                .read(cx)
+                .filter
+                .clone()
+                .update(cx, |f, cx| f.set_value("No matches", cx));
+        })
+        .unwrap();
+        assert!(draw(test, "empty-search") != full);
+        tap(test, width / 2., 545.);
+        draw(test, "cleared");
+        test.update_window(window.into(), |root, _, cx| {
+            assert!(
+                root.downcast::<Phone>()
+                    .unwrap()
+                    .read(cx)
+                    .filter
+                    .read(cx)
+                    .value()
+                    .is_empty()
+            );
+        })
+        .unwrap();
         tap(test, 95., 806.);
         draw(test, "accounts");
         test.update_window(window.into(), |root, _, cx| {
@@ -136,7 +215,7 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
         draw(test, "new-session");
         tap(test, 29., 32.);
         draw(test, "back-list");
-        tap(test, 129., 150.);
+        tap(test, width * 0.75, 155.);
         assert!(draw(test, "needs-you") != full);
         test.update_window(window.into(), |root, _, cx| {
             assert!(
@@ -210,15 +289,7 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
         test.update_window(window.into(), |root, _, cx| {
             root.downcast::<Phone>().unwrap().update(cx, |s, cx| {
                 assert!(s.page == Page::Menu && s.todo.is_none());
-                s.platform = Some(PlatformHooks {
-                    login_store: None,
-                    open: |_, _| false,
-                    dismiss: || {},
-                    settings: |_| 0,
-                    chime: || {},
-                    storage: || None,
-                    document: Some(|_, _, _| Task::ready(Ok(None))),
-                });
+                s.platform = Some(test_platform());
                 s.page = Page::Files;
                 let data: Vec<_> = [
                     (

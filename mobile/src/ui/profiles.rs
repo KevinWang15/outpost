@@ -368,19 +368,20 @@ impl Phone {
                     .child(section("Port"))
                     .child(input(port).w_full())
                     .when(*kind == ProxyType::Http, |d| {
-                        d.child(group().mt(px(10.)).child(
-                            option("use-tls", "Use TLS", *tls).on_click(cx.listener(
-                                |s, _, _, cx| {
-                                    if let Some(e) =
-                                        s.profiles.as_mut().and_then(|m| m.editor.as_mut())
-                                        && let Details::Proxy { tls, .. } = &mut e.details
-                                    {
-                                        *tls = !*tls;
-                                        cx.notify()
-                                    }
-                                },
-                            )),
-                        ))
+                        d.child(
+                            group().mt(px(10.)).child(
+                                toggle_row("use-tls", LucideIcon::LockKeyhole, "Use TLS", *tls)
+                                    .on_click(cx.listener(|s, _, _, cx| {
+                                        if let Some(e) =
+                                            s.profiles.as_mut().and_then(|m| m.editor.as_mut())
+                                            && let Details::Proxy { tls, .. } = &mut e.details
+                                        {
+                                            *tls = !*tls;
+                                            cx.notify()
+                                        }
+                                    })),
+                            ),
+                        )
                     })
                     .child(section("Username"))
                     .child(input(username).w_full())
@@ -389,35 +390,49 @@ impl Phone {
                             .child(input(&e.secret).w_full())
                     })
                     .when(e.id.is_some(), |d| {
-                        d.child(group().mt(px(10.)).child(
-                            option("clear-password", "Remove saved password", *clear).on_click(
-                                cx.listener(|s, _, _, cx| {
-                                    if let Some(e) =
-                                        s.profiles.as_mut().and_then(|m| m.editor.as_mut())
-                                        && let Details::Proxy { clear, .. } = &mut e.details
-                                    {
-                                        *clear = !*clear;
-                                        cx.notify()
-                                    }
-                                }),
+                        d.child(
+                            group().mt(px(10.)).child(
+                                toggle_row(
+                                    "clear-password",
+                                    LucideIcon::Trash,
+                                    "Remove saved password",
+                                    *clear,
+                                )
+                                .on_click(cx.listener(
+                                    |s, _, _, cx| {
+                                        if let Some(e) =
+                                            s.profiles.as_mut().and_then(|m| m.editor.as_mut())
+                                            && let Details::Proxy { clear, .. } = &mut e.details
+                                        {
+                                            *clear = !*clear;
+                                            cx.notify()
+                                        }
+                                    },
+                                )),
                             ),
-                        ))
+                        )
                     })
                     .child(section("Bypass proxy for"))
                     .child(input(bypass).w_full());
             }
         }
         if provider || matches!(e.details, Details::Proxy { tls: true, .. }) {
-            body = body.child(group().mt(px(12.)).child(
-                option("verify-tls", "Verify TLS certificate", !e.skip_verify).on_click(
-                    cx.listener(|s, _, _, cx| {
+            body = body.child(
+                group().mt(px(12.)).child(
+                    toggle_row(
+                        "verify-tls",
+                        LucideIcon::ShieldCheck,
+                        "Verify TLS certificate",
+                        !e.skip_verify,
+                    )
+                    .on_click(cx.listener(|s, _, _, cx| {
                         if let Some(e) = s.profiles.as_mut().and_then(|m| m.editor.as_mut()) {
                             e.skip_verify = !e.skip_verify;
                             cx.notify();
                         }
-                    }),
+                    })),
                 ),
-            ));
+            );
         }
         if e.id.is_some() {
             body = body.child(

@@ -139,6 +139,7 @@ impl Phone {
     }
 
     pub(super) fn attach(&mut self, start: StartPolicy, cx: &mut Context<Self>) {
+        self.ime = Default::default();
         if self.job.is_some() {
             return;
         }
@@ -225,6 +226,7 @@ impl Phone {
                 Some("connection") => {
                     self.waiting = None;
                     self.draft_active = false;
+                    self.ime = Default::default();
                 }
                 _ => {}
             }
@@ -279,6 +281,7 @@ impl Phone {
     }
 
     pub(super) fn detach_terminal(&mut self, cx: &mut Context<Self>) {
+        self.close_editor(cx);
         self.job = None;
         self.stream = None;
         self.todo = None;

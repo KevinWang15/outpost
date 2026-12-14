@@ -3,9 +3,12 @@
 mod alert_settings;
 mod alerts;
 mod chrome;
+mod composer;
+pub use composer::{Composer, Draft};
 mod connection;
 mod controls;
 mod create;
+mod direct;
 mod files;
 mod health;
 mod home;
@@ -33,7 +36,9 @@ use crate::{
     viewport::{Viewport, Zoom},
 };
 use gpui::{
-    components::{ComponentSize, InputState, TextBoxEvent, TextBoxState, Theme, init_components},
+    components::{
+        ActiveTheme, ComponentSize, InputState, TextBoxEvent, TextBoxState, Theme, init_components,
+    },
     icons::{LucideIcon, lucide_icon},
     prelude::*,
     *,
@@ -44,17 +49,30 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 
 const BLACK: u32 = 0x0c0c0c;
 const PANEL: u32 = 0x111111;
+const SURFACE: u32 = 0x191919;
 const BORDER: u32 = 0x242424;
+const STROKE: u32 = 0x303030;
 const TEXT: u32 = 0xe6e6e6;
-const MUTED: u32 = 0x9b9b9b;
+const MUTED: u32 = 0xa3a3a3;
 const WHITE: u32 = 0xffffff;
 type Bitmap = (Arc<RenderImage>, f32, f32);
 
 pub fn init(cx: &mut App) {
     init_components(cx);
     let mut theme = outpost_native_ui::dark_theme(FAMILY);
+    #[cfg(target_os = "android")]
+    if cx
+        .text_system()
+        .all_font_names()
+        .iter()
+        .any(|name| name == "Source Sans Pro")
+    {
+        theme.font_family = Some("Source Sans Pro".into());
+    }
     theme.radius_md = px(13.);
-    theme.input_bg = rgb(0x191919).into();
+    theme.input_bg = rgb(SURFACE).into();
+    theme.input_border = rgb(STROKE).into();
+    theme.ring = rgb(MUTED).into();
     theme.placeholder = rgb(0x929292).into();
     Theme::set_global(theme, cx);
 }
@@ -103,6 +121,7 @@ pub struct PlatformHooks {
     pub dismiss: fn(),
     pub settings: fn(Option<u16>) -> u16,
     pub chime: fn(),
+    pub show_keyboard: fn(&Window),
     pub storage: fn() -> Option<std::path::PathBuf>,
     pub document: Option<fn(Document, String, &mut App) -> DocumentTask>,
 }
@@ -115,7 +134,7 @@ pub enum PlatformEvent {
 }
 
 pub struct Phone {
-    keyboard_inset: Pixels,
+    bottom_inset: Option<Pixels>,
     platform: Option<PlatformHooks>,
     remember: bool,
     storing: bool,
@@ -153,10 +172,12 @@ pub struct Phone {
     images: HashMap<String, terminal::ImageState>,
     focus: FocusHandle,
     draft: Entity<TextBoxState>,
+    editor: composer::Editor,
     drafts: HashMap<String, (String, bool)>,
     wheel_fraction: f32,
     interrupted_scroll: Option<(Point<Pixels>, std::time::Instant)>,
     tool: Tool,
+    ime: direct::TerminalInput,
     inspection: crate::inspection::Inspection,
     query: Entity<InputState>,
     search_update: Option<Task<()>>,
@@ -178,7 +199,7 @@ impl Phone {
                             s.login_callback(&link, platform.dismiss, cx)
                         }
                         PlatformEvent::KeyboardInset(bottom) => {
-                            s.keyboard_inset = px(bottom);
+                            s.bottom_inset = Some(px(bottom));
                             cx.notify();
                         }
                     })
@@ -228,7 +249,7 @@ impl Phone {
             TextBoxState::new(cx)
                 .rows(1)
                 .soft_wrap(false)
-                .placeholder("https://outpost.example.com")
+                .placeholder("outpost.example.com")
                 .max_length(2048)
                 .size(ComponentSize::Xl)
                 .submit_on_enter(true)
@@ -263,7 +284,7 @@ impl Phone {
             platform: None,
             remember: false,
             storing: false,
-            keyboard_inset: px(0.),
+            bottom_inset: None,
             page: Page::Welcome,
             address,
             filter,
@@ -302,10 +323,12 @@ impl Phone {
             images: HashMap::new(),
             focus,
             draft,
+            editor: Default::default(),
             drafts: HashMap::new(),
             wheel_fraction: 0.,
             interrupted_scroll: None,
             tool: Tool::None,
+            ime: Default::default(),
             inspection: Default::default(),
             query: Self::search_field(window, cx),
             search_update: None,
@@ -362,15 +385,23 @@ impl Render for Phone {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let insets = w.insets();
         let mut edges = insets.effective();
-        edges.bottom = edges.bottom.max(self.keyboard_inset);
+        // Android reports the actual overlap of its native surface, including
+        // the navigation bar. The platform's cached content rect may be older.
+        if let Some(bottom) = self.bottom_inset {
+            edges.bottom = bottom;
+        }
         let height = w.viewport_size().height - edges.top - edges.bottom;
         let composing = self.tool == Tool::Compose;
-        let compact = composing && height <= px(260.);
+        let direct = self.tool == Tool::Direct;
+        let compact = (composing || direct) && height <= px(260.);
         // Wait for the actual keyboard inset before reclaiming vertical padding.
         // Otherwise opening a draft resizes the PTY once before the IME arrives.
         let tight = compact || edges.bottom > insets.safe_area.bottom;
         let root = div()
             .track_focus(&self.focus)
+            .when_some(cx.theme().font_family.clone(), |d, family| {
+                d.font_family(family)
+            })
             .size_full()
             .flex()
             .flex_col()
@@ -383,7 +414,12 @@ impl Render for Phone {
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
                 if s.shortcut(&e.keystroke, w, cx) {
                     cx.stop_propagation();
-                } else if s.tool == Tool::Keys && e.keystroke.key != "escape" {
+                } else if matches!(s.tool, Tool::Direct | Tool::Keys | Tool::None)
+                    && e.keystroke.key != "escape"
+                    && !e.prefer_character_input
+                    && s.can_type()
+                {
+                    w.prevent_default();
                     s.send_key(&e.keystroke, cx);
                     cx.stop_propagation();
                 } else if e.keystroke.key == "escape" {
@@ -416,12 +452,22 @@ impl Render for Phone {
             }));
         match self.page {
             Page::Welcome => root.child(self.welcome(height, cx)),
-            Page::Sessions => root.child(self.sessions(cx)),
+            Page::Sessions => {
+                let searching = tight && self.filter.read(cx).focus_handle(cx).is_focused(w);
+                root.child(self.sessions(
+                    w.viewport_size().width - edges.left - edges.right,
+                    height,
+                    searching,
+                    cx,
+                ))
+            }
             Page::Alerts { .. } => root.child(self.alert_settings(cx)),
             Page::Accounts => root.child(self.accounts_view(cx)),
             Page::Health => root.child(self.health_view(cx)),
             Page::Profiles => root.child(self.profiles_view(cx)),
-            Page::Preferences => root.child(self.terminal_preferences(cx)),
+            Page::Preferences => root.child(
+                self.terminal_preferences(w.viewport_size().width - edges.left - edges.right, cx),
+            ),
             Page::New => root.child(self.new_session(cx)),
             Page::Switch => root.child(self.switch_view(cx)),
             Page::Files => root.child(self.file_view(w, cx)),
@@ -519,13 +565,15 @@ impl Render for Phone {
                             )
                         },
                     ))
+                    .when(direct, |s| s.child(self.direct_bar(cx)))
                     .when(composing, |s| s.child(self.editor(cx)))
                     .when(self.tool == Tool::Select, |s| {
                         s.child(self.selection_bar(cx))
                     })
                     .when(self.tool == Tool::Keys, |s| s.child(self.keys(cx)))
                     .when(
-                        self.screen.ready && !matches!(self.tool, Tool::Compose | Tool::Select),
+                        self.screen.ready
+                            && !matches!(self.tool, Tool::Compose | Tool::Select | Tool::Direct),
                         |s| {
                             s.child(
                                 self.toolbar(

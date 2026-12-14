@@ -9,6 +9,9 @@ import android.net.Uri;
 import java.io.IOException;
 import android.os.Bundle;
 import android.view.View;
+import android.view.WindowInsets;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
 
 /** Keep the Java class name expected by the platform's JNI bindings.
  * GpuiInputActivity supplies the Android IME and accessibility bridge. */
@@ -16,7 +19,8 @@ public final class GpuiActivity extends GpuiInputActivity {
     private static native void nativeOnDeepLink(String link);
 
     private static native void nativeKeyboardInset(float bottom);
-    private int lastOverlap;
+    private int lastOverlap = -1;
+    private final Composer composer = new Composer(this);
     private final Documents documents = new Documents(this);
 
     public String document(int op, String path) throws Exception {
@@ -29,7 +33,29 @@ public final class GpuiActivity extends GpuiInputActivity {
         } else super.onActivityResult(request, result, data);
     }
 
+    @Override public void onWindowFocusChanged(boolean focused) {
+        // The editor panel is part of this Activity. NativeActivity would
+        // otherwise pause GPUI when the keyboard switches to the editor.
+        // Normal backgrounding still reaches NativeActivity.onPause().
+        if (!focused && composer.showing()) return;
+        super.onWindowFocusChanged(focused);
+        // Switching straight from Compose to typing may focus GPUI's input
+        // proxy while the panel still owns the IME. Retry on the next UI turn.
+        if (focused) getWindow().getDecorView().post(this::showKeyboard);
+    }
+
+    // Android's Back gesture can hide the keyboard without changing focus.
+    // Reuse GPUI's current input connection so an active IME isn't reset.
+    public void showKeyboard() {
+        runOnUiThread(() -> {
+            if (getCurrentFocus() instanceof EditText input && input.hasWindowFocus()) {
+                getSystemService(InputMethodManager.class).showSoftInput(input, 0);
+            }
+        });
+    }
+
     @Override protected void onDestroy() {
+        composer.hide();
         documents.finish(null);
         super.onDestroy();
     }
@@ -37,6 +63,17 @@ public final class GpuiActivity extends GpuiInputActivity {
     @Override protected void onCreate(Bundle savedState) {
         super.onCreate(savedState);
         View surface = gpuiA11yHost();
+        if (android.os.Build.VERSION.SDK_INT >= 35) {
+            // This surface is edge to edge. getWindowVisibleDisplayFrame can
+            // retain the old keyboard height after a Back gesture.
+            getWindow().getDecorView().setOnApplyWindowInsetsListener((view, insets) -> {
+                int types = WindowInsets.Type.ime() | WindowInsets.Type.systemBars()
+                        | WindowInsets.Type.displayCutout();
+                updateOverlap(insets.getInsets(types).bottom);
+                return view.onApplyWindowInsets(insets);
+            });
+            return;
+        }
         Rect frame = new Rect();
         int[] origin = new int[2];
         surface.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
@@ -45,11 +82,15 @@ public final class GpuiActivity extends GpuiInputActivity {
             // Older Android versions resize the surface itself. Count only
             // the portion actually covered, avoiding a second keyboard gap.
             int overlap = Math.max(0, origin[1] + surface.getHeight() - frame.bottom);
-            if (overlap != lastOverlap && frame.height() > 0) {
-                lastOverlap = overlap;
-                nativeKeyboardInset(overlap / getResources().getDisplayMetrics().density);
-            }
+            if (frame.height() > 0) updateOverlap(overlap);
         });
+    }
+
+    private void updateOverlap(int overlap) {
+        if (overlap != lastOverlap) {
+            lastOverlap = overlap;
+            nativeKeyboardInset(overlap / getResources().getDisplayMetrics().density);
+        }
     }
 
     public int foregroundAlerts(int update) {

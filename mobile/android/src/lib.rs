@@ -1,6 +1,8 @@
 //! Android lifecycle and platform services. All views and sessions live in outpost-mobile.
 #![cfg(target_os = "android")]
 
+mod composer;
+
 use gpui::{Application, WindowOptions, icons::LucideAssetSource, prelude::*};
 use gpui_mobile::{
     StatusBarContentStyle, SystemChromeStyle,
@@ -50,7 +52,12 @@ fn android_main(app: android_activity::AndroidApp) {
     Application::with_platform(platform.into_rc())
         .with_assets(LucideAssetSource::new())
         .run(move |cx| {
+            // Recent Android builds ship only variable Roboto. GPUI's Android
+            // renderer matches static faces for regular, semibold and bold.
             let fonts = [
+                "SourceSansPro-Regular.ttf",
+                "SourceSansPro-SemiBold.ttf",
+                "SourceSansPro-Bold.ttf",
                 "NotoSansSymbols-Regular-Subsetted.ttf",
                 "NotoSansSymbols-Regular-Subsetted2.ttf",
             ]
@@ -59,7 +66,7 @@ fn android_main(app: android_activity::AndroidApp) {
             .map(std::borrow::Cow::Owned)
             .collect();
             if let Err(err) = cx.text_system().add_fonts(fonts) {
-                log::warn!("Could not load system symbol fonts: {err}");
+                log::warn!("Could not load additional system fonts: {err}");
             }
             ui::init(cx);
             gpui_mobile::set_system_chrome_with_navigation_bar_style(
@@ -75,12 +82,13 @@ fn android_main(app: android_activity::AndroidApp) {
                 open: |url, _| url_launcher::launch_url(url).unwrap_or(false),
                 dismiss: || {},
                 settings,
-                chime: play_chime,
+                chime: || activity_action(::jni::jni_str!("playChime")),
+                show_keyboard: |_| activity_action(::jni::jni_str!("showKeyboard")),
                 storage: || STORAGE.get().cloned(),
                 document: Some(document),
             };
             cx.open_window(WindowOptions::default(), |w, cx| {
-                cx.new(|cx| Phone::start(rx, platform, w, cx))
+                cx.new(|cx| Phone::start(rx, platform, w, cx).with_composer(composer::init(), cx))
             })
             .expect("open Android terminal");
             cx.activate(true);
@@ -108,11 +116,11 @@ fn settings(update: Option<u16>) -> u16 {
     .unwrap_or_default()
 }
 
-fn play_chime() {
-    use ::jni::{jni_sig, jni_str};
+fn activity_action(method: &::jni::strings::JNIStr) {
+    use ::jni::jni_sig;
     let _ = jni::with_env(|env| {
         let activity = jni::activity(env)?;
-        env.call_method(&activity, jni_str!("playChime"), jni_sig!("()V"), &[])
+        env.call_method(&activity, method, jni_sig!("()V"), &[])
             .map(|_| ())
             .map_err(|error| {
                 env.exception_clear();

@@ -13,15 +13,6 @@ fn choice(
     check(row(id, icon, name), selected)
 }
 
-fn check(row: Stateful<Div>, selected: bool) -> Stateful<Div> {
-    row.aria_selected(selected).when(selected, |d| {
-        d.child(
-            lucide_icon(LucideIcon::Check)
-                .size(px(17.))
-                .color(rgb(WHITE)),
-        )
-    })
-}
 impl Form {
     fn provider_warning(&self, cx: &App) -> Option<String> {
         let tool = self.selected?;
@@ -152,7 +143,7 @@ impl Phone {
         if f.mode == Mode::New {
             body = body.child(
                 group().mt(px(10.)).child(
-                    choice(
+                    toggle_row(
                         "create-dir",
                         LucideIcon::FolderPlus,
                         "Create folder if missing",
@@ -304,7 +295,7 @@ impl Phone {
             }
             view = view.child(
                 group().mt(px(10.)).child(
-                    choice(
+                    toggle_row(
                         "delivery",
                         LucideIcon::Send,
                         "Automatic delivery",

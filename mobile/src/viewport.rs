@@ -24,13 +24,28 @@ impl Zoom {
 
     /// The available space is measured in cells of the unscaled terminal font.
     pub fn layout(&mut self, viewer: &Viewer, width: f32, height: f32) -> Layout {
-        self.layout_at(viewer, width, height, Self::BASE_SIZE)
+        self.layout_at(viewer, width, height, Self::BASE_SIZE, false)
     }
 
-    pub fn layout_at(&mut self, viewer: &Viewer, width: f32, height: f32, points: f32) -> Layout {
+    pub fn layout_at(
+        &mut self,
+        viewer: &Viewer,
+        width: f32,
+        height: f32,
+        points: f32,
+        typing: bool,
+    ) -> Layout {
         let cols = viewer.columns() as f32;
         let rows = viewer.rows() as f32;
-        let fit = (width / cols).min(height / rows).min(1.);
+        // The keyboard can leave only a couple of rows in landscape. Keep
+        // the line readable and let the viewport follow the cursor while
+        // the remote grid resizes, or indefinitely for a fixed replay.
+        let fit_width = (width / cols).min(1.);
+        let fit = if typing {
+            fit_width
+        } else {
+            fit_width.min(height / rows)
+        };
         self.extra = self.extra.min(Self::MAX_SIZE - fit * points);
         let scale = fit + self.extra / points;
         // Keep an exact fit from losing its last row to floating-point rounding.
@@ -45,7 +60,11 @@ impl Zoom {
         Layout {
             scale,
             visible_cols: visible(width, cols),
-            visible_rows: visible(height, rows),
+            visible_rows: if typing {
+                height / scale
+            } else {
+                visible(height, rows)
+            },
         }
     }
 }
@@ -124,7 +143,7 @@ mod tests {
         let mut zoom = Zoom::default();
         assert_eq!(zoom.layout(&viewer, 51., 42.).scale, 1.);
         viewer.geometry(204, 48);
-        // Portrait is width-limited. Landscape with an editor is height-limited.
+        // Without a keyboard, the whole grid fits in either orientation.
         for (width, height, scale) in [(51., 42., 0.25), (100., 6., 0.125)] {
             let layout = zoom.layout(&viewer, width, height);
             assert_eq!(layout.scale, scale);
@@ -176,6 +195,37 @@ mod tests {
         );
         assert_eq!(viewport.position(&mut viewer, 42., 30.), (0., 0.));
         assert_eq!((viewer.columns(), viewer.rows()), (42, 24));
+    }
+
+    #[test]
+    fn typing_fits_the_line_then_dismissal_restores_the_whole_grid() {
+        let mut viewer = Example::Compact.open();
+        viewer.output(b"\x1b[20;1Hprompt");
+        let mut zoom = Zoom::default();
+        let mut viewport = Viewport::default();
+        let typing = zoom.layout_at(&viewer, 90., 3., Zoom::BASE_SIZE, true);
+        assert_eq!(typing.scale, 1.);
+        assert_eq!(typing.visible_rows, 3.);
+        assert_eq!(
+            viewport.position_with_keyboard(
+                &mut viewer,
+                typing.visible_cols,
+                typing.visible_rows,
+                true
+            ),
+            (0., 17.)
+        );
+        let narrow = zoom.layout_at(&viewer, 21., 3., Zoom::BASE_SIZE, true);
+        assert_eq!(
+            (narrow.scale, narrow.visible_cols, narrow.visible_rows),
+            (0.5, 42., 6.)
+        );
+        let reading = zoom.layout(&viewer, 90., 3.);
+        assert_eq!(reading.visible_rows, 24.);
+        assert_eq!(
+            viewport.position(&mut viewer, reading.visible_cols, reading.visible_rows),
+            (0., 0.)
+        );
     }
 
     #[test]

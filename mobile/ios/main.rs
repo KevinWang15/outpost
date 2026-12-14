@@ -1,6 +1,8 @@
 #[cfg(any(target_os = "ios", target_os = "macos"))]
 mod alerts;
 #[cfg(target_os = "ios")]
+mod composer;
+#[cfg(target_os = "ios")]
 mod documents;
 
 #[cfg(any(target_os = "ios", target_os = "macos"))]
@@ -54,7 +56,7 @@ fn main() {
                 if compose {
                     cx.on_next_frame(window, |phone: &mut Phone, w, cx| phone.compose(w, cx));
                 }
-                if preview {
+                let phone = if preview {
                     Phone::new(example, window, cx)
                 } else {
                     Phone::start(
@@ -71,6 +73,7 @@ fn main() {
                             dismiss: dismiss_browser,
                             settings: alerts::settings,
                             chime: alerts::chime,
+                            show_keyboard: Window::request_virtual_keyboard,
                             storage: || Some(std::env::temp_dir()),
                             #[cfg(target_os = "ios")]
                             document: Some(documents::document),
@@ -80,7 +83,10 @@ fn main() {
                         window,
                         cx,
                     )
-                }
+                };
+                #[cfg(target_os = "ios")]
+                let phone = phone.with_composer(composer::init(), cx);
+                phone
             })
         })
         .expect("open mobile terminal");

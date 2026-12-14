@@ -6,11 +6,21 @@ use outpost_terminal_view::keys;
 #[derive(PartialEq, Eq, Clone, Copy)]
 pub(super) enum Tool {
     None,
+    Direct,
     Compose,
     Find,
     Select,
     Keys,
 }
+
+const ARROWS: [(&str, &str); 6] = [
+    ("Esc", "escape"),
+    ("Tab", "tab"),
+    ("←", "left"),
+    ("↑", "up"),
+    ("↓", "down"),
+    ("→", "right"),
+];
 
 impl Phone {
     pub(super) fn toggle_tool(&mut self, tool: Tool, w: &mut Window, cx: &mut Context<Self>) {
@@ -21,7 +31,11 @@ impl Phone {
         // Reopening the keyboard while composing must preserve marked IME text.
         if self.tool != tool {
             match self.tool {
-                Tool::Compose => self.draft.update(cx, |edit, cx| edit.unmark_text(w, cx)),
+                Tool::Direct => self.ime = Default::default(),
+                Tool::Compose => {
+                    self.close_editor(cx);
+                    self.draft.update(cx, |edit, cx| edit.unmark_text(w, cx));
+                }
                 Tool::Find => {
                     self.search_update = None;
                     self.query
@@ -34,13 +48,19 @@ impl Phone {
             self.tool = tool;
         }
         let focus = match tool {
+            Tool::Direct => Some(self.focus.clone()),
+            Tool::Compose if self.editor.native.is_some() => None,
             Tool::Compose => Some(self.draft.read(cx).focus_handle(cx)),
             Tool::Find => Some(self.query.read(cx).focus_handle(cx)),
             Tool::None | Tool::Keys | Tool::Select => None,
         };
         if let Some(focus) = focus {
             focus.focus(w, cx);
-            w.request_virtual_keyboard();
+            if let Some(platform) = &self.platform {
+                (platform.show_keyboard)(w);
+            } else {
+                w.request_virtual_keyboard();
+            }
         } else {
             self.dismiss_keyboard(w, cx);
         }
@@ -201,12 +221,13 @@ impl Phone {
         let m = key.modifiers;
         if self.page != Page::Terminal
             || self.job.is_some()
-            || !matches!(self.tool, Tool::None | Tool::Keys)
+            || !matches!(self.tool, Tool::None | Tool::Keys | Tool::Direct)
             || !(m.platform || (m.control && m.shift))
         {
             return false;
         }
         match key.key.as_str() {
+            "v" => self.paste_terminal(w, cx),
             "f" => self.set_tool(Tool::Find, w, cx),
             "r" => self.reconnect(cx),
             "p" => self.switch_session(w, cx),
@@ -229,9 +250,6 @@ impl Phone {
     }
 
     pub(super) fn send_key(&mut self, key: &Keystroke, cx: &mut Context<Self>) {
-        let Some(live) = self.live.as_ref().filter(|l| l.can_send()) else {
-            return;
-        };
         let bytes = keys::encode(key, *self.screen.viewer.term().mode()).or_else(|| {
             if key.modifiers.platform || key.modifiers.control || key.modifiers.alt {
                 return None;
@@ -239,14 +257,101 @@ impl Phone {
             key.key_char.as_ref().map(|s| s.as_bytes().to_vec())
         });
         if let Some(data) = bytes {
+            self.write_terminal(data, cx);
+        }
+    }
+
+    pub(super) fn write_terminal(&mut self, data: Vec<u8>, cx: &mut Context<Self>) {
+        if self.can_type()
+            && !data.is_empty()
+            && let Some(live) = &self.live
+        {
             live.key(data);
             self.viewport = Viewport::default();
             cx.notify();
         }
     }
 
+    pub(super) fn direct_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .px(px(6.))
+            .h(px(super::chrome::TOOLBAR_HEIGHT))
+            .child(self.key_row(ARROWS, cx).flex_1())
+            .child(self.button(
+                "keys",
+                LucideIcon::SquareTerminal,
+                "More terminal keys",
+                |s, w, cx| s.set_tool(Tool::Keys, w, cx),
+                cx,
+            ))
+            .child(self.button(
+                "paste-terminal",
+                LucideIcon::ClipboardPaste,
+                "Paste into terminal",
+                |s, w, cx| s.paste_terminal(w, cx),
+                cx,
+            ))
+            .child(self.button(
+                "hide-terminal",
+                LucideIcon::KeyboardOff,
+                "Dismiss keyboard",
+                |s, w, cx| s.set_tool(Tool::None, w, cx),
+                cx,
+            ))
+    }
+
+    fn key_row(&self, row: [(&'static str, &'static str); 6], cx: &mut Context<Self>) -> Div {
+        let enabled = self.can_type();
+        let mut line = div().flex().gap(px(4.)).h(px(44.));
+        for (label, key) in row {
+            let icon = match key {
+                "left" => Some(LucideIcon::ArrowLeft),
+                "right" => Some(LucideIcon::ArrowRight),
+                "up" => Some(LucideIcon::ArrowUp),
+                "down" => Some(LucideIcon::ArrowDown),
+                "backspace" => Some(LucideIcon::Delete),
+                "enter" => Some(LucideIcon::CornerDownLeft),
+                _ => None,
+            };
+            let color = if enabled { TEXT } else { MUTED };
+            line = line.child(
+                div()
+                    .id(key)
+                    .aria_label(key)
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(10.))
+                    .bg(rgb(BORDER))
+                    .border_1()
+                    .border_color(rgb(STROKE))
+                    .text_size(px(if label.chars().count() > 3 { 12. } else { 14. }))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(color))
+                    .when_some(icon, |s, icon| {
+                        s.child(lucide_icon(icon).size(px(17.)).color(rgb(color)))
+                    })
+                    .when(icon.is_none(), |s| s.child(label))
+                    .when(enabled, |s| {
+                        s.active(|s| s.bg(rgb(0x494949))).on_click(cx.listener(
+                            move |s, _, _, cx| {
+                                if let Ok(k) = Keystroke::parse(key) {
+                                    s.send_key(&k, cx)
+                                }
+                            },
+                        ))
+                    }),
+            );
+        }
+
+        line
+    }
+
     pub(super) fn keys(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let enabled = self.live.as_ref().is_some_and(Live::can_send);
         let mut strip = div()
             .flex()
             .flex_col()
@@ -255,14 +360,7 @@ impl Phone {
             .gap(px(5.))
             .flex_shrink_0();
         for row in [
-            [
-                ("Esc", "escape"),
-                ("Tab", "tab"),
-                ("←", "left"),
-                ("↑", "up"),
-                ("↓", "down"),
-                ("→", "right"),
-            ],
+            ARROWS,
             [
                 ("⌃C", "ctrl-c"),
                 ("⌃D", "ctrl-d"),
@@ -280,33 +378,7 @@ impl Phone {
                 ("Del", "delete"),
             ],
         ] {
-            let mut line = div().flex().gap(px(5.)).h(px(44.));
-            for (label, key) in row {
-                line = line.child(
-                    div()
-                        .id(key)
-                        .aria_label(key)
-                        .flex_1()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(10.))
-                        .bg(rgb(BORDER))
-                        .text_size(px(if label.len() > 3 { 12. } else { 15. }))
-                        .text_color(rgb(if enabled { TEXT } else { MUTED }))
-                        .child(label)
-                        .when(enabled, |s| {
-                            s.active(|s| s.bg(rgb(0x494949))).on_click(cx.listener(
-                                move |s, _, _, cx| {
-                                    if let Ok(k) = Keystroke::parse(key) {
-                                        s.send_key(&k, cx)
-                                    }
-                                },
-                            ))
-                        }),
-                );
-            }
-            strip = strip.child(line);
+            strip = strip.child(self.key_row(row, cx));
         }
         strip
     }

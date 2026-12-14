@@ -62,12 +62,38 @@ impl Phone {
     pub(super) fn session_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let selected = self.selected.as_ref().expect("session menu");
         let attached = self.live.as_ref().is_some_and(Live::can_send);
-        let label = if selected.pending_prompts == 0 {
-            "Session TODO".to_string()
-        } else {
-            format!("Session TODO  ·  {}", selected.pending_prompts)
-        };
         let body = div()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(14.))
+                    .mt(px(22.))
+                    .mb(px(4.))
+                    .child(super::sessions::agent_tile(selected, false))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_color(rgb(WHITE))
+                                    .text_size(px(19.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(super::sessions::session_title(selected).to_owned()),
+                            )
+                            .when_some(selected.machine.clone(), |d, machine| {
+                                d.child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(14.))
+                                        .text_color(rgb(MUTED))
+                                        .child(machine),
+                                )
+                            }),
+                    ),
+            )
             .child(section("Session"))
             .child(
                 group()
@@ -81,7 +107,10 @@ impl Phone {
                         .on_click(cx.listener(|s, _, w, cx| s.switch_session(w, cx))),
                     )
                     .child(
-                        row("notes", LucideIcon::ListTodo, label)
+                        row("notes", LucideIcon::ListTodo, "Session TODO")
+                            .when(selected.pending_prompts > 0, |s| {
+                                s.child(count_badge(selected.pending_prompts as usize, false))
+                            })
                             .child(chevron())
                             .on_click(cx.listener(|s, _, w, cx| s.open_notes(w, cx))),
                     )
@@ -158,8 +187,7 @@ impl Phone {
                             )
                         },
                     ),
-            )
-            .child(hint(selected.title.clone()));
+            );
         self.panel("Session actions", Self::close_panel, cx)
             .child(scroll("menu", body))
     }

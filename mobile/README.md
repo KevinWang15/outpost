@@ -8,12 +8,13 @@ Use the same release on the phone, server and machine. The phone, desktop and br
 
 **Server update needed** identifies a protocol mismatch before the server contacts the machine. Update the server and machine service, restart existing terminal processes when their work is saved, then tap **Try again**.
 
-1. Enter the server address or the public web address of your Gateway. Use HTTPS with a trusted certificate. An HTTP loopback address works for local development. On a physical phone, `localhost` refers to the phone.
+1. Enter your server or Gateway address, or tap **Paste** to fill it from the clipboard. Review the address before tapping **Continue**. Use HTTPS with a trusted certificate. An HTTP loopback address works for local development. On a physical phone, `localhost` refers to the phone.
 2. Choose **Stay signed in** if desired. Approve the request in your browser and return to Outpost. A saved login uses iOS Keychain or an Android Keystore key and private encrypted app storage. The default is memory only. Signing out removes the current account on this phone and requests server revocation. Other logins remain available.
-3. Open a session or tap **+** to choose a machine, name the session, browse or enter the working directory and select an installed tool. Enable **Create folder if missing** to make a new directory. **Create and start** launches the new session. Existing stopped sessions require **Start session**.
-4. The active terminal reflows to the available space at a default of 10.125 pt when you open it, rotate or show the keyboard. Pinch or tap **−** and **+** to zoom locally, then swipe to pan or read history. Tap the dimensions to fit the full grid again. The down arrow returns to live output without changing zoom.
-5. Tap the terminal or **Compose** to open the keyboard and write a local draft. Use the paste button to insert clipboard text. Dismiss the keyboard to keep the draft, or tap the send arrow to submit. Check the screen before resending any unconfirmed submission.
-6. Use the search icon to navigate matches. The copy icon opens selection mode. Tap a word, then a second word to extend the range. Copy the selection or the displayed grid. The terminal key strip and its hardware shortcuts send input immediately.
+3. Use **Needs you** to find sessions waiting for your attention. Open a session or tap **+** to choose a machine, name the session, browse or enter the working directory and select an installed tool. Enable **Create folder if missing** to make a new directory. **Create and start** launches the new session. Existing stopped sessions require **Start session**.
+4. The active terminal reflows to the available space at a default of 10.125 pt when you open it, rotate or show the keyboard. **Terminal preferences** previews each text size and the column count at the current width. While typing, the viewport follows the cursor vertically unless you scroll back. Pinch or tap **−** and **+** to zoom locally, then swipe to pan or read history. Tap the dimensions to fit the full grid again. The down arrow returns to live output without changing zoom.
+5. Tap a live terminal or the keyboard icon to type directly. Backspace edits the remote prompt, even for text entered from another device. Return goes straight to the terminal. Use the clipboard button to paste. If the program has not enabled bracketed paste, multiline clipboard text opens in Compose for review.
+6. Tap **Compose** (pencil) for a local draft. Use the native selection handles and edit menu or the paste button. Return adds a line. Dismiss the keyboard to save the draft or tap the send arrow to submit. Check the screen before resending any unconfirmed submission.
+7. Use the search icon to navigate matches. The copy icon opens selection mode. Tap a word, then a second word to extend the range. Copy the selection or the displayed grid. The terminal key strip and its hardware shortcuts send input immediately.
 
 Drafts survive rotation, backgrounding and navigation between sessions while the app process lives. Signing out discards drafts for that account. Ending the app process discards all drafts. App controls use the neutral Desktop palette. Terminal programs retain their original ANSI colors.
 
@@ -33,7 +34,7 @@ Tap the terminal title to switch sessions. The phone shows one full-screen pane 
 | Receive a file | Tap a shared file to preview it or **Save to device**. Text previews are bounded and show Markdown and HTML as source. Save PDFs and other unsupported formats to open them in a device app. |
 | Recover a connection | **Reconnect** reattaches to the existing process. Clearing shared output, stopping the tool and restarting it require confirmation and affect other viewers. |
 
-Use the terminal key strip for direct input, including arrows, paging, Escape and control keys. In key mode, programs that enable terminal mouse reporting can receive taps and wheel events. The composer keeps input local until you send it.
+The row above the keyboard includes Escape, Tab and arrows. Tap its terminal icon for control keys, paging and forward delete. In key mode, programs that enable terminal mouse reporting can receive taps and wheel events. The composer keeps input local until you send it.
 
 The apps are remote clients. Shells, coding tools and Outpost services run on the connected computers. Desktop owns local service management, direct SSH connections and window layouts.
 
@@ -57,8 +58,14 @@ Start at the repository root. Native applications inherit the workspace version 
 | [outpost-native-ui](../crates/outpost-native-ui/src) | Desktop theme, agent marks, image compression and notification sound |
 | [Desktop](../desktop/native) | Desktop workspace, saved accounts, local shells, SSH and server lifecycle |
 | [outpost-mobile](src) | Viewport, replay, selection and search models. `client` adds account and live session state. `ui` adds both phones' GPUI screens, input and gestures. |
-| [iOS](ios) | Rust executable, native browser handoff, Keychain, document picker, clipboard and app bundle. Also supports a Mac preview window. |
-| [Android](android) | ARM64 Rust library, NativeActivity, IME occlusion, browser intent, system document picker, clipboard and Keystore. Two small [re-exports](android/compat) map the package names used by the pinned gpui-mobile backend to the workspace GPUI and WGPU crates. |
+| [iOS](ios) | Rust executable, UIKit draft editor, native browser handoff, Keychain, document picker, clipboard and app bundle. Also supports a Mac preview window. |
+| [Android](android) | ARM64 Rust library, NativeActivity, EditText draft editor, IME occlusion, browser intent, system document picker, clipboard and Keystore. Two small [re-exports](android/compat) map the package names used by the pinned gpui-mobile backend to the workspace GPUI and WGPU crates. |
+
+### Terminal and draft input
+
+[Direct typing](src/ui/direct.rs) uses GPUI’s input handler. Only uncommitted IME text lives locally. The remote program owns the line and cursor, so a Backspace still has to cross the wire when the phone has no text. [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm/blob/main/Sources/SwiftTerm/iOS/iOSTerminalView.swift#L3387) and [Termux](https://github.com/termux/termux-app/blob/master/terminal-view/src/main/java/com/termux/view/TerminalView.java#L332) handle this same case. Outpost uses the shared terminal key encoder and bracketed paste implementation.
+
+[Compose](src/ui/composer.rs) gives the platform editor the initial draft and the bounds of its slot in the GPUI layout. UIKit and Android manage text selection, the edit menu and composition. Rust reads the current draft on change, dismiss and Send. Resizing the slot preserves the platform editor’s selection and undo history.
 
 ## Run on an Apple Silicon Mac
 
@@ -123,6 +130,8 @@ OUTPOST_TEST_SCREENSHOTS="$PWD/target/mobile-checks" \
 
 The manual CI **mobile** suite runs portable tests and builds both iOS bundles and the Android APK. On both platforms, check 42- and 180-column replay, Unicode and inline images, Pinyin composition, keyboard occlusion, rotation, copy and paste, a stopped session and a live reconnect. Before distribution, run the following checks on each device family with a disposable remote session.
 
+- Type `abc` on Desktop without pressing Return. On the phone, tap the terminal, press Backspace three times and type a word. Check that Desktop sees the new word exactly once and that it stays on the same line until Return.
+- In Compose, select text and replace it with Paste from the system menu. Check the clipboard button, newline, undo, emoji and marked input. Verify that only Send submits the draft.
 - Keep a draft open, change sessions and accounts, then return. Check sign-out and cold launch with one temporary and one remembered login.
 - Browse a folder, create and fork a session, edit its launch settings and cancel a restart. Check the terminal on Desktop after reconnecting.
 - Edit a TODO on Desktop while it is open on the phone. Check for a conflict before saving. Confirm that **Add to draft** does not submit a prompt.

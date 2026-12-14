@@ -11,7 +11,7 @@ impl Phone {
         label: &'static str,
         action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> Stateful<Div> {
         div()
             .id(id)
             .aria_label(label)
@@ -29,19 +29,12 @@ impl Phone {
 
     pub(super) fn header(&self, width: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
         let preview = self.page == Page::Preview;
-        let short = preview && width < px(365.);
+        let narrow = width < px(365.);
+        let short = preview && narrow;
         let title = self
             .selected
             .as_ref()
-            .map(|v| {
-                // The catalogue includes the machine in the title. The subtitle
-                // already displays it, even before the server sends a hello.
-                v.machine
-                    .as_deref()
-                    .and_then(|m| v.title.strip_suffix(&format!(" · {m}")))
-                    .unwrap_or(&v.title)
-                    .to_owned()
-            })
+            .map(|v| super::sessions::session_title(v).to_owned())
             .unwrap_or_else(|| if short { "Preview" } else { "Terminal" }.into());
         let activity = self
             .live
@@ -70,8 +63,8 @@ impl Phone {
             .h(px(62.))
             .flex_shrink_0()
             .pl(px(4.))
-            .pr(px(if short { 5. } else { 12. }))
-            .gap(px(if short { 1. } else { 4. }))
+            .pr(px(if narrow { 6. } else { 10. }))
+            .gap(px(if narrow { 0. } else { 3. }))
             .border_b_1()
             .border_color(rgb(BORDER))
             .child(self.button("back", LucideIcon::ChevronLeft, "Go back", Self::back, cx))
@@ -84,16 +77,33 @@ impl Phone {
                     })
                     .flex()
                     .flex_col()
+                    .justify_center()
+                    .h(px(48.))
                     .min_w_0()
                     .flex_1()
                     .gap(px(2.))
                     .child(
                         div()
-                            .truncate()
-                            .text_size(px(17.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(WHITE))
-                            .child(title),
+                            .flex()
+                            .items_center()
+                            .gap(px(5.))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(if narrow { 16. } else { 17. }))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(WHITE))
+                                    .child(title),
+                            )
+                            .when(!preview, |d| {
+                                d.child(
+                                    lucide_icon(LucideIcon::ChevronDown)
+                                        .size(px(15.))
+                                        .flex_shrink_0()
+                                        .color(rgb(MUTED)),
+                                )
+                            }),
                     )
                     .when(!short, |s| {
                         s.child(
@@ -113,23 +123,33 @@ impl Phone {
                     |s, w, cx| s.toggle_tool(Tool::Find, w, cx),
                     cx,
                 ))
-                .child(self.button(
-                    "select",
-                    LucideIcon::Copy,
-                    "Select and copy",
-                    |s, w, cx| s.toggle_tool(Tool::Select, w, cx),
-                    cx,
-                ))
+                .child(
+                    self.button(
+                        "select",
+                        LucideIcon::Copy,
+                        "Select and copy",
+                        |s, w, cx| s.toggle_tool(Tool::Select, w, cx),
+                        cx,
+                    )
+                    .when(self.tool == Tool::Select, |d| {
+                        d.rounded_full().bg(rgb(STROKE))
+                    }),
+                )
             })
             .when(preview, |s| s.child(self.width_switch(cx)))
             .when(!preview, |s| {
-                s.child(self.button(
-                    "session-menu",
-                    LucideIcon::Ellipsis,
-                    "Session actions",
-                    Self::open_menu,
-                    cx,
-                ))
+                s.child(
+                    self.button(
+                        "session-menu",
+                        LucideIcon::Ellipsis,
+                        "Session actions",
+                        Self::open_menu,
+                        cx,
+                    )
+                    .rounded_full()
+                    .bg(rgb(BORDER))
+                    .active(|s| s.bg(rgb(STROKE))),
+                )
             })
     }
 
@@ -163,8 +183,8 @@ impl Phone {
                             .rounded(px(9.))
                             .text_size(px(14.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(if chosen { WHITE } else { MUTED }))
-                            .when(chosen, |s| s.bg(rgb(0x424242)))
+                            .text_color(rgb(if chosen { BLACK } else { MUTED }))
+                            .when(chosen, |s| s.bg(rgb(TEXT)))
                             .child(label),
                     )
                     .on_click(cx.listener(move |s, _, w, cx| {
@@ -277,7 +297,7 @@ impl Phone {
     pub(super) fn toolbar(&self, width: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
         let preview = self.page == Page::Preview;
         let viewer = &self.screen.viewer;
-        let dims = format!("{} × {}", viewer.columns(), viewer.rows());
+        let dims = format!("{}×{}", viewer.columns(), viewer.rows());
         div()
             .flex()
             .items_center()
@@ -316,6 +336,8 @@ impl Phone {
                 div()
                     .flex()
                     .items_center()
+                    .rounded(px(14.))
+                    .bg(rgb(SURFACE))
                     .child(self.button(
                         "minus",
                         LucideIcon::Minus,
@@ -329,7 +351,7 @@ impl Phone {
                     .child(
                         div()
                             .id("fit")
-                            .aria_label("Fit entire terminal")
+                            .aria_label(format!("{dims}, fit entire terminal"))
                             .cursor_pointer()
                             .flex()
                             .items_center()
@@ -340,8 +362,10 @@ impl Phone {
                                 s.reset_view();
                                 cx.notify()
                             }))
+                            .font_family(FAMILY)
                             .text_size(px(13.))
-                            .text_color(rgb(MUTED))
+                            .text_color(rgb(TEXT))
+                            .active(|d| d.bg(rgb(BORDER)))
                             .child(dims),
                     )
                     .child(self.button(
@@ -355,19 +379,24 @@ impl Phone {
                         cx,
                     )),
             )
-            .when(!preview, |s| {
+            .when(self.tool == Tool::Keys, |s| {
                 s.child(self.button(
-                    "keys",
-                    if self.tool == Tool::Keys {
-                        LucideIcon::X
-                    } else {
-                        LucideIcon::SquareTerminal
-                    },
-                    "Toggle terminal keys",
-                    |s, w, cx| s.toggle_tool(Tool::Keys, w, cx),
+                    "close-keys",
+                    LucideIcon::X,
+                    "Close terminal keys",
+                    |s, w, cx| s.set_tool(Tool::None, w, cx),
                     cx,
                 ))
             })
-            .child(self.keyboard_button(width < px(if preview { 340. } else { 385. }), cx))
+            .when(self.tool != Tool::Keys && self.can_type(), |s| {
+                s.child(self.button(
+                    "keyboard",
+                    LucideIcon::Keyboard,
+                    "Type in terminal",
+                    |s, w, cx| s.type_here(w, cx),
+                    cx,
+                ))
+            })
+            .child(self.compose_button(width < px(if preview { 340. } else { 374. }), cx))
     }
 }

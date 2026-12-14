@@ -1,4 +1,4 @@
-//! GPUI owns marked text and selection. Only a tap on Send submits a prompt.
+//! Compose keeps a local draft. Only a tap on Send submits a prompt.
 use super::*;
 use gpui::components::text_box;
 
@@ -24,6 +24,14 @@ impl Phone {
         }
     }
 
+    pub(super) fn placeholder(live: bool) -> &'static str {
+        if live {
+            "Message the agent"
+        } else {
+            "Try typing here"
+        }
+    }
+
     pub(super) fn new_editor(live: bool, cx: &mut Context<Self>) -> Entity<TextBoxState> {
         let editor = cx.new(|cx| {
             TextBoxState::new(cx)
@@ -31,11 +39,7 @@ impl Phone {
                 .auto_grow(1, 3)
                 .soft_wrap(true)
                 .submit_on_enter(false)
-                .placeholder(if live {
-                    "Message the agent"
-                } else {
-                    "Try typing here"
-                })
+                .placeholder(Self::placeholder(live))
         });
         cx.observe(&editor, |s, _, cx| {
             s.sync_draft(cx);
@@ -64,6 +68,9 @@ impl Phone {
     }
 
     fn send(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.read_editor(cx) {
+            return;
+        }
         let Some(live) = &mut self.live else { return };
         if !live.can_send()
             || self
@@ -83,12 +90,9 @@ impl Phone {
         cx.notify();
     }
 
-    pub(super) fn keyboard_button(
-        &self,
-        compact: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    pub(super) fn compose_button(&self, compact: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let composing = self.tool == Tool::Compose;
+        let primary = !composing && (self.can_type() || self.page == Page::Preview);
         let label = if composing {
             "Done"
         } else if !self.draft.read(cx).value().is_empty() && self.page == Page::Terminal {
@@ -97,7 +101,7 @@ impl Phone {
             "Compose"
         };
         div()
-            .id("keyboard")
+            .id("compose")
             .aria_label(label)
             .cursor_pointer()
             .flex()
@@ -106,10 +110,11 @@ impl Phone {
             .h(px(44.))
             .min_w(px(52.))
             .px(px(12.))
-            .rounded(px(14.))
+            .rounded_full()
             .gap(px(7.))
-            .bg(rgb(BORDER))
-            .active(|s| s.bg(rgb(0x363636)))
+            .bg(rgb(if primary { TEXT } else { BORDER }))
+            .text_color(rgb(if primary { BLACK } else { TEXT }))
+            .active(move |s| s.bg(rgb(if primary { 0xbdbdbd } else { STROKE })))
             .on_scroll(cx.listener(|s, e: &ScrollEvent, w, cx| {
                 if s.tool != Tool::Compose && s.tapped_during_scroll(e) {
                     s.compose(w, cx);
@@ -122,16 +127,16 @@ impl Phone {
                 lucide_icon(if composing {
                     LucideIcon::KeyboardOff
                 } else {
-                    LucideIcon::Keyboard
+                    LucideIcon::SquarePen
                 })
                 .size(px(18.))
-                .color(rgb(TEXT)),
+                .color(rgb(if primary { BLACK } else { TEXT })),
             )
             .when(!compact, |s| {
                 s.child(
                     div()
                         .text_size(px(14.))
-                        .font_weight(FontWeight::MEDIUM)
+                        .font_weight(FontWeight::SEMIBOLD)
                         .child(label),
                 )
             })
@@ -139,7 +144,8 @@ impl Phone {
 
     pub(super) fn editor(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let preview = self.page == Page::Preview;
-        let active = self.live.as_ref().is_some_and(Live::can_send)
+        let active = !self.editor.marked
+            && self.live.as_ref().is_some_and(Live::can_send)
             && !self.draft.read(cx).value().trim().is_empty();
         let waiting = self.live.as_ref().is_some_and(|live| live.submitting);
         div()
@@ -165,7 +171,10 @@ impl Phone {
                 LucideIcon::ClipboardPaste,
                 "Paste into draft",
                 |s, w, cx| {
-                    if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    if let Some(native) = &s.editor.native {
+                        (native.paste)();
+                    } else if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
+                    {
                         s.draft.update(cx, |edit, cx| {
                             edit.replace_text_in_range(None, &text, w, cx)
                         });
@@ -177,9 +186,13 @@ impl Phone {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(text_box(&self.draft).w_full()),
+                    .child(if self.editor.native.is_some() {
+                        self.native_editor(cx).into_any_element()
+                    } else {
+                        text_box(&self.draft).w_full().into_any_element()
+                    }),
             )
-            .when(preview, |s| s.child(self.keyboard_button(false, cx)))
+            .when(preview, |s| s.child(self.compose_button(false, cx)))
             .when(!preview, |s| {
                 s.child(
                     div()

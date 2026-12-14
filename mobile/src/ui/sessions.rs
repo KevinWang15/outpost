@@ -1,15 +1,15 @@
 //! Searchable, virtualized account catalogue and attention filter.
-use super::*;
+use super::{controls::count_badge, *};
 use outpost_client::activity::Status as TurnStatus;
 use outpost_native_ui::agent_mark::AgentMark;
 use outpost_protocol::activity::{ActivityState, BlockedKind};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(super) fn activity_label(status: TurnStatus) -> String {
-    if status.state == ActivityState::Finished {
-        "Turn finished".into()
-    } else {
-        status.label()
+    match (status.state, status.blocked_kind) {
+        (ActivityState::Finished, _) => "Turn finished".into(),
+        (ActivityState::Waiting, Some(BlockedKind::Question)) => "Needs answer".into(),
+        _ => status.label(),
     }
 }
 
@@ -40,134 +40,241 @@ fn last_used(at: Option<f64>) -> String {
     }
 }
 
+pub(super) fn session_title(session: &SessionChoice) -> &str {
+    session
+        .machine
+        .as_deref()
+        .and_then(|machine| session.title.strip_suffix(&format!(" · {machine}")))
+        .unwrap_or(&session.title)
+}
+
+pub(super) fn agent_tile(session: &SessionChoice, attention: bool) -> Div {
+    let mark = AgentMark::get(Some(&session.tool));
+    div()
+        .relative()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(46.))
+        .flex_shrink_0()
+        .rounded(px(15.))
+        .bg(rgb(STROKE))
+        .child(
+            div()
+                .size(px(44.))
+                .rounded(px(14.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgb(SURFACE))
+                .when_some(mark, |s, mark| s.child(mark.icon(25.)))
+                .when(mark.is_none(), |s| {
+                    s.child(
+                        lucide_icon(LucideIcon::SquareTerminal)
+                            .size(px(22.))
+                            .color(rgb(TEXT)),
+                    )
+                }),
+        )
+        .when(attention, |s| {
+            s.child(
+                div()
+                    .absolute()
+                    .right(px(-4.))
+                    .top(px(-4.))
+                    .rounded_full()
+                    .size(px(14.))
+                    .bg(rgb(BLACK))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(div().size(px(8.)).rounded_full().bg(rgb(WHITE))),
+            )
+        })
+}
+
 impl Phone {
-    pub(super) fn sessions(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn sessions_header(&self, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .flex_shrink_0()
+            .pl(px(18.))
+            .pr(px(14.))
+            .h(px(76.))
+            .child(img(self.logo.0.clone()).size(px(31.)).flex_shrink_0())
+            .child(
+                div()
+                    .ml(px(10.))
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::BOLD)
+                    .text_size(px(25.))
+                    .text_color(rgb(WHITE))
+                    .child("Sessions"),
+            )
+            .child(self.button(
+                "alert-settings",
+                if self.alerts.activity.preferences.muted {
+                    LucideIcon::BellOff
+                } else {
+                    LucideIcon::Bell
+                },
+                "In-app alerts",
+                |s, w, cx| {
+                    s.dismiss_keyboard(w, cx);
+                    s.page = Page::Alerts {
+                        from_accounts: false,
+                    };
+                    cx.notify();
+                },
+                cx,
+            ))
+            .child(self.button(
+                "refresh",
+                if self.alerts.loading.is_some() {
+                    LucideIcon::LoaderCircle
+                } else {
+                    LucideIcon::RefreshCw
+                },
+                "Refresh sessions",
+                |s, _, cx| s.refresh(cx),
+                cx,
+            ))
+            .child(
+                div()
+                    .id("new")
+                    .aria_label("New session")
+                    .ml(px(4.))
+                    .size(px(44.))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(rgb(WHITE))
+                    .active(|d| d.bg(rgb(0xc4c4c4)))
+                    .child(
+                        lucide_icon(LucideIcon::Plus)
+                            .size(px(24.))
+                            .color(rgb(BLACK)),
+                    )
+                    .on_click(cx.listener(|s, _, w, cx| s.begin_creation(w, cx))),
+            )
+    }
+
+    fn session_filters(&self, cx: &mut Context<Self>) -> Div {
+        let activity = &self.alerts.activity;
+        let sessions = &self.catalogue.sessions;
+        let count = sessions.iter().filter(|v| activity.needs(&v.id)).count();
+        div()
+            .flex()
+            .items_center()
+            .mx(px(18.))
+            .mt(px(12.))
+            .mb(px(4.))
+            .rounded(px(14.))
+            .bg(rgb(SURFACE))
+            .p(px(4.))
+            .flex_shrink_0()
+            .children(
+                [
+                    (false, "All sessions", sessions.len()),
+                    (true, "Needs you", count),
+                ]
+                .into_iter()
+                .map(|(needs, name, total)| {
+                    let selected = activity.needs_only == needs;
+                    div()
+                        .id(("activity-filter", needs as usize))
+                        .aria_selected(selected)
+                        .aria_label(format!("{name}, {total}"))
+                        .h(px(44.))
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(7.))
+                        .rounded(px(11.))
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(if selected { WHITE } else { MUTED }))
+                        .when(selected, |d| d.bg(rgb(STROKE)))
+                        .active(|d| d.bg(rgb(BORDER)))
+                        .child(name)
+                        .child(count_badge(total, needs && total > 0))
+                        .on_click(cx.listener(move |s, _, w, cx| {
+                            s.dismiss_keyboard(w, cx);
+                            s.alerts.activity.needs_only = needs;
+                            cx.notify();
+                        }))
+                }),
+            )
+    }
+
+    pub(super) fn sessions(
+        &self,
+        width: Pixels,
+        height: Pixels,
+        typing: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let account = self.account.as_ref().expect("account for list");
         let query = self.filter.read(cx).value().trim().to_lowercase();
-        let activity = &self.alerts.activity;
-        let count = self
-            .catalogue
-            .sessions
-            .iter()
-            .filter(|v| activity.needs(&v.id))
-            .count();
         let (empty, list) = self.session_list(&query, false, cx);
-        div()
-            .size_full()
+        let compact = height < px(400.);
+        // Use the extra width on a rotated phone for navigation, so the
+        // catalogue can use the full height even with the keyboard open.
+        let split = width >= px(600.) && width > height;
+        let navigation = div()
             .flex()
             .flex_col()
+            .flex_shrink_0()
+            .when(!typing, |d| d.child(self.sessions_header(cx)))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(2.))
-                    .pl(px(18.))
-                    .pr(px(12.))
-                    .py(px(16.))
-                    .child(
-                        div()
-                            .mr(px(8.))
-                            .child(img(self.logo.0.clone()).size(px(30.))),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .font_weight(FontWeight::BOLD)
-                            .text_size(px(25.))
-                            .text_color(rgb(WHITE))
-                            .child("Sessions"),
-                    )
-                    .child(self.button(
-                        "alert-settings",
-                        if activity.preferences.muted {
-                            LucideIcon::BellOff
-                        } else {
-                            LucideIcon::Bell
-                        },
-                        "In-app alerts",
-                        |s, w, cx| {
-                            s.dismiss_keyboard(w, cx);
-                            s.page = Page::Alerts {
-                                from_accounts: false,
-                            };
-                            cx.notify();
-                        },
-                        cx,
-                    ))
-                    .child(self.button(
-                        "refresh",
-                        LucideIcon::RefreshCw,
-                        "Refresh sessions",
-                        |s, _, cx| s.refresh(cx),
-                        cx,
-                    ))
-                    .child(self.button(
-                        "new",
-                        LucideIcon::Plus,
-                        "New session",
-                        Self::begin_creation,
-                        cx,
-                    )),
-            )
-            .child(
-                div()
-                    .px(px(20.))
-                    .pb(px(10.))
-                    .child(gpui::components::input(&self.filter).w_full()),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .px(px(18.))
-                    .gap(px(6.))
-                    .h(px(46.))
+                    .mx(px(18.))
                     .flex_shrink_0()
-                    .children([false, true].into_iter().map(|needs| {
-                        let selected = activity.needs_only == needs;
-                        let name = if needs {
-                            format!("Needs you  {count}")
-                        } else {
-                            "All".into()
-                        };
+                    .when(typing, |d| d.my(px(8.)))
+                    .child(
                         div()
-                            .id(("activity-filter", needs as usize))
-                            .aria_selected(selected)
-                            .aria_label(name.clone())
-                            .cursor_pointer()
-                            .h(px(44.))
-                            .flex()
-                            .items_center()
-                            .on_click(cx.listener(move |s, _, w, cx| {
-                                s.dismiss_keyboard(w, cx);
-                                s.alerts.activity.needs_only = needs;
-                                cx.notify();
-                            }))
-                            .child(
-                                div()
-                                    .px(px(14.))
-                                    .h(px(32.))
-                                    .flex()
-                                    .items_center()
-                                    .rounded(px(16.))
-                                    .text_size(px(14.))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .bg(rgb(if selected { TEXT } else { BORDER }))
-                                    .text_color(rgb(if selected { BLACK } else { TEXT }))
-                                    .child(name),
-                            )
-                    }))
-                    .when(self.alerts.offline, |s| {
-                        s.child(
-                            div()
-                                .flex_1()
-                                .text_right()
-                                .text_color(rgb(MUTED))
-                                .text_size(px(12.))
-                                .child("Live updates paused"),
-                        )
+                            .min_w_0()
+                            .flex_1()
+                            .child(gpui::components::input(&self.filter).w_full()),
+                    )
+                    .when(typing, |d| {
+                        d.child(self.button(
+                            "dismiss-search",
+                            LucideIcon::KeyboardOff,
+                            "Dismiss keyboard",
+                            |s, w, cx| s.dismiss_keyboard(w, cx),
+                            cx,
+                        ))
                     }),
             )
+            .when(
+                !typing || height >= px(400.) || (split && height >= px(132.)),
+                |d| d.child(self.session_filters(cx)),
+            );
+        let results = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .when(self.alerts.offline, |d| {
+                d.child(
+                    div()
+                        .text_center()
+                        .py(px(6.))
+                        .text_color(rgb(MUTED))
+                        .text_size(px(13.))
+                        .child("Live updates paused"),
+                )
+            })
             .when_some(self.notice.clone(), |s, msg| s.child(self.banner(msg, cx)))
             .when_some(account.review(), |s, (label, link)| {
                 let link = link.to_owned();
@@ -187,79 +294,158 @@ impl Phone {
             })
             .when(!empty, |s| s.child(list))
             .when(empty, |s| {
-                s.child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .justify_center()
-                        .gap(px(12.))
-                        .text_color(rgb(MUTED))
-                        .child(
-                            lucide_icon(LucideIcon::SquareTerminal)
-                                .size(px(30.))
-                                .color(rgb(MUTED)),
-                        )
-                        .child(if self.alerts.loading.is_some() {
-                            "Loading sessions…"
-                        } else if !query.is_empty() {
-                            "No matching sessions"
-                        } else if activity.needs_only {
-                            "No sessions need you"
-                        } else {
-                            "No sessions available"
-                        }),
-                )
-            })
+                s.child(self.empty_sessions(!query.is_empty(), compact, cx))
+            });
+        let root = div().size_full().flex();
+        if split {
+            root.child(
+                navigation
+                    .w(px(320.))
+                    .border_r_1()
+                    .border_color(rgb(BORDER))
+                    .child(div().flex_1())
+                    .when(!typing, |s| s.child(self.account_bar(account, cx))),
+            )
+            .child(results)
+        } else {
+            root.flex_col()
+                .child(navigation)
+                .child(results)
+                .when(!typing, |s| s.child(self.account_bar(account, cx)))
+        }
+    }
+
+    fn account_bar(&self, account: &Account, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("accounts")
+            .aria_label("Accounts and settings")
+            .on_click(cx.listener(|s, _, w, cx| {
+                s.dismiss_keyboard(w, cx);
+                s.page = Page::Accounts;
+                cx.notify();
+            }))
+            .flex()
+            .items_center()
+            .border_t_1()
+            .border_color(rgb(BORDER))
+            .px(px(18.))
+            .gap(px(12.))
+            .h(px(74.))
+            .flex_shrink_0()
+            .bg(rgb(PANEL))
+            .active(|s| s.bg(rgb(SURFACE)))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .id("accounts")
-                    .aria_label("Accounts and settings")
-                    .on_click(cx.listener(|s, _, w, cx| {
-                        s.dismiss_keyboard(w, cx);
-                        s.page = Page::Accounts;
-                        cx.notify();
-                    }))
-                    .border_t_1()
-                    .border_color(rgb(BORDER))
-                    .px(px(18.))
-                    .gap(px(12.))
-                    .h(px(72.))
-                    .flex_shrink_0()
+                    .justify_center()
+                    .size(px(40.))
+                    .rounded_full()
+                    .bg(rgb(BORDER))
                     .child(
                         lucide_icon(LucideIcon::Server)
-                            .size(px(20.))
-                            .color(rgb(MUTED)),
+                            .size(px(19.))
+                            .color(rgb(TEXT)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .truncate()
+                            .child(account.name().to_owned()),
                     )
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .child(
-                                div()
-                                    .text_size(px(15.))
-                                    .truncate()
-                                    .child(account.name().to_owned()),
-                            )
-                            .child(
-                                div()
-                                    .text_color(rgb(MUTED))
-                                    .text_size(px(13.))
-                                    .truncate()
-                                    .child(account.subtitle()),
-                            ),
-                    )
-                    .child(
-                        lucide_icon(LucideIcon::Settings2)
-                            .size(px(20.))
-                            .color(rgb(TEXT)),
+                            .text_color(rgb(MUTED))
+                            .text_size(px(13.))
+                            .truncate()
+                            .child(account.subtitle()),
                     ),
+            )
+            .child(
+                lucide_icon(LucideIcon::Settings)
+                    .size(px(21.))
+                    .color(rgb(TEXT)),
+            )
+    }
+
+    fn empty_sessions(&self, searching: bool, compact: bool, cx: &mut Context<Self>) -> Div {
+        let needs = self.alerts.activity.needs_only;
+        let loading = self.alerts.loading.is_some();
+        let (icon, title) = if loading {
+            (LucideIcon::LoaderCircle, "Loading sessions…")
+        } else if searching {
+            (LucideIcon::Search, "No matching sessions")
+        } else if needs {
+            (LucideIcon::CircleCheck, "You’re all caught up")
+        } else {
+            (LucideIcon::SquareTerminal, "No sessions yet")
+        };
+        let can_create = !self.catalogue.targets.is_empty();
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(14.))
+            .overflow_hidden()
+            .when(!compact, |s| {
+                s.child(
+                    div()
+                        .size(px(60.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(20.))
+                        .bg(rgb(SURFACE))
+                        .border_1()
+                        .border_color(rgb(STROKE))
+                        .child(lucide_icon(icon).size(px(28.)).color(rgb(TEXT))),
+                )
+            })
+            .child(
+                div()
+                    .text_size(px(17.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .when(
+                !loading && !compact && (searching || needs || can_create),
+                |s| {
+                    let label = if searching {
+                        "Clear search"
+                    } else if needs {
+                        "Show all sessions"
+                    } else {
+                        "New session"
+                    };
+                    s.child(
+                        controls::action("empty-action", label, true)
+                            .h(px(44.))
+                            .px(px(20.))
+                            .text_size(px(15.))
+                            .on_click(cx.listener(move |s, _, w, cx| {
+                                if searching {
+                                    s.filter.update(cx, |f, cx| f.clear(cx));
+                                } else if needs {
+                                    s.alerts.activity.needs_only = false;
+                                } else {
+                                    s.begin_creation(w, cx);
+                                }
+                                cx.notify();
+                            })),
+                    )
+                },
             )
     }
 
@@ -345,13 +531,8 @@ impl Phone {
     }
 
     fn row(&self, v: SessionChoice, i: usize, cx: &mut Context<Self>) -> AnyElement {
-        let mark = AgentMark::get(Some(&v.tool));
         let machine = v.machine.as_deref().unwrap_or_default();
-        let title = v
-            .title
-            .strip_suffix(&format!(" · {machine}"))
-            .unwrap_or(&v.title)
-            .to_owned();
+        let title = session_title(&v).to_owned();
         let tool = outpost_protocol::harness::HarnessId::from_str_id(&v.tool)
             .map(|id| id.label())
             .unwrap_or(&v.tool);
@@ -367,103 +548,103 @@ impl Phone {
         let label = status
             .map(activity_label)
             .unwrap_or_else(|| tool.to_owned());
-        let subtitle = format!("{label}  ·  {machine}");
+        let stamp = last_used(v.last_used_at);
+        let status_color = if attention { TEXT } else { MUTED };
+        let name = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(17.))
+                    .text_color(rgb(WHITE))
+                    .child(title.clone()),
+            )
+            .when(!stamp.is_empty() && !draft && v.pending_prompts == 0, |s| {
+                s.child(div().text_size(px(13.)).text_color(rgb(MUTED)).child(stamp))
+            })
+            .when(draft || v.pending_prompts > 0, |s| {
+                s.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .flex_shrink_0()
+                        .px(px(8.))
+                        .h(px(23.))
+                        .rounded(px(7.))
+                        .bg(rgb(BORDER))
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(
+                            lucide_icon(if draft {
+                                LucideIcon::Pencil
+                            } else {
+                                LucideIcon::ListTodo
+                            })
+                            .size(px(14.))
+                            .color(rgb(TEXT)),
+                        )
+                        .child(if draft {
+                            "Draft".to_string()
+                        } else {
+                            format!("{} TODO", v.pending_prompts)
+                        }),
+                )
+            });
+        let description = div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .text_color(rgb(status_color))
+            .text_size(px(13.))
+            .when_some(status, |s, status| {
+                s.child(
+                    lucide_icon(marker(status))
+                        .size(px(15.))
+                        .color(rgb(status_color)),
+                )
+            })
+            .child(div().flex_shrink_0().child(label.clone()))
+            .when(!machine.is_empty(), |s| {
+                s.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(rgb(MUTED))
+                        .child(format!("·  {machine}")),
+                )
+            });
         div()
             .id(("session", i))
+            .aria_label(format!("{title}, {label}, {machine}"))
             .w_full()
             .h(px(80.))
-            .px(px(20.))
+            .px(px(18.))
             .gap(px(14.))
             .flex()
             .items_center()
             .cursor_pointer()
             .active(|s| s.bg(rgb(BORDER)))
+            .child(agent_tile(&v, attention))
             .child(
                 div()
                     .flex()
-                    .items_center()
+                    .flex_col()
                     .justify_center()
-                    .size(px(44.))
-                    .flex_shrink_0()
-                    .rounded(px(13.))
-                    .bg(rgb(0x1c1c1c))
-                    .when_some(mark, |s, mark| s.child(mark.icon(24.)))
-                    .when(mark.is_none(), |s| {
-                        s.child(lucide_icon(LucideIcon::SquareTerminal).size(px(22.)))
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
                     .h_full()
                     .flex_1()
                     .min_w_0()
                     .border_b_1()
                     .border_color(rgb(BORDER))
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(5.))
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(17.))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(WHITE))
-                                    .child(title),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(5.))
-                                    .min_w_0()
-                                    .text_color(rgb(if attention { TEXT } else { MUTED }))
-                                    .text_size(px(13.))
-                                    .when_some(status, |s, status| {
-                                        s.child(
-                                            lucide_icon(marker(status))
-                                                .size(px(14.))
-                                                .color(rgb(if attention { TEXT } else { MUTED })),
-                                        )
-                                    })
-                                    .child(div().min_w_0().truncate().child(subtitle)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(rgb(MUTED))
-                            .child(if draft {
-                                "Draft".into()
-                            } else if v.pending_prompts > 0 {
-                                format!("{} TODO", v.pending_prompts)
-                            } else {
-                                last_used(v.last_used_at)
-                            }),
-                    )
-                    .child(
-                        div()
-                            .size(px(16.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .when(attention, |s| {
-                                s.child(div().size(px(8.)).rounded_full().bg(rgb(WHITE)))
-                            })
-                            .when(!attention, |s| {
-                                s.child(
-                                    lucide_icon(LucideIcon::ChevronRight)
-                                        .size(px(16.))
-                                        .color(rgb(0x777777)),
-                                )
-                            }),
-                    ),
+                    .gap(px(5.))
+                    .child(name)
+                    .child(description),
             )
             .on_click(cx.listener(move |s, _, w, cx| s.open(v.clone(), w, cx)))
             .into_any_element()

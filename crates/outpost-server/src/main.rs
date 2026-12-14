@@ -6,6 +6,7 @@ use outpost_server::loopback::{loopback_host, TrustProxy};
 use outpost_server::supervisor::{run_supervise_local, SuperviseOptions};
 use outpost_server::transport::{is_wsl, WslKeepalive};
 use std::collections::HashMap;
+use std::io::Write;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -24,8 +25,29 @@ struct CliArgs {
     mode: Option<String>,
 }
 
-fn parse_args() -> anyhow::Result<CliArgs> {
-    let mut args = std::env::args().skip(1);
+const AUDIT_USAGE: &str = "outpost-server --read-audit PATH [--after SEQ] [--limit COUNT]";
+
+fn read_audit(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
+    let path = args.next().ok_or_else(|| anyhow::anyhow!(AUDIT_USAGE))?;
+    let mut after = None;
+    let mut limit = None;
+    while let Some(arg) = args.next() {
+        let value = args.next().ok_or_else(|| anyhow::anyhow!(AUDIT_USAGE))?;
+        match arg.as_str() {
+            "--after" if after.is_none() => after = Some(value.parse()?),
+            "--limit" if limit.is_none() => limit = Some(value.parse()?),
+            _ => anyhow::bail!(AUDIT_USAGE),
+        }
+    }
+    let page = outpost_server::gateway::read_audit(path.as_ref(), after, limit.unwrap_or(100))?;
+    let mut out = std::io::stdout().lock();
+    for event in page {
+        writeln!(out, "{event}")?;
+    }
+    Ok(())
+}
+
+fn parse_args(mut args: impl Iterator<Item = String>) -> anyhow::Result<CliArgs> {
     let mut out = CliArgs::default();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -78,7 +100,7 @@ fn parse_args() -> anyhow::Result<CliArgs> {
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: outpost-server [--supervise-local] [--mode local|hosted|gateway] [--create-user EMAIL] [--host ADDR] [--port PORT] [--data-dir PATH] [--client-dir PATH]"
+                    "Usage: outpost-server [--supervise-local] [--mode local|hosted|gateway] [--create-user EMAIL] [--host ADDR] [--port PORT] [--data-dir PATH] [--client-dir PATH]\n       {AUDIT_USAGE}"
                 );
                 std::process::exit(0);
             }
@@ -121,8 +143,14 @@ fn auto_detect_client_dir() -> Option<PathBuf> {
 }
 
 fn main() -> anyhow::Result<()> {
+    // An auditor only needs read access to the journal. Never load service
+    // configuration, open the account store or start listeners in this mode.
+    let mut args = std::env::args().skip(1).peekable();
+    if args.next_if_eq("--read-audit").is_some() {
+        return read_audit(args);
+    }
     let _ = dotenvy::dotenv();
-    let mut cli = parse_args()?;
+    let mut cli = parse_args(args)?;
     let data_dir = cli.data_dir.take().unwrap_or_else(default_data_dir);
 
     if cli.supervise_local && cli.create_user.is_some() {

@@ -334,7 +334,7 @@ async fn acknowledge(
     }
     if let Some(notice) = &s.audit.notice {
         let _permit = s.request_permit(&owner)?;
-        let event = Event::acknowledgement(owner, id, ws.revision, notice);
+        let event = Event::acknowledgement(owner, &ws, notice);
         s.barrier(None, &event).await?;
     }
     let mut state = ws.state.lock();

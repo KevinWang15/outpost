@@ -5,6 +5,11 @@ CREATE TABLE IF NOT EXISTS gateway_events (
     status INTEGER, results INTEGER, notice_sha256 TEXT
 );
 
+-- Pairing IDs are immutable. Keep the label when the credential is deleted.
+CREATE TABLE IF NOT EXISTS gateway_server_names (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS gateway_recordings (
     id TEXT PRIMARY KEY, target TEXT NOT NULL, session TEXT NOT NULL,
     duration_us INTEGER, reason TEXT,

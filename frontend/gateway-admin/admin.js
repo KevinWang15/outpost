@@ -186,7 +186,7 @@ function details(row) {
     'Account name': row.accountName,
     'Account ID': row.accountId,
     'Login ID': row.loginId,
-    'Current server': row.serverName,
+    'Server name': row.serverName,
     'Server ID': row.serverId,
     'Machine ID': row.targetId,
     'Session ID': row.sessionId,

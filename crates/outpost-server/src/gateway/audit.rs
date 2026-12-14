@@ -65,7 +65,13 @@ pub(super) struct Event {
     pub bytes: usize,
     pub status: Option<u16>,
     pub results: Option<usize>,
-    notice_sha256: Option<String>,
+    acknowledgement: Option<Acknowledgement>,
+}
+
+#[derive(Clone)]
+struct Acknowledgement {
+    server_name: String,
+    notice_sha256: String,
 }
 
 impl Event {
@@ -85,23 +91,32 @@ impl Event {
             bytes,
             status: None,
             results: None,
-            notice_sha256: None,
+            acknowledgement: None,
         }
     }
 
     pub fn acknowledgement(
         owner: Owner,
-        workstation: String,
-        revision: Uuid,
+        server: &super::policy::Workstation,
         notice: &str,
     ) -> Self {
         Self {
-            notice_sha256: Some(sha256_hex(notice.as_bytes())),
-            ..Self::request(owner, workstation, revision, super::ACKNOWLEDGE_PATH.into(), 0)
+            acknowledgement: Some(Acknowledgement {
+                server_name: server.name.clone(),
+                notice_sha256: sha256_hex(notice.as_bytes()),
+            }),
+            ..Self::request(owner, server.id.clone(), server.revision, super::ACKNOWLEDGE_PATH.into(), 0)
         }
     }
 
     fn append(&self, tx: &rusqlite::Transaction) -> Result<()> {
+        // Commit the name with the grant, before the first audited operation.
+        if let Some(ack) = &self.acknowledgement {
+            tx.execute(
+                "INSERT INTO gateway_server_names(id, name) VALUES (?1, ?2) ON CONFLICT(id) DO NOTHING",
+                params![self.workstation, ack.server_name],
+            )?;
+        }
         let count = tx.execute(
             "INSERT INTO gateway_events
              (at_ms, id, account, login, workstation, revision, operation, bytes, status, results, notice_sha256)
@@ -117,7 +132,7 @@ impl Event {
                 self.bytes,
                 self.status,
                 self.results,
-                self.notice_sha256
+                self.acknowledgement.as_ref().map(|ack| &ack.notice_sha256)
             ],
         )?;
         ensure!(count == 1, "no audit record written");
@@ -185,7 +200,7 @@ impl Journal {
             "SELECT EXISTS(SELECT 1 FROM sqlite_schema
              WHERE name NOT GLOB 'sqlite_*'
              AND NOT (type='index' AND name='gateway_terminal_starts' AND tbl_name='gateway_events')
-             AND NOT (type='table' AND name IN ('gateway_events','gateway_recordings','gateway_frames')))",
+             AND NOT (type='table' AND name IN ('gateway_events','gateway_recordings','gateway_frames','gateway_server_names')))",
             [],
             |row| row.get(0),
         )?;
@@ -292,7 +307,7 @@ impl Audit {
                         error.downcast_ref::<rusqlite::Error>().and_then(|e| e.sqlite_error_code());
                     tracing::error!(
                         sqlite = ?code,
-                        "Gateway audit commit failed. Remote workspace blocked until restart."
+                        "Gateway audit commit failed. Remote access blocked until restart."
                     );
                 })?;
                 guard.disarm();
@@ -302,7 +317,7 @@ impl Audit {
         };
         timeout(Duration::from_secs(5), write).await.inspect_err(|_| {
             self.failed.cancel();
-            tracing::error!("Gateway audit timed out. Remote workspace blocked until restart.");
+            tracing::error!("Gateway audit timed out. Remote access blocked until restart.");
         })?
     }
 }

@@ -769,6 +769,10 @@ test('a paired workspace uses the standard client and records remote terminal ac
         await approval.goto(gateway.publicURL + '/?server=' + srv.id + '&target=' + target.id)
         await expect(approval.getByRole('row').filter({ hasText: session.name })).toBeVisible()
         await expect(approval).toHaveURL(gateway.publicURL + '/?target=' + target.id)
+        // Audit history must remain searchable once the live pairing is gone.
+        expect(
+          (await approval.request.delete(gateway.publicURL + '/api/gateway/servers/' + srv.id, { headers })).status(),
+        ).toBe(204)
       } finally {
         await approval.close()
         await app.close()
@@ -808,6 +812,9 @@ test('a paired workspace uses the standard client and records remote terminal ac
     // Both normal launches and attachments have a recording. Replay the
     // attachment to compare its restored screen with the original viewer.
     await expect(page.getByRole('button', { name: 'Replay' })).toHaveCount(2)
+    await click('Filters')
+    await page.getByLabel('Server', { exact: true }).fill('Work PC')
+    await expect(page.getByRole('cell', { name: /Work PC/ })).toHaveCount(2)
     await page.getByLabel('Search audit log').fill(session.id)
     await expect(page.getByRole('button', { name: 'Replay' })).toHaveCount(1)
     await click('Replay')
@@ -816,6 +823,12 @@ test('a paired workspace uses the standard client and records remote terminal ac
     await expect(review.locator('.xterm-rows')).toContainText('OUTPOST_FIXTURE_READY')
     await page.keyboard.press('End')
     await expect(review.locator('.xterm-rows')).toContainText('OUTPOST_KEYBOARD_COMPLETE:1!')
+    await click('Close recording')
+    await click('Deep search')
+    await page.getByLabel('Recording server').fill('Work PC')
+    await page.getByLabel('Search terminal output').fill('OUTPOST_KEYBOARD_COMPLETE')
+    await click('Search recordings')
+    await expect(page.locator('#hits tr').first()).toContainText('Work PC')
   } finally {
     await context.close()
     await stop(local)

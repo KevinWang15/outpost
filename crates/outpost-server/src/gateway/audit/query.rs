@@ -1,5 +1,5 @@
 //! Read-only journal queries. The CLI needs only the archive. The admin console
-//! resolves current names from the account database at query time.
+//! uses recorded server names and resolves account details from the live directory.
 use super::{Journal, recording};
 use anyhow::{Context, Result, ensure};
 use rusqlite::{OpenFlags, Row, params};
@@ -113,8 +113,14 @@ pub(in crate::gateway) fn search(
     } else {
         "1"
     };
+    // Older archives are read-only and may predate name capture.
+    let server_name = if conn.table_exists(Some("main"), "gateway_server_names")? {
+        "COALESCE((SELECT name FROM gateway_server_names WHERE id=e.workstation), s.name)"
+    } else {
+        "s.name"
+    };
     let mut query = conn.prepare(&format!(
-        "SELECT {FIELDS}, u.email, s.name, u.name {EVENTS}
+        "SELECT {FIELDS}, u.email, {server_name}, u.name {EVENTS}
          LEFT JOIN directory.users u ON u.id=e.account
          LEFT JOIN directory.gateway_servers s ON s.account=u.id AND s.id=e.workstation
          WHERE e.seq > 0 AND e.seq <= ?1 AND {selection} ORDER BY e.seq DESC LIMIT ?2"

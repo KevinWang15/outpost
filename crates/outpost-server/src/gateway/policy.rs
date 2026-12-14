@@ -57,7 +57,7 @@ struct Invitation {
 pub(super) struct Workstation {
     pub id: String,
     account: String,
-    name: String,
+    pub name: String,
     credential_hash: String,
     pub state: Mutex<ServerState>,
     // Regenerated on registration and Gateway startup, never on tunnel reconnect.

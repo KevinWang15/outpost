@@ -2,7 +2,7 @@
 
 **Engineering proposal · 14 December 2026 · baseline `2ff6770`**
 
-**Implementation status.** The development build supports browser login, pairing local and hosted Outpost workspaces by copying a token, and read-only access to Machines, Sessions and History Search over a pinned TLS tunnel. When enabled, auditing covers notice acknowledgements and workspace request and response metadata. Operators can [inspect the audit journal](#inspect-the-audit-journal) on the Gateway host. Remote terminal access, ANSI recording, native app sign-in and SSO are pending. Use an isolated lab with synthetic histories. See [Running the development build](#running-the-development-build) and the [test plan](GATEWAY-TEST-PLAN.md).
+**Implementation status.** The development build supports browser login, token pairing for local and hosted workspaces, Machines, Sessions and History Search over pinned TLS. Pairing can also grant interactive access to running terminals. In required mode the Gateway records the remote display stream and input activity before forwarding traffic. Operators can [replay recordings](#record-and-replay-a-remote-terminal) in the host-only console. Native app sign-in, SSO, remote session management, Chat and file transfers remain future work. Use an isolated lab with synthetic histories. See [Running the development build](#running-the-development-build) and the [test plan](GATEWAY-TEST-PLAN.md).
 
 ## What the employee does
 
@@ -10,9 +10,9 @@
 2. Choose **Generate pairing token**, then **Copy**. Keep the token private. It works once and expires after five minutes.
 3. Open the Outpost server you want to connect in a browser. Use its usual address. If prompted, sign in to the workspace you want to share.
 4. Choose **Connection preferences → Gateway connection** or open `/gateway/connect` on that server. Paste the token and choose **Review connection**.
-5. Check the server address, workspace, Gateway address, Gateway account and audit notice. Only proceed with a token you generated yourself. Enter a server name and select **Connect server**.
+5. Check the server address, workspace, Gateway address, Gateway account and audit notice. Only proceed with a token you generated yourself. Enter a server name. If this account should also be able to view and type into running terminals, select **Allow remote terminal access** and review the additional disclosure. Choose **Connect server**.
 6. Return to **Your servers** on the Gateway. Choose **Open**, review the notice and continue to the usual Machines page.
-7. Choose a machine to see its sessions, or open **History search** in the sidebar. The **Servers** button shows the current server and audit policy. Use it to switch servers.
+7. Choose a machine to see its sessions. Select **Open terminal** beside a running terminal if access was granted, or open **History search** in the sidebar. The **Servers** button shows the current server and audit policy. Use it to switch servers.
 
 Repeat with a fresh token for each server. On a hosted server, only the signed-in workspace is paired. The server and Gateway accounts can have different email addresses. Searches run on the selected server across the machines indexed for that workspace. Keep the server running. It reconnects at startup and direct access continues if the Gateway goes offline.
 
@@ -22,7 +22,7 @@ Repeat with a fresh token for each server. On a hosted server, only the signed-i
 
 [Workspace requests](../frontend/workspace/useWorkspace.ts) use the existing API paths. Each remote request carries the selected server ID and the policy revision displayed by that tab. If the revision changes, the Gateway rejects the request with HTTP 412, even if another tab already accepted the new policy. The browser refreshes the notice without replaying the request. Account requests stay at the signed-in origin. Switching servers unmounts the old workspace, cancels pending reads and clears cached data. Identical machine IDs on different servers stay independent.
 
-One [route table](../crates/outpost-server/src/routes/reads.rs) defines the method, path, handler and result count for each supported read. Both tunnel endpoints check the method and canonical path. The personal server mounts only those handlers with an owner fixed by pairing. The Gateway has no general proxy to the server. Each newly supported feature should reuse its regular client and handler, with an explicit decision about admissible data and auditing before enabling the UI.
+One [route table](../crates/outpost-server/src/routes/reads.rs) defines the method, path, handler and result count for each supported read. Both tunnel endpoints check the method and canonical path. The personal server binds each handler to the owner fixed by pairing. A separate [terminal route](../crates/outpost-server/src/gateway/terminal.rs) is available on the tunnel only when the owner granted terminal access. The Gateway has no general proxy to the server. Each newly supported feature should reuse its regular client and handler, with an explicit decision about admissible data and auditing before enabling the UI.
 
 The [web history types](../crates/outpost-protocol/src/history.rs) define which fields the paired server sends for search, context and message pages. The existing History Search component uses the generated TypeScript bindings. A new MCP field stays on the personal server until included in the web types. An invalid page fails the request. Transcript text, including tool output, passes through unchanged. Indexing failures appear as a warning with details available on the personal server.
 
@@ -36,7 +36,7 @@ Display the verified company address, account, server name, recording policy, re
 
 > **Remote recording required**
 >
-> Your company records the terminal screen and output sent to remote viewers, including earlier scrollback shown on connection. It also records remote actions and file transfer details. Local work can appear if a remote viewer sees it. To decline, cancel remote access. You can continue using Desktop locally.
+> Your company records the restored screen and terminal output sent to remote viewers. It records input timing and size. Text visible on screen can include sensitive information. Local work can appear if a remote viewer sees it. To decline, cancel remote access. You can continue using Desktop locally.
 
 > **Remote recording off**
 >
@@ -172,15 +172,17 @@ Assign every new HTTP route, WebSocket message variant and binary direction a di
 
 ### What a terminal recording proves
 
-Suppose Alice attaches from a phone to a running session, submits a task and disconnects. Her recording begins with the screen and scrollback sent on attach. It includes live ANSI bytes until detach. If the agent works for another hour, that hour stays on her workstation. A later attach starts a new recording with the new checkpoint. Two remote viewers get separate records so an auditor can reconstruct what each was sent.
+Each remote attachment has its own recording ID. The Gateway requests the current terminal screen with zero extra scrollback, then captures ordered ANSI output, geometry changes and clears until detach. The restored buffers can contain earlier local work. A local action visible to remote viewers appears in their recordings. If an agent keeps running for an hour after everyone disconnects, that hour stays on the workstation. A new attachment gets a new screen snapshot.
 
-This is replay of the **remote terminal stream**. The [machine PTY loop](../crates/outpost-machine/src/terminal.rs) can rewrite images and consume control sequences before the remote viewer sees them. Replay preserves arbitrary bytes, split UTF-8 and escape sequences. A file or externally referenced image excluded by policy gets a visible placeholder. The player must suppress live clipboard, browser, download and command side effects.
+The recording describes the **remote terminal stream**. The [machine PTY loop](../crates/outpost-machine/src/terminal.rs) can rewrite images or consume control sequences before the Gateway sees them. The [recorder](../crates/outpost-server/src/gateway/audit/recording.rs) preserves the exact outbound bytes, including partial UTF-8 or ANSI sequences, with sequence numbers and monotonic timing. The [player](../frontend/gateway-admin/review.ts) uses the same display decoder as the live view. It has no input channel to the machine and disables terminal clipboard requests and link activation.
 
-The proposed privacy boundary excludes raw keystrokes and paste bodies, which can include hidden passwords. Text echoed in terminal output and content in the restored screen remain in the recording, potentially including earlier local work. Protect those records accordingly. An auditor can reconstruct the terminal display and input timing. Unseen keystrokes, exact file contents and unattended agent execution are outside the guarantee.
+Raw keystrokes and paste bodies never go into the input log. It records timing and byte counts. Echoed commands, visible passwords and other displayed secrets remain in the protected screen recording. History Search logs only metadata, though text printed in a terminal can also appear on screen.
+
+In required mode the Gateway commits an attachment start before contacting the terminal. Each display update and input event must pass the same SQLite transaction and storage checks before it can cross the relay. A burst of already available output can share a commit and timestamp, up to 32 messages and 128 KiB per batch. The Gateway keeps the original message boundaries and waits for the browser to render before returning flow-control credits. A committed frame can survive failed delivery. It proves what the Gateway authorized for forwarding, without proving that the viewer saw it. A missing end record means the attachment may be live or interrupted.
 
 ## Administrator control and failure semantics
 
-Start with one Gateway process and one operator-owned setting for that deployment. Provision an explicit choice of `off` or `required` when enabling the service. The setting lives outside the personal workspace, outside the ordinary Outpost account database and outside employee-writable paths. No user role, including a workspace owner, can edit it. No browser setting, app flag, tunnel capability, link, API or per-request override exists. Invalid or missing policy on a Gateway prevents remote workspace service. Ordinary local and hosted installations need no policy.
+Start with one Gateway process and one operator-owned setting for that deployment. Provision an explicit choice of `off` or `required` when enabling the service. The setting lives outside the personal workspace, outside the ordinary Outpost account database and outside employee-writable paths. The operator can edit it on the host or through the [optional admin console](#open-the-gateway-admin-console). Employees have no override in their accounts, apps, requests or tunnels. Invalid or missing policy on a Gateway prevents remote workspace service. Ordinary local and hosted installations need no policy.
 
 Use a controlled restart for policy changes. Stop admissions, close all old sockets and streaming responses, fence the old tunnel generation, then start with the validated setting. Invalidate outstanding workspace grants and connections across that boundary. An existing account login must pass the new policy on its next request. A transition to `required` is complete only when no unrecorded path remains. A transition back to `off` needs the same administrative procedure. It never deletes earlier recordings. Infrastructure operators control the service and its storage. An employee with operating system administration rights on the Gateway itself would be outside this trust model.
 
@@ -207,13 +209,20 @@ Keep SSO, cross-server RAG, a separate recording service, active-active Gateway 
 
 ## Running the development build
 
-Use an isolated lab with disposable accounts and synthetic histories. This milestone provides a browser-only, read-only workspace. The personal server lists machines and sessions and runs searches against its existing index. The public Gateway has no machine service, model or history index.
+Use an isolated lab with disposable accounts and synthetic histories. This milestone uses the browser and supports remote control of running terminals when explicitly granted at pairing. The personal server lists machines and sessions and runs searches against its existing index. The public Gateway has no machine service, model or history index.
 
 Remote summaries include machine names, session names, tools, project paths, activity and status. The paired server removes machine connection details, session launch settings and private activity details before sending summaries. History Search exposes indexed conversations and tool output to the paired account. These messages can themselves contain sensitive data.
 
 ### Start the Gateway
 
-Build the web assets and server as described in [Contributing](../CONTRIBUTING.md). Use a clean data directory. Gateway accounts and paired servers live under its `gateway/` subdirectory. Only the Gateway operator needs to configure TLS. Use a PEM chain and private key for the Gateway host. The personal server must trust the issuing CA through its system trust store. A loopback lab needs a certificate with `127.0.0.1` as an IP subject alternative name.
+Follow [Contributing](../CONTRIBUTING.md) for prerequisites. Build the client before the server so the isolated recording player is embedded in the admin listener.
+
+```sh
+npm run build:client
+cargo build --locked -p outpost-server -p outpost-machine
+```
+
+A Rust-only build without the player assets can still capture terminal traffic. Rebuild the binary after changing admin assets. Keep `dist/audit` outside the public web root. Use a clean data directory. Gateway accounts and paired servers live under its `gateway/` subdirectory. Only the Gateway operator needs to configure TLS. Use a PEM chain and private key for the Gateway host. The personal server must trust the issuing CA through its system trust store. A loopback lab needs a certificate with `127.0.0.1` as an IP subject alternative name.
 
 Set `OUTPOST_GATEWAY_CONFIG` to an operator-controlled JSON file. On Unix the Gateway rejects a group-writable or world-writable configuration file or containing directory. Keep the configuration, TLS private key, Gateway account directory and audit journal outside the public client directory. Startup checks these paths when a client directory is configured. Keep old journals and exported data outside it as well. This example uses loopback only.
 
@@ -248,11 +257,37 @@ PUBLIC_APP_URL=http://localhost:7301 \
   target/debug/outpost-server --mode hosted --port 7301 --data-dir /lab/hosted --client-dir dist/client
 ```
 
-Open the Gateway at `http://127.0.0.1:7300` and follow [the employee steps](#what-the-employee-does) with the chosen server at `http://127.0.0.1:6620` or `http://localhost:7301`. The six forwarded operations are `GET /api/targets`, `GET /api/targets/{target_id}/sessions`, `GET /api/history/status` and the existing POST reads at `/api/history/search`, `/api/history/context` and `/api/history/message`. JSON requests are limited to 32 KiB and responses to 8 MiB. Remote queries and replies pass through the Gateway. Pairing does not upload a history archive or index.
+Open the Gateway at `http://127.0.0.1:7300` and follow [the employee steps](#what-the-employee-does) with the chosen server at `http://127.0.0.1:6620` or `http://localhost:7301`. The six forwarded HTTP reads are `GET /api/targets`, `GET /api/targets/{target_id}/sessions`, `GET /api/history/status` and the existing POST reads at `/api/history/search`, `/api/history/context` and `/api/history/message`. JSON requests are limited to 32 KiB and responses to 8 MiB. Remote queries and replies pass through the Gateway. Pairing does not upload a history archive or index.
 
 The browser listener is restricted to loopback. **Never publish a development listener.** A public deployment needs an HTTPS origin and production configuration. The token uses the hostname from `PUBLIC_APP_URL` and the port of `tunnelListen`. Route that port through to the Gateway without terminating TLS upstream. The optional `nextPin` uses unpadded base64url encoding of the SHA-256 digest described above.
 
 Omitting `signupOpen` keeps registration closed. With closed registration, mail is optional and the password recovery UI is available when mail is configured. Set `signupOpen` to `true` to enable self-registration and verification. Production signup requires a mail provider. Development mode can return verification links directly to the caller.
+
+### Open the Gateway admin console
+
+The console is optional and disabled by default. To enable it, add `"adminListen": "127.0.0.1:7444"` as a top-level field in the file named by `OUTPOST_GATEWAY_CONFIG` and restart the Gateway.
+
+The listener accepts only the literal IPv4 address `127.0.0.1`. A wildcard, another address, IPv6, a hostname or an occupied port stops startup. The public web listener, personal servers and tunnels have no admin routes. Keep the admin port out of the public ingress, reverse proxies and container port publishing.
+
+1. Open `http://127.0.0.1:7444` on the Gateway host. The startup output lists the console URL and the path of a temporary `admin-*.token` file in the private Gateway data directory.
+2. Read the file as the Gateway operator and paste its contents into **Admin token**. The token grants permission to edit policy and read the journal. It rotates on every restart. Treat it as a secret. The page keeps it in memory and sends it only to the admin listener. **Lock** or reload the page to clear the browser copy.
+3. Open **Audit log** to see the latest 50 events. Use **Older** and **Newer** to page through records. The **Terminal recordings** filter selects attachments across the journal. Text and other event filters apply to the displayed page. **Details** shows the exact recorded IDs and operation metadata. Current account emails and server names come from a separate lookup. A removed server may appear by ID. Use the recorded IDs for historical attribution.
+4. In **Settings**, edit the recording requirement, employee notice, minimum version or signup policy. Opening signup in production requires configured email delivery. **Save for restart** writes the operator configuration file. **Running now** continues to show the active settings. A stale save is rejected. Use **Reload settings** to read the latest saved values.
+5. Restart the Gateway through its normal service manager. Check the running settings with the new token. Saving a change never interrupts active connections or switches the running policy.
+
+The configuration must be a writable regular file in an operator-controlled directory for saves to succeed. On Unix the service account must own the file. Saves use a private temporary file and an atomic rename in the same directory. On Windows, restrict access to the configuration and service data directory with host ACLs. Manage the admin address, tunnel listener, TLS material, pins and journal location directly on the host.
+
+When enabling audit for the first time from `{"mode":"off"}`, the console provisions `gateway/audit.sqlite` under the service data directory. For a separate protected volume, preconfigure the journal below. Disabling audit retains the configured database and notice under `audit.archive`. After restart the writer stays closed, and the console can still review that archive. Re-enabling requires the retained file to exist. The console cannot delete records or choose an arbitrary file.
+
+### Record and replay a remote terminal
+
+1. Enable **Require auditing** in the [Gateway admin console](#open-the-gateway-admin-console). Enter the employee notice, choose **Save for restart**, restart the Gateway and check **Running now**. The operator controls this requirement. No pairing or viewer can turn it off.
+2. Start a terminal on the chosen Outpost server. Grant **Allow remote terminal access** during [pairing](#what-the-employee-does). The default and existing pairings remain read-only. Disconnect and pair again with a fresh token to change this permission.
+3. In the Gateway browser, open that server, review the notice and select **Open terminal** beside the running session. Check the recording indicator. Type a command, resize the original terminal and select **Disconnect**. This leaves the original terminal running.
+4. In the admin console, choose **Audit log → Terminal recordings → Replay**. The initial screen is restored automatically. Use Space to play or pause, the arrow keys to jump five seconds, Home or End to jump to the boundaries, or drag the activity timeline. Playback speed ranges from 0.5× to 8×.
+5. Teal bars measure output bytes per interval. Amber marks show intervals with remote input. Hover to inspect timestamps and byte counts. Playback reads bounded pages from the journal. Rewinding rebuilds the terminal from the initial snapshot, so seeking through a long recording can take time. Reopen a live or interrupted recording to see the latest committed frames.
+
+The browser uses a same-origin, authenticated WebSocket at `/api/gateway/terminal`. It supplies the selected server, policy revision, client release, machine and session in its first message. The Gateway checks the current login, ownership, versions, acknowledgement and pairing permission, then opens a dedicated stream on the pinned tunnel. The paired server uses the existing terminal broker with the paired owner and launch disabled. The viewer follows the existing grid. It cannot request a new terminal, launch ticket, resume token, attachment transfer or Chat operation through this channel.
 
 ### Exercise policy changes
 
@@ -274,11 +309,13 @@ Provide an operator notice describing who reviews records and how long they are 
 }
 ```
 
-A restart invalidates previous acknowledgements. Review the notice again for each server. Required mode commits the acknowledgement before granting access, then records each workspace request before dispatch and each response before release. A failed commit blocks remote workspace access until storage is repaired and the Gateway is restarted. Direct work, logout and revocation remain available. With auditing off the Gateway opens no audit journal and leaves earlier records alone.
+A restart invalidates previous acknowledgements. Review the notice again for each server. Required mode commits the acknowledgement before granting access, then records each workspace request before dispatch and each response before release. A failed commit blocks remote workspace access until storage is repaired and the Gateway is restarted. Direct work, logout and revocation remain available. With auditing off the Gateway writes no audit events and leaves earlier records intact.
 
 ### Inspect the audit journal
 
-**Access follows the operating system account on the Gateway host.** Gateway sign-in, server ownership and pairing confer no audit privileges. There is no browser audit route, application administrator role or shared audit password. Give reviewers individual host accounts. They only need to execute the binary, traverse the journal directory and read the file. Keep the service account, configuration, TLS key and account database private.
+**Read-only reviewers use host OS permissions.** Gateway sign-in, server ownership and pairing confer no audit privileges. Give reviewers individual host accounts with permission to execute the binary, traverse the journal directory and read the file. Keep the admin token, service account, configuration, TLS key and account database private.
+
+For a reviewer group, provision a separate protected journal directory or provide a consistent snapshot. Keep the Gateway data directory private to the service account.
 
 | Unix access | Directory | Journal |
 | --- | --- | --- |
@@ -296,6 +333,6 @@ outpost-server --read-audit /lab/protected/workspace-audit.sqlite --after 0 --li
 
 - An `acknowledgement` records the account, login, paired server and revision. Compare `noticeSha256` with the SHA-256 digest of the exact UTF-8 string in `audit.notice`. Keep copies of deployment policies if reviewers need the original wording.
 - Match `request` and `response` by `operationId` across pages. Operations can overlap. A lone request can still be running or have an uncertain outcome. A committed response records the status and counts available before release. Delivery to the browser can still fail.
-- IDs are opaque. The journal excludes account emails, cookies, pairing tokens, search text, result contents, cursors and session transcripts. This build has no ANSI archive or automatic deletion.
+- The command exports metadata. For terminals it includes machine and session IDs, elapsed time and the close reason when available. It omits frame bodies. The SQLite file itself contains [sensitive screen recordings](#what-a-terminal-recording-proves). Anyone who can read the file can also read those contents. There is no automatic deletion.
 
 The host administrator controls storage and can modify the database. File permissions alone cannot provide tamper evidence against that administrator. The operator manages encryption, backups, retention and monitoring of access to the journal itself.

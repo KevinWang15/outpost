@@ -1,10 +1,12 @@
 import { readFileSync } from 'node:fs'
 import type { Target, Session } from '../../shared/model'
+import { harnesses } from '../../shared/harnesses'
 import { desktopEntryUrl } from '../../shared/desktopAuth'
 import { unavailableActivity } from '../../shared/activity'
 import { expect, test, type Page } from './fixtures'
 import { appConnection } from './terminal-fixture'
 
+const softwareIds = ['bash', 'outpost-terminal', ...harnesses.map(tool => tool.id), 'claude-agent-acp']
 const png = readFileSync('public/outpost-256.png')
 
 async function addMachine(page: Page, name: string) {
@@ -198,16 +200,7 @@ test('Machines detects installed coding tools, offers auto-setup for unavailable
   await page.route(api + '/software', route =>
     route.fulfill({
       json: {
-        software: [
-          'bash',
-          'outpost-terminal',
-          'claude',
-          'codex',
-          'kimi',
-          'deepseek',
-          'antigravity',
-          'claude-agent-acp',
-        ].map(id => ({
+        software: softwareIds.map(id => ({
           id,
           status: installed.has(id) ? 'installed' : 'missing',
           path: installed.has(id) ? `/usr/bin/${id}` : null,
@@ -249,12 +242,12 @@ test('Machines detects installed coding tools, offers auto-setup for unavailable
   await page.clock.install()
   await page.goto('/')
   const softwarePanel = page.getByRole('region', { name: 'Software' })
-  await expect(softwarePanel).toContainText('1 of 7 coding tools available')
+  await expect(softwarePanel).toContainText(`1 of ${harnesses.length} coding tools available`)
   await softwarePanel.getByRole('button', { name: /Software/ }).click()
   await softwarePanel.getByRole('button', { name: 'Set up Codex' }).click()
   await expect.poll(() => installRequests.length).toBe(1)
   expect(installRequests[0]).toEqual({ software: ['codex'] })
-  await expect(softwarePanel).toContainText('2 of 7 coding tools available')
+  await expect(softwarePanel).toContainText(`2 of ${harnesses.length} coding tools available`)
   const row = page.getByRole('row').filter({ hasText: session.name })
   await expect(row.getByRole('link', { name: 'Open in chat' })).toBeVisible()
   await row.getByRole('button', { name: 'More actions for ' + session.name }).click()
@@ -343,16 +336,7 @@ test('Software panel installs multiple coding tools concurrently with per-tool l
     await inspection
     await route.fulfill({
       json: {
-        software: [
-          'bash',
-          'outpost-terminal',
-          'claude',
-          'codex',
-          'kimi',
-          'deepseek',
-          'antigravity',
-          'claude-agent-acp',
-        ].map(id => ({
+        software: softwareIds.map(id => ({
           id,
           status: installed.has(id) ? 'installed' : 'missing',
           path: installed.has(id) ? `/usr/bin/${id}` : null,
@@ -368,7 +352,7 @@ test('Software panel installs multiple coding tools concurrently with per-tool l
   await page.clock.install()
   await page.goto('/')
   const softwarePanel = page.getByRole('region', { name: 'Software' })
-  await expect(softwarePanel).toContainText('1 of 7 coding tools available')
+  await expect(softwarePanel).toContainText(`1 of ${harnesses.length} coding tools available`)
   await expect(softwarePanel).toHaveClass(/ready/)
   await softwarePanel.getByRole('button', { name: /Software/ }).click()
   await expect(softwarePanel).toContainText('missing gir1.2-gtk-3.0')
@@ -405,7 +389,7 @@ test('Software panel installs multiple coding tools concurrently with per-tool l
   kimiJob.finishedAt = new Date().toISOString()
   installed.add('kimi')
   await page.clock.fastForward('00:03')
-  await expect(softwarePanel).toContainText('3 of 7 coding tools available')
+  await expect(softwarePanel).toContainText(`3 of ${harnesses.length} coding tools available`)
 
   // Simulate two failed optional tool installs and verify per-row and bulk dismiss restore Ready state.
   await softwarePanel.getByRole('button', { name: 'Set up Claude Code' }).click()
@@ -415,9 +399,9 @@ test('Software panel installs multiple coding tools concurrently with per-tool l
   claudeJob.finishedAt = new Date().toISOString()
   claudeJob.error = 'Installation failed for Claude Code.'
   await page.clock.fastForward('00:03')
-  await expect(softwarePanel).toContainText('Ready · 3 of 7 coding tools available · 1 failed')
+  await expect(softwarePanel).toContainText(`Ready · 3 of ${harnesses.length} coding tools available · 1 failed`)
   await softwarePanel.getByRole('button', { name: 'Dismiss error for Claude Code' }).click()
-  await expect(softwarePanel).toContainText('Ready · 3 of 7 coding tools available')
+  await expect(softwarePanel).toContainText(`Ready · 3 of ${harnesses.length} coding tools available`)
   await expect(softwarePanel).not.toContainText('1 failed')
   await expect(softwarePanel).toHaveClass(/ready/)
 
@@ -767,7 +751,8 @@ test('a machine defines 3rd-party providers; sessions choose one, and a provider
   const create = page.getByRole('dialog', { name: 'New session' })
   const field = create.getByLabel('Provider')
   await expect(field).toHaveValue('')
-  await field.selectOption({ label: 'Bifrost · Anthropic (Messages)' })
+  const providerLabel = 'Bifrost · Anthropic (Messages) · claude-sonnet-4-6'
+  await field.selectOption({ label: providerLabel })
   await create.getByLabel('Name', { exact: true }).fill('Via Bifrost')
   await create.getByRole('combobox', { name: 'Project directory' }).fill('~/via-bifrost')
   await create.getByRole('button', { name: 'Create session' }).click()
@@ -780,7 +765,7 @@ test('a machine defines 3rd-party providers; sessions choose one, and a provider
   await page.getByRole('button', { name: 'More actions for Via Bifrost' }).click()
   await page.getByRole('menuitem', { name: 'Edit session' }).click()
   const edit = page.getByRole('dialog', { name: 'Edit Via Bifrost' })
-  await expect(edit.getByLabel('Provider').locator('option:checked')).toHaveText('Bifrost · Anthropic (Messages)')
+  await expect(edit.getByLabel('Provider').locator('option:checked')).toHaveText(providerLabel)
   await edit.getByRole('button', { name: 'Cancel' }).click()
 
   // A provider a session uses cannot be removed.

@@ -1,7 +1,6 @@
 //! The Gateway journal stores metadata for workspace reads and separate display
 //! frames for remote terminals. Never copy search payloads into the journal.
 mod recording;
-use super::policy::Workstation;
 use crate::{auth::Owner, db::sha256_hex, signed::now_ms};
 use anyhow::{Context, Result, ensure};
 pub(super) use recording::{Frame, Recording, read_recording};
@@ -64,12 +63,18 @@ pub(super) struct Event {
 }
 
 impl Event {
-    pub fn request(owner: Owner, ws: &Workstation, operation: &'static str, bytes: usize) -> Self {
+    pub fn request(
+        owner: Owner,
+        workstation: String,
+        revision: Uuid,
+        operation: &'static str,
+        bytes: usize,
+    ) -> Self {
         Self {
             id: Uuid::new_v4(),
             owner,
-            revision: ws.revision,
-            workstation: ws.id.clone(),
+            revision,
+            workstation,
             operation,
             bytes,
             status: None,
@@ -78,10 +83,15 @@ impl Event {
         }
     }
 
-    pub fn acknowledgement(owner: Owner, ws: &Workstation, notice: &str) -> Self {
+    pub fn acknowledgement(
+        owner: Owner,
+        workstation: String,
+        revision: Uuid,
+        notice: &str,
+    ) -> Self {
         Self {
             notice_sha256: Some(sha256_hex(notice.as_bytes())),
-            ..Self::request(owner, ws, super::ACKNOWLEDGE_PATH, 0)
+            ..Self::request(owner, workstation, revision, super::ACKNOWLEDGE_PATH, 0)
         }
     }
 
@@ -136,6 +146,13 @@ impl Journal {
             conn.execute_batch("ALTER TABLE gateway_events ADD COLUMN notice_sha256 TEXT")?;
         }
         conn.execute_batch(recording::SCHEMA)?;
+        for column in ["frame_count", "display_bytes"] {
+            if !conn.column_exists(None, "gateway_recordings", column)? {
+                conn.execute_batch(&format!(
+                    "ALTER TABLE gateway_recordings ADD COLUMN {column} INTEGER"
+                ))?;
+            }
+        }
         conn.execute_batch(&format!(
             "CREATE INDEX IF NOT EXISTS gateway_terminal_starts
             ON gateway_events(seq) WHERE {}",
@@ -414,13 +431,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cancelled_batch_does_not_inflate_the_end_record() {
+        let dir = test_volume();
+        let path = provision(dir.path()).unwrap();
+        let audit = required(&path).unwrap();
+        let event = Event { operation: super::super::terminal::PATH, ..request() };
+        let id = event.id;
+        let rec =
+            Recording::begin(&audit, event, "machine".into(), "session".into()).await.unwrap();
+        rec.push(&audit, vec![Frame::Output("abc".into()), Frame::Input(7)]).await.unwrap();
+
+        // Simulate a disconnect while the next batch is waiting for the writer.
+        let lock = audit.writer.as_ref().unwrap().lock().await;
+        let pending = rec.push(&audit, vec![Frame::Output("never committed".into())]);
+        assert!(timeout(Duration::from_millis(20), pending).await.is_err());
+        drop(lock);
+        rec.finish(&audit, "server disconnected", 503).await.unwrap();
+
+        assert_eq!(read_audit(&path, None, 10).unwrap().last().unwrap()["bytes"], 3);
+        let overview = read_recording(&path, id, 0, true).unwrap().unwrap();
+        assert_eq!(overview["frameCount"], 2);
+        assert_eq!(overview["displayBytes"], 3);
+    }
+
+    #[tokio::test]
     async fn output_batches_preserve_frames_and_roll_back_together() {
         let dir = test_volume();
         let path = provision(dir.path()).unwrap();
         let audit = required(&path).unwrap();
         let event = Event { operation: super::super::terminal::PATH, ..request() };
         let id = event.id;
-        let mut rec =
+        let rec =
             Recording::begin(&audit, event, "machine".into(), "session".into()).await.unwrap();
         let burst = || vec![Frame::Output("a".into()), Frame::Output("b".into())];
         rec.push(&audit, burst()).await.unwrap();
@@ -436,6 +477,9 @@ mod tests {
         assert!(audit.failed.is_cancelled());
         db.execute_batch("DROP TRIGGER fail_frame").unwrap();
         let page = read_recording(&path, id, 0, false).unwrap().unwrap();
+        let totals = read_recording(&path, id, 0, true).unwrap().unwrap();
+        assert_eq!(totals["frameCount"], 2);
+        assert_eq!(totals["displayBytes"], 2);
         assert_eq!(page["lastSeq"], 2);
         assert_eq!(page["frames"][0]["data"], "YQ==");
         assert_eq!(page["frames"][1]["data"], "Yg==");

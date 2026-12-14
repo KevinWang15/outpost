@@ -1,5 +1,6 @@
 import { expect, test } from './fixtures'
 import { outpostVersion } from '../../shared/outpostRelease'
+import { terminalConnectionPolicy } from '../../shared/protocol'
 
 const user = { id: 'demo', name: 'Alex', email: 'test@example.org' }
 const target = { id: '13d1ef49-7424-4576-a04f-b1cf4c17a29b', name: 'Build machine', kind: 'outbound' }
@@ -384,7 +385,8 @@ test('local pairing requires explicit review and can be cancelled or disconnecte
   expect(active).toBe(false)
 })
 
-test('a terminal grant opens the selected session and stops on a recording failure', async ({ page }) => {
+test('a Gateway terminal recovers without replaying input and stops on a recording failure', async ({ page }) => {
+  await page.clock.install()
   const server = { id: 'lab', name: 'Work PC', revision: 'current', acknowledged: true, online: true, terminal: true }
   const gateway = { servers: [server], notice: 'IT records remote access.', signupOpen: false, recovery: false }
   await page.route('**/api/**', route => {
@@ -398,8 +400,9 @@ test('a terminal grant opens the selected session and stops on a recording failu
     return route.fulfill({ json: list })
   })
   const input: Buffer[] = []
-  let opened = false
+  let opens = 0
   await page.routeWebSocket('**/api/gateway/terminal', socket => {
+    let opened = false
     socket.onMessage(message => {
       if (!opened) {
         expect(JSON.parse(message.toString())).toEqual({
@@ -410,6 +413,7 @@ test('a terminal grant opens the selected session and stops on a recording failu
           sessionId: 'same-id',
         })
         opened = true
+        opens++
         for (const checkpoint of [
           { phase: 'begin', version: 1, cols: 80, rows: 12, altScreen: false },
           { phase: 'data', buffer: 'normal', data: 'Screen restored\r\n' },
@@ -419,9 +423,13 @@ test('a terminal grant opens the selected session and stops on a recording failu
         socket.send(JSON.stringify({ type: 'ready' }))
         socket.send(Buffer.from('\x1b[32m发布准备完成\x1b[0m'))
       } else if (typeof message === 'string') {
-        expect(JSON.parse(message).type).toBe('ack')
+        const packet = JSON.parse(message)
+        if (packet.type === 'ping') {
+          if (opens > 1) socket.send(JSON.stringify({ type: 'result', id: packet.id, ok: true }))
+        } else expect(packet.type).toBe('ack')
       } else {
         input.push(message)
+        if (opens === 1) return
         socket.send(
           JSON.stringify({ type: 'closed', reason: 'unavailable', message: 'Gateway recording unavailable.' }),
         )
@@ -436,10 +444,19 @@ test('a terminal grant opens the selected session and stops on a recording failu
   await expect(dialog).toContainText('Screen restored')
   await expect(dialog).toContainText('发布准备完成')
   await expect(dialog.getByRole('status')).toHaveText('Connected')
+  await page.keyboard.insertText('once')
+  await expect.poll(() => Buffer.concat(input).toString()).toBe('once')
+  await page.evaluate(() => window.dispatchEvent(new Event('pageshow')))
+  await page.clock.fastForward(terminalConnectionPolicy.wakeProbeMs + 1)
+  await expect.poll(() => opens).toBe(2)
+  await expect(dialog.getByRole('status')).toHaveText('Connected')
+  await expect(dialog.locator('.xterm')).toHaveCount(1)
   await page.keyboard.insertText('test input')
   await expect(dialog).toContainText('Gateway recording unavailable.')
+  await page.clock.fastForward(terminalConnectionPolicy.heartbeatMs * 2)
+  expect(opens).toBe(2)
   await page.keyboard.insertText('must not be sent')
   await dialog.getByRole('button', { name: 'Disconnect' }).click()
   await expect(dialog).toHaveCount(0)
-  expect(Buffer.concat(input).toString()).toBe('test input')
+  expect(Buffer.concat(input).toString()).toBe('oncetest input')
 })

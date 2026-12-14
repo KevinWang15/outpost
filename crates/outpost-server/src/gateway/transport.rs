@@ -232,8 +232,8 @@ impl Listener {
                         tracing::warn!(workstation = %ws.id, version = %observed,
                             minimum = ?self.policy.minimum, "Gateway requires a newer personal server");
                         let mut state = ws.state.lock();
-                        if !matches!(*state, Status::Connected(_)) {
-                            *state = Status::Outdated(observed);
+                        if !matches!(state.status, Status::Connected(_)) {
+                            state.status = Status::Outdated(observed);
                         }
                         return Err(reject(StatusCode::UPGRADE_REQUIRED));
                     }

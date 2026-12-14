@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { GatewayServer } from '../../shared/auth'
 import type { Session, Target } from '../../shared/model'
-import type { ServerMessage } from '../../shared/protocol'
+import { maxInputMessage, terminalConnectionPolicy, type ServerMessage } from '../../shared/protocol'
+import { TerminalHeartbeat } from '../../shared/terminal/heartbeat'
 import { outpostVersion } from '../../shared/outpostRelease'
 import { useAuth } from '../auth/useAuth'
 import { remoteScreen } from '../terminal/remoteScreen'
@@ -20,7 +21,14 @@ export default function GatewayTerminal({
 }) {
   const { gateway } = useAuth()
   const [status, setStatus] = useState('Restoring terminal…')
+  const [attempt, setAttempt] = useState(0)
+  const [retry, setRetry] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
+  function reconnect() {
+    setRetry(false)
+    setStatus('Restoring terminal…')
+    setAttempt(n => n + 1)
+  }
   useEffect(() => {
     const url = new URL('/api/gateway/terminal', location.href)
     url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
@@ -31,13 +39,33 @@ export default function GatewayTerminal({
     let stopped = false
     let credits = 0
     let timer: number | undefined
+    const heartbeat = new TerminalHeartbeat(
+      id => {
+        if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'ping', id }))
+      },
+      () => lost('The Gateway stopped responding.'),
+    )
+    const attachTimer = window.setTimeout(
+      () => lost('The terminal did not become ready.'),
+      terminalConnectionPolicy.clientAttachMs,
+    )
+    function lost(reason: string) {
+      if (stopped) return
+      // A fresh attachment rechecks admission. Never replay unconfirmed input.
+      stop(reason)
+      if (ready && navigator.onLine) reconnect()
+      else setRetry(true)
+    }
     function stop(reason: string) {
       if (stopped) return
       stopped = true
+      heartbeat.stop()
+      clearTimeout(attachTimer)
       setStatus(reason)
       socket.close()
     }
-    const screen = remoteScreen(ref.current!, true, stop)
+    const refHost = ref.current!
+    const screen = remoteScreen(refHost, true, stop)
     function credit(n: number) {
       if (stopped) return
       credits += n
@@ -56,7 +84,8 @@ export default function GatewayTerminal({
         stop('Input is too large. Disconnected.')
         return
       }
-      for (let offset = 0; offset < bytes.length; offset += 65536) socket.send(bytes.subarray(offset, offset + 65536))
+      for (let offset = 0; offset < bytes.length; offset += maxInputMessage)
+        socket.send(bytes.subarray(offset, offset + maxInputMessage))
     })
     socket.onopen = () =>
       socket.send(
@@ -81,6 +110,8 @@ export default function GatewayTerminal({
           screen.renderer.flush(() => {
             if (stopped) return
             ready = true
+            clearTimeout(attachTimer)
+            heartbeat.start()
             setStatus('Connected')
             screen.term.focus()
           })
@@ -90,6 +121,9 @@ export default function GatewayTerminal({
         case 'clear':
           screen.renderer.restore(message, () => credit(encoder.encode(event.data).length))
           break
+        case 'result':
+          if (!heartbeat.accept(message.id, message.ok)) stop('Unexpected terminal reply.')
+          break
         case 'closed':
           stop(message.message)
           break
@@ -97,14 +131,27 @@ export default function GatewayTerminal({
           stop('Unexpected terminal message.')
       }
     }
-    socket.onclose = () => stop('Disconnected. Open the terminal again to reconnect.')
+    socket.onclose = event => {
+      if (event.code === 1006) lost('The Gateway connection was lost.')
+      else stop('Disconnected. Open the terminal again to reconnect.')
+    }
+    const wake = () => {
+      if (ready && !stopped && !document.hidden) heartbeat.wake()
+    }
+    const events = new AbortController()
+    for (const event of ['online', 'pageshow', 'focus']) window.addEventListener(event, wake, { signal: events.signal })
+    document.addEventListener('visibilitychange', wake, { signal: events.signal })
     return () => {
       stopped = true
+      events.abort()
+      heartbeat.stop()
+      clearTimeout(attachTimer)
       clearTimeout(timer)
       socket.close()
       screen.dispose()
+      refHost.replaceChildren()
     }
-  }, [server.id, server.revision, session.id, target.id])
+  }, [server.id, server.revision, session.id, target.id, attempt])
   return (
     <Dialog
       title={session.name}
@@ -118,6 +165,11 @@ export default function GatewayTerminal({
       footer={
         <>
           <span role="status">{status}</span>
+          {retry && (
+            <button className="button" onClick={reconnect}>
+              Reconnect
+            </button>
+          )}
           <button className="button" onClick={onClose}>
             Disconnect
           </button>

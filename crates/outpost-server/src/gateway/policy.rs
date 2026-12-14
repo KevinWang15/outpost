@@ -17,10 +17,7 @@ use semver::Version;
 use serde::Serialize;
 use std::{
     collections::HashMap,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::Arc,
     time::{Duration, Instant},
 };
 use subtle::ConstantTimeEq;
@@ -63,9 +60,7 @@ pub(super) struct Workstation {
     account: String,
     name: String,
     credential_hash: String,
-    pub revision: Uuid,
-    pub acknowledged: AtomicBool,
-    pub state: Mutex<Status>,
+    pub state: Mutex<ServerState>,
     last_browser: Mutex<Option<Version>>,
     revoked: CancellationToken,
 }
@@ -78,6 +73,15 @@ pub(super) struct ServerInfo {
     acknowledged: bool,
     online: bool,
     terminal: bool,
+}
+
+// One lock couples the published permissions, consent and the tunnel they
+// authorize. A temporary disconnect preserves the last confirmed permissions.
+pub(super) struct ServerState {
+    pub status: Status,
+    pub revision: Uuid,
+    pub terminal: bool,
+    pub acknowledged: bool,
 }
 
 pub(super) enum Status {
@@ -139,10 +143,10 @@ impl Policy {
                 ServerInfo {
                     id: ws.id.clone(),
                     name: ws.name.clone(),
-                    revision: ws.revision.to_string(),
-                    acknowledged: ws.acknowledged.load(Ordering::Acquire),
-                    online: matches!(*state, Status::Connected(_)),
-                    terminal: matches!(&*state, Status::Connected(link) if link.terminal),
+                    revision: state.revision.to_string(),
+                    acknowledged: state.acknowledged,
+                    online: matches!(state.status, Status::Connected(_)),
+                    terminal: state.terminal,
                 }
             })
             .collect();
@@ -241,7 +245,7 @@ impl Policy {
                 }
                 if let Some(ws) = policy.servers.lock().remove(&id) {
                     ws.revoked.cancel();
-                    if let Status::Connected(link) = &*ws.state.lock() {
+                    if let Status::Connected(link) = &ws.state.lock().status {
                         link.closed.cancel();
                     }
                 }
@@ -262,9 +266,12 @@ impl Workstation {
             account,
             name,
             credential_hash,
-            revision: Uuid::new_v4(),
-            acknowledged: AtomicBool::new(false),
-            state: Mutex::new(Status::Offline),
+            state: Mutex::new(ServerState {
+                status: Status::Offline,
+                revision: Uuid::new_v4(),
+                terminal: false,
+                acknowledged: false,
+            }),
             last_browser: Mutex::new(None),
             revoked: CancellationToken::new(),
         }
@@ -284,18 +291,25 @@ impl Workstation {
         if self.revoked.is_cancelled() {
             return false;
         }
-        if let Status::Connected(old) = &*state {
+        if let Status::Connected(old) = &state.status {
             old.closed.cancel();
         }
-        *state = Status::Connected(link);
+        // On restart only the paired server knows its saved terminal grant.
+        // An offline review of read access must never authorize that upgrade.
+        if state.terminal != link.terminal {
+            state.terminal = link.terminal;
+            state.revision = Uuid::new_v4();
+            state.acknowledged = false;
+        }
+        state.status = Status::Connected(link);
         true
     }
 
     pub fn detach(&self, link: &Arc<Link>) {
         let mut state = self.state.lock();
         link.closed.cancel();
-        if matches!(&*state, Status::Connected(active) if Arc::ptr_eq(active, link)) {
-            *state = Status::Offline;
+        if matches!(&state.status, Status::Connected(active) if Arc::ptr_eq(active, link)) {
+            state.status = Status::Offline;
         }
     }
 }

@@ -48,7 +48,7 @@ use std::{
     collections::HashMap,
     net::SocketAddr,
     path::{Path, PathBuf},
-    sync::{Arc, atomic::Ordering},
+    sync::Arc,
     time::Duration,
 };
 use tokio::{net::TcpListener, time::timeout};
@@ -312,6 +312,8 @@ async fn remove(State(s): State<Arc<Service>>, Param(id): Param<String>, owner: 
 #[serde(deny_unknown_fields)]
 struct Acknowledgement {
     revision: String,
+    #[serde(default)]
+    terminal: bool,
 }
 
 async fn acknowledge(
@@ -323,20 +325,29 @@ async fn acknowledge(
     let Some(ws) = s.policy.owned(&owner.user_id, &id) else {
         return unbound();
     };
-    if ws.revision.to_string() != ack.revision {
-        return error(StatusCode::CONFLICT, "Gateway policy changed. Reload and review it again.");
-    }
+    let stale = || error(StatusCode::CONFLICT, "Gateway policy changed. Review access again.");
+    let revision = {
+        let state = ws.state.lock();
+        if state.revision.to_string() != ack.revision || state.terminal != ack.terminal {
+            return stale();
+        }
+        state.revision
+    };
     if let Some(notice) = &s.audit.notice {
         let _permit = match s.reads.acquire(&owner.user_id) {
             Ok(p) => p,
             Err(e) => return e.into_response_for_mode(DeploymentMode::Hosted),
         };
-        let event = Event::acknowledgement(owner, &ws, notice);
+        let event = Event::acknowledgement(owner, id, revision, notice);
         if let Some(rejection) = s.barrier(None, &event).await {
             return rejection;
         }
     }
-    ws.acknowledged.store(true, Ordering::Release);
+    let mut state = ws.state.lock();
+    if state.revision != revision {
+        return stale();
+    }
+    state.acknowledged = true;
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -372,7 +383,7 @@ fn upgrade(component: &str, observed: Option<&Version>, minimum: Option<&Version
 }
 
 async fn workspace_read(State(s): State<Arc<Service>>, owner: Owner, req: Request) -> Response {
-    let (ws, link) = match s.admit(
+    let (id, revision, link) = match s.admit(
         &owner,
         single(req.headers(), SERVER_HEADER),
         single(req.headers(), VERSION_HEADER),
@@ -390,7 +401,7 @@ async fn workspace_read(State(s): State<Arc<Service>>, owner: Owner, req: Reques
         Ok(Err(status)) => return error(status, "Unsupported workspace request."),
         Err(_) => return error(StatusCode::REQUEST_TIMEOUT, "Request timed out."),
     };
-    let mut event = Event::request(owner, &ws, read.route.path, read.request.body().len());
+    let mut event = Event::request(owner, id, revision, read.route.path, read.request.body().len());
     // Both directions cross the same commit barrier. A pending commit or
     // dropped request gives no permission to dispatch or release a response.
     let forward = async {
@@ -439,7 +450,7 @@ impl Service {
         id: Option<&str>,
         release: Option<&str>,
         revision: Option<&str>,
-    ) -> Result<(Arc<policy::Workstation>, Arc<Link>), Response> {
+    ) -> Result<(String, uuid::Uuid, Arc<Link>), Response> {
         let Some(id) = id else {
             return Err(unbound());
         };
@@ -455,24 +466,25 @@ impl Service {
         }
         // Another tab may have acknowledged a newer notice. A stale tab must
         // refresh its own view of the policy before sending any more reads.
-        if revision != Some(ws.revision.to_string().as_str()) {
+        let state = ws.state.lock();
+        if revision != Some(state.revision.to_string().as_str()) {
             return Err(error(
                 StatusCode::PRECONDITION_FAILED,
                 "Gateway policy changed. Reload and review it again.",
             ));
         }
-        if !ws.acknowledged.load(Ordering::Acquire) {
+        if !state.acknowledged {
             return Err(error(
                 StatusCode::FORBIDDEN,
                 "Review the Gateway notice before connecting.",
             ));
         }
-        let link = match &*ws.state.lock() {
+        let link = match &state.status {
             Status::Offline => return Err(offline()),
             Status::Outdated(v) => return Err(upgrade("workstation", Some(v), minimum)),
             Status::Connected(link) => link.clone(),
         };
-        Ok((ws, link))
+        Ok((ws.id.clone(), state.revision, link))
     }
 
     // Recheck both authorities after the durable write. The workstation can

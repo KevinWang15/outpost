@@ -2,11 +2,13 @@ import { randomUUID } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, test } from './fixtures'
+import { useDomRenderer } from './terminal-fixture'
 import { terminalConnectionPolicy } from '../../shared/protocol'
 
 test(`Web terminal: a blackholed connection recovers the same process, offline output, size and draft`, async ({
   page,
 }) => {
+  await page.addInitScript(useDomRenderer)
   await page.clock.install()
   const headers = { 'x-outpost-request': '1' }
   const name = `Recovery ${randomUUID()}`

@@ -14,7 +14,7 @@ pub(super) const STARTS: &str = "operation='/api/gateway/terminal' AND status IS
 pub(super) const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS gateway_recordings (
         id TEXT PRIMARY KEY, target TEXT NOT NULL, session TEXT NOT NULL,
-        duration_us INTEGER, reason TEXT
+        duration_us INTEGER, reason TEXT, frame_count INTEGER, display_bytes INTEGER
     ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS gateway_frames (
         recording TEXT NOT NULL, seq INTEGER NOT NULL, elapsed_us INTEGER NOT NULL,
@@ -31,7 +31,6 @@ pub(in crate::gateway) enum Frame {
 pub(in crate::gateway) struct Recording {
     event: Event,
     start: Instant,
-    seq: u64,
 }
 
 impl Recording {
@@ -47,14 +46,14 @@ impl Recording {
             .write(move |tx| {
                 initial.append(tx)?;
                 let n = tx.execute(
-                    "INSERT INTO gateway_recordings(id,target,session) VALUES (?1,?2,?3)",
+                    "INSERT INTO gateway_recordings(id,target,session,frame_count,display_bytes) VALUES (?1,?2,?3,0,0)",
                     params![initial.id.to_string(), target, session],
                 )?;
                 ensure!(n == 1, "missing terminal recording");
                 Ok(())
             })
             .await?;
-        Ok(Self { event, start, seq: 0 })
+        Ok(Self { event, start })
     }
 
     pub fn id(&self) -> Uuid {
@@ -63,21 +62,32 @@ impl Recording {
 
     // A burst already waiting at the Gateway gets one timestamp and one
     // commit. Keep individual frame boundaries and sequence numbers for replay.
-    pub async fn push(&mut self, audit: &Audit, frames: Vec<Frame>) -> Result<()> {
+    pub async fn push(&self, audit: &Audit, frames: Vec<Frame>) -> Result<()> {
         if audit.writer.is_none() {
             return Ok(());
         }
         let elapsed = self.start.elapsed().as_micros() as i64;
-        let first = self.seq + 1;
         let id = self.id().to_string();
-        self.seq += frames.len() as u64;
-        for frame in &frames {
-            if let Frame::Output(b) | Frame::Screen(b) = frame {
-                self.event.bytes += b.len();
-            }
-        }
+        // A blocking write may finish after the relay is cancelled. Keep both
+        // counters in its transaction, so a later close always sees the same prefix.
         audit
             .write(move |tx| {
+                let bytes: usize = frames
+                    .iter()
+                    .map(|frame| match frame {
+                        Frame::Output(b) | Frame::Screen(b) => b.len(),
+                        Frame::Input(_) => 0,
+                    })
+                    .sum();
+                let count = frames.len() as u64;
+                let last: u64 = tx.query_row(
+                    "UPDATE gateway_recordings SET frame_count=frame_count+?2,
+                     display_bytes=display_bytes+?3 WHERE id=?1 AND reason IS NULL
+                     RETURNING frame_count",
+                    params![id, count, bytes],
+                    |r| r.get(0),
+                )?;
+                let first = last - count + 1;
                 let mut insert = tx.prepare_cached(
                     "INSERT INTO gateway_frames(recording,seq,elapsed_us,kind,bytes,data)
                      VALUES (?1,?2,?3,?4,?5,?6)",
@@ -102,12 +112,12 @@ impl Recording {
         self.event.status = Some(status);
         audit
             .write(move |tx| {
-                let n = tx.execute(
+                self.event.bytes = tx.query_row(
                     "UPDATE gateway_recordings SET duration_us=?1,reason=?2
-                WHERE id=?3 AND reason IS NULL",
+                     WHERE id=?3 AND reason IS NULL RETURNING display_bytes",
                     params![elapsed, reason, self.event.id.to_string()],
+                    |r| r.get(0),
                 )?;
-                ensure!(n == 1, "cannot close recording");
                 self.event.append(tx)
             })
             .await
@@ -133,6 +143,17 @@ pub(in crate::gateway) fn read_recording(
         |row| Ok(json!({"id":id,"targetId":row.get::<_,String>(0)?,"sessionId":row.get::<_,String>(1)?,
             "durationUs":row.get::<_,Option<u64>>(2)?,"reason":row.get::<_,Option<String>>(3)?}))
     ).optional()? else {return Ok(None)};
+    // Old read-only archives predate the counters. Never invent a verified
+    // total from the remaining frames of a legacy recording.
+    if overview && after == 0 && db.column_exists(None, "gateway_recordings", "frame_count")? {
+        let (frames, bytes) = db.query_row(
+            "SELECT frame_count,display_bytes FROM gateway_recordings WHERE id=?1",
+            [&id],
+            |r| Ok((r.get::<_, Option<u64>>(0)?, r.get::<_, Option<u64>>(1)?)),
+        )?;
+        result["frameCount"] = json!(frames);
+        result["displayBytes"] = json!(bytes);
+    }
     // Snapshot the upper bound for the reviewer. Iterate the activity index
     // separately from the payload so even a long replay uses bounded memory.
     let (last, elapsed) = db
@@ -147,7 +168,8 @@ pub(in crate::gateway) fn read_recording(
     result["lastSeq"] = json!(last);
     result["lastUs"] = json!(elapsed);
     let mut q = db.prepare(if overview {
-        "SELECT seq,elapsed_us,kind,bytes FROM gateway_frames
+        "SELECT seq,elapsed_us,kind,CASE WHEN kind='input' THEN bytes ELSE coalesce(length(data),0) END
+            FROM gateway_frames
             WHERE recording=?1 AND seq>?2 ORDER BY seq LIMIT 2049"
     } else {
         "SELECT seq,elapsed_us,kind,bytes,data FROM gateway_frames
@@ -166,11 +188,11 @@ pub(in crate::gateway) fn read_recording(
         let time = row.get::<_, u64>(1)?;
         let kind = row.get::<_, String>(2)?;
         let bytes = row.get::<_, usize>(3)?;
-        ensure!(seq == after + events.len() as u64 + 1, "missing recording frame");
         if overview {
             events.push(json!({"seq":seq,"atUs":time,"kind":kind,"bytes":bytes}));
             continue;
         }
+        ensure!(seq == after + events.len() as u64 + 1, "missing recording frame");
         let data = row.get::<_, Option<Vec<u8>>>(4)?;
         let body = match (kind.as_str(), data) {
             ("input", None) => Value::Null,

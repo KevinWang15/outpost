@@ -4,6 +4,15 @@ import { parseDesktopLoginCallback } from '../fixtures/desktop-login'
 import type { DesktopLaunch } from '../../shared/desktopAuth'
 import type { Checkpoint } from '../../frontend/types/generated/Checkpoint'
 
+// Inspect xterm's DOM fallback deterministically on both engines. GPU coverage lives separately.
+export function useDomRenderer() {
+  const getContext = HTMLCanvasElement.prototype.getContext
+  HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type, ...args) {
+    if (String(type).includes('webgl')) return null
+    return getContext.call(this, type, ...args)
+  } as typeof getContext
+}
+
 /** Browser socket fixtures use the same Checkpoint v1 initial handshake as the real service. */
 export function restoreEmptyTerminal(socket: WebSocketRoute) {
   const params = new URL(socket.url()).searchParams

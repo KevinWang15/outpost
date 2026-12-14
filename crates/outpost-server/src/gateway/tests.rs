@@ -93,14 +93,14 @@ fn connector(c: &Connection, tls: &Client) -> Connector {
 async fn attach(policy: &Policy, tls: &Client, c: &Connection, router: Router) -> Arc<Link> {
     let connector = connector(c, tls);
     let ws = policy.authenticate(&c.id, &c.secret).unwrap();
-    let prev = match &*ws.state.lock() {
+    let prev = match &ws.state.lock().status {
         Status::Connected(link) => Some(link.clone()),
         _ => None,
     };
     let mut task = tokio::spawn(async move { connector.connect(router, WORKSPACE_VERSION).await });
     let wait = async {
         loop {
-            if let Status::Connected(link) = &*ws.state.lock()
+            if let Status::Connected(link) = &ws.state.lock().status
                 && prev.as_ref().is_none_or(|p| !Arc::ptr_eq(p, link))
             {
                 return link.clone();
@@ -137,16 +137,18 @@ async fn independent_credentials_pin_rollover_version_and_generation() {
     wrong.destination.address = wrong.destination.address.replace("127.0.0.1", "localhost");
     attempt(wrong, WORKSPACE_VERSION).await;
     let ws = policy.authenticate(&clients[0].id, &clients[0].secret).unwrap();
-    assert!(matches!(*ws.state.lock(), Status::Offline));
+    assert!(matches!(ws.state.lock().status, Status::Offline));
     attempt(clients[0].clone(), "0.1.0").await;
-    assert!(matches!(*ws.state.lock(), Status::Outdated(_)));
+    assert!(matches!(ws.state.lock().status, Status::Outdated(_)));
     clients[0].destination.pins.insert(0, random_token_b64url());
     let first = attach(&policy, &tls, &clients[0], ready()).await;
     let other = attach(&policy, &tls, &clients[1], ready()).await;
     let second = attach(&policy, &tls, &clients[0], ready()).await;
     assert!(first.closed.is_cancelled());
     ws.detach(&first);
-    assert!(matches!(&*ws.state.lock(), Status::Connected(link) if Arc::ptr_eq(link, &second)));
+    assert!(
+        matches!(&ws.state.lock().status, Status::Connected(link) if Arc::ptr_eq(link, &second))
+    );
     let db = ServerDb::open(dir.path()).unwrap();
     let user = db.user_by_email("employee@example.org".into()).await.unwrap().unwrap();
     policy.revoke(user.user.id, clients[0].id.clone()).await.unwrap();
@@ -182,7 +184,7 @@ async fn connector_recovers_from_a_silent_network_partition() {
         tokio::select! {
             _ = copy_bidirectional(&mut personal, &mut upstream) => panic!("early disconnect"),
             _ = async {
-                while !matches!(*ws.state.lock(), Status::Connected(_)) {
+                while !matches!(ws.state.lock().status, Status::Connected(_)) {
                     sleep(Duration::from_millis(10)).await;
                 }
             } => {}
@@ -1015,7 +1017,8 @@ async fn restarting_with_required_audit_rechecks_saved_logins_and_revokes_old_gr
                 .await;
         let ack = &format!("/api/gateway/servers/{}/acknowledge", client.id);
         let status = "/api/history/status";
-        let rev = policy.owned(&owner.user_id, &client.id).unwrap().revision.to_string();
+        let rev =
+            policy.owned(&owner.user_id, &client.id).unwrap().state.lock().revision.to_string();
         let request = |path: &str, body| request_at(path, body, &rev);
         if let Some(stale) = &previous {
             assert_eq!(
@@ -1060,10 +1063,10 @@ async fn restarting_with_required_audit_rechecks_saved_logins_and_revokes_old_gr
                 )
                 .unwrap();
             let path = format!("/api/gateway/servers/{id}/acknowledge");
-            let failed =
-                request(&path, Some(json!({"revision":other.revision.to_string()}))).await.unwrap();
+            let other_revision = other.state.lock().revision.to_string();
+            let failed = request(&path, Some(json!({"revision":other_revision}))).await.unwrap();
             assert_eq!(failed.status(), StatusCode::SERVICE_UNAVAILABLE);
-            assert!(!other.acknowledged.load(std::sync::atomic::Ordering::Acquire));
+            assert!(!other.state.lock().acknowledged);
             assert_eq!(
                 request(status, None).await.unwrap().status(),
                 StatusCode::SERVICE_UNAVAILABLE
@@ -1276,7 +1279,7 @@ async fn hosted_pairing_belongs_only_to_the_workspace_that_confirmed_it() {
     let online = || async {
         timeout(WAIT, async {
             loop {
-                if let Status::Connected(link) = &*server.state.lock()
+                if let Status::Connected(link) = &server.state.lock().status
                     && !link.closed.is_cancelled()
                 {
                     return link.clone();
@@ -1495,7 +1498,6 @@ async fn admin_console_is_separate_and_applies_saved_policy_only_at_restart() {
 #[tokio::test]
 async fn terminal_is_recorded_before_delivery_in_both_directions() {
     use axum::extract::{WebSocketUpgrade, ws::Message as Remote};
-    use std::sync::atomic::Ordering;
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
     let tmp = super::audit::test_volume();
@@ -1541,7 +1543,21 @@ async fn terminal_is_recorded_before_delivery_in_both_directions() {
                 })
             }),
         );
+    let ack = |revision: String, terminal: bool| {
+        reqwest::Client::new()
+            .post(format!("{origin}/api/gateway/servers/{}/acknowledge", client.id))
+            .header("cookie", &cookie)
+            .header("x-outpost-request", "1")
+            .json(&json!({"revision":revision,"terminal":terminal}))
+            .send()
+    };
+    let offline = binding.state.lock().revision.to_string();
+    assert_eq!(ack(offline.clone(), false).await.unwrap().status(), StatusCode::NO_CONTENT);
     let _link = attach(&policy, &tls, &client, router).await;
+    let revision = binding.state.lock().revision.to_string();
+    assert_ne!(revision, offline);
+    assert_eq!(ack(offline, false).await.unwrap().status(), StatusCode::CONFLICT);
+    assert_eq!(ack(revision.clone(), false).await.unwrap().status(), StatusCode::CONFLICT);
     let url = format!("ws://{addr}{}", super::terminal::PATH);
     let request = || {
         let mut request = url.as_str().into_client_request().unwrap();
@@ -1553,7 +1569,7 @@ async fn terminal_is_recorded_before_delivery_in_both_directions() {
         let mut req = request();
         req.headers_mut().insert("origin", origin.parse().unwrap());
         let (mut socket, _) = tokio_tungstenite::connect_async(req).await.unwrap();
-        let first = json!({"serverId":client.id,"revision":binding.revision.to_string(),
+        let first = json!({"serverId":client.id,"revision":revision,
             "version":WORKSPACE_VERSION,"targetId":Uuid::new_v4().to_string(),
             "sessionId":Uuid::new_v4().to_string()});
         socket.send(Message::Text(first.to_string().into())).await.unwrap();
@@ -1562,7 +1578,7 @@ async fn terminal_is_recorded_before_delivery_in_both_directions() {
     let mut rejected = open().await;
     assert!(timeout(WAIT, rejected.next()).await.unwrap().unwrap().unwrap().is_text());
     assert!(rx.try_recv().is_err());
-    binding.acknowledged.store(true, Ordering::Release);
+    assert_eq!(ack(revision.clone(), true).await.unwrap().status(), StatusCode::NO_CONTENT);
     let lock = rusqlite::Connection::open(&db).unwrap();
     let begin = || lock.execute_batch("BEGIN IMMEDIATE").unwrap();
     let release = || lock.execute_batch("COMMIT").unwrap();
@@ -1588,6 +1604,14 @@ async fn terminal_is_recorded_before_delivery_in_both_directions() {
             let frame = timeout(WAIT, viewer.next()).await.unwrap().unwrap().unwrap();
             assert_eq!(frame.to_text().unwrap(), text);
         }
+        let nonce = Uuid::new_v4().to_string();
+        let ping = serde_json::json!({"type":"ping","id":nonce});
+        viewer.send(Message::Text(ping.to_string().into())).await.unwrap();
+        let pong = timeout(WAIT, viewer.next()).await.unwrap().unwrap().unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(pong.to_text().unwrap()).unwrap(),
+            serde_json::json!({"type":"result","id":nonce,"ok":true})
+        );
         begin();
         let output = Bytes::from_static(b"\x1b[31m\xf0\x9f");
         remote.send(Remote::Binary(output.clone())).await.unwrap();

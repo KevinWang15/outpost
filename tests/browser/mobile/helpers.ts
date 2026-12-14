@@ -1,21 +1,14 @@
 import { expect, test as base, type Page } from '../fixtures'
 import type { WebSocketRoute } from '@playwright/test'
 import type { ClientMessage, ServerMessage } from '../../../shared/protocol'
-import { restoreEmptyTerminal } from '../terminal-fixture'
+import { restoreEmptyTerminal, useDomRenderer } from '../terminal-fixture'
 
 export const test = base.extend({
   page: async ({ page, context }, use) => {
     const errors: string[] = []
     page.on('pageerror', error => errors.push(error.message))
     context.on('page', popup => popup.on('pageerror', error => errors.push(error.message)))
-    // Inspect xterm's DOM fallback deterministically on both engines. GPU coverage lives separately.
-    await context.addInitScript(() => {
-      const getContext = HTMLCanvasElement.prototype.getContext
-      HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type, ...args) {
-        if (String(type).includes('webgl')) return null
-        return getContext.call(this, type, ...args)
-      } as typeof getContext
-    })
+    await context.addInitScript(useDomRenderer)
     await use(page)
     expect(errors, 'No uncaught browser errors').toEqual([])
   },

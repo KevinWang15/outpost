@@ -11,6 +11,8 @@ interface Frame {
 }
 interface Page {
   frames: Frame[]
+  frameCount?: number | null
+  displayBytes?: number | null
   lastSeq: number
   lastUs: number
   durationUs: number | null
@@ -40,13 +42,16 @@ function bytes(n: number) {
 // The last sequence freezes the recording at open, including an unfinished one.
 async function overview(read: Read, signal: AbortSignal) {
   let page = await read(0, true)
-  const { lastSeq, reason } = page
+  const { lastSeq, reason, frameCount, displayBytes } = page
+  if (frameCount != null && lastSeq !== frameCount)
+    throw new Error('Incomplete recording. The stored frame count does not match the journal.')
   const duration = Math.max(1, page.durationUs ?? page.lastUs)
   const bins = Array.from({ length: Math.min(192, Math.max(1, Math.ceil(duration / 100000))) }, () => ({
     input: 0,
     output: 0,
   }))
   let seq = 0,
+    display = 0,
     input = 0,
     output = 0
   for (;;) {
@@ -54,6 +59,7 @@ async function overview(read: Read, signal: AbortSignal) {
     for (const frame of page.frames) {
       if (frame.seq > lastSeq) break
       if (frame.seq !== ++seq) throw new Error('Recording is missing a frame.')
+      if (frame.kind !== 'input') display += frame.bytes
       const bin = bins[Math.min(bins.length - 1, Math.floor((frame.atUs / duration) * bins.length))]
       if (frame.kind === 'output') {
         bin.output += frame.bytes
@@ -68,7 +74,9 @@ async function overview(read: Read, signal: AbortSignal) {
     if (!page.more || !page.frames.length) throw new Error('Recording was interrupted while reading.')
     page = await read(seq, true)
   }
-  return { lastSeq, reason, duration, bins, input, output }
+  if (displayBytes != null && display !== displayBytes)
+    throw new Error('Incomplete recording. The stored display size does not match the journal.')
+  return { lastSeq, reason, duration, bins, input, output, verified: frameCount != null && displayBytes != null }
 }
 
 function timeline({ bins, duration }: Awaited<ReturnType<typeof overview>>, signal: AbortSignal) {
@@ -144,8 +152,12 @@ export async function openReview(signal: AbortSignal, read: Read) {
   signal.throwIfAborted()
   const { lastSeq, reason, duration } = info
   if (!lastSeq) throw new Error('No display frames were committed for this attachment.')
-  field('state').textContent = reason ?? 'No end record · live or interrupted'
-  field('state').classList.toggle('incomplete', !reason)
+  field('state').textContent = !reason
+    ? 'No end record · live or interrupted'
+    : info.verified
+      ? reason
+      : reason + ' · Legacy recording, totals unavailable'
+  field('state').classList.toggle('incomplete', !reason || !info.verified)
   field('summary').textContent =
     lastSeq.toLocaleString() +
     ' events · ' +

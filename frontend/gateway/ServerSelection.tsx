@@ -2,7 +2,7 @@ import { useEffect, useState, useTransition, type ReactNode } from 'react'
 import { ArrowLeft, Monitor, Plus, ShieldCheck, Trash2 } from 'lucide-react'
 import type { GatewayAccess, GatewayServer } from '../../shared/auth'
 import { pagePaths } from '../../shared/pages'
-import { api } from '../api'
+import { api, ApiError } from '../api'
 import { useAuth } from '../auth/useAuth'
 import { replaceUrl } from '../router'
 import { CopyField } from '../ui/CopyField'
@@ -134,9 +134,13 @@ export default function ServerSelection({ access, children }: { access: GatewayA
   function acknowledge(selected: GatewayServer) {
     run(async () => {
       try {
-        await api('/gateway/servers/' + selected.id + '/acknowledge', 'POST', { revision: selected.revision })
+        await api('/gateway/servers/' + selected.id + '/acknowledge', 'POST', {
+          revision: selected.revision,
+          ...(selected.terminal && { terminal: true }),
+        })
         await refresh()
       } catch (error) {
+        if (error instanceof ApiError && error.status === 409) await refresh(false).catch(() => {})
         showError('Could not open server', error)
       }
     })

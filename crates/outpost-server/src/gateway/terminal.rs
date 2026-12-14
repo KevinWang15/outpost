@@ -129,7 +129,7 @@ async fn attach(s: &Service, owner: &Owner, viewer: &mut WebSocket) -> Result<()
     if !is_uuid_lower(&open.target_id) || !is_uuid_lower(&open.session_id) {
         return Err(DISCONNECTED);
     }
-    let (ws, link) = s
+    let (id, revision, link) = s
         .admit(owner, Some(&open.server_id), Some(&open.version), Some(&open.revision))
         .map_err(|_| "Reopen the server to check access and review the current policy.")?;
     if !link.terminal {
@@ -146,8 +146,8 @@ async fn attach(s: &Service, owner: &Owner, viewer: &mut WebSocket) -> Result<()
     }
     // Only a committed start gives permission to attach, even when no display
     // frames ever arrive. Every reconnect goes through this gate again.
-    let event = Event::request(owner.clone(), &ws, PATH, 0);
-    let mut recording =
+    let event = Event::request(owner.clone(), id, revision, PATH, 0);
+    let recording =
         Recording::begin(&s.audit, event, open.target_id.clone(), open.session_id.clone())
             .await
             .map_err(|_| BLOCKED)?;
@@ -166,7 +166,7 @@ async fn attach(s: &Service, owner: &Owner, viewer: &mut WebSocket) -> Result<()
         _=link.closed.cancelled()=>Err(("server disconnected",503)),
         _=s.shutdown.cancelled()=>Err(("shutdown",503)),
         _=expired=>Err(("access ended",403)),
-        outcome=relay(s,viewer,&link,&mut recording,&open,owner,&active)=>outcome,
+        outcome=relay(s,viewer,&link,&recording,&open,owner,&active)=>outcome,
     };
     let (reason, status) = match outcome {
         Ok(reason) => (reason, 200),
@@ -241,7 +241,7 @@ async fn relay(
     s: &Service,
     viewer: &mut WebSocket,
     link: &Link,
-    recording: &mut Recording,
+    recording: &Recording,
     open: &Open,
     owner: &Owner,
     active: impl Fn() -> bool,
@@ -293,16 +293,27 @@ async fn relay(
                             .map_err(|_| FAILED)?;
                         Peer::Binary(data)
                     }
-                    Message::Text(text) if text.len() <= 64 => {
-                        let Ok(ClientMessage::Ack { bytes }) = serde_json::from_str(&text) else {
-                            return Err(INVALID);
-                        };
-                        if bytes == 0 || bytes as usize > outstanding {
-                            return Err(INVALID);
+                    Message::Text(text) if text.len() <= 64 => match serde_json::from_str(&text) {
+                        Ok(ClientMessage::Ack { bytes })
+                            if bytes > 0 && bytes as usize <= outstanding =>
+                        {
+                            outstanding -= bytes as usize;
+                            Peer::Text(format!(r#"{{"type":"ack","bytes":{bytes}}}"#).into())
                         }
-                        outstanding -= bytes as usize;
-                        Peer::Text(format!(r#"{{"type":"ack","bytes":{bytes}}}"#).into())
-                    }
+                        // This probe checks the browser leg only. The broker and
+                        // tunnel already check their peers. Never send it to a PTY.
+                        Ok(ClientMessage::Ping { id })
+                            if phase == Phase::Live && is_uuid_lower(&id) =>
+                        {
+                            let reply = serde_json::json!({"type":"result","id":id,"ok":true});
+                            timeout(STALL, viewer.send(Message::Text(reply.to_string().into())))
+                                .await
+                                .map_err(|_| SLOW)?
+                                .map_err(|_| ("viewer lost", 499))?;
+                            continue;
+                        }
+                        _ => return Err(INVALID),
+                    },
                     Message::Pong(_) => {
                         alive = true;
                         continue;

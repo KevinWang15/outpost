@@ -20,12 +20,36 @@
         <button class="primary" id="unlock">Unlock console</button>
       </form>
     </main>
+    <template id="paging">
+      <span role="status"></span>
+      <div class="select-field">
+        <select aria-label="Rows per page">
+          <option value="25">25 rows</option>
+          <option value="50" selected>50 rows</option>
+          <option value="100">100 rows</option>
+        </select>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </div>
+      <div class="page-links">
+        <button class="first" aria-label="First page" title="First page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14m12-1-6-6 6-6"/></svg></button>
+        <button class="previous">Newer</button>
+        <div class="numbers"></div>
+        <button class="next">Older</button>
+        <button class="last" aria-label="Last page" title="Last page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5v14M6 6l6 6-6 6"/></svg></button>
+      </div>
+      <form class="jump">
+        <label>Page <input type="number" min="1" aria-label="Go to page" required></label>
+        <span></span>
+        <button>Go</button>
+      </form>
+    </template>
     <div id="console" hidden>
       <header>
         <div class="wrap bar">
           <div class="brand"><img src="/outpost.svg" width="30" height="30" alt="Outpost">Gateway admin <span id="version"></span></div>
           <nav aria-label="Administration">
             <button id="log-tab" aria-controls="log" aria-current="page">Audit log</button>
+            <button id="deep-tab" aria-controls="deep">Deep search</button>
             <button id="settings-tab" aria-controls="settings">Settings</button>
           </nav>
           <div class="actions">
@@ -70,7 +94,7 @@
                 </button>
                 <button type="button" id="clear" aria-label="Clear filters" disabled>Clear</button>
               </div>
-              <div id="more-filters" hidden>
+              <div class="criteria" id="more-filters" hidden>
                 <label>Account<input type="search" id="account" maxlength="256" placeholder="Name, email or ID" spellcheck="false"></label>
                 <label>Server<input type="search" id="server" maxlength="256" placeholder="Name or ID" spellcheck="false"></label>
                 <label>From (UTC)<input type="datetime-local" id="from"></label>
@@ -92,10 +116,53 @@
               </thead>
               <tbody id="rows"></tbody>
             </table>
-            <footer>
-              <span id="count" role="status"></span>
-              <div class="actions"><button id="newer">Newer</button><button id="older">Older</button></div>
-            </footer>
+            <footer class="pager" id="log-pages"></footer>
+          </div>
+        </section>
+        <section id="deep" aria-labelledby="deep-title" hidden>
+          <div class="heading">
+            <div>
+              <h1 id="deep-title">Deep search</h1>
+              <p>Find a phrase in recorded terminal screens and output. Searches run while this console stays open.</p>
+            </div>
+          </div>
+          <div class="card">
+            <form id="deep-form" autocomplete="off" role="search">
+              <div class="toolbar">
+                <div class="search">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
+                  <input type="search" id="phrase" required maxlength="256" aria-label="Search terminal output" placeholder="Enter a phrase to find in terminal output" spellcheck="false" autocapitalize="off">
+                </div>
+                <button class="primary" id="run">Search recordings</button>
+                <button type="button" id="stop" hidden>Stop search</button>
+                <button type="button" id="clear-deep">Clear</button>
+              </div>
+              <div class="criteria" id="deep-filters">
+                <label>Recording account<input type="search" id="deep-account" maxlength="256" placeholder="Name, email or ID" spellcheck="false"></label>
+                <label>Recording server<input type="search" id="deep-server" maxlength="256" placeholder="Name or ID" spellcheck="false"></label>
+                <label>Started from (UTC)<input type="datetime-local" id="deep-from"></label>
+                <label>Started through (UTC)<input type="datetime-local" id="deep-through"></label>
+              </div>
+            </form>
+            <div id="progress" hidden>
+              <progress id="scan-progress" aria-label="Recordings scanned"></progress>
+              <span id="scan-status" role="status"></span>
+            </div>
+            <p id="skipped" class="banner" hidden></p>
+            <p class="empty" id="deep-empty" role="status"></p>
+            <table id="matches" hidden>
+              <thead>
+                <tr>
+                  <th class="time">Start (UTC)</th>
+                  <th class="actor">Account / server</th>
+                  <th>Matched text</th>
+                  <th class="position">Position</th>
+                  <th class="controls">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="hits"></tbody>
+            </table>
+            <footer class="pager" id="deep-pages" hidden></footer>
           </div>
         </section>
         <section id="settings" aria-labelledby="settings-title" hidden>
@@ -145,6 +212,7 @@
           <div>
             <h2 id="review-title">Terminal recording</h2>
             <span id="review-context"></span>
+            <div id="review-hit" hidden></div>
           </div>
           <button id="review-size" hidden></button>
           <button id="review-close" aria-label="Close recording"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg></button>

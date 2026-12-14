@@ -1569,7 +1569,9 @@ async fn admin_console_is_separate_and_applies_saved_policy_only_at_restart() {
             let filtered: Value = get(&journal)
                 .query(&[("from", "1"), ("until", "2"), ("q", "TARGETS 200"), ("phase", "response")])
                 .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
-            assert_eq!(filtered, tail);
+            assert_eq!(filtered["events"], tail["events"]);
+            assert_eq!(filtered["total"], 1);
+            assert_eq!(page["starts"], json!([51, 1]));
         } else {
             assert_eq!(page["events"], json!([]));
         }

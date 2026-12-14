@@ -5830,6 +5830,7 @@ dependencies = [
  "unicode-normalization",
  "url",
  "uuid",
+ "vte",
  "x509-cert",
 ]
 

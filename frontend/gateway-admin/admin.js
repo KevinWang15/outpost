@@ -1,12 +1,15 @@
+import { pager } from './pager.js'
+import { deepSearch } from './deep.js'
+
 // This module is served only by the loopback listener. Never persist a token
 // in the URL, cookies or web storage, even when the page is restored.
 const el = id => document.getElementById(id)
 let token = ''
 let view
-let page
+let snapshot
 let searchRequest
 let searchTimer
-let cursors = [null]
+const pages = pager('log-pages', (page, resize) => load(resize ? undefined : page))
 let pending = false
 
 function message(id, text = '') {
@@ -19,8 +22,9 @@ function lock(reason) {
   resetFilters()
   expandFilters(false)
   token = ''
-  view = page = undefined
-  cursors = [null]
+  view = snapshot = undefined
+  pages.show(1, 0)
+  clearDeep()
   el('review').close()
   el('detail').close()
   el('console').hidden = true
@@ -35,16 +39,16 @@ function lock(reason) {
 el('lock').onclick = () => lock()
 window.addEventListener('pagehide', () => lock())
 
-async function api(path, update, signal) {
+async function api(path, { method = 'GET', data, signal } = {}) {
   const key = token
   const response = await fetch('/api/' + path, {
     signal,
     credentials: 'omit',
     cache: 'no-store',
     redirect: 'error',
-    method: update ? 'PUT' : 'GET',
-    headers: { Authorization: 'Bearer ' + key, ...(update && { 'Content-Type': 'application/json' }) },
-    body: update && JSON.stringify(update),
+    method,
+    headers: { Authorization: 'Bearer ' + key, ...(data && { 'Content-Type': 'application/json' }) },
+    body: data && JSON.stringify(data),
   })
   const body = await response.text()
   if (!key || token !== key) throw new Error('Console locked.')
@@ -52,18 +56,21 @@ async function api(path, update, signal) {
     lock('Check the current admin token. It changes on every restart.')
     throw new Error('Check the current admin token. It changes on every restart.')
   }
-  if (!response.ok) throw new Error(body || 'The Gateway refused this request.')
+  if (!response.ok)
+    throw Object.assign(new Error(body || 'The Gateway refused this request.'), { status: response.status })
   return JSON.parse(body)
 }
 
-function tab(log) {
-  el('log').hidden = !log
-  el('settings').hidden = log
-  el(log ? 'log-tab' : 'settings-tab').setAttribute('aria-current', 'page')
-  el(log ? 'settings-tab' : 'log-tab').removeAttribute('aria-current')
+const tabs = ['log', 'deep', 'settings']
+function tab(active) {
+  for (const name of tabs) {
+    el(name).hidden = name !== active
+    const button = el(name + '-tab')
+    if (name === active) button.setAttribute('aria-current', 'page')
+    else button.removeAttribute('aria-current')
+  }
 }
-el('log-tab').onclick = () => tab(true)
-el('settings-tab').onclick = () => tab(false)
+for (const name of tabs) el(name + '-tab').onclick = () => tab(name)
 
 function node(tag, text, className = '') {
   const item = document.createElement(tag)
@@ -136,7 +143,7 @@ async function settings(update) {
   pending = true
   el('fields').disabled = el('reload').disabled = el('save').disabled = true
   try {
-    populate(await api('settings', update))
+    populate(await api('settings', update && { method: 'PUT', data: update }))
   } catch (error) {
     message('error', error.message)
   } finally {
@@ -193,7 +200,13 @@ function details(row) {
 el('close').onclick = () => el('detail').close()
 
 let reviewAssets
-async function review(row) {
+function snippet(element, hit) {
+  element.hidden = !hit
+  element.replaceChildren()
+  if (hit) element.append(hit.before, node('mark', hit.matched), hit.after)
+}
+
+async function review(row, hit) {
   const dialog = el('review')
   const scope = new AbortController()
   const context = [
@@ -202,6 +215,7 @@ async function review(row) {
     row.time.slice(0, 19).replace('T', ' ') + ' UTC',
   ].join(' · ')
   el('review-context').textContent = context
+  snippet(el('review-hit'), hit)
   el('review-size').hidden = true
   el('review-bottom').hidden = true
   message('review-message', 'Reading recording…')
@@ -209,6 +223,7 @@ async function review(row) {
   dialog.onclose = () => {
     scope.abort()
     el('review-context').textContent = ''
+    snippet(el('review-hit'))
   }
   el('review-close').onclick = () => dialog.close()
   if (!reviewAssets) {
@@ -230,8 +245,13 @@ async function review(row) {
       throw new Error('Playback assets unavailable. Build the client and rebuild the Gateway.')
     })
     if (!dialog.open || scope.signal.aborted) return
-    await player.openReview(scope.signal, (after, overview) =>
-      api('audit/' + encodeURIComponent(row.operationId) + '?after=' + after + '&overview=' + overview),
+    await player.openReview(
+      scope.signal,
+      (after, overview) =>
+        api('audit/' + encodeURIComponent(row.operationId) + '?after=' + after + '&overview=' + overview, {
+          signal: scope.signal,
+        }),
+      hit,
     )
   } catch (error) {
     if (scope.signal.aborted || !token) return
@@ -245,16 +265,24 @@ function identity(tag, name, id) {
   return label
 }
 
-function render(filtered) {
-  const rows = el('rows')
-  rows.replaceChildren()
-  for (const row of page.events) {
-    const recording = row.sessionId != null && row.phase !== 'activity'
-    const tr = node('tr', '')
-    const time = node('td', row.time.slice(11, 19))
-    time.append(node('small', row.time.slice(0, 10)))
-    const actor = node('td', '')
-    actor.append(identity('span', row.accountEmail, row.accountId), identity('small', row.serverName, row.serverId))
+function eventRow(row, hit) {
+  const recording = row.sessionId != null && row.phase !== 'activity'
+  const tr = node('tr', '')
+  const time = node('td', row.time.slice(11, 19))
+  time.append(node('small', row.time.slice(0, 10)))
+  const actor = node('td', '')
+  actor.append(identity('span', row.accountEmail, row.accountId), identity('small', row.serverName, row.serverId))
+
+  tr.append(time, actor)
+  if (hit) {
+    const text = node('td', '', 'excerpt')
+    snippet(text, hit)
+    const seconds = Math.floor(hit.atUs / 10000) / 100
+    const position = !hit.opening
+      ? Math.floor(seconds / 60) + ':' + (seconds % 60).toFixed(2).padStart(5, '0')
+      : 'Opening'
+    tr.append(text, node('td', position))
+  } else {
     const operation = node('td', row.operationLabel)
     operation.title = row.operation
     const type = node('td', '')
@@ -266,26 +294,31 @@ function render(filtered) {
     }
     if (row.resultCount != null)
       outcome.append(node('small', row.resultCount + (row.resultCount === 1 ? ' result' : ' results')))
-    const open = node('td', '')
-    const button = node('button', 'Details')
-    button.setAttribute('aria-label', 'Details for event ' + row.seq)
-    if (recording) {
-      const play = node('button', 'Replay', 'replay')
-      play.onclick = event => {
-        event.stopPropagation()
-        void review(row)
-      }
-      open.append(play)
-    }
-    open.append(button)
-    tr.append(time, actor, operation, type, outcome, open)
-    tr.onclick = () => details(row)
-    rows.append(tr)
+    tr.append(operation, type, outcome)
   }
-  el('events').hidden = !page.events.length
+  const open = node('td', '')
+  const button = node('button', 'Details')
+  button.setAttribute('aria-label', 'Details for event ' + row.seq)
+  if (recording) {
+    const play = node('button', 'Replay', 'replay')
+    play.onclick = event => {
+      event.stopPropagation()
+      void review(row, hit)
+    }
+    open.append(play)
+  }
+  open.append(button)
+  tr.append(open)
+  tr.onclick = () => details(row)
+  return tr
+}
+
+function render(events, filtered) {
+  el('rows').replaceChildren(...events.map(row => eventRow(row)))
+  el('events').hidden = !events.length
   message(
     'empty',
-    page.events.length
+    events.length
       ? ''
       : filtered
         ? 'No events match these filters.'
@@ -293,8 +326,6 @@ function render(filtered) {
           ? 'No events yet. Remote workspace access will appear here.'
           : 'Auditing is off. No earlier events are available.',
   )
-  const count = page.events.length
-  el('count').textContent = 'Page ' + cursors.length + ' · ' + count + (count === 1 ? ' event' : ' events')
 }
 
 function expandFilters(show) {
@@ -329,16 +360,23 @@ function resetFilters() {
   el('clear').disabled = true
 }
 
-function filters() {
+function criteria(prefix = '') {
   const params = new URLSearchParams()
   for (const id of ['account', 'server']) {
-    const value = el(id).value.trim()
+    const value = el(prefix + id).value.trim()
     if (value) params.set(id, value)
   }
   // datetime-local exposes the entered wall time as UTC milliseconds. Include
   // the full last minute selected in the Through field.
-  if (el('from').value) params.set('from', el('from').valueAsNumber)
-  if (el('through').value) params.set('until', el('through').valueAsNumber + 60000)
+  if (el(prefix + 'from').value) params.set('from', el(prefix + 'from').valueAsNumber)
+  if (el(prefix + 'through').value) params.set('until', el(prefix + 'through').valueAsNumber + 60000)
+  return params
+}
+
+const clearDeep = deepSearch({ api, criteria, eventRow })
+
+function filters() {
+  const params = criteria()
   message('filter-count', params.size || '')
   if (el('filter').value.trim()) params.set('q', el('filter').value.trim())
   for (const id of ['phase', 'outcome']) {
@@ -351,22 +389,22 @@ function filters() {
 function cancelSearch() {
   clearTimeout(searchTimer)
   searchRequest?.abort()
-  el('newer').disabled = el('older').disabled = true
 }
 
 function markSearching(active) {
+  pages.busy(active)
   el('events').inert = active
   el('refresh').disabled = active
   if (!active) return
-  el('count').textContent = 'Searching…'
   if (el('events').hidden) message('empty', 'Searching…')
 }
 
-async function load(next = [null]) {
+async function load(number) {
   cancelSearch()
   const params = filters()
-  const before = next.at(-1)
-  if (before) params.set('before', before)
+  const filtered = params.size > 0
+  params.set('limit', pages.size)
+  if (number) params.set('before', snapshot.starts[number - 1] + 1)
   const request = new AbortController()
   searchRequest = request
   markSearching(true)
@@ -374,26 +412,20 @@ async function load(next = [null]) {
     if (!el('filters').checkValidity()) throw new Error('Enter a complete UTC date and time.')
     if (el('from').valueAsNumber > el('through').valueAsNumber)
       throw new Error('Choose an end time at or after the start time.')
-    const result = await api('audit?' + params, undefined, request.signal)
+    const result = await api('audit?' + params, { signal: request.signal })
     if (request.signal.aborted) return
-    // Keep Newer stable while the journal grows. Refresh starts at the latest event.
-    if (!before && result.events.length) next[0] = result.events[0].seq + 1
-    cursors = next
-    page = result
-    render(params.size > 0)
+    if (!number) snapshot = { starts: result.starts, total: result.total }
+    render(result.events, filtered)
+    pages.show(number ?? 1, snapshot.total)
   } catch (error) {
     if (request.signal.aborted) return
-    page = undefined
+    snapshot = undefined
     el('rows').replaceChildren()
     el('events').hidden = true
-    el('count').textContent = ''
+    pages.show(1, 0)
     message('empty', error.message)
   } finally {
-    if (!request.signal.aborted) {
-      markSearching(false)
-      el('older').disabled = !page?.older
-      el('newer').disabled = !page || cursors.length < 2
-    }
+    if (!request.signal.aborted) markSearching(false)
   }
 }
 
@@ -416,8 +448,6 @@ el('filters').oninput = event => {
   searchTimer = setTimeout(load, 250)
 }
 outcomes()
-el('older').onclick = () => load([...cursors, page.events.at(-1).seq])
-el('newer').onclick = () => load(cursors.slice(0, -1))
 el('refresh').onclick = async () => {
   try {
     showStatus(await api('settings'))
@@ -437,7 +467,7 @@ el('login').onsubmit = async event => {
     populate(await api('settings'))
     el('locked').hidden = true
     el('console').hidden = false
-    tab(true)
+    tab('log')
     await load()
   } catch (error) {
     lock(error.message)

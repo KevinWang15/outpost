@@ -17,7 +17,7 @@ use axum::{
     http::{Method, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -106,6 +106,7 @@ impl Binding {
             .route("/api/settings", get(settings).put(save))
             .route("/api/audit", get(events))
             .route("/api/audit/{id}", get(recording))
+            .route("/api/audit/{id}/search", post(deep_search))
             .layer(DefaultBodyLimit::max(32 * 1024))
             .layer(middleware::from_fn_with_state(state.clone(), guard))
             .with_state(state);
@@ -320,23 +321,40 @@ async fn events(
     State(admin): State<Arc<Admin>>,
     Query(filters): Query<audit::Filters>,
 ) -> Result<Json<Value>, Failure> {
-    const SIZE: usize = 50;
     filters.validate().map_err(|msg| (StatusCode::BAD_REQUEST, msg))?;
     let Some(journal) = admin.running.audit.journal() else {
-        return Ok(Json(json!({"events":[], "older":false})));
+        return Ok(Json(json!({"events":[], "older":false, "starts":[], "total":0})));
     };
     let path = journal.database.clone();
     let cancelled = admin.shutdown.child_token();
     let _cancel = cancelled.clone().drop_guard();
-    let mut rows = spawn_blocking(move || {
-        audit::search(&path, &admin.accounts, filters, SIZE + 1, &cancelled)
+    spawn_blocking(move || {
+        audit::search(&path, &admin.accounts, filters, &cancelled)
     })
     .await
     .map_err(|_| NO_JOURNAL)?
-    .map_err(|_| NO_JOURNAL)?;
-    let older = rows.len() > SIZE;
-    rows.truncate(SIZE);
-    Ok(Json(json!({"events":rows, "older":older})))
+    .map(Json)
+    .map_err(|_| NO_JOURNAL)
+}
+
+// Search terms can include sensitive output. Keep them out of request URLs.
+async fn deep_search(
+    State(admin): State<Arc<Admin>>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    Json(search): Json<audit::deep::Search>,
+) -> Result<Json<audit::deep::Matches>, Failure> {
+    let id = uuid::Uuid::parse_str(&id).map_err(|_| (StatusCode::BAD_REQUEST, "Invalid recording ID."))?;
+    if !search.valid() {
+        return Err((StatusCode::BAD_REQUEST, "Enter 1–256 characters and request at most 100 matches."));
+    }
+    let path = admin.running.audit.journal().ok_or(NO_JOURNAL)?.database.clone();
+    let cancelled = admin.shutdown.child_token();
+    let _cancel = cancelled.clone().drop_guard();
+    spawn_blocking(move || audit::deep::scan(&path, id, search, &cancelled))
+        .await
+        .map_err(|_| NO_JOURNAL)?
+        .map(Json)
+        .map_err(|_| (StatusCode::UNPROCESSABLE_ENTITY, "Incomplete or unreadable recording."))
 }
 
 #[derive(Deserialize)]
@@ -372,6 +390,8 @@ const ASSETS: &[(&str, &str, &str)] = &[
         "text/html; charset=utf-8",
         include_str!("../../../../frontend/gateway-admin/index.html"),
     ),
+    ("/pager.js", "text/javascript", include_str!("../../../../frontend/gateway-admin/pager.js")),
+    ("/deep.js", "text/javascript", include_str!("../../../../frontend/gateway-admin/deep.js")),
     ("/admin.css", "text/css", include_str!("../../../../frontend/gateway-admin/admin.css")),
     ("/admin.js", "text/javascript", include_str!("../../../../frontend/gateway-admin/admin.js")),
     ("/outpost.svg", "image/svg+xml", include_str!("../../../../public/outpost.svg")),

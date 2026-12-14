@@ -141,7 +141,11 @@ function timeline({ bins, duration }: Awaited<ReturnType<typeof overview>>, sign
   }
 }
 
-export async function openReview(signal: AbortSignal, read: Read) {
+export async function openReview(
+  signal: AbortSignal,
+  read: Read,
+  target?: { seq: number; endByte: number; opening: boolean },
+) {
   const dialog = document.querySelector<HTMLDialogElement>('#review')!
   const note = field('message'),
     host = field('screen')
@@ -174,6 +178,7 @@ export async function openReview(signal: AbortSignal, read: Read) {
     lastTime = 0,
     ready = false
   let pending: Frame[] = []
+  let remainder: Uint8Array | ScreenUpdate | undefined
   let screen: ReturnType<typeof replayScreen> | undefined
   let rendered: (() => void) | undefined
   const size = field<HTMLButtonElement>('size')
@@ -234,6 +239,7 @@ export async function openReview(signal: AbortSignal, read: Read) {
     host.replaceChildren()
     screen = replayScreen(host, error, actualSize)
     seq = lastTime = 0
+    remainder = undefined
     pending = []
     ready = false
   }
@@ -242,6 +248,16 @@ export async function openReview(signal: AbortSignal, read: Read) {
   async function render(at: number, initial: boolean) {
     if (!screen || at < lastTime) reset()
     const { term, renderer } = screen!
+    if (remainder) {
+      const rest = remainder
+      remainder = undefined
+      await new Promise<void>(resolve => {
+        rendered = resolve
+        if (rest instanceof Uint8Array) renderer.output(rest, resolve)
+        else renderer.restore(rest, resolve)
+      })
+    }
+    const reached = () => (target ? seq >= target.seq : ready)
     while (seq < lastSeq && !failed && !signal.aborted) {
       if (!pending.length) {
         pending = (await read(seq, false)).frames
@@ -254,7 +270,7 @@ export async function openReview(signal: AbortSignal, read: Read) {
       })
       let writes = 0
       for (const frame of pending) {
-        if (seq >= lastSeq || (initial ? ready : frame.atUs > at)) break
+        if (seq >= lastSeq || (initial ? reached() : frame.atUs > at)) break
         if (frame.seq !== seq + 1 || frame.atUs < lastTime) throw new Error('Invalid recording order.')
         seq++
         count++
@@ -265,27 +281,49 @@ export async function openReview(signal: AbortSignal, read: Read) {
           if (--writes === 0) rendered?.()
         }
         if (frame.kind === 'output' && typeof frame.data === 'string') {
-          renderer.output(
-            Uint8Array.from(atob(frame.data), char => char.charCodeAt(0)),
-            applied,
-          )
+          const bytes = Uint8Array.from(atob(frame.data), char => char.charCodeAt(0))
+          if (initial && target && seq === target.seq) {
+            if (target.endByte > bytes.length) throw new Error('Missing match.')
+            // A later redraw in this same frame could erase the match.
+            if (target.endByte < bytes.length) remainder = bytes.subarray(target.endByte)
+            renderer.output(bytes.subarray(0, target.endByte), applied)
+          } else renderer.output(bytes, applied)
         } else if (frame.kind === 'screen' && frame.data && typeof frame.data !== 'string') {
           if (frame.data.type === 'ready') {
             ready = true
             renderer.flush(applied)
+          } else if (
+            initial &&
+            target &&
+            seq === target.seq &&
+            frame.data.type === 'restore' &&
+            frame.data.checkpoint.phase === 'data'
+          ) {
+            // The opening scrollback is itself a stream. Pause mid-restore
+            // before later rows (or the alternate buffer) hide the match.
+            const part = frame.data.checkpoint
+            const bytes = new TextEncoder().encode(part.data)
+            if (target.endByte > bytes.length) throw new Error('Missing match.')
+            const piece = (chunk: Uint8Array): ScreenUpdate => ({
+              type: 'restore',
+              checkpoint: { ...part, data: new TextDecoder().decode(chunk) },
+            })
+            if (target.endByte < bytes.length) remainder = piece(bytes.subarray(target.endByte))
+            renderer.restore(piece(bytes.subarray(0, target.endByte)), applied)
           } else renderer.restore(frame.data, applied)
         } else throw new Error('Invalid recording data.')
       }
       pending = pending.slice(count)
       if (writes) await done
       if (signal.aborted || failed) return
-      if (pending.length || !count || (initial && ready) || (desired != null && desired < at)) break
+      if (pending.length || !count || (initial && reached()) || (desired != null && desired < at)) break
     }
     if (signal.aborted || failed) return
-    note.hidden = ready
-    if (!ready)
+    const visible = ready || !!(initial && target?.opening && reached())
+    note.hidden = visible
+    if (!visible)
       note.textContent = seq === lastSeq ? 'No complete screen was recorded.' : 'Waiting for the first screen…'
-    field('grid').textContent = ready ? term.cols + ' × ' + term.rows : ''
+    field('grid').textContent = visible ? term.cols + ' × ' + term.rows : ''
     position(initial ? lastTime : at)
   }
   async function draw(initial = false) {

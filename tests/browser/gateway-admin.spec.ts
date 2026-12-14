@@ -163,17 +163,29 @@ test('audit search filters the full journal and keeps a stable page while new ev
   await server.fill('alex@example.org')
   await expect(empty).toBeVisible()
   await server.fill('研发')
-  await page.getByLabel('From (UTC)').fill('2026-01-01T01:20')
-  await page.getByLabel('Through (UTC)').fill('2026-01-01T01:20')
+  await page.getByLabel('From (UTC)', { exact: true }).fill('2026-01-01T01:20')
+  await page.getByLabel('Through (UTC)', { exact: true }).fill('2026-01-01T01:20')
   await expect(page.getByRole('row')).toHaveCount(2)
   await expect(event(80)).toBeVisible()
-  await page.getByLabel('Through (UTC)').fill('2026-01-01T01:19')
+  await page.getByLabel('Through (UTC)', { exact: true }).fill('2026-01-01T01:19')
   await expect(page.getByText('Choose an end time at or after the start time.')).toBeVisible()
   await click('Clear filters')
   await expect(event(2201)).toBeVisible()
   await expect(search).toBeEmpty()
+  await click('Last page')
+  await expect(event(1)).toBeVisible()
+  await click('First page')
+  await expect(event(2201)).toBeVisible()
+  await click('Page 3')
+  await expect(event(2101)).toBeVisible()
+  const jump = page.getByRole('spinbutton', { name: 'Go to page' })
+  await jump.fill('20')
+  await jump.press('Enter')
+  await expect(event(1251)).toBeVisible()
+  await page.getByRole('combobox', { name: 'Rows per page' }).selectOption('25')
+  await expect(page.getByRole('row')).toHaveCount(26)
   await expect(page.getByLabel('Outcome', { exact: true })).toHaveValue('')
-  await expect(page.getByLabel('Through (UTC)')).toBeEmpty()
+  await expect(page.getByLabel('Through (UTC)', { exact: true })).toBeEmpty()
   for (const width of [1250, 860, 390, 320]) {
     await page.setViewportSize({ width, height: 800 })
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
@@ -185,6 +197,101 @@ test('audit search filters the full journal and keeps a stable page while new ev
   await expect(search).toBeEmpty()
   await expect(account).toBeHidden()
   await expect(event(2201)).toBeVisible()
+})
+
+test('deep search scans ANSI output, pages all occurrences and replays before a same-frame erase', async ({
+  page,
+  gateway,
+}) => {
+  const { database, origin, token } = gateway
+  const id = randomUUID()
+  const broken = randomUUID()
+  const db = new DatabaseSync(database)
+  const screen = (msg: object) => Buffer.from(JSON.stringify(msg))
+  const frames: Buffer[] = [
+    screen({ type: 'restore', checkpoint: { phase: 'begin', version: 1, cols: 80, rows: 12, altScreen: false } }),
+    screen({
+      type: 'restore',
+      checkpoint: { phase: 'data', buffer: 'normal', data: 'Opening text\r\n' + 'unrelated line\r\n'.repeat(25) },
+    }),
+    screen({ type: 'restore', checkpoint: { phase: 'end', footer: '' } }),
+    screen({ type: 'ready' }),
+  ]
+  const data = Buffer.from('Found 中')
+  frames.push(
+    data.subarray(0, data.length - 1),
+    Buffer.concat([data.subarray(-1), Buffer.from('\x1b[32m文\x1b[0m visible\r\x1b[2Kerased\r\n')]),
+  )
+  frames.push(Buffer.from(Array.from({ length: 74 }, (_, i) => 'line ' + (i + 2) + ' 中文 visible\r\n').join('')))
+  for (const recording of [id, broken]) {
+    db.prepare(
+      "INSERT INTO gateway_events(at_ms,id,account,login,workstation,revision,operation,bytes) VALUES (1700000000000,?,'person','login','pc','r','/api/terminal',0)",
+    ).run(recording)
+    db.prepare(
+      "INSERT INTO gateway_recordings(id,target,session,frame_count,display_bytes,duration_us,reason) VALUES (?,'target','session',?,?,2000000,'ended')",
+    ).run(
+      recording,
+      frames.length,
+      frames.reduce((n, b) => n + b.length, 0),
+    )
+  }
+  const insert = db.prepare('INSERT INTO gateway_frames VALUES(?,?,?,?,?,?)')
+  frames.forEach((data, i) => insert.run(id, i + 1, i < 4 ? 0 : 600000, i < 4 ? 'screen' : 'output', data.length, data))
+  db.close()
+
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  await page.goto(origin)
+  await page.getByLabel('Admin token').fill(token)
+  await click('Unlock console')
+  await click('Deep search')
+  const phrase = page.getByLabel('Search terminal output')
+  await phrase.fill('中文 VISIBLE')
+  const request = page.waitForRequest(req => req.url().endsWith('/search'))
+  await click('Search recordings')
+  expect((await request).method()).toBe('POST')
+  await expect(page.locator('#scan-status')).toContainText('2 of 2 recordings · 75 matches')
+  await expect(page.getByText(/recordings skipped/)).toContainText('1')
+  await expect(page.locator('#hits mark')).toHaveCount(50)
+  await page.getByRole('button', { name: 'Replay' }).first().click()
+  const review = page.getByRole('dialog', { name: 'Terminal recording' })
+  await expect(review.locator('.xterm-rows')).toContainText('Found 中文 visible')
+  await expect(review.locator('.xterm-rows')).not.toContainText('erased')
+  await expect(review.locator('mark')).toHaveText('中文 visible')
+  await page.keyboard.press('End')
+  await expect(review.locator('.xterm-rows')).toContainText('line 75')
+  await click('Close recording')
+  await click('Next')
+  await expect(page.locator('#hits mark')).toHaveCount(25)
+  await expect(page.locator('#hits tr').last()).toContainText('line 75')
+  await page.getByRole('combobox', { name: 'Rows per page' }).selectOption('100')
+  await expect(page.locator('#hits mark')).toHaveCount(75)
+  await phrase.fill('Opening text')
+  await click('Search recordings')
+  await expect(page.locator('#scan-status')).toContainText('1 match')
+  await click('Replay')
+  await expect(review.locator('.xterm-rows')).toContainText('Opening text')
+  await page.keyboard.press('End')
+  await expect(review.locator('.xterm-rows')).toContainText('line 75')
+  await click('Close recording')
+
+  // Keep one request pending to make Stop deterministic.
+  let release!: () => void
+  const held = new Promise<void>(resolve => {
+    release = resolve
+  })
+  await page.route('**/audit/*/search', async route => {
+    await held
+    await route.abort()
+  })
+  const pending = page.waitForRequest(req => req.url().endsWith('/search'))
+  await click('Search recordings')
+  await pending
+  await click('Stop search')
+  release()
+  await expect(page.locator('#scan-status')).toContainText('Stopped')
+  await click('Lock')
+  await expect(phrase).toHaveValue('')
+  await expect(page.locator('#hits')).toBeEmpty()
 })
 
 test('Gateway admin reviews the journal and saves policy without changing live access', async ({ page, gateway }) => {

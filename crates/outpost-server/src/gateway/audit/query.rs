@@ -33,6 +33,7 @@ enum Outcome {
 #[serde(default, deny_unknown_fields)]
 pub(in crate::gateway) struct Filters {
     before: Option<i64>,
+    limit: Option<usize>,
     phase: Option<Phase>,
     outcome: Option<Outcome>,
     from: Option<i64>,
@@ -46,6 +47,9 @@ impl Filters {
     pub(in crate::gateway) fn validate(&self) -> Result<(), &'static str> {
         if self.before.is_some_and(|n| n < 1) {
             return Err("Invalid page cursor.");
+        }
+        if self.limit.is_some_and(|n| !(1..=100).contains(&n)) {
+            return Err("Choose a page size between 1 and 100.");
         }
         if self.from.zip(self.until).is_some_and(|(a, b)| a >= b) {
             return Err("The end of the time range must follow the start.");
@@ -94,9 +98,9 @@ pub(in crate::gateway) fn search(
     path: &Path,
     accounts: &Path,
     mut filters: Filters,
-    limit: usize,
     cancelled: &CancellationToken,
-) -> Result<Vec<Value>> {
+) -> Result<Value> {
+    let limit = filters.limit.unwrap_or(50);
     let journal = Journal::open(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let conn = &journal.conn;
     conn.pragma_update(None, "query_only", true)?;
@@ -118,35 +122,70 @@ pub(in crate::gateway) fn search(
     for text in [&mut filters.q, &mut filters.account, &mut filters.server] {
         *text = text.trim().to_lowercase();
     }
+    // Only the first request collects page boundaries. Keep one sequence number
+    // per page so jumps are cheap and new arrivals never shift existing pages.
+    let boundaries = filters.before.is_none();
+    let simple = filters.from.is_none()
+        && filters.until.is_none()
+        && matches!(filters.phase, None | Some(Phase::Terminal))
+        && filters.outcome.is_none()
+        && filters.q.is_empty()
+        && filters.account.is_empty()
+        && filters.server.is_empty();
+    let mut keys = conn.prepare(&format!(
+        "SELECT e.seq FROM gateway_events e WHERE e.seq > 0 AND e.seq <= ?1
+         AND {selection} ORDER BY e.seq DESC LIMIT ?2"
+    ))?;
     let mut page = Vec::new();
+    let mut starts = Vec::new();
+    let mut count = 0usize;
     let mut upper = filters.before.map_or(i64::MAX, |n| n.saturating_sub(1));
-    // Use short, independent reads. A single unbounded scan for a rare term
-    // would hold a shared lock while the live recorder tries to commit.
+    // Release the read lock between batches so searches cannot starve recording.
     const BATCH: usize = 512;
-    loop {
+    'scan: loop {
         ensure!(!cancelled.is_cancelled(), "audit search cancelled");
-        let mut rows = query.query(params![upper, BATCH])?;
+        let only_keys = simple && page.len() == limit;
+        let mut rows = if only_keys {
+            keys.query(params![upper, BATCH])?
+        } else {
+            query.query(params![upper, BATCH])?
+        };
         for _ in 0..BATCH {
             let Some(row) = rows.next()? else {
-                return Ok(page);
+                break 'scan;
             };
-            let entry = Entry::read(row)?;
-            upper = entry.seq - 1;
-            if !entry.matches(&filters) {
-                continue;
+            let seq = row.get::<_, i64>(0)?;
+            upper = seq - 1;
+            if !only_keys {
+                let entry = Entry::read(row)?;
+                if !entry.matches(&filters) {
+                    continue;
+                }
+                if page.len() < limit {
+                    let mut item = entry.json();
+                    item["accountEmail"] = json!(entry.email);
+                    item["accountName"] = json!(entry.account_name);
+                    item["serverName"] = json!(entry.server_name);
+                    item["operationLabel"] = json!(entry.operation_label());
+                    item["eventLabel"] = json!(entry.event_label());
+                    page.push(item);
+                }
             }
-            let mut item = entry.json();
-            item["accountEmail"] = json!(entry.email);
-            item["accountName"] = json!(entry.account_name);
-            item["serverName"] = json!(entry.server_name);
-            item["operationLabel"] = json!(entry.operation_label());
-            item["eventLabel"] = json!(entry.event_label());
-            page.push(item);
-            if page.len() == limit {
-                return Ok(page);
+            if boundaries && count.is_multiple_of(limit) {
+                starts.push(seq);
+            }
+            count += 1;
+            if !boundaries && count > limit {
+                break 'scan;
             }
         }
     }
+    let mut result = json!({"events":page,"older":count>limit});
+    if boundaries {
+        result["starts"] = json!(starts);
+        result["total"] = json!(count);
+    }
+    Ok(result)
 }
 
 // Borrow text while examining a row. Only materialize JSON for the returned page.

@@ -1,5 +1,6 @@
 //! The Gateway journal stores metadata for workspace operations and separate display
 //! frames for remote terminals. Never copy search payloads into the journal.
+pub(super) mod deep;
 mod query;
 mod recording;
 mod socket;

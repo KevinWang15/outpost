@@ -157,7 +157,7 @@ The listener accepts only the literal IPv4 address `127.0.0.1`. A wildcard, anot
 
 1. Open `http://127.0.0.1:7444` on the Gateway host. The startup output lists the console URL and the path of a temporary `admin-*.token` file in the private Gateway data directory.
 2. Read the file as the Gateway operator and paste its contents into **Admin token**. The token grants permission to edit policy and read the journal. It rotates on every restart. Treat it as a secret. The page keeps it in memory and sends it only to the admin listener. **Lock** or reload the page to clear the browser copy.
-3. Open **Audit log** to search the full journal. The newest 50 matches appear first. **Older** and **Newer** keep your filters and place in the log. **Refresh** picks up new events. **Clear** resets all filters.
+3. Open **Audit log** to search event metadata, or **Deep search** to look for text inside recordings. Both views show the result range and total. Choose 25, 50 or 100 rows, use the first or last page arrows, or enter a page number and press Enter. In the audit log, **Refresh** picks up new events and **Clear** resets all filters.
 4. In **Settings**, edit the recording requirement, employee notice, minimum version or signup policy. Opening signup in production requires configured email delivery. **Save for restart** writes the operator configuration file. **Running now** continues to show the active settings. A stale save is rejected. Use **Reload settings** to read the latest saved values.
 5. Restart the Gateway through its normal service manager. Check the running settings with the new token. Saving a change never interrupts active connections or switches the running policy.
 
@@ -167,10 +167,20 @@ When enabling audit for the first time from `{"mode":"off"}`, the console provis
 
 ### Search the audit log
 
-- Type one or more words in **Search the audit log**. Each word must occur somewhere in the same event, in any order. Matching ignores case. For example, `alex download` finds downloads for a matching account. You can also paste an operation, login, machine or session ID from **Details**. Search reads event metadata only. Terminal screens and output are available through **Replay**.
+- Type one or more words in **Search the audit log**. Each word must occur somewhere in the same event, in any order. Matching ignores case. For example, `alex download` finds downloads for a matching account. You can also paste an operation, login, machine or session ID from **Details**.
 - Choose an event type or HTTP status range. **Terminal recordings** shows one entry per attachment. Choose **Ended** or **Live or interrupted** to filter by whether the journal has a closing record.
 - Open **Filters** to narrow results by account, server or time. Both UTC minutes are inclusive. With **Terminal recordings**, the time range applies to when each attachment started.
 - Account names, emails and server names come from the current Gateway directory. **Details** shows the IDs recorded at the time of the event. Use those IDs for historical attribution, including after a server is unpaired.
+
+### Deep search
+
+1. Enter a literal phrase of up to 256 characters. Narrow the scan by account, server or the UTC start time of the attachment. Choose **Search recordings**. The Gateway reads each recording through its last committed frame at the start of that recording's scan.
+2. Watch the recording count and early matches. You can switch console tabs while the scan runs. **Stop search** keeps partial results. The console reports skipped recordings. Locking, leaving or reloading the console cancels the search and clears the results.
+3. Each result highlights the phrase in context. **Opening** identifies restored screen content, including scrollback. Other positions show elapsed time in the recording. **Replay** pauses immediately after the matched text, even when a later redraw in the same frame erased it. Play or seek to continue.
+
+Deep search reads printable text in stream order. It ignores case and ANSI formatting, treats runs of whitespace as a single space, and follows phrases across frame boundaries. Text assembled by moving the cursor to edit previously drawn cells may appear only in replay. The recorder stores no hidden keystrokes. Any secrets printed to the terminal can appear in excerpts.
+
+The console holds match counts and frame boundaries for paging. The Gateway reads short batches and can scan a recording again to fetch another page. There is no persistent text index. Keep the console open for long searches.
 
 ### Record and replay a remote terminal
 

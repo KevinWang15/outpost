@@ -292,17 +292,17 @@ footer {
 #clear:disabled {
   color: var(--muted);
 }
-#more-filters {
+.criteria {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   padding: 0 20px 18px;
   gap: 14px;
 }
-#more-filters label {
+.criteria label {
   font-size: 13px;
   font-weight: 550;
 }
-#more-filters input {
+.criteria input {
   display: block;
   width: 100%;
   margin-top: 5px;
@@ -328,7 +328,7 @@ footer {
   left: 12px;
   color: var(--muted);
 }
-#filter {
+.search input {
   width: 100%;
   padding-left: 36px;
 }
@@ -565,7 +565,7 @@ textarea {
   padding: 0 24px 18px;
 }
 @media (max-width: 980px) {
-  #more-filters {
+  .criteria {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .bar {
@@ -649,7 +649,7 @@ textarea {
   .toolbar .select-field {
     flex: 1 1 192px;
   }
-  #more-filters {
+  .criteria {
     padding: 0 12px 14px;
   }
   table,
@@ -706,7 +706,7 @@ textarea {
   }
 }
 @media (max-width: 560px) {
-  #more-filters {
+  .criteria {
     grid-template-columns: 1fr;
     gap: 10px;
   }
@@ -731,5 +731,177 @@ textarea {
   }
   #status {
     order: 4;
+  }
+}
+.pager {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: white;
+  border-radius: 0 0 12px 12px;
+  font-variant-numeric: tabular-nums;
+  gap: 12px;
+  padding-block: 12px;
+}
+.pager [role='status'] {
+  margin-right: auto;
+  color: #475569;
+  font-weight: 550;
+}
+.pager button,
+.pager input,
+.pager select {
+  padding: 6px 9px;
+  height: 34px;
+}
+.pager select {
+  padding-right: 30px;
+}
+.page-links,
+.numbers,
+.jump {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.pager .first,
+.pager .last,
+.numbers button {
+  min-width: 32px;
+  border-color: transparent;
+  padding-inline: 6px;
+}
+.pager [aria-current='page'] {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}
+.jump {
+  gap: 7px;
+}
+.jump label {
+  font-weight: 400;
+}
+.jump input {
+  appearance: textfield;
+  width: 64px;
+  text-align: center;
+  color: #17253b;
+}
+.jump input::-webkit-inner-spin-button {
+  appearance: none;
+}
+#deep-form {
+  border-bottom: 1px solid var(--line);
+}
+#deep-form .criteria[inert] {
+  opacity: 0.65;
+}
+#deep-form .primary {
+  padding-inline: 18px;
+}
+#progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+#scan-progress {
+  flex: 1 1 160px;
+  height: 7px;
+  border: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  appearance: none;
+  background: #e7eef9;
+  accent-color: var(--blue);
+}
+#scan-progress::-webkit-progress-bar {
+  background: #e7eef9;
+}
+#scan-progress::-webkit-progress-value {
+  background: var(--blue);
+}
+#skipped {
+  margin: 12px;
+}
+#matches .actor {
+  width: 21%;
+}
+#matches .position {
+  width: 95px;
+}
+#matches .excerpt,
+#review-hit {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.65;
+  unicode-bidi: plaintext;
+  overflow-wrap: anywhere;
+}
+mark {
+  color: #78350f;
+  background: #fef08a;
+  font-weight: 600;
+  border-radius: 3px;
+}
+#review-hit {
+  margin-top: 4px;
+  max-height: 4.95em;
+  overflow: auto;
+}
+@media (max-width: 980px) {
+  .pager {
+    gap: 8px;
+    padding-inline: 12px;
+  }
+  .numbers button:nth-child(1):not([aria-current]),
+  .numbers button:nth-child(5):not([aria-current]) {
+    display: none;
+  }
+}
+@media (max-width: 840px) {
+  .pager {
+    position: static;
+    justify-content: space-between;
+  }
+  .page-links {
+    order: 1;
+    flex: 1 0 100%;
+    justify-content: center;
+  }
+  #matches .excerpt {
+    grid-column: 1/-1;
+    margin-block: 6px;
+  }
+  #matches td:nth-child(4) {
+    text-align: left;
+    color: var(--muted);
+  }
+  #matches td:last-child {
+    justify-content: end;
+    flex-wrap: nowrap;
+  }
+}
+@media (max-width: 560px) {
+  .pager .jump {
+    flex: 1 0 100%;
+    justify-content: center;
+    order: 2;
+  }
+  .page-links button {
+    min-width: 26px;
+    padding-inline: 4px;
+  }
+  .numbers button:not([aria-current]) {
+    display: none;
+  }
+  #progress {
+    padding-inline: 12px;
   }
 }

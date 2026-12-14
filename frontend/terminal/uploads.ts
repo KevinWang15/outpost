@@ -1,6 +1,7 @@
 import { windowsDriveRoot } from '../../shared/machinePath'
 import { maxUploadBytes, parseSessionFile, sessionFileName, type SessionFile } from '../../shared/sessionFiles'
 import { shellWord } from '../../shared/shell'
+import type { TerminalSocket } from '../../shared/terminal/socket'
 import { ApiError, type WorkspaceClient } from '../api'
 
 export interface UploadProgress {
@@ -46,6 +47,7 @@ async function put(client: WorkspaceClient, url: string, part: Blob, signal: Abo
 /** Store the entire batch before handing paths to the original terminal. */
 export async function uploadBatch(
   client: WorkspaceClient,
+  socket: TerminalSocket,
   session: { id: string; sessionId: string },
   files: File[],
   signal: AbortSignal,
@@ -66,23 +68,23 @@ export async function uploadBatch(
       const { name, size } = file
       const progress = (sent: number) => report({ name, index, count: files.length, sent: done + sent, total })
       progress(0)
-      const { id } = await client.api<{ id: string }>(base + '/uploads', 'POST', { name, size }, signal)
-      active = `${base}/uploads/${encodeURIComponent(id)}`
-      for (let offset = 0; ;) {
-        const end = Math.min(size, offset + partSize)
-        const reply = await put(client, `${active}?offset=${offset}`, file.slice(offset, end), signal)
-        if (reply.offset !== end) throw new Error('Unexpected upload position.')
-        progress(end)
-        if (end === size) {
-          const result = reply.stored
-          if (!result?.path) throw new Error('Missing uploaded file path.')
-          stored.push(parseSessionFile(result.file).id)
-          remote.push(result.path)
-          active = undefined
-          break
-        }
-        offset = end
+      const start = await client.api<{ id: string } | { transport: 'terminal' }>(
+        base + '/uploads',
+        'POST',
+        { name, size },
+        signal,
+      )
+      let result: Receipt['stored']
+      if ('id' in start) {
+        active = `${base}/uploads/${encodeURIComponent(start.id)}`
+        result = await stream(client, active, file, signal, progress)
+      } else if (start.transport === 'terminal') {
+        result = await socket.uploadFile(file, signal, progress)
       }
+      if (!result?.path) throw new Error('Missing uploaded file path.')
+      stored.push(parseSessionFile(result.file).id)
+      remote.push(result.path)
+      active = undefined
       done += size
     }
     signal.throwIfAborted()
@@ -96,5 +98,22 @@ export async function uploadBatch(
     if (active) await remove(active)
     for (const id of stored) await remove(`${base}/files/${id}`)
     throw error
+  }
+}
+
+async function stream(
+  client: WorkspaceClient,
+  url: string,
+  file: File,
+  signal: AbortSignal,
+  progress: (sent: number) => void,
+) {
+  for (let offset = 0; ;) {
+    const end = Math.min(file.size, offset + partSize)
+    const reply = await put(client, `${url}?offset=${offset}`, file.slice(offset, end), signal)
+    if (reply.offset !== end) throw new Error('Unexpected upload position.')
+    progress(end)
+    if (end === file.size) return reply.stored
+    offset = end
   }
 }

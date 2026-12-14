@@ -19,7 +19,7 @@ use axum::{
 use futures_util::StreamExt;
 use outpost_protocol::{
     files::{MAX_UPLOAD_BYTES, is_valid_session_file_name},
-    machine::{FileReceiveArgs, TerminalUpload},
+    machine::TerminalUpload,
     validate::{is_absolute_machine_path, is_uuid_lower},
 };
 use parking_lot::Mutex;
@@ -99,8 +99,9 @@ async fn start(
         }
         let permit = state.uploads.limit.acquire(&owner.user_id)?;
         let ctx = state.resolve(&owner, &target).await?;
-        let args = FileReceiveArgs { session: session.clone(), name, size, terminal: true };
-        let sink = FileUpload::open(&ctx, args, None).await?;
+        let Some(sink) = FileUpload::open_terminal(&ctx, &session, name, size).await? else {
+            return Ok((StatusCode::OK, Json(json!({ "transport": "terminal" }))));
+        };
         let upload = Upload {
             size,
             last: Instant::now(),

@@ -192,6 +192,25 @@ test('a dropped file uploads to the machine and its path is pasted there', async
   await expect(page.getByRole('status', { name: 'Upload progress' })).toBeHidden()
 })
 
+test('a machine without streamed terminal uploads still accepts empty and multi-chunk files', async ({ page }) => {
+  const session = await openSession(page)
+  await page.route('**/uploads', route => route.fulfill({ json: { transport: 'terminal' } }))
+  await page.locator('.xterm').evaluate(element => {
+    const transfer = new DataTransfer()
+    transfer.items.add(new File([], 'empty file.bin'))
+    transfer.items.add(new File([new Uint8Array(400_000).fill(9), 'end'], 'multiple chunks.bin'))
+    element.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }))
+  })
+  await page.getByRole('menuitem', { name: /^Upload 2 files/ }).click()
+  const input = () => readFile(join(session.rootDir, 'input.bin'), 'utf8').catch(() => '')
+  await expect.poll(input).toContain('chunks.bin')
+  const paths = (await input()).replaceAll('\x1b[200~', '').replaceAll('\x1b[201~', '').trim().slice(1, -1).split("' '")
+  expect(paths).toHaveLength(2)
+  const [empty, chunks] = await Promise.all(paths.map(path => readFile(path.replaceAll(`'\\''`, `'`))))
+  expect(empty.length).toBe(0)
+  expect(chunks.equals(Buffer.concat([Buffer.alloc(400_000, 9), Buffer.from('end')]))).toBe(true)
+})
+
 test('an upload shows its progress while the terminal stays usable, and Cancel stops it', async ({ page }) => {
   let release!: () => void
   const gate = new Promise<void>(resolve => {

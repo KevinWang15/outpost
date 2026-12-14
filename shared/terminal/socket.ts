@@ -628,31 +628,39 @@ export class TerminalSocket {
     if (!result.ok) throw new Error(result.message)
   }
 
-  private async uploadOnSocket(file: File, signal: AbortSignal) {
-    const problem = imageProblem(file)
-    if (problem) throw new Error(problem)
-    const transfer = crypto.randomUUID()
+  private async writeChunks(
+    transfer: string,
+    file: File,
+    signal: AbortSignal,
+    kind: 'image' | 'file',
+    progress?: (sent: number) => void,
+  ) {
     const socket = this.socket
     const pending: Promise<void>[] = []
     let failed: Error | undefined
-    for (let offset = 0; offset < file.size; offset += terminalFileChunk) {
+    let sent = 0
+    // Empty files still need a first write to create the transfer.
+    for (let offset = 0; offset === 0 || offset < file.size; offset += terminalFileChunk) {
       const bytes = new Uint8Array(await file.slice(offset, offset + terminalFileChunk).arrayBuffer())
       signal.throwIfAborted()
       if (failed) throw failed
-      if (!socket || this.socket !== socket) throw new Error('The terminal changed during image upload.')
+      if (!socket || this.socket !== socket) throw new Error('The terminal changed during upload.')
       // Send in offset order. Handle errors immediately, even when a later
       // chunk is rejected before the oldest one has been acknowledged.
       const reply = this.request({
-        type: 'image-write',
+        ...(kind === 'image' ? { type: 'image-write', mime: file.type } : { type: 'file-write', name: file.name }),
         id: crypto.randomUUID(),
         transfer,
-        mime: file.type,
         size: file.size,
         offset,
         chunk: base64(bytes),
       }).then(
         result => {
-          if (!result.ok) failed ??= new Error(result.message || 'Image upload failed.')
+          if (!result.ok) failed ??= new Error(result.message || 'Upload failed.')
+          else if (progress && !failed && !signal.aborted) {
+            sent += bytes.length
+            progress(sent)
+          }
         },
         (error: Error) => {
           failed ??= error
@@ -663,7 +671,24 @@ export class TerminalSocket {
     }
     await Promise.all(pending)
     if (failed) throw failed
-    return transfer
+    signal.throwIfAborted()
+    if (this.socket !== socket) throw new Error('The terminal changed during upload.')
+  }
+
+  /** For machines that can only store a dropped file via the attached terminal. */
+  async uploadFile(file: File, signal: AbortSignal, progress: (sent: number) => void) {
+    const socket = this.socket
+    const transfer = crypto.randomUUID()
+    try {
+      await this.writeChunks(transfer, file, signal, 'file', progress)
+      const result = await this.request({ type: 'file-commit', id: crypto.randomUUID(), transfer }, 120_000)
+      if (!result.ok || !result.file || !result.path) throw new Error(result.message || 'Upload failed.')
+      return { file: result.file, path: result.path }
+    } catch (error) {
+      if (socket && this.socket === socket)
+        void this.request({ type: 'file-cancel', id: crypto.randomUUID(), transfer }).catch(() => {})
+      throw error
+    }
   }
 
   /** Paste text into the coding tool, as bracketed paste when it asks for it. */
@@ -693,7 +718,10 @@ export class TerminalSocket {
         controller.signal.throwIfAborted()
         if (!this.connected || this.socket !== socket) throw new Error('The terminal changed during image upload.')
       }
-      const transfer = await this.uploadOnSocket(file, controller.signal)
+      const problem = imageProblem(file)
+      if (problem) throw new Error(problem)
+      const transfer = crypto.randomUUID()
+      await this.writeChunks(transfer, file, controller.signal, 'image')
       controller.signal.throwIfAborted()
       if (!this.connected || this.socket !== socket)
         throw new Error('The terminal changed before the image was pasted. Attach it again.')

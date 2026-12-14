@@ -306,7 +306,7 @@ export class TerminalSession {
     try {
       const target = this.target
       if (!target || !this.connection.connected) throw new Error('Connect the terminal before uploading a file.')
-      const paths = await uploadBatch(this.options.client, target, files, controller.signal, report)
+      const paths = await uploadBatch(this.options.client, this.connection, target, files, controller.signal, report)
       if (controller.signal.aborted) return
       // Each hello establishes a new attachment, even for the same session.
       if (this.target !== target || !this.connection.connected) {

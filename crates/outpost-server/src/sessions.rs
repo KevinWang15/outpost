@@ -399,7 +399,7 @@ pub(crate) struct FileUpload {
 }
 
 impl FileUpload {
-    pub async fn open(
+    async fn open(
         ctx: &TargetContext,
         args: FileReceiveArgs,
         cancel: Option<&CancellationToken>,
@@ -407,11 +407,26 @@ impl FileUpload {
         let stream = ctx.machine.open(
             StreamKind::FileReceive, serde_json::to_value(&args)?, cancel,
         ).await?;
-        let upload = Self { stream, size: args.size, sent: 0 };
-        if args.terminal && upload.stream.opened["terminal"] != true {
-            return Err(ServerError::conflict("Update the Outpost machine service to upload files."));
+        Ok(Self { stream, size: args.size, sent: 0 })
+    }
+
+    /// Older machines only accept ordinary session files on this stream.
+    /// Negotiate before writing anything. Dropping an unclaimed stream aborts it.
+    pub async fn open_terminal(
+        ctx: &TargetContext,
+        session: &str,
+        name: String,
+        size: u64,
+    ) -> ServerResult<Option<Self>> {
+        let args = FileReceiveArgs { session: session.into(), name, size, terminal: true };
+        match Self::open(ctx, args, None).await {
+            Ok(upload) if upload.stream.opened["terminal"] == true => Ok(Some(upload)),
+            Ok(upload) if upload.stream.opened.is_null() => Ok(None),
+            Ok(_) => Err(ServerError::bad_gateway("Invalid upload response.")),
+            // Older machines enforce the lower session-file limit before replying.
+            Err(e) if size > MAX_SESSION_FILE_BYTES && e.status == axum::http::StatusCode::PAYLOAD_TOO_LARGE => Ok(None),
+            Err(e) => Err(e),
         }
-        Ok(upload)
     }
 
     pub async fn write(&mut self, bytes: &[u8]) -> ServerResult<()> {

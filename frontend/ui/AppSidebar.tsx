@@ -79,7 +79,6 @@ export function WorkspaceShell({
                 <ArrowLeft size={15} />
                 <span>
                   <strong>Servers · {remote.server.name}</strong>
-                  <small>{remote.auditRequired ? 'Auditing required' : 'Auditing off'}</small>
                 </span>
               </button>
             )}

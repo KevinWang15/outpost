@@ -294,13 +294,8 @@ export default function TerminalView({ token, session: shown, title, onClose }: 
           )}
           <strong>{name}</strong>
           {remote?.auditRequired && (
-            <span
-              className="terminal-state recording"
-              title="Gateway recording required"
-              aria-label="Gateway recording required"
-            >
+            <span className="terminal-state recording" role="img" title="Gateway recording enabled">
               <CircleDot size={13} aria-hidden />
-              <span className="terminal-state-label">Recording required</span>
             </span>
           )}
           <PendingPromptsBadge

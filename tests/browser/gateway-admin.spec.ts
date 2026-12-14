@@ -396,7 +396,7 @@ test('a paired workspace uses the standard client and records remote terminal ac
       await fresh.getByRole('button', { name: 'Connect', exact: true }).click()
       const launched = await opened
       await expect(launched.locator('.xterm-rows')).toContainText('OUTPOST_FIXTURE_READY')
-      await expect(launched.getByTitle('Gateway recording required')).toBeVisible()
+      await expect(launched.getByRole('img', { name: 'Gateway recording enabled' })).toBeVisible()
       await launched.getByRole('button', { name: 'Close terminal' }).click()
     })
     await test.step('Use the normal Chat socket and download a file from a new session', async () => {

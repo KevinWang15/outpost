@@ -2818,6 +2818,101 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         test.update_window(cloak_win.into(), |_, w, _| w.remove_window())?;
         test.run_until_parked();
 
+        // Overflowing tab strip at fractional DPI (1.25x) must clip strictly to its snapped
+        // device-pixel bounds without leaking 1px of un-faded tab glyphs past the right fade
+        // edge when `bounds.right() * 1.25` overshoots an integer due to f32 round-trip error.
+        {
+            struct BrightBackdrop {
+                ws: Entity<Workspace>,
+            }
+            impl Render for BrightBackdrop {
+                fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                    div().size_full().bg(rgb(0xfcfcfc)).child(self.ws.clone())
+                }
+            }
+            let (b, _) = Bridge::recording();
+            let mut ws_holder: Option<Entity<Workspace>> = None;
+            let glass_win = test.open_window(size(px(861.), px(160.)), |w, cx| {
+                let ws = cx.new(|cx| {
+                    let mut ws = Workspace::new(false, w, cx);
+                    ws.bridge = Some(b);
+                    ws.traffic_lights = false;
+                    ws
+                });
+                ws_holder = Some(ws.clone());
+                cx.new(|_| BrightBackdrop { ws })
+            })?;
+            let glass_ws = ws_holder.unwrap();
+            let scale = 1.25_f32;
+            test.simulate_window_scale_factor_change(glass_win.into(), scale);
+            let (strip_left_px, strip_right_px) =
+                test.update_window(glass_win.into(), |_, w, cx| {
+                    w.activate_window();
+                    glass_ws.update(cx, |s, cx| {
+                        s.show(Page::Terminal, w, cx);
+                        for (pane_id, title) in [
+                            (101, "outpost"),
+                            (102, "bluesky"),
+                            (103, "terminal"),
+                            (104, "toolshub"),
+                            (105, "gpui-fork"),
+                            (106, "gateway"),
+                            (107, "docs-site"),
+                            (108, "infra-ops"),
+                            (109, "mobile-app"),
+                        ] {
+                            s.event(
+                                json!({
+                                    "event": "opened",
+                                    "pane": pane_id,
+                                    "title": title,
+                                    "server": "https://outpost.example.com",
+                                    "tool": "claude",
+                                    "sessionKey": format!("glass-{pane_id}")
+                                }),
+                                w,
+                                cx,
+                            );
+                        }
+                        let first_id = s.tabs[0].active;
+                        s.select(first_id, w, cx);
+                    });
+                    w.draw(cx).clear(cx);
+                    glass_ws
+                        .read(cx)
+                        .drag
+                        .strip
+                        .set_offset(point(px(-86.), px(0.)));
+                    w.draw(cx).clear(cx);
+                    w.draw(cx).clear(cx);
+                    let sb = glass_ws.read(cx).drag.strip.bounds();
+                    (
+                        (f32::from(sb.left()) * scale).round() as u32,
+                        (f32::from(sb.right()) * scale).round() as u32,
+                    )
+                })?;
+            let shot = test.capture_screenshot(glass_win.into())?;
+            let ref_px = shot.get_pixel(strip_right_px + 2, 4).0;
+            // Right edge fade is active immediately inside `strip_right_px`.
+            let faded_px = shot.get_pixel(strip_right_px - 1, 4).0;
+            assert!(
+                faded_px[0] + 20 < ref_px[0],
+                "expected right fade overlay at x={}, got {faded_px:?} vs bar {ref_px:?}",
+                strip_right_px - 1
+            );
+            // The physical column immediately past the snapped right edge (`strip_right_px`) must
+            // contain zero leaked un-faded glyph pixels across the full titlebar above the hairline.
+            for y in 0..48 {
+                let p = shot.get_pixel(strip_right_px, y).0;
+                assert_eq!(
+                    p, ref_px,
+                    "clipped tab pixel leaked past right fade edge at x={strip_right_px}, y={y}: got {p:?}, expected bar {ref_px:?} (strip_left_px={strip_left_px})"
+                );
+            }
+            test.update_window(glass_win.into(), |_, w, _| w.remove_window())?;
+            test.run_until_parked();
+        }
+
         // If the session service errors before sending prefs, the cloak lifts, the fallback shell opens,
         // and the error banner stays visible.
         let err_win = test.open_window(size(px(700.), px(500.)), |w, cx| {

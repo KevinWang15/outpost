@@ -7,7 +7,7 @@ summary: Collaborate across sessions in Chat channels, automate runs with schedu
 
 # Chat, Schedules & Logs
 
-Beyond raw terminals, Outpost provides a structured **Chat** workspace, scheduled prompts, cross-machine history recall, and an audit **Logs** feed with webhook delivery.
+Beyond raw terminals, Outpost provides a structured **Chat** view, scheduled prompts, cross-machine history recall, and an audit **Logs** feed with webhook delivery.
 
 ## Outpost Chat and Channels
 

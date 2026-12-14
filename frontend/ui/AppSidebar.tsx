@@ -122,7 +122,7 @@ function SidebarFooter({ page }: { page: SidebarPage }) {
   const historyLagging = historyHasHeavyLag(status)
   return (
     <div className="sidebar-footer">
-      <nav className="workspace-tools" aria-label="Workspace tools">
+      <nav className="workspace-tools" aria-label="Server tools">
         <Link className="sidebar-link" href={pagePaths.chat} aria-current={page === 'chat' ? 'page' : undefined}>
           <MessagesSquare size={16} /> Chat
         </Link>

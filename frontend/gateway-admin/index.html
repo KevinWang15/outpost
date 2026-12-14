@@ -60,10 +60,10 @@
       </header>
       <main class="wrap">
         <p class="banner" id="restart" role="status" hidden><strong>Restart required.</strong> Changes are saved. Restart the Gateway service to apply them and get a new admin token.</p>
-        <p class="banner" id="failed" role="alert" hidden>Auditing failed. Remote workspace access is blocked until storage is repaired and the Gateway is restarted.</p>
+        <p class="banner" id="failed" role="alert" hidden>Auditing failed. Remote access is blocked until storage is repaired and the Gateway is restarted.</p>
         <section id="log" aria-labelledby="log-title">
           <div class="heading">
-            <div><h1 id="log-title">Audit log</h1><p>Workspace activity, terminal recordings and notice acknowledgements</p></div>
+            <div><h1 id="log-title">Audit log</h1><p>Server activity, terminal recordings and notice acknowledgements</p></div>
             <button id="refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6v5h-5M4 18v-5h5M5 9a8 8 0 0 1 15 2M4 13a8 8 0 0 0 15 2"/></svg>Refresh</button>
           </div>
           <div class="card">
@@ -173,12 +173,12 @@
             <fieldset id="fields">
               <div class="group">
                 <label class="toggle"><span>Require auditing</span><input id="audit" type="checkbox" role="switch"></label>
-                <p>Record acknowledgements, workspace access and remote terminal screens. If recording fails, remote access stops.</p>
+                <p>Record acknowledgements, server access and remote terminal screens. If recording fails, remote access stops.</p>
                 <div id="notice-field">
                   <p id="first-setup">First setup creates <code>gateway/audit.sqlite</code> in the service data directory.</p>
                   <label for="notice">Employee notice</label>
                   <textarea id="notice" rows="3" maxlength="4096" placeholder="Explain who reviews these events and how long they are retained."></textarea>
-                  <p>Employees must acknowledge this notice before opening a remote workspace.</p>
+                  <p>Employees must acknowledge this notice before accessing a server remotely.</p>
                 </div>
                 <p id="retained">Switching off auditing keeps previous records available for review.</p>
               </div>

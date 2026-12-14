@@ -386,7 +386,7 @@ pub fn capture_onboarding_screenshots(dir: &Path) -> anyhow::Result<()> {
                 "accounts": [
                     {
                         "origin": local,
-                        "account": { "id": "local", "name": "Local workspace" },
+                        "account": { "id": "local", "name": "Local server" },
                         "status": "connected",
                         "expiresAt": now + 30. * 86_400_000. - 60_000.,
                         "canCreate": true

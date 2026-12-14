@@ -22,7 +22,7 @@ type Connection =
 
 export default function GatewayConnect() {
   const { user } = useAuth()
-  const workspace = <strong>{window.location.host}</strong>
+  const host = <strong>{window.location.host}</strong>
   const [connection, setConnection] = useState<Connection>()
   const [token, setToken] = useState('')
   const [name, setName] = useState('')
@@ -98,7 +98,7 @@ export default function GatewayConnect() {
               <strong>{connection.name}</strong> · {connection.address}
             </p>
             <p>Gateway account · {connection.email}</p>
-            {connection.state === 'connected' && <p>Open this server on the Gateway to use your workspace.</p>}
+            {connection.state === 'connected' && <p>Select this server on the Gateway to connect remotely.</p>}
             <p>
               Disconnecting stops remote access and clears the connection on this server. Remove the server on the
               Gateway to revoke its credential.
@@ -112,7 +112,7 @@ export default function GatewayConnect() {
             <Monitor size={28} />
             <h1>Review remote access</h1>
             <p>
-              Connect your workspace on {workspace} to <strong>{preview.address}</strong>.
+              Connect {host} to <strong>{preview.address}</strong>.
               {user && (
                 <>
                   {' '}
@@ -121,9 +121,9 @@ export default function GatewayConnect() {
               )}
             </p>
             <p>
-              <strong>{preview.email}</strong> will have <strong>full workspace access</strong> with your permissions.
-              This includes managing machines, providers and sessions, running commands, transferring files, reading
-              Chat and searching all indexed conversations and tool output.
+              <strong>{preview.email}</strong> will have <strong>the same access as you</strong> on this server. This
+              includes managing machines, providers and sessions, running commands, transferring files, reading Chat and
+              searching all indexed conversations and tool output.
             </p>
             <p>Continue only if you recognize this account and Gateway.</p>
             <Notice notice={preview.notice} />
@@ -160,7 +160,7 @@ export default function GatewayConnect() {
           <>
             <Link2 size={28} />
             <h1>Connect this server to a Gateway</h1>
-            <p>You’re connecting your workspace on {workspace}.</p>
+            <p>Server · {host}</p>
             <p>
               Select <strong>Generate pairing token</strong> on your Gateway and paste the token here. Only use a token
               you generated yourself.

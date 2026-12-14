@@ -244,7 +244,7 @@ impl Gateway {
             audit,
             shutdown: shutdown.clone(),
             sockets: TransferLimiter::new(12, 128, "Too many open remote connections."),
-            requests: TransferLimiter::new(24, 256, "Too many concurrent workspace requests."),
+            requests: TransferLimiter::new(24, 256, "Too many concurrent server requests."),
         });
         let accounts = GatewayAccounts { signup_open: config.signup_open, recovery, policy };
         let workspace = workspace_routes().fold(Router::new(), |router, (path, _)| match path {

@@ -185,7 +185,7 @@ export default function ServerSelection({ access, children }: { access: GatewayA
           <ShieldCheck size={28} />
           <h1>Remote access</h1>
           <p>
-            Open the full workspace on <strong>{server.name}</strong> through <strong>{window.location.host}</strong>.
+            Open <strong>{server.name}</strong> through <strong>{window.location.host}</strong>.
           </p>
           <Notice notice={access.notice} />
           <p>You can sign out and keep using your Outpost server directly.</p>

@@ -202,7 +202,7 @@ test('session TODO persists across Web UI, Web Terminal, and Chat, types into te
 
 test('session TODO in Chat types a pending prompt into the chat composer', async ({ page }) => {
   await addClaudeTarget(page, 'Chat TODO box')
-  await page.getByRole('navigation', { name: 'Workspace tools' }).getByRole('link', { name: 'Chat' }).click()
+  await page.getByRole('navigation', { name: 'Server tools' }).getByRole('link', { name: 'Chat' }).click()
   await newSession(page, 'CleanChat', '~/chat-clean-project')
   await newSession(page, 'TodoChat', '~/chat-todo-project')
 

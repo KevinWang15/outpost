@@ -342,7 +342,7 @@ test('hosted pairing returns to the chosen workspace after sign-in and identifie
   await expect(review).toContainText(user.email)
   await expect(review).toContainText('remote@example.org')
   await expect(review).toContainText('gateway.example.org')
-  await expect(review).toContainText('full workspace access')
+  await expect(review).toContainText('the same access as you')
   await expect(review).toContainText('Auditing off')
   await expect(review).not.toContainText('records the restored screen')
   await expect(review.getByRole('checkbox')).toHaveCount(0)
@@ -404,7 +404,7 @@ test('local pairing requires explicit review and can be cancelled or disconnecte
     await expect(page.getByText(info.email, { exact: true })).toBeVisible()
     expect(active).toBe(false)
     await expect(page.getByRole('checkbox')).toHaveCount(0)
-    await expect(page.getByText('full workspace access')).toBeVisible()
+    await expect(page.getByText('the same access as you')).toBeVisible()
     await expect(page.getByText(/including any visible secrets/)).toBeVisible()
     if (cancel) await page.getByRole('button', { name: 'Cancel' }).click()
   }

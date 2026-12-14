@@ -90,7 +90,7 @@ changed. Pasted images are kept under `~/.outpost/clipboard/` (newest 20 per
 session).
 
 **State.** The data directory (`~/.outpost` by default) holds the signing
-secret, workspaces, and in hosted mode the account database and SSH keys.
+secret, machine registrations, and in hosted mode the account database and SSH keys.
 Protect and back it up like credentials, and run one server per directory.
 
 ## Remote machine enrollment in v3
@@ -109,8 +109,8 @@ design](docs/V3.md) and the [setup and cleanup procedures](docs/guide/02-machine
   credential for one machine. If the reply is lost, the same installation can retry.
   The authenticated, encrypted connection authorizes only that machine’s Outpost operations.
   Revocation closes the active connection and rejects future use of the credential.
-- **Ownership and transfer.** Each remote machine has one server, workspace owner,
+- **Ownership and transfer.** Each remote machine has one server, owning user,
   execution account and connection method. Outpost authorizes each attachment for its
-  owner, machine and session. Removing the machine from its workspace revokes Outpost
+  owner, machine and session. Removing the machine from the server revokes Outpost
   access. Transferring it also requires releasing its local enrollment. Administrators
   manage SSH access to the Linux account separately. [Installation and removal](docs/ARCHITECTURE.md#installing-and-removing-a-machine)

@@ -105,7 +105,7 @@ impl Pairing {
         slot: Arc<Mutex<Slot>>,
     ) -> anyhow::Result<Active> {
         let Binding { workspace, revision, connection: c } = binding;
-        anyhow::ensure!(workspace, "workspace access was not granted");
+        anyhow::ensure!(workspace, "server access was not granted");
         let (tx, state) = watch::channel(ConnectionState::Connecting);
         let stop = self.app.shutdown.child_token();
         let active = Active {
@@ -124,7 +124,7 @@ impl Pairing {
             !running.is_cancelled()
                 && deployment.account(&user).is_some_and(|a| a.revision == revision)
         };
-        anyhow::ensure!(current(), "workspace account changed");
+        anyhow::ensure!(current(), "server account changed");
         let routes = proxy::workstation(&self.app, user_id, &c.id, current.clone());
         let connector = Connector::new(c, self.client.clone(), tx.clone())?;
         let db = self.app.deployment.db.clone();
@@ -183,7 +183,7 @@ impl Pairing {
             match restore() {
                 Ok(active) => *guard = Slot::Active(active),
                 Err(_) => tracing::warn!(
-                    "Could not restore a Gateway connection. Pair this workspace again."
+                    "Could not restore a Gateway connection. Pair this server again."
                 ),
             }
         }
@@ -288,7 +288,7 @@ async fn connect(
     if !input.workspace {
         return Err(reject(
             StatusCode::BAD_REQUEST,
-            "Pairing grants full workspace access. Reload the page and review the connection again.",
+            "Pairing grants access to this server with your permissions. Reload the page and review the connection again.",
         ));
     }
     let name = input.name.trim().to_owned();

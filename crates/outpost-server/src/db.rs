@@ -929,7 +929,7 @@ impl ServerDb {
                     .optional()?;
                 if has_local.is_some() {
                     return Err(ServerError::conflict(
-                        "The Outpost server is already in this workspace.",
+                        "The local machine is already in your list.",
                     ));
                 }
             }
@@ -944,8 +944,8 @@ impl ServerDb {
                     .optional()?;
                 if dup_wsl.is_some() {
                     let msg = match user {
-                        Some(u) => format!("WSL distribution \"{distro}\" as \"{u}\" is already in this workspace."),
-                        None => format!("WSL distribution \"{distro}\" is already in this workspace."),
+                        Some(u) => format!("WSL distribution \"{distro}\" as \"{u}\" is already in your machine list."),
+                        None => format!("WSL distribution \"{distro}\" is already in your machine list."),
                     };
                     return Err(ServerError::conflict(msg));
                 }

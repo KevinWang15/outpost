@@ -17,7 +17,7 @@ Use the same release on the phone, server and machine. The phone, desktop and br
 
 Drafts survive rotation, backgrounding and navigation between sessions while the app process lives. Signing out discards drafts for that account. Ending the app process discards all drafts. App controls use the neutral Desktop palette. Terminal programs retain their original ANSI colors.
 
-## Remote workspace
+## Remote servers
 
 With a Gateway login, the account list shows all paired servers. Select a server to view its sessions and receive its live alerts. Refresh **Sessions** after pairing or removing a server. Signing out of that Gateway on this phone removes access to all of its servers.
 

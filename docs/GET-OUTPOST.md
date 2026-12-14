@@ -67,7 +67,7 @@ docker run -d --name outpost --restart unless-stopped \
   ghcr.io/kevinwang15/outpost:latest
 ```
 
-The `outpost-state` volume holds accounts, workspaces, SSH keys, history indexes, and the server secret. Back it up, and run only one container with it. To upgrade, pull the image, remove the container, and run the same command again.
+The `outpost-state` volume holds accounts, machine registrations, SSH keys, history indexes, and the server secret. Back it up, and run only one container with it. To upgrade, pull the image, remove the container, and run the same command again.
 
 ### 2. Add HTTPS
 

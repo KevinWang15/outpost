@@ -21,7 +21,7 @@ export function GatewayPage({ children }: { children: ReactNode }) {
             </button>
           ) : (
             <a className="button" href={pagePaths.workspace}>
-              Workspace
+              Back to machines
             </a>
           )}
         </header>
@@ -38,16 +38,16 @@ export function Notice({ notice }: { notice: string | null }) {
         <ShieldCheck size={17} /> {notice === null ? 'Auditing off' : 'Auditing required'}
       </strong>
       <p>
-        This Gateway can see all remote workspace traffic, including terminal input and output, settings, files, Chat,
-        searches and results.
+        This Gateway can see all remote traffic, including terminal input and output, settings, files, Chat, searches
+        and results.
       </p>
       {notice === null ? (
         <p>The Gateway does not keep an audit log of this access.</p>
       ) : (
         <>
           <p>
-            The audit log records your acknowledgement, account, access times, operations and available size
-            information. It excludes Chat messages, file contents, and History Search queries and results.
+            The audit log records your acknowledgement, account, server name, access times, operations and available
+            size information. It excludes Chat messages, file contents, and History Search queries and results.
           </p>
           <p>
             While connected, the Gateway records the restored screen and all terminal output, including any visible

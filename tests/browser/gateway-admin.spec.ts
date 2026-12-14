@@ -694,7 +694,7 @@ test('a paired workspace uses the standard client and records remote terminal ac
       await launched.getByRole('button', { name: 'Close terminal' }).click()
     })
     await test.step('Use the normal Chat socket and download a file from a new session', async () => {
-      await page.getByRole('navigation', { name: 'Workspace tools' }).getByRole('link', { name: 'Chat' }).click()
+      await page.getByRole('navigation', { name: 'Server tools' }).getByRole('link', { name: 'Chat' }).click()
       await expect(page).toHaveURL(gateway.publicURL + '/chat')
       await newSession(page, 'Remote coder', '~/gateway-chat')
       const composer = page.getByRole('textbox', { name: 'Message' })
@@ -730,6 +730,9 @@ test('a paired workspace uses the standard client and records remote terminal ac
         await approval.setViewportSize({ width: 390, height: 750 })
         await approval.goto(gateway.publicURL + '/desktop/authorize?request=' + requestId)
         await expect(approval.getByText('Work PC', { exact: true })).toBeVisible()
+        await expect(approval.getByText(/all servers paired with your account/)).toContainText(
+          'providers, proxies and history settings',
+        )
         await expect(approval.getByText(/records the restored screen/)).toBeVisible()
         expect(await approval.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
         const decision = approval.waitForResponse(

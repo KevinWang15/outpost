@@ -165,7 +165,7 @@ pub(super) async fn forward(
         *req.method(),
         Method::GET | Method::POST | Method::PUT | Method::DELETE | Method::PATCH | Method::HEAD
     ) {
-        return Err(super::reject(StatusCode::METHOD_NOT_ALLOWED, "Unsupported workspace method."));
+        return Err(super::reject(StatusCode::METHOD_NOT_ALLOWED, "Unsupported server request method."));
     }
     let template = path.as_str();
     let operation = format!("{} {template}", req.method());
@@ -248,7 +248,7 @@ fn guarded(body: Body, expired: impl Future<Output = ()> + Send + 'static) -> Bo
     Body::from_stream(stream::try_unfold(stream, |(mut body, mut expired)| async move {
         tokio::select! {
             biased;
-            _ = &mut expired => Err(io::Error::other("Workspace access ended")),
+            _ = &mut expired => Err(io::Error::other("Remote access ended")),
             item = body.next() => Ok(item.transpose().map_err(io::Error::other)?.map(|chunk| (chunk, (body, expired)))),
         }
     }))

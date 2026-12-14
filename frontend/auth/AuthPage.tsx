@@ -72,10 +72,10 @@ export default function AuthPage({ path }: { path: string }) {
       ? 'Verify your email before pairing a server.'
       : 'Add your machines and run coding sessions on them.',
     verify: token
-      ? 'Confirm your email to open your Outpost workspace.'
+      ? 'Confirm your email to sign in to Outpost.'
       : 'Open the link in your inbox, or request a fresh one below.',
     forgot: 'We’ll email you a link to reset it.',
-    reset: 'Use at least 8 characters to protect your workspace.',
+    reset: 'Use at least 8 characters to protect your account.',
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -147,9 +147,7 @@ export default function AuthPage({ path }: { path: string }) {
           {gateway ? (
             <>
               <h1>Connect to your own Outpost server.</h1>
-              <p>
-                Pair your server to open your full workspace from this browser. Your history index stays on the server.
-              </p>
+              <p>Pair a server to access your machines and sessions here. Your history index stays on that server.</p>
             </>
           ) : (
             <>

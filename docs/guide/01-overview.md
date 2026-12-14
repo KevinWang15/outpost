@@ -2,7 +2,7 @@
 title: Welcome to Outpost
 section: Getting Started
 order: 10
-summary: Connect your machines, coding agents, and terminals in one workspace.
+summary: Connect machines, run coding agents, and open terminals from one Outpost server.
 ---
 
 # Welcome to Outpost
@@ -18,9 +18,9 @@ An Outpost session runs a coding tool in a project directory on a machine you ch
 
 ## One terminal, every server
 
-Outpost Desktop can sign in to several servers. Each one manages its own machines, sessions, and history. Desktop connects to each server directly and lets you put their terminals side by side.
+Outpost Desktop can sign in to several servers. Each one manages its own machines, sessions, and history. You can put terminals from different servers side by side.
 
-![Searching across a local and hosted server and returning to a split workspace in Outpost Desktop](../images/desktop-servers.gif)
+![Searching across a local and hosted server and returning to split panes in Outpost Desktop](../images/desktop-servers.gif)
 
 For example, a local server on your work computer can use your OpenSSH configuration to reach a build host over the company VPN. Your home workstation can connect out to a hosted server. You can open sessions from both in one Desktop window. Each server handles its own traffic, including requests from agents to search history or message another session.
 

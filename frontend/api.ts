@@ -48,7 +48,7 @@ export function createClient(server?: { id: string; revision: string; onStale: (
 
   function url(path: string) {
     // Signed file links come from the paired server and must stay on this origin.
-    if (!path.startsWith('/api/')) throw new Error('Invalid workspace link.')
+    if (!path.startsWith('/api/')) throw new Error('Invalid server link.')
     return select(path)
   }
 

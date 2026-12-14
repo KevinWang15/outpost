@@ -68,7 +68,7 @@ impl Phone {
             format!("Session TODO  ·  {}", selected.pending_prompts)
         };
         let body = div()
-            .child(section("Workspace"))
+            .child(section("Session"))
             .child(
                 group()
                     .child(

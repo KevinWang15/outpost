@@ -395,7 +395,7 @@ async fn verify_email(
         issue_web_cookie(&state, &user, &mut resp_headers).await?;
         Ok((
             resp_headers,
-            Json(json!({ "user": user, "message": "Email verified. Your workspace is ready." })),
+            Json(json!({ "user": user, "message": "Email verified. Your account is ready." })),
         )
             .into_response())
     }

@@ -7,7 +7,7 @@ test('Machines remains the home page after visiting Chat', async ({ page }) => {
   const addMachine = page.getByRole('button', { name: 'Add a machine', exact: true }).first()
   await page.goto('/')
   await expect(addMachine).toBeVisible()
-  await page.getByRole('navigation', { name: 'Workspace tools' }).getByRole('link', { name: 'Chat' }).click()
+  await page.getByRole('navigation', { name: 'Server tools' }).getByRole('link', { name: 'Chat' }).click()
   await expect(page).toHaveURL(/\/chat$/)
   await page.reload()
   await expect(page.getByRole('link', { name: 'Back to machines' })).toBeVisible()
@@ -24,7 +24,7 @@ test('Outpost Chat: talk to a session, approve a step, and work with sessions in
       socket.on('close', () => console.log('WS CLOSED'))
     })
   await addClaudeTarget(page, 'Chat box')
-  await page.getByRole('navigation', { name: 'Workspace tools' }).getByRole('link', { name: 'Chat' }).click()
+  await page.getByRole('navigation', { name: 'Server tools' }).getByRole('link', { name: 'Chat' }).click()
   await expect(page).toHaveURL(/\/chat$/)
 
   await expect(page.getByRole('heading', { name: 'Chat box' }).getByRole('link')).toHaveAttribute('href', /\/\?target=/)
@@ -147,7 +147,7 @@ test('Outpost Chat: talk to a session, approve a step, and work with sessions in
 test('a remembered web terminal shares prompts and replies with the open Chat view', async ({ page, context }) => {
   await addClaudeTarget(page, 'Handoff box')
   await page.evaluate(() => localStorage.setItem('outpost.connection.terminal', 'web'))
-  await page.getByRole('navigation', { name: 'Workspace tools' }).getByRole('link', { name: 'Chat' }).click()
+  await page.getByRole('navigation', { name: 'Server tools' }).getByRole('link', { name: 'Chat' }).click()
   await newSession(page, 'Handoff', '~/chat-handoff')
   const composer = page.getByRole('textbox', { name: 'Message' })
   await composer.fill('Start in Chat')
@@ -176,7 +176,7 @@ test('a remembered web terminal shares prompts and replies with the open Chat vi
 
 test('Fork in Chat is the same New session, filled in, on the source machine', async ({ page }) => {
   await addClaudeTarget(page, 'Fork chat box')
-  await page.getByRole('navigation', { name: 'Workspace tools' }).getByRole('link', { name: 'Chat' }).click()
+  await page.getByRole('navigation', { name: 'Server tools' }).getByRole('link', { name: 'Chat' }).click()
   await newSession(page, 'Release writer', '~/chat-fork-writer', 'Write release notes.')
   await page.getByRole('button', { name: 'Actions for Release writer' }).click()
   await page.getByRole('menuitem', { name: 'Fork', exact: true }).click()
@@ -192,7 +192,7 @@ test('Fork in Chat is the same New session, filled in, on the source machine', a
 
 test('a schedule runs once at a chosen time or repeats, and shows when in the sidebar', async ({ page }) => {
   await addClaudeTarget(page, 'Schedule box')
-  await page.getByRole('navigation', { name: 'Workspace tools' }).getByRole('link', { name: 'Chat' }).click()
+  await page.getByRole('navigation', { name: 'Server tools' }).getByRole('link', { name: 'Chat' }).click()
   await newSession(page, 'Planner', '~/chat-planner')
   const soon = new Date(Date.now() + 30 * 86_400_000)
   const pad = (value: number) => String(value).padStart(2, '0')
@@ -236,7 +236,7 @@ test('a schedule runs once at a chosen time or repeats, and shows when in the si
 
 test('OpenCode chat resumes the same native conversation after restart', async ({ page }) => {
   await addClaudeTarget(page, 'OpenCode box')
-  await page.getByRole('navigation', { name: 'Workspace tools' }).getByRole('link', { name: 'Chat' }).click()
+  await page.getByRole('navigation', { name: 'Server tools' }).getByRole('link', { name: 'Chat' }).click()
   await newSession(page, 'Coder', '~/open-code', 'Be brief.', 'OpenCode')
   const composer = page.getByRole('textbox', { name: 'Message' })
   await composer.fill('测试 OpenCode')

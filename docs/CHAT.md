@@ -1,6 +1,6 @@
 # Outpost Chat
 
-Outpost opens the Machines workspace at `/`. Select a machine to manage sessions
+Outpost opens the Machines page at `/`. Select a machine to manage sessions
 and open a coding tool’s terminal. Choose **Chat** in the sidebar or **Open in chat**
 on a session to work with streamed replies, agent steps, and permission requests.
 Chat also supports channels and schedules. Each session still runs on its machine
@@ -53,7 +53,7 @@ coding tool's ACP server: claude-agent-acp · codex-acp (bundled) · kimi acp ·
 | Harness adapters | `chat`, `chatResumable`, `chatServers` in `machine/harnesses/` | How each tool serves ACP |
 | Server | `backend/chat/` | Links, hub (routing), store, socket, tokens |
 | Web app | `frontend/chat/` | The browser chat UI |
-| Desktop | `desktop/native/workspace/home.rs` | Opens the server’s Machines workspace in the system browser, with Chat in the sidebar |
+| Desktop | `desktop/native/workspace/home.rs` | Opens the server’s Machines page in the system browser, with Chat in the sidebar |
 
 ## Coding tools over ACP
 

@@ -109,7 +109,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
         ) : (
           <>
             <LoaderCircle className="spin" />
-            <p>Opening your workspace…</p>
+            <p>Opening Outpost…</p>
           </>
         )}
       </div>

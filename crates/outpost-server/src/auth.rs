@@ -305,7 +305,7 @@ pub fn build_account_email(name: &str, email: &str, url: &str, purpose: &'static
         "Reset your Outpost password"
     };
     let intro = if verify {
-        "Confirm your email to open your private coding workspace."
+        "Confirm your email to sign in to Outpost."
     } else {
         "Use this link to choose a new password. Your existing sign-ins will be revoked."
     };
@@ -857,7 +857,7 @@ impl Deployment {
             DeploymentKind::Local(_) => (user_id == "local").then(|| AccountIdentity {
                 account: DesktopAccount {
                     id: "local".into(),
-                    name: "Local workspace".into(),
+                    name: "Local server".into(),
                     email: None,
                 },
                 revision: "local".into(),
@@ -907,7 +907,7 @@ impl Deployment {
                 }
                 Target::Ssh { identity_file: Some(_), .. } => {
                     return Err(ServerError::bad_request(
-                        "Hosted workspaces use your account SSH key.",
+                        "Hosted servers use your account SSH key.",
                     ));
                 }
                 _ => {}

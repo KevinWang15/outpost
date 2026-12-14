@@ -78,12 +78,23 @@ export default function DesktopAuthorizePage({ requestId }: { requestId: string 
               <strong>{window.location.origin}</strong>
             </p>
             <p>
-              Signed in as <strong>{user ? `${user.name} (${user.email})` : 'Local workspace'}</strong>.
+              {user ? (
+                <>
+                  Signed in as{' '}
+                  <strong>
+                    {user.name} ({user.email})
+                  </strong>
+                  .
+                </>
+              ) : (
+                'Local server'
+              )}
             </p>
             <p>
-              The app can list, create and open terminal sessions{' '}
-              {gateway ? 'on all servers paired with your account' : 'on this server'} for 30 days. You can sign out in
-              the app at any time.
+              For 30 days, the app can use your permissions{' '}
+              {gateway ? 'on all servers paired with your account' : 'on this server'}. It can run commands, manage
+              sessions and files, and change providers, proxies and history settings. You can sign out in the app at any
+              time.
             </p>
             {gateway && (
               <>

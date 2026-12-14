@@ -323,7 +323,7 @@ function render(events, filtered) {
       : filtered
         ? 'No events match these filters.'
         : view.running.auditRequired
-          ? 'No events yet. Remote workspace access will appear here.'
+          ? 'No events yet. Remote access will appear here.'
           : 'Auditing is off. No earlier events are available.',
   )
 }

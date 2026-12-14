@@ -8,14 +8,14 @@ The web client and native apps use the same Gateway account. SSO remains future 
 
 1. Sign in to the Gateway provided by IT. Replace the temporary password on first login.
 2. Choose **Generate pairing token**, then **Copy**. Keep the token private. It works once and expires after five minutes.
-3. Open the Outpost server you want to connect in a browser. Use its usual address. Sign in to the workspace you want to share if prompted.
+3. Open the Outpost server you want to connect in a browser. Use its usual address. If prompted, sign in with the account you want to use remotely.
 4. Choose **Connection preferences → Gateway connection** or open `/gateway/connect` on that server. Paste the token and choose **Review connection**.
-5. Check the server, Gateway address, Gateway account and audit notice. **Pairing grants full workspace control** including running commands, changing settings, transferring files and searching conversations. Enter a name and choose **Connect server** only if you recognize the account and trust the operator.
-6. Return to **Your servers** on the Gateway. Choose **Open**, review the policy and continue. Use **New session**, **Connect**, Chat, History search and Logs and webhooks as usual. **Servers** switches workspaces.
+5. Check the server, Gateway address, Gateway account and audit notice. **The Gateway account gets the same access you have on this server.** It can run commands, change settings, transfer files and search conversations. Enter a name and choose **Connect server** only if you recognize the account and trust the operator.
+6. Return to **Your servers** on the Gateway. Choose **Open**, review the policy and continue. Use **New session**, **Connect**, Chat, History search and Logs and webhooks as usual. Choose **Servers** to switch to a different server.
 
-Repeat with a new token for each additional Outpost server. Each workspace on a hosted server pairs independently. Its owner and the Gateway account can have different email addresses. The server reconnects at startup. Direct access continues when the Gateway is offline.
+Repeat with a new token for each additional Outpost server. Each account on a hosted server pairs independently. You can use different email addresses on the server and the Gateway. The server reconnects at startup. Direct access continues when the Gateway is offline.
 
-**Upgrading the earlier preview** requires upgrading both ends and pairing again. Remove old entries from **Your servers**. The new connector rejects saved bindings that lack explicit approval for full workspace access. Earlier consent to summaries or an existing terminal grants no new permissions. Existing recordings remain available.
+**Upgrading the earlier preview** requires upgrading both ends and pairing again. Remove old entries from **Your servers**. The new connector rejects saved bindings that lack explicit approval for remote access with the owner's permissions. Earlier consent to summaries or an existing terminal grants no new permissions. Existing recordings remain available.
 
 ## Connect a native app
 
@@ -28,12 +28,12 @@ The browser shows the account, paired servers and current recording policy. Choo
 - **Refresh** updates pairings and availability. For a new pairing or a changed policy, choose **Review access** to review it in the browser and refresh. An account without pairings offers **Pair a server**.
 - **Sign out of Gateway** revokes the app login across those servers. Other accounts, the browser login and direct connections remain independent.
 
-## One workspace for direct and remote access
+## One server for direct and remote access
 
 ```text
 Direct client ────────────────────────────────┐
                                                ▼
-Gateway client  → Gateway → pinned tunnel → Outpost workspace router → machines
+Gateway client  → Gateway → pinned tunnel → Outpost server router → machines
                      │                          │
                      └─ optional audit          └─ local history index
 ```
@@ -41,10 +41,10 @@ Gateway client  → Gateway → pinned tunnel → Outpost workspace router → m
 The paired server initiates the tunnel. The arrows above show the direction of a client request.
 
 - Both origins serve the normal SPA. A selected server uses the same paths, including `/?target=…`, `/chat`, `/logs` and `/terminal?target=…&session=…`. The Gateway adds sign-in, pairing, selection and the active audit policy. **Connect** offers the same web and Desktop terminals on both origins.
-- The [workspace route table](../crates/outpost-server/src/routes/mod.rs) defines the application endpoints once. Direct requests and authenticated tunnel streams enter the same handlers. The Gateway uses the same route templates to admit traffic and name operations. New workspace routes inherit forwarding and audit metadata. A new socket protocol needs an explicit upgrade handler and an audit decision.
-- The Gateway owns its accounts and selection policy. Account management, pairing, Desktop authorization, machine service registration and the admin console have separate routers. The tunnel exposes only workspace operations. It cannot open arbitrary destinations or provide an inbound network listener.
+- The [server route table](../crates/outpost-server/src/routes/mod.rs) defines the application endpoints once. Direct requests and authenticated tunnel streams enter the same handlers. The Gateway uses the same route templates to admit traffic and name operations. New routes in this table inherit forwarding and audit metadata. A new socket protocol needs an explicit upgrade handler and an audit decision.
+- The Gateway owns its accounts and selection policy. Account management, pairing, Desktop authorization, machine service registration and the admin console have separate routers. The tunnel exposes only the routes in that table. It cannot open arbitrary destinations or provide an inbound network listener.
 - The paired server handles machine management, providers, proxies, sessions, terminal launches, Chat, files, logs, webhooks and History Search. Outbound machines still install from and connect directly to that server. For a local deployment, configure a reachable `OUTPOST_MACHINE_ORIGIN` before generating an outbound installation command remotely.
-- Pairing never synchronizes a history archive, embedding model or index to the Gateway. Remote searches run on the selected server. Their queries and results pass through the Gateway like every other workspace request. The operator can see plaintext on both sides of the relay, even when auditing is off.
+- Pairing never synchronizes a history archive, embedding model or index to the Gateway. Remote searches run on the selected server. Their queries and results pass through the Gateway like other requests to the server. The operator can see plaintext on both sides of the relay, even when auditing is off.
 
 ## Pairing and admission
 
@@ -52,27 +52,27 @@ The Gateway binds a single-use invitation to the issuing account and browser log
 
 **Disconnect** on the paired server closes the link and forgets the local credential. **Remove server** on the Gateway revokes the credential and closes the active link. The server forgets the pairing when the Gateway rejects its next connection attempt, even if the server was offline during removal. Temporary outages and upgrade requirements preserve the pairing.
 
-A hosted password change invalidates that workspace's saved account revision. The connector checks it on every new request and periodically while connected.
+Changing a hosted account's password invalidates its saved pairing. The connector checks it on every new request and periodically while connected.
 
-The selected ID is per browser tab. Every workspace request carries the server ID, policy revision and browser release. Fetch uses headers. WebSockets, EventSource, previews and downloads use a final `_outpost` query parameter that the Gateway removes. These values convey selection only. The signed-in login must own the server, have acknowledged the current revision and satisfy the version policy. The selector refreshes stale policy without replaying the operation. Switching servers remounts the workspace and clears its cached data. Outstanding saves remain bound to the original selection.
+The selected ID is per browser tab. Every request to the selected server carries the server ID, policy revision and browser release. Fetch uses headers. WebSockets, EventSource, previews and downloads use a final `_outpost` query parameter that the Gateway removes. These values convey selection only. The pairing must belong to the signed-in Gateway account and the client must satisfy the version policy. When auditing is required, the account acknowledges each server’s notice once per policy revision. Other browsers and apps signed in to the same account share that acknowledgement. The selector refreshes stale policy without replaying the operation. Switching servers reloads the view and clears the previous server’s cached data. Outstanding saves remain bound to the original selection.
 
-The [shared native client](../crates/outpost-client/src/workspace.rs) signs in once at the public origin through browser approval and PKCE. The token exchange and account refresh include the current directory. A direct login has no directory. The client uses the stable link `/?server=<id>` to distinguish workspaces when saving sessions, tabs and drafts. The link carries no credentials or policy revision. The app sends its bearer token, server ID, current revision and app version as headers on workspace HTTP requests, activity streams and terminal WebSocket handshakes, including resume. A browser handoff supplies only the intended account, server and session identifiers. The app obtains its own terminal grant.
+The [shared native client](../crates/outpost-client/src/workspace.rs) signs in once at the public origin through browser approval and PKCE. The token exchange and account refresh include the current directory. A direct login has no directory. The client uses the stable link `/?server=<id>` to distinguish servers when saving sessions, tabs and drafts. The link carries no credentials or policy revision. The app sends its bearer token, server ID, current revision and app version as headers on HTTP requests to that server, activity streams and terminal WebSocket handshakes, including resume. A browser handoff supplies only the intended account, server and session identifiers. The app obtains its own terminal grant.
 
-The Gateway constructs a fresh request. It forwards the method, path, query, body and the small set of content and Chat authorization headers the workspace uses. Browser cookies and app bearer tokens stay at the Gateway. The connector supplies the paired owner and scopes each login to that pairing. A launch, resume, Chat file grant or signed preview cannot cross into another login, another pairing or a direct connection. Responses use controlled content types, download disposition and the standard preview sandbox. The paired server cannot set Gateway cookies or redirect the browser.
+The Gateway constructs a fresh request. It forwards the method, path, query, body and the small set of content and Chat authorization headers the server uses. Browser cookies and app bearer tokens stay at the Gateway. The connector supplies the paired owner and scopes each login to that pairing. A launch, resume, Chat file grant or signed preview cannot cross into another login, another pairing or a direct connection. Responses use controlled content types, download disposition and the standard preview sandbox. The paired server cannot set Gateway cookies or redirect the browser.
 
 ## Transport and versions
 
-The [connector](../crates/outpost-server/src/gateway/transport.rs) uses an outbound WebSocket over TLS 1.3. It verifies the certificate chain, hostname and SHA-256 digest of the leaf certificate's DER SubjectPublicKeyInfo before sending credentials. The operator supplies the server certificate. Workspaces need no client certificates. Renewing with the same key preserves the pin. Optional `nextPin` includes a second pin in new invitations. Workspaces without the new pin need fresh pairing for a key change. Certificate expiry closes the tunnel.
+The [connector](../crates/outpost-server/src/gateway/transport.rs) uses an outbound WebSocket over TLS 1.3. It verifies the certificate chain, hostname and SHA-256 digest of the leaf certificate's DER SubjectPublicKeyInfo before sending credentials. The operator supplies the server certificate. Paired servers need no client certificates. Renewing with the same key preserves the pin. Optional `nextPin` includes a second pin in new invitations. Servers without the new pin need fresh pairing for a key change. Certificate expiry closes the tunnel.
 
-The full-workspace handshake uses `/v2/pair` and `/v2/tunnel`. Inside the tunnel the Gateway acts as the HTTP/2 client. Each request has an independent stream. Terminal and Chat use extended CONNECT for the ordinary WebSocket protocols. Files, installation output and live logs stream under flow control. Each direction uses a rolling 512 KiB window per stream to limit the data one transfer can queue ahead of keystrokes. Streams still share one TCP connection. A smaller window reduces latency under load at the cost of peak throughput on fast links with long round trips. Concurrency permits live through body completion. There is no Gateway-wide response size cap or whole-file transfer deadline. The normal endpoint limits still apply.
+Pairing and reconnection use `/v2/pair` and `/v2/tunnel`. Inside the tunnel the Gateway acts as the HTTP/2 client. Each request has an independent stream. Terminal and Chat use extended CONNECT for the ordinary WebSocket protocols. Files, installation output and live logs stream under flow control. Each direction uses a rolling 512 KiB window per stream to limit the data one transfer can queue ahead of keystrokes. Streams still share one TCP connection. A smaller window reduces latency under load at the cost of peak throughput on fast links with long round trips. Concurrency permits live through body completion. There is no Gateway-wide response size cap or whole-file transfer deadline. The normal endpoint limits still apply.
 
 Both peers probe liveness. Replacing a link cancels traffic attached to the former connection. A fresh connection needs a readiness exchange. The connector backs off between retries. The Gateway never retries application writes. The terminal client can reconnect using its existing resume flow. It never replays unconfirmed keystrokes.
 
-Browser terminal drops send 4 MiB parts over ordinary HTTP. The workspace server holds the open machine stream, accepted offset and final receipt for about two minutes of inactivity. After a brief interruption the same tab retries only the outstanding part. Retries require the original login, pairing, target and session. If the terminal reattaches during upload, the completed file is available in Session files and the browser skips the paste. Closing the tab or restarting the workspace or machine service requires a fresh upload.
+Browser terminal drops send 4 MiB parts over ordinary HTTP. The Outpost server holds the open machine stream, accepted offset and final receipt for about two minutes of inactivity. After a brief interruption the same tab retries only the outstanding part. Retries require the original login, pairing, target and session. If the terminal reattaches during upload, the completed file is available in Session files and the browser skips the paste. Closing the tab or restarting the server or machine service requires a fresh upload. Older machine services can receive files over the attached terminal instead. The server selects that transport before any bytes are sent. Those transfers require an uninterrupted connection.
 
 Session files, including MCP publications, and Chat attachments support single byte ranges. A downloader can resume using `Range` and the snapshot ETag in `If-Range` while access remains valid. The file store seeks to the requested bytes. Each request passes through normal access and audit checks. The Gateway keeps no upload state or file copy.
 
-The Gateway evaluates the paired Outpost release at tunnel connection and the browser or app release on workspace admission. `minimumVersion` is inclusive. `"none"` still requires valid version declarations. Operator logs include version changes. These versions are self-reported. A policy change takes effect after a Gateway restart, which also requires fresh acknowledgement.
+The Gateway evaluates the paired Outpost release at tunnel connection and the browser or app release when it accesses a server. `minimumVersion` is inclusive. `"none"` still requires valid version declarations. Operator logs include version changes. These versions are self-reported. A policy change takes effect after a Gateway restart, which also requires fresh acknowledgement.
 
 ## Administrator control and failure semantics
 
@@ -80,14 +80,14 @@ Only the operator can choose `off` or `required`. Clients and connectors cannot 
 
 | Remote traffic | Committed in required mode |
 | --- | --- |
-| Policy acknowledgement | Account, login, server, revision and notice digest before granting access |
-| Workspace HTTP | Method and matched route template before dispatch. Status, declared length and available result counts before releasing the response |
+| Policy acknowledgement | Account, login, server ID and name, revision and notice digest before granting access |
+| Server HTTP requests | Method and matched route template before dispatch. Status, declared length and available result counts before releasing the response |
 | Chat socket | Connection start and end plus message direction, timing and size before forwarding |
 | Terminal socket | Recording start before opening the broker, then session identity, display frames, input activity, transfer operations and end status |
 
 HTTP lengths come from Content-Length. A missing value is recorded as zero. Streaming responses have a header event and remain subject to revocation during transfer. The event says nothing about how many bytes reached the browser. The metadata journal excludes raw URLs, cookies, credentials, HTTP bodies, Chat text, file contents and history queries or results. Visible terminal content is recorded separately and can contain all of these.
 
-A required write must commit before its corresponding action. A journal failure latches the Gateway closed for remote workspace operations and interrupts active streams. Repair the journal and restart to resume. Direct work, sign-out and revocation remain available. When the paired server has already received a request, a failed response commit cannot undo that operation. Check the workspace before retrying a write.
+A required write must commit before its corresponding action. A journal failure latches the Gateway closed for remote operations and interrupts active streams. Repair the journal and restart to resume. Direct work, sign-out and revocation remain available. When the paired server has already received a request, a failed response commit cannot undo that operation. Check the result on the server before retrying a write.
 
 ### What a terminal recording proves
 
@@ -170,7 +170,7 @@ When enabling audit for the first time from `{"mode":"off"}`, the console provis
 - Type one or more words in **Search the audit log**. Each word must occur somewhere in the same event, in any order. Matching ignores case. For example, `alex download` finds downloads for a matching account. You can also paste an operation, login, machine or session ID from **Details**.
 - Choose an event type or HTTP status range. **Terminal recordings** shows one entry per attachment. Choose **Ended** or **Live or interrupted** to filter by whether the journal has a closing record.
 - Open **Filters** to narrow results by account, server or time. Both UTC minutes are inclusive. With **Terminal recordings**, the time range applies to when each attachment started.
-- Account names, emails and server names come from the current Gateway directory. **Details** shows the IDs recorded at the time of the event. Use those IDs for historical attribution, including after a server is unpaired.
+- The journal saves the server name with the notice acknowledgement. Both searches can find recordings by that name after unpairing. Account details and any missing server names come from the current Gateway directory. Use the IDs in **Details** to distinguish reused names or find older entries without a saved name.
 
 ### Deep search
 
@@ -185,7 +185,7 @@ The console holds match counts and frame boundaries for paging. The Gateway read
 ### Record and replay a remote terminal
 
 1. Enable **Require auditing** in the [Gateway admin console](#open-the-gateway-admin-console). Enter the employee notice, choose **Save for restart**, restart the Gateway and check **Running now**. The operator controls this requirement. No pairing or viewer can turn it off.
-2. Start a terminal on the chosen Outpost server and [pair the workspace](#what-the-employee-does). Check the terminal recording disclosure before confirming.
+2. Start a terminal on the chosen Outpost server and [pair the server](#what-the-employee-does). Check the terminal recording disclosure before confirming.
 3. In the Gateway browser, open that server, review the notice and select **Connect** beside the running session. Check the recording indicator. Type a command, resize the terminal and select **Close terminal**. This leaves the original terminal running.
 4. In the admin console, choose **Audit log → Terminal recordings → Replay**. The initial screen is restored automatically. Use Space to play or pause, the arrow keys to jump five seconds, Home or End to jump to the boundaries, or drag the activity timeline. Playback speed ranges from 0.5× to 8×.
 5. Teal bars measure output bytes per interval. Amber marks show intervals with remote input. Hover to inspect timestamps and byte counts. Playback reads bounded pages from the journal. Rewinding rebuilds the terminal from the initial snapshot, so seeking through a long recording can take time. Reopen a live or interrupted recording to see the latest committed frames.
@@ -197,7 +197,7 @@ Replace `minimumVersion` with an inclusive release such as `1.0.12` to enforce a
 To require auditing, provision a dedicated, empty file on the protected audit volume. For a new lab, run the following as the Gateway service account. The command stops if the directory already exists. Preserve the existing journal on upgrades.
 
 ```sh
-mkdir -m 0700 /lab/protected && (umask 077 && set -C && : > /lab/protected/workspace-audit.sqlite)
+mkdir -m 0700 /lab/protected && (umask 077 && set -C && : > /lab/protected/gateway-audit.sqlite)
 ```
 
 Provide an operator notice describing who reviews records and how long they are retained. Replace the complete `audit` setting and restart the Gateway.
@@ -205,12 +205,12 @@ Provide an operator notice describing who reviews records and how long they are 
 ```json
 {
   "mode": "required",
-  "database": "/lab/protected/workspace-audit.sqlite",
+  "database": "/lab/protected/gateway-audit.sqlite",
   "notice": "IT reviews these events and retains them for 30 days."
 }
 ```
 
-A restart invalidates previous acknowledgements. Review the notice again for each server. Required mode commits the acknowledgement before granting access, then records each workspace request before dispatch and each response before release. A failed commit blocks remote workspace access until storage is repaired and the Gateway is restarted. Direct work, logout and revocation remain available. With auditing off the Gateway writes no audit events and leaves earlier records intact.
+A restart invalidates previous acknowledgements. Review the notice again for each server. Required mode commits the acknowledgement before granting access, then records each server request before dispatch and each response before release. A failed commit blocks remote access until storage is repaired and the Gateway is restarted. Direct work, logout and revocation remain available. With auditing off the Gateway writes no audit events and leaves earlier records intact.
 
 ### Inspect the audit journal
 
@@ -228,8 +228,8 @@ For group access, set the group on both paths before starting the service. The s
 Run the standalone reader on the host or on a protected, consistent snapshot. It opens SQLite read-only, loads no service configuration and starts no listeners. Each line is one JSON event. The first command returns the latest 100 events in ascending sequence order. The second starts at the beginning. Pass the last returned `seq` as `--after` to continue. The page limit is 1 to 1,000. Treat output and exports as sensitive.
 
 ```sh
-outpost-server --read-audit /lab/protected/workspace-audit.sqlite
-outpost-server --read-audit /lab/protected/workspace-audit.sqlite --after 0 --limit 500
+outpost-server --read-audit /lab/protected/gateway-audit.sqlite
+outpost-server --read-audit /lab/protected/gateway-audit.sqlite --after 0 --limit 500
 ```
 
 - An `acknowledgement` records the account, login, paired server and revision. Compare `noticeSha256` with the SHA-256 digest of the exact UTF-8 string in `audit.notice`. Keep copies of deployment policies if reviewers need the original wording.

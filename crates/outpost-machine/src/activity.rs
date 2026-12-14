@@ -125,6 +125,7 @@ pub struct TerminalActivity {
     last_activity_at: Option<String>,
     last_persisted_instant: Option<Instant>,
     last_persisted_ts: Option<String>,
+    last_persisted_state: Option<ActivityState>,
     current: SessionActivity,
 }
 
@@ -133,9 +134,9 @@ impl TerminalActivity {
         let existing = MachineDb::open(&state)
             .ok()
             .and_then(|db| db.read_activity(&session_id).ok().flatten());
-        let (last_activity_at, seen) = match existing {
-            Some((act, seen)) => (act.updated_at, seen),
-            None => (None, Vec::new()),
+        let (last_activity_at, last_persisted_state, seen) = match existing {
+            Some((act, seen)) => (act.updated_at, Some(act.state), seen),
+            None => (None, None, Vec::new()),
         };
         Self {
             state,
@@ -149,6 +150,7 @@ impl TerminalActivity {
             running: true,
             last_persisted_instant: None,
             last_persisted_ts: last_activity_at.clone(),
+            last_persisted_state,
             current: make_activity(
                 ActivityState::Idle,
                 None,
@@ -253,10 +255,14 @@ impl TerminalActivity {
     pub fn exited(&mut self) -> Option<SessionActivity> {
         self.running = false;
         let published = self.publish();
-        if self.current.updated_at != self.last_persisted_ts {
+        if self.current.updated_at != self.last_persisted_ts
+            || (self.last_persisted_state == Some(ActivityState::Error)
+                && self.current.state != ActivityState::Error)
+        {
             save_activity(&self.state, &self.session_id, &self.current, &self.seen);
             self.last_persisted_instant = Some(Instant::now());
             self.last_persisted_ts = self.current.updated_at.clone();
+            self.last_persisted_state = Some(self.current.state);
         }
         published
     }
@@ -327,6 +333,7 @@ impl TerminalActivity {
                     save_activity(&self.state, &self.session_id, &self.current, &self.seen);
                     self.last_persisted_instant = Some(Instant::now());
                     self.last_persisted_ts = self.current.updated_at.clone();
+                    self.last_persisted_state = Some(self.current.state);
                     return Some(self.current.clone());
                 }
             }
@@ -336,6 +343,7 @@ impl TerminalActivity {
         save_activity(&self.state, &self.session_id, &next, &self.seen);
         self.last_persisted_instant = Some(Instant::now());
         self.last_persisted_ts = next.updated_at.clone();
+        self.last_persisted_state = Some(next.state);
         Some(next)
     }
 }
@@ -430,5 +438,78 @@ mod tests {
         // Reopening a fresh TerminalActivity restores persisted last_activity_at instead of clearing it.
         let reopened = TerminalActivity::new(state.clone(), sid.clone(), "conv-1".into());
         assert_eq!(reopened.current().updated_at, after.updated_at);
+    }
+
+    #[test]
+    fn error_state_recovers_on_working_and_does_not_resurrect_after_clean_restart() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = StateDir::from_path(tmp.path().join(".outpost"));
+        let sid = Uuid::new_v4().to_string();
+        let mut db = MachineDb::open(&state).unwrap();
+        db.insert_session(
+            &StoredSession {
+                id: sid.clone(),
+                name: "s".into(),
+                tool: HarnessId::Opencode,
+                root_dir: "/tmp".into(),
+                created_at: now_iso(),
+                last_connected_at: None,
+                storage: BTreeMap::new(),
+                delivery: DeliveryMode::Auto,
+                config: SessionConfig { revision: 1, launch: LaunchSettings::default() },
+                conversation: None,
+                conversations: vec![],
+            },
+            None,
+        )
+        .unwrap();
+
+        let mut act = TerminalActivity::new(state.clone(), sid.clone(), "ses_1".into());
+        let err = act
+            .report_status(&ProgramStatusReport {
+                state: ProgramStatusState::Error,
+                id: None,
+                app: Some("opencode".into()),
+                kind: None,
+                progress: None,
+                title: None,
+                msg: Some("boom".into()),
+            })
+            .unwrap();
+        assert_eq!(err.state, ActivityState::Error);
+        assert_eq!(resting_activity(&state, &sid).state, ActivityState::Error);
+
+        // Live recovery back to Working clears Error immediately.
+        let resumed = act
+            .report_status(&ProgramStatusReport {
+                state: ProgramStatusState::Working,
+                id: None,
+                app: Some("opencode".into()),
+                kind: None,
+                progress: None,
+                title: None,
+                msg: None,
+            })
+            .unwrap();
+        assert_eq!(resumed.state, ActivityState::Working);
+
+        // If a session exits in Error, then restarts cleanly and exits without reporting an error,
+        // resting_activity must not resurrect the stale Error from the earlier run.
+        let _ = act.report_status(&ProgramStatusReport {
+            state: ProgramStatusState::Error,
+            id: None,
+            app: Some("opencode".into()),
+            kind: None,
+            progress: None,
+            title: None,
+            msg: None,
+        });
+        let _ = act.exited();
+        assert_eq!(resting_activity(&state, &sid).state, ActivityState::Error);
+
+        let mut restarted = TerminalActivity::new(state.clone(), sid.clone(), "ses_1".into());
+        assert_eq!(restarted.current().state, ActivityState::Idle);
+        let _ = restarted.exited();
+        assert_eq!(resting_activity(&state, &sid).state, ActivityState::Idle);
     }
 }

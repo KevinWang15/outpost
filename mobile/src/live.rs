@@ -154,6 +154,7 @@ pub struct Live {
     pane: Option<u64>,
     reflow: Reflow,
     focused: bool,
+    drafting: bool,
     pub status: Status,
     pub message: Option<String>,
     pub submitting: bool,
@@ -204,6 +205,7 @@ impl Live {
                 pane: None,
                 reflow: Reflow::default(),
                 focused: false,
+                drafting: false,
                 status: Status::Connecting,
                 message: None,
                 submitting: false,
@@ -329,8 +331,13 @@ impl Live {
     pub fn deliver(&self) {
         self.command(json!({"op":"deliver"}));
     }
-    pub fn draft(&self, active: bool) {
-        self.command(json!({"op":"draft","active":active}));
+    /// Draft presence belongs to the pane. It retains the latest value across
+    /// socket changes, including a draft cleared while reconnecting.
+    pub fn draft(&mut self, active: bool) {
+        if self.pane.is_some() && self.drafting != active {
+            self.drafting = active;
+            self.command(json!({"op":"draft","active":active}));
+        }
     }
     pub fn transfer(&self, op: Transfer) -> Result<BoxFuture<Result<()>>> {
         let pane = self

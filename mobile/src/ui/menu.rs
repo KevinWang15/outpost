@@ -280,7 +280,6 @@ impl Phone {
                         s.files = Default::default();
                         s.waiting = None;
                         s.link = None;
-                        s.draft_active = false;
                         if what == Confirm::Restart {
                             s.screen = Screen::default();
                             s.screen.set_history(s.preferences.history);

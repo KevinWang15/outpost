@@ -3,10 +3,10 @@ import { test } from 'node:test'
 import { chromium, expect } from '@playwright/test'
 import sharp from 'sharp'
 
-async function pullSessions(page, distance) {
-  await page.mouse.move(160, 230)
+async function pullSessions(page, distance, { x, y } = { x: 0, y: 0 }) {
+  await page.mouse.move(x + 160, y + 230)
   await page.mouse.down()
-  await page.mouse.move(160, 230 + distance, { steps: 12 })
+  await page.mouse.move(x + 160, y + 230 + distance, { steps: 12 })
 }
 
 test('Working spins, Idle stays still and only a tap or a full pull refreshes Sessions', async t => {
@@ -131,32 +131,99 @@ test('the simulated keyboard follows GPUI focus and leaves the draft visible', a
   expect(errors).toEqual([])
 })
 
+test('long bilingual drafts and Send stay above the keyboard on small and large phones', async t => {
+  const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  const keyboard = page.getByRole('group', { name: 'System keyboard' })
+  const draft =
+    '请检查最近的更改，特别是手机键盘。 Verify that reconnecting the session preserves my draft. 这是第二行文字。'
+  for (const [width, height, mode] of [
+    [320, 568, 'tall'],
+    [430, 932, 'auto'],
+    [412, 915, 'compact'],
+    [568, 320, 'auto'],
+    [740, 360, 'tall'],
+  ]) {
+    await page.setViewportSize({ width, height })
+    await page.goto(`http://127.0.0.1:5180/phone.html?screen=compose&keyboard=${mode}`)
+    await expect(keyboard).toBeVisible({ timeout: 15000 })
+    await page.keyboard.insertText(draft)
+    await expect(page.locator('textarea')).toHaveValue(draft)
+
+    // The editor and Send are painted on the canvas. Check for text in
+    // the center and the white button at the right, allowing font variation.
+    const bottom = Math.floor((await keyboard.boundingBox()).y)
+    const clip = { x: 0, y: bottom - 52, width, height: 42 }
+    await expect
+      .poll(
+        async () => {
+          const png = await page.screenshot({ clip })
+          const pixels = await sharp(png).greyscale().raw().toBuffer()
+          let text = 0
+          let send = 0
+          for (const [i, value] of pixels.entries()) {
+            const x = i % width
+            if (x > width - 58 && value > 220) send++
+            if (x > 120 && x < width - 115 && value > 160) text++
+          }
+          return send > 900 && text > 40
+        },
+        { message: `${width}×${height} with ${mode} keyboard` },
+      )
+      .toBe(true)
+    if (process.env.OUTPOST_TEST_SCREENSHOTS) {
+      await page.screenshot({ path: `${process.env.OUTPOST_TEST_SCREENSHOTS}/draft-${width}x${height}-${mode}.png` })
+    }
+  }
+  expect(errors).toEqual([])
+})
+
 // Run only against tests/browser/server.ts, which uses disposable homes and
 // fixture coding tools. This exercises a real app login, HTTP and terminal.
 test(
-  'live phone handles synchronized Codex redraws, keyboard resizing and explicit restart',
+  'live phone checks the socket on wake, keeps drafts through reconnect and only restarts on request',
   { skip: !process.env.MOBILE_LIVE_TEST },
   async t => {
     const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
     t.after(() => browser.close())
-    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    const page = await browser.newPage({ viewport: { width: 1200, height: 1040 } })
     page.setDefaultTimeout(15000)
     const errors = []
     page.on('pageerror', e => errors.push(e.message))
     let output = ''
-    const starts = []
-    page.on('websocket', socket => {
-      const url = new URL(socket.url())
-      if (url.pathname !== '/api/terminal') return
-      starts.push(url.searchParams.get('start'))
-      socket.on('framereceived', ({ payload }) => {
-        output += payload.toString()
+    const connections = []
+    let handshake
+    await page.routeWebSocket(/\/api\/terminal\?/, async socket => {
+      const start = new URL(socket.url()).searchParams.get('start')
+      const link = { start, drafting: false, focused: false, pings: 0 }
+      connections.push(link)
+      if (handshake) await handshake.promise
+      const server = socket.connectToServer()
+      link.disconnect = () => Promise.all([socket.close({ code: 4000 }), server.close({ code: 4000 })])
+      server.onMessage(data => {
+        if (link.stalled) return
+        output += data.toString()
+        socket.send(data)
+      })
+      socket.onMessage(data => {
+        if (typeof data === 'string') {
+          const message = JSON.parse(data)
+          if (message.type === 'draft') link.drafting = message.active
+          if (message.type === 'focus') link.focused = message.active
+          if (message.type === 'ping') link.pings++
+        }
+        server.send(data)
       })
     })
     const sessions = () => page.waitForResponse(res => res.url().endsWith('/sessions') && res.status() === 200)
-    await page.goto('http://127.0.0.1:5180/phone.html?screen=live')
-    await expect(page.locator('#loading')).toHaveCount(0)
-    const upstream = await page.evaluate(() => globalThis.outpostPhone.server())
+    await page.goto('http://127.0.0.1:5180/?screen=live')
+    const phone = page.frameLocator('iframe[title="Outpost mobile app"]')
+    await expect(phone.locator('#loading')).toHaveCount(0)
+    const origin = await phone.locator('body').boundingBox()
+    const upstream = await phone.locator('body').evaluate(() => globalThis.outpostPhone.server())
     expect(upstream).toBe('http://127.0.0.1:4179')
     const [target] = await (await page.request.get(upstream + '/api/targets')).json()
     expect(target.environment.home).toContain('/outpost-browser-')
@@ -166,7 +233,7 @@ test(
       expect
         .poll(
           async () => {
-            const clip = { x, y, width: 5, height: 5 }
+            const clip = { x: x + origin.x, y: y + origin.y, width: 5, height: 5 }
             const { channels } = await sharp(await page.screenshot({ clip })).stats()
             return channels[0].max
           },
@@ -174,20 +241,20 @@ test(
         )
         .toBeGreaterThan(220)
     await waitForButton(64, 592)
-    const tap = (x, y) => page.mouse.click(x, y)
+    const tap = (x, y) => page.mouse.click(x + origin.x, y + origin.y)
     await tap(338, 525) // Stay signed in
     await tap(180, 592)
-    const web = page.frameLocator('iframe[title="Outpost sign-in"]')
+    const web = phone.frameLocator('iframe[title="Outpost sign-in"]')
     await expect(web.getByRole('heading', { name: 'Connect the Outpost app?' })).toBeVisible()
     await expect(web.getByText(upstream, { exact: true })).toBeVisible()
-    await page.getByRole('button', { name: 'Done' }).click()
+    await phone.getByRole('button', { name: 'Done' }).click()
     await waitForButton(64, 570)
     await tap(180, 570) // Open browser again without restarting sign-in
     await Promise.all([sessions(), web.getByRole('button', { name: 'Connect app' }).click()])
-    await expect(page.getByRole('dialog', { name: 'System browser' })).toHaveCount(0)
+    await expect(phone.getByRole('dialog', { name: 'System browser' })).toHaveCount(0)
     await Promise.all([sessions(), page.reload()])
     await waitForButton(340, 36)
-    await pullSessions(page, 130)
+    await pullSessions(page, 130, origin)
     await Promise.all([sessions(), page.mouse.up()])
     await Promise.all([page.waitForResponse(r => r.url().endsWith('/session-options')), tap(352, 37)])
     const name = 'Phone ' + Date.now()
@@ -195,7 +262,7 @@ test(
     await tap(84, 560) // Codex
     await tap(334, 403) // Create folder
     await tap(72, 239)
-    const input = page.locator('textarea[inputmode="text"]')
+    const input = phone.locator('textarea[inputmode="text"]')
     await expect(input).toBeVisible()
     await page.keyboard.type(name)
     await tap(72, 530) // Next field moves to Working directory
@@ -215,25 +282,67 @@ test(
     // redraw at the shorter keyboard height before exercising input again.
     await expect.poll(rows).toBeLessThan(fullHeight)
     expect(output).toContain('\x1b[?2026hOUTPOST_FIXTURE_READY')
-    await page.keyboard.type('OUTPOST_KEYS_END')
+
+    // Move focus out of the phone and back. A healthy socket gets probed and kept.
+    const draft = '请检查 OUTPOST_KEYS_END'
+    await page.keyboard.insertText(draft)
+    const [first] = connections
+    const leave = async link => {
+      await page.getByLabel('System keyboard').focus()
+      await expect.poll(() => link.focused).toBe(false)
+    }
+    await expect.poll(() => first.drafting).toBe(true)
+    await leave(first)
+    const probes = first.pings
+    await input.focus()
+    await expect.poll(() => first.focused).toBe(true)
+    await expect.poll(() => first.pings).toBeGreaterThan(probes)
+    expect(connections).toHaveLength(1)
+
+    // Simulate a network change while away. The old socket stops receiving
+    // replies without a close event. Reattach without resending the draft.
+    await leave(first)
+    first.stalled = true
+    await input.focus()
+    await expect.poll(() => connections[1]?.drafting, { timeout: 15000 }).toBe(true)
+    expect(connections[1].start).toBe('0')
+    await expect(input).toHaveValue(draft)
+    expect(output).not.toContain('OUTPOST_KEYBOARD_COMPLETE')
+
     await waitForButton(344, 515)
     await tap(353, 516)
     await expect.poll(() => output.includes('OUTPOST_KEYBOARD_COMPLETE:1!')).toBe(true)
 
-    // A dropped connection can retry attachment. Only Restart may launch a new tool.
+    // Hold the next handshake while the user clears a second draft. A stale
+    // draft flag on reconnect would keep incoming agent messages waiting.
     await waitForButton(311, 796)
     await tap(320, 807)
     await expect(input).toBeVisible()
+    await expect.poll(() => connections[1].drafting).toBe(false)
+    await page.keyboard.type('x')
+    await expect.poll(() => connections[1].drafting).toBe(true)
+    handshake = Promise.withResolvers()
+    await connections[1].disconnect()
+    await expect.poll(() => connections.length).toBe(3)
+    await page.keyboard.press('Backspace')
+    await expect(input).toHaveValue('')
+    handshake.resolve()
+    await expect.poll(() => connections[2].focused).toBe(true)
+    await leave(connections[2])
+    expect(connections[2].drafting).toBe(false)
+
+    // Only Restart may launch a new tool.
+    await input.focus()
     await page.keyboard.type('exit')
     await waitForButton(344, 515)
     await tap(353, 516)
     await expect.poll(() => output.includes('"reason":"ended"'), { timeout: 15000 }).toBe(true)
     await waitForButton(224, 454)
-    expect(starts.slice(1)).not.toContain('1')
+    expect(connections.slice(1).every(link => link.start === '0')).toBe(true)
     output = ''
     await tap(272, 462)
     await expect.poll(rows, { timeout: 15000 }).toBeGreaterThan(0)
-    expect(starts.at(-1)).toBe('1')
+    expect(connections.at(-1).start).toBe('1')
     expect(errors).toEqual([])
   },
 )

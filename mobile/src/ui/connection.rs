@@ -235,7 +235,6 @@ impl Phone {
                 Some("connection") => {
                     self.waiting = None;
                     self.keyboard = Default::default();
-                    self.draft_active = false;
                     self.ime = Default::default();
                 }
                 _ => {}
@@ -278,13 +277,8 @@ impl Phone {
     }
 
     pub(super) fn sync_draft(&mut self, cx: &App) {
-        let active = !self.draft.read(cx).value().is_empty();
-        if active != self.draft_active
-            && let Some(live) = &self.live
-            && live.status == Status::Online
-        {
-            self.draft_active = active;
-            live.draft(active);
+        if let Some(live) = &mut self.live {
+            live.draft(!self.draft.read(cx).value().is_empty());
         }
     }
 
@@ -301,7 +295,6 @@ impl Phone {
         self.files = Default::default();
         self.link = None;
         self.waiting = None;
-        self.draft_active = false;
         self.creation = None;
         self.playback = None;
         if let Some(selected) = self.selected.take() {

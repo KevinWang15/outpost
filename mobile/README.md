@@ -22,7 +22,7 @@ In **Compose**, tap the microphone to dictate. The strip above the draft shows t
 
 **Terminal preferences → Dictation language** uses the device language by default. You can select English (US) or Mandarin (普通话). Dictation uses the device’s speech service and requires a supported offline language. Android requires Android 12 or later and an on-device recognizer. Outpost has no cloud fallback. It sends no microphone audio or partial transcripts to your server or Gateway.
 
-Drafts survive rotation, backgrounding and navigation between sessions while the app process lives. Signing out discards drafts for that account. Ending the app process discards all drafts. App controls use the neutral Desktop palette. Terminal programs retain their original ANSI colors.
+Drafts survive rotation, backgrounding, reconnects and switching sessions while the app process lives. The server receives a flag while a draft is active so it can queue agent messages. Clearing the draft while offline clears that flag on reconnect. Signing out discards drafts for that account. Ending the app process discards all drafts. App controls use the neutral Desktop palette. Terminal programs retain their original ANSI colors.
 
 ## Remote servers
 
@@ -107,13 +107,13 @@ Choose **Live server** to connect to an Outpost instance at `http://127.0.0.1:66
 
 Choose a starting screen, set a phone size and rotate or resize it while interacting with the app. Bookmark the URL to return to that combination. Saving Rust changes in [the mobile UI](src/ui) or shared client and terminal crates rebuilds the WASM module and reloads the page. Reloading returns to the selected starting screen and size. Restart the command after changing dependencies or build settings.
 
-Use the left mouse button like a finger. In Sessions, pull down from the top of the list and release to refresh. Drag back up before releasing to cancel. Drag down in the terminal to read earlier output, drag up to return, or release while moving to fling. A tap stops a fling. The mouse wheel also works.
+Use the left mouse button like a finger. In Sessions, pull down from the top of the list and release to refresh. Drag back up before releasing to cancel. In settings, session actions, TODO and the file list, drag right from the left edge to go back one level. The terminal and zoomable images keep their own pan gestures. Drag down in the terminal to read earlier output, drag up to return, or release while moving to fling. A tap stops a fling. The mouse wheel also works.
 
 Tap a terminal or text field to bring up the simulated system keyboard. Click the keys or type on your computer. The footer's **Auto keyboard** menu lets you switch to a compact or tall keyboard while editing, or select **Hardware only** to hide it. Outpost's terminal keyboard remains available separately. The preview reports the space covered by the system keyboard through GPUI's keyboard inset so the shared layout responds to changes in height and orientation.
 
-With the preview running and Playwright Chromium installed, use `node --test scripts/mobile-preview.test.mjs` to check mouse drags, keyboard input, dismissal and draft visibility after rotation.
+With the preview running and Playwright Chromium installed, use `node --test scripts/mobile-preview.test.mjs` to check gestures, keyboard input and bilingual draft layout across phone sizes and orientations. Set `OUTPOST_TEST_SCREENSHOTS=target/mobile-checks` to save the five draft screenshots.
 
-For the live smoke test, build the local test binaries with `cargo build --locked -p outpost-server -p outpost-machine --bins`. Run `node --import tsx tests/browser/server.ts` and `npm run dev:mobile -- --server http://127.0.0.1:4179 --no-open` in separate terminals. Then run `MOBILE_LIVE_TEST=1 node --test scripts/mobile-preview.test.mjs`. This creates a real session using the disposable server's fixture coding tool. Check native fonts, keyboard behavior, microphone, OS pickers and app lifecycle on a device.
+For the live smoke test, build the local test binaries with `cargo build --locked -p outpost-server -p outpost-machine --bins`. Run `node --import tsx tests/browser/server.ts` and `npm run dev:mobile -- --server http://127.0.0.1:4179 --no-open` in separate terminals. Then run `MOBILE_LIVE_TEST=1 node --test scripts/mobile-preview.test.mjs`. This creates a session with a fixture coding tool on the disposable server. It tests a healthy wake, an unresponsive connection, clearing a draft during reconnect and restarting a stopped session. Check native fonts, keyboard behavior, microphone, OS pickers and app lifecycle on a device.
 
 The preview is a development tool only. Its [launcher](../scripts/mobile-preview.mjs) builds the `phone` binary for WebAssembly with the `web-preview` feature, using the same GPUI revision and Cargo.lock as the native clients. Native builds and the public web client do not include the preview.
 

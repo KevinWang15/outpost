@@ -242,12 +242,15 @@ impl Phone {
         width: Pixels,
         height: Pixels,
         typing: bool,
+        bottom: Pixels,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let account = self.account.as_ref().expect("account for list");
         let query = self.filter.read(cx).value().trim().to_lowercase();
         let (empty, list) = self.session_list(&query, false, cx);
         let compact = height < px(400.);
+        // Keep the field under the finger when a long press opens the keyboard.
+        let collapse_header = typing && compact;
         // Use the extra width on a rotated phone for navigation, so the
         // catalogue can use the full height even with the keyboard open.
         let split = width >= px(600.) && width > height;
@@ -255,14 +258,14 @@ impl Phone {
             .flex()
             .flex_col()
             .flex_shrink_0()
-            .when(!typing, |d| d.child(self.sessions_header(cx)))
+            .when(!collapse_header, |d| d.child(self.sessions_header(cx)))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .mx(px(18.))
                     .flex_shrink_0()
-                    .when(typing, |d| d.my(px(8.)))
+                    .when(collapse_header, |d| d.my(px(8.)))
                     .child(
                         div()
                             .min_w_0()
@@ -337,18 +340,23 @@ impl Phone {
                     .border_r_1()
                     .border_color(rgb(BORDER))
                     .child(div().flex_1())
-                    .when(!typing, |s| s.child(self.account_bar(account, cx))),
+                    .when(!typing, |s| s.child(self.account_bar(account, bottom, cx))),
             )
-            .child(results)
+            .child(results.pb(bottom))
         } else {
             root.flex_col()
                 .child(navigation)
                 .child(results)
-                .when(!typing, |s| s.child(self.account_bar(account, cx)))
+                .when(!typing, |s| s.child(self.account_bar(account, bottom, cx)))
         }
     }
 
-    fn account_bar(&self, account: &Account, cx: &mut Context<Self>) -> impl IntoElement {
+    fn account_bar(
+        &self,
+        account: &Account,
+        bottom: Pixels,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         div()
             .id("accounts")
             .aria_label("Accounts and settings")
@@ -363,7 +371,9 @@ impl Phone {
             .border_color(rgb(BORDER))
             .px(px(18.))
             .gap(px(12.))
-            .h(px(74.))
+            .min_h(px(74.))
+            .pt(px(14.))
+            .pb(bottom.max(px(14.)))
             .flex_shrink_0()
             .bg(rgb(PANEL))
             .active(|s| s.bg(rgb(SURFACE)))

@@ -37,6 +37,22 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
             }
             frame
         };
+        let insets = |test: &mut HeadlessAppContext, top: f32, bottom: f32, keyboard| {
+            test.update_window(window.into(), |root, _, cx| {
+                root.downcast::<Phone>().unwrap().update(cx, |s, cx| {
+                    s.surface_insets = Some((
+                        Edges {
+                            top: px(top),
+                            bottom: px(bottom),
+                            ..Default::default()
+                        },
+                        keyboard,
+                    ));
+                    cx.notify();
+                });
+            })
+            .unwrap();
+        };
         let touch = |test: &mut HeadlessAppContext, phase, x, y| {
             test.update_window(window.into(), |_, w, cx| {
                 w.dispatch_event(
@@ -171,6 +187,52 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
         .unwrap();
         let full = draw(test, "sessions");
         if width == 390. {
+            // The account bar fills the home-indicator inset. Its controls
+            // stay above it, and a software keyboard reserves its own space.
+            insets(test, 62., 34., false);
+            let safe = draw(test, "sessions-safe-area");
+            let scale = safe.width() as f32 / width;
+            let footer = safe.get_pixel(4, ((height - 55.) * scale) as u32);
+            assert_eq!(safe.get_pixel(4, safe.height() - 1), footer);
+            assert_ne!(safe.get_pixel(4, ((height - 102.) * scale) as u32), footer);
+            // The focused search field should still surround the touch point.
+            let filter = test
+                .update_window(window.into(), |root, _, cx| {
+                    root.downcast::<Phone>().unwrap().read(cx).filter.clone()
+                })
+                .unwrap();
+            test.update(|cx| filter.update(cx, |f, cx| f.set_value("yes", cx)));
+            draw(test, "sessions-search");
+            touch(test, TouchPhase::Started, 75., 160.);
+            test.advance_clock(Duration::from_millis(700));
+            touch(test, TouchPhase::Ended, 75., 160.);
+            insets(test, 62., 300., true);
+            let search = draw(test, "sessions-keyboard");
+            let field_y = (160. * scale) as u32;
+            let field_edge = (18. * scale) as u32;
+            assert!(search.get_pixel(field_edge, field_y)[0] > 110);
+            assert_eq!(
+                search.get_pixel(4, search.height() - 1),
+                safe.get_pixel(4, 1)
+            );
+            // Drag the first handle down past the filters and one letter right.
+            touch(test, TouchPhase::Started, 63., 144.);
+            touch(test, TouchPhase::Moved, 71., 240.);
+            draw(test, "sessions-loupe");
+            touch(test, TouchPhase::Ended, 71., 240.);
+            test.update(|cx| {
+                assert_eq!(filter.read(cx).selected_range(), 1..3);
+                filter.update(cx, |f, cx| f.clear(cx));
+            });
+            test.update_window(window.into(), |root, w, cx| {
+                root.downcast::<Phone>().unwrap().update(cx, |s, cx| {
+                    s.dismiss_keyboard(w, cx);
+                    s.surface_insets = None;
+                    cx.notify();
+                });
+            })
+            .unwrap();
+            draw(test, "sessions-restored");
             // A refresh can reorder the catalogue while Compose is revealed.
             // The action must follow the original row and a swipe must not attach.
             swipe(test, 300., 154., 235.);
@@ -264,19 +326,7 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
             // Android can resize the surface for the keyboard, or cover just
             // the navigation bar. Only the former should replace Submit.
             let submit_visible = |test: &mut HeadlessAppContext, bottom: f32, visible, name| {
-                test.update_window(window.into(), |root, _, cx| {
-                    root.downcast::<Phone>().unwrap().update(cx, |s, cx| {
-                        s.surface_insets = Some((
-                            Edges {
-                                bottom: px(bottom),
-                                ..Default::default()
-                            },
-                            visible,
-                        ));
-                        cx.notify();
-                    });
-                })
-                .unwrap();
+                insets(test, 0., bottom, visible);
                 let frame = draw(test, name);
                 let scale = frame.width() as f32 / width;
                 frame.get_pixel(

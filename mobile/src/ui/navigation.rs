@@ -43,7 +43,12 @@ impl Phone {
         }
     }
 
-    pub(super) fn navigation(&self, content: Div, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn navigation(
+        &self,
+        content: Div,
+        bottom: Pixels,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         // Separate stacks keep an outgoing page's spring from moving its parent.
         let (id, enabled) = match self.page {
             Page::Accounts => ("accounts", true),
@@ -76,9 +81,9 @@ impl Phone {
                 }
                 let mut layer = phone.update(cx, |s, cx| {
                     let page = if parent == Page::Files {
-                        s.file_content(None, cx)
+                        s.file_content(None, cx).pb(bottom)
                     } else {
-                        s.page_view(parent, bounds.size, false, w, cx)
+                        s.page_view(parent, bounds.size, bottom, false, w, cx)
                     };
                     page.child(div().absolute().inset_0().bg(rgba(0x00000033)))
                         .into_any_element()

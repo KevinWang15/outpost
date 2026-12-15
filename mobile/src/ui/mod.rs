@@ -86,6 +86,7 @@ pub fn init(cx: &mut App) {
     theme.input_bg = rgb(SURFACE).into();
     theme.input_border = rgb(STROKE).into();
     theme.ring = rgb(MUTED).into();
+    theme.selection = rgba(0xffffff50).into();
     theme.placeholder = rgb(0x929292).into();
     Theme::set_global(theme, cx);
 }
@@ -422,7 +423,7 @@ impl Render for Phone {
             let insets = w.insets();
             (insets.effective(), insets.ime.bottom > px(0.))
         });
-        let height = w.viewport_size().height - edges.top - edges.bottom;
+        let height = w.viewport_size().height - edges.top;
         let root = div()
             .track_focus(&self.focus)
             .when_some(cx.theme().font_family.clone(), |d, family| {
@@ -435,7 +436,6 @@ impl Render for Phone {
             .pt(edges.top)
             .pl(edges.left)
             .pr(edges.right)
-            .pb(edges.bottom)
             .text_color(rgb(TEXT))
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
                 if s.shortcut(&e.keystroke, w, cx) {
@@ -454,9 +454,9 @@ impl Render for Phone {
                 }
             }));
         let size = size(w.viewport_size().width - edges.left - edges.right, height);
-        let content = self.page_view(self.page, size, keyboard_visible, w, cx);
+        let content = self.page_view(self.page, size, edges.bottom, keyboard_visible, w, cx);
         root.relative()
-            .child(self.navigation(content, cx))
+            .child(self.navigation(content, edges.bottom, cx))
             .when(matches!(self.page, Page::Terminal | Page::Preview), |d| {
                 d.children(self.alert_banner(edges.top, edges.left, edges.right, w, cx))
             })
@@ -468,18 +468,28 @@ impl Phone {
         &self,
         page: Page,
         size: Size<Pixels>,
+        bottom: Pixels,
         keyboard_visible: bool,
         w: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let Size { width, height } = size;
+        let width = size.width;
+        let height = size.height - bottom;
         let root = div().size_full().flex().flex_col().bg(rgb(BLACK));
+        // Let the account bar paint all the way to the home indicator. Keyboard
+        // occlusion and other pages still reserve the full bottom inset.
+        let bar_inset = if page == Page::Sessions && !keyboard_visible {
+            bottom
+        } else {
+            px(0.)
+        };
+        let root = root.pb(bottom - bar_inset);
         match page {
             Page::Welcome => root.child(self.welcome(height, cx)),
             Page::Sessions => {
                 let searching =
                     keyboard_visible && self.filter.read(cx).focus_handle(cx).is_focused(w);
-                root.child(self.sessions(width, height, searching, cx))
+                root.child(self.sessions(width, height, searching, bar_inset, cx))
             }
             Page::Alerts { .. } => root.child(self.alert_settings(cx)),
             Page::Accounts => root.child(self.accounts_view(cx)),

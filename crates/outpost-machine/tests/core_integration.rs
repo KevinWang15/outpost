@@ -54,7 +54,7 @@ fn insert_dummy_session(state: &StateDir, root_dir: &str) -> String {
 }
 
 #[tokio::test]
-async fn pty_serve_checkpoint_restore_osc7501_files_and_orphan_exit() {
+async fn pty_serve_restores_images_and_handles_files_activity_and_orphan_exit() {
     let tmp = tempfile::tempdir().unwrap();
     let state = StateDir::from_path(tmp.path().join(".outpost"));
     state.ensure_private().unwrap();
@@ -63,6 +63,17 @@ async fn pty_serve_checkpoint_restore_osc7501_files_and_orphan_exit() {
 
     let mut env: BTreeMap<String, String> = std::env::vars().collect();
     env.insert("TERM".into(), "xterm-256color".into());
+    // Exercise the actual PTY. The Windows inbox host can swallow the entire
+    // Kitty transfer while still passing the Codex attachment label through.
+    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNg6PgPAAITAYhlp1sPAAAAAElFTkSuQmCC";
+    let (first, last) = PNG.split_at(48);
+    env.insert(
+        "OUTPOST_TEST_PREVIEW".into(),
+        format!(
+            "\x1b[3;5H\x1b_Ga=T,t=d,f=100,c=6,r=3,q=2,i=49408,m=1,C=1;{first}\x1b\\\
+             \x1b_Gm=0,q=2;{last}\x1b\\\x1b[6;1H[Image #1]\r\n"
+        ),
+    );
 
     // Script:
     // 1. Prints greeting + OSC 7501 working + done
@@ -72,6 +83,7 @@ async fn pty_serve_checkpoint_restore_osc7501_files_and_orphan_exit() {
     let command: Vec<String> = {
         let script = concat!(
             "printf 'HELLO-OUTPOST\\r\\n'; ",
+            "printf '%s' \"$OUTPOST_TEST_PREVIEW\"; ",
             "printf '\\033]7501;state=working:app=claude\\007'; ",
             "printf '\\033]7501;state=done:app=claude\\007'; ",
             "IFS= read -r line; ",
@@ -86,6 +98,7 @@ async fn pty_serve_checkpoint_restore_osc7501_files_and_orphan_exit() {
     let command: Vec<String> = {
         let script = concat!(
             "[Console]::Write(\"HELLO-OUTPOST`r`n\"); ",
+            "[Console]::Write($env:OUTPOST_TEST_PREVIEW); ",
             "$e=[char]27; $b=[char]7; ",
             "[Console]::Write(\"${e}]7501;state=working:app=claude${b}\"); ",
             "[Console]::Write(\"${e}]7501;state=done:app=claude${b}\"); ",
@@ -209,7 +222,9 @@ async fn pty_serve_checkpoint_restore_osc7501_files_and_orphan_exit() {
     let mut restored = Term::new(cfg.clone(), &Dim(80, 24), VoidListener);
     let mut parser = outpost_vt::alacritty_terminal::vte::ansi::Processor::new();
     let seen_images = restore_checkpoint(&checkpoints, &mut restored, &mut parser, cfg, VoidListener).unwrap();
-    assert!(!seen_images);
+    assert!(seen_images, "the PTY must preserve the PNG preview");
+    let tile = outpost_vt::inline_image::image_tile_at(&restored, Line(2), 4).unwrap();
+    assert_eq!((tile.left, tile.row, tile.cols, tile.rows), (4, 0, 6, 3));
     let row0: String = (0..13)
         .map(|c| restored.grid()[Line(0)][Column(c)].c)
         .collect();
@@ -263,29 +278,26 @@ async fn pty_serve_checkpoint_restore_osc7501_files_and_orphan_exit() {
         }
     }
     let fid = committed_file_id.unwrap();
-    v1.send(Frame::control(Bytes::from(
-        serde_json::to_vec(&json!({
-            "type": "file-read",
-            "id": "fr1",
-            "file": fid,
-            "offset": 0,
-        }))
-        .unwrap(),
-    )))
-    .await
-    .unwrap();
-    loop {
-        let frame = tokio::time::timeout(Duration::from_secs(3), v1.next())
+    for (request, expected) in [
+        (json!({"type": "file-read", "id": "fr1", "file": fid, "offset": 0}), STANDARD.encode(content)),
+        (json!({"type": "image-read", "id": "ir1", "image": tile.id, "offset": 0}), PNG.to_owned()),
+    ] {
+        v1.send(Frame::control(Bytes::from(serde_json::to_vec(&request).unwrap())))
             .await
-            .unwrap()
-            .unwrap()
             .unwrap();
-        if frame.kind == FrameKind::Control {
+        loop {
+            let frame = tokio::time::timeout(Duration::from_secs(3), v1.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            if frame.kind != FrameKind::Control {
+                continue;
+            }
             let msg: Value = serde_json::from_slice(&frame.payload).unwrap();
-            if msg["type"] == "result" && msg["id"] == "fr1" {
+            if msg["type"] == "result" && msg["id"] == request["id"] {
                 assert_eq!(msg["ok"], true);
-                let decoded = STANDARD.decode(msg["chunk"].as_str().unwrap()).unwrap();
-                assert_eq!(decoded, content);
+                assert_eq!(msg["chunk"], expected);
                 break;
             }
         }

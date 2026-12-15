@@ -10,6 +10,8 @@ pub mod inline_image;
 pub mod kitty_image;
 pub mod osc7501;
 pub mod osc7770;
+#[cfg(feature = "pty")]
+pub mod pty;
 pub mod sequences;
 
 pub use checkpoint::{capture_checkpoint, restore_checkpoint, CheckpointApplier, CheckpointError};

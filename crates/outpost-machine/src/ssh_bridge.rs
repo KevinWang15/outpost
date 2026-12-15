@@ -24,7 +24,7 @@ use outpost_vt::osc7501::{
     Osc7501Segment, ProgramStatusReport, ProgramStatusState,
 };
 use outpost_vt::sequences::Sequences;
-use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+use portable_pty::CommandBuilder;
 use std::collections::{BTreeMap, HashSet};
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
@@ -500,9 +500,7 @@ pub async fn run_ssh_wrap(
     }
 
     let (cols, rows) = current_tty_size();
-    let pty_system = native_pty_system();
-    let pair = pty_system
-        .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
+    let pair = outpost_vt::pty::open(cols, rows)
         .map_err(|e| MachineError::internal(format!("Could not open SSH wrapper PTY: {e}")))?;
 
     let mut cmd = CommandBuilder::new(&executable);
@@ -661,7 +659,7 @@ pub async fn run_ssh_wrap(
             }
             #[cfg(unix)]
             WrapEvent::Resize(c, r) => {
-                let _ = _pty_master.resize(PtySize {
+                let _ = _pty_master.resize(portable_pty::PtySize {
                     rows: r,
                     cols: c,
                     pixel_width: 0,

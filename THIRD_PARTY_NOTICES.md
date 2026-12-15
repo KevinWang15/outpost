@@ -28,7 +28,9 @@ application (`outpost-desktop` / `outpost-all-in-one`) are written in Rust:
 - **HTTP / WebSocket / Async**: Tokio, Axum, Tower, Hyper, Rustls, Reqwest, and
   Tokio-Tungstenite (MIT / Apache-2.0).
 - **Terminal VT & PTY**: Alacritty's `alacritty_terminal` (Apache-2.0) and
-  `portable-pty` (MIT).
+  `portable-pty` (MIT). Windows terminals include Microsoft's ConPTY and
+  OpenConsole via `conpty-bin-vendored` (MIT). The Microsoft license is
+  installed alongside the console host.
 - **Desktop GUI**: KevinWang15's GPUI fork (Apache-2.0), `wry` (Apache-2.0 / MIT),
   and on Windows the Microsoft WebView2 SDK loader (BSD-3-Clause,
   `desktop/packaging/licenses/webview2.txt`).

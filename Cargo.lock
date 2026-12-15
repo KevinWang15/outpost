@@ -1318,6 +1318,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "conpty-bin-vendored"
+version = "1.25.2609300030"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "daa0dd037769bb46a68d776940d3d867baad4d04c32ffba4c83dfe89716b153c"
+
+[[package]]
 name = "console_error_panic_hook"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5851,11 +5857,16 @@ name = "outpost-vt"
 version = "1.1.1"
 dependencies = [
  "alacritty_terminal",
+ "anyhow",
  "base64 0.22.1",
  "bytes",
+ "conpty-bin-vendored",
+ "directories",
  "outpost-protocol",
+ "portable-pty",
  "serde",
  "serde_json",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

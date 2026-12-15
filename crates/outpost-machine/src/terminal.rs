@@ -35,7 +35,7 @@ use outpost_protocol::terminal::{
 };
 use outpost_protocol::validate::{is_hex_lower, is_key_id};
 use outpost_vt::headless::{scrollback_to_lines, HeadlessTerm, DEFAULT_HISTORY};
-use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
+use portable_pty::{CommandBuilder, MasterPty, PtySize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -324,15 +324,7 @@ pub async fn serve_terminal_with_config(
         configure_clipboard_env(&mut agent_env, cb.x11_env());
     }
 
-    // Spawn the child process inside a native PTY (setsid + TIOCSCTTY on Unix, ConPTY on Windows).
-    let pty_system = native_pty_system();
-    let pair = pty_system
-        .openpty(PtySize {
-            rows: config.rows,
-            cols: config.cols,
-            pixel_width: 0,
-            pixel_height: 0,
-        })
+    let pair = outpost_vt::pty::open(config.cols, config.rows)
         .map_err(|e| MachineError::internal(format!("Could not open PTY: {e}")))?;
 
     let mut cmd = CommandBuilder::new(&config.command[0]);

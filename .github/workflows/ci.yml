@@ -117,6 +117,9 @@ jobs:
         env:
           OUTPOST_TEST_SYSTEM_CLIPBOARD: '1'
         run: cargo test -p outpost-machine --locked --test core_integration clipboard -- --nocapture
+      - name: Verify inline image transport and restore through Windows ConPTY
+        if: runner.os == 'Windows'
+        run: cargo test -p outpost-machine --locked --test core_integration pty_serve -- --nocapture
       - name: Run cross-process AppKit clipboard round-trip test
         if: runner.os == 'macOS'
         run: cargo test -p outpost-machine --locked --test macos_clipboard

@@ -41,14 +41,14 @@ outpost-client.workspace = true
 outpost-native-ui.workspace = true
 outpost-terminal-view = { workspace = true, features = ["paint"] }
 outpost-protocol.workspace = true
-outpost-vt.workspace = true
+outpost-vt = { workspace = true, features = ["pty"] }
 bytes = { workspace = true }
 gpui = { workspace = true, features = ["components", "lucide"] }
 gpui_platform = { workspace = true, features = ["font-kit", "wayland", "x11"] }
 alacritty_terminal = { workspace = true }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "tiff", "bmp"] }
-portable-pty = "0.9"
+portable-pty.workspace = true
 anyhow = "1"
 async-channel.workspace = true
 base64 = "0.22"

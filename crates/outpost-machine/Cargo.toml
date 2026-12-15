@@ -23,7 +23,7 @@ getrandom.workspace = true
 image.workspace = true
 jiff.workspace = true
 outpost-protocol.workspace = true
-outpost-vt.workspace = true
+outpost-vt = { workspace = true, features = ["pty"] }
 portable-pty.workspace = true
 rayon.workspace = true
 regex.workspace = true

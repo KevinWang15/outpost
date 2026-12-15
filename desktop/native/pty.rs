@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use portable_pty::{ChildKiller, MasterPty, PtySize, native_pty_system};
+use portable_pty::{ChildKiller, MasterPty, PtySize};
 use std::{
     io::{Read, Write},
     path::Path,
@@ -26,12 +26,7 @@ impl Local {
         cols: u16,
         rows: u16,
     ) -> Result<(Self, async_channel::Receiver<Output>)> {
-        let pair = native_pty_system().openpty(PtySize {
-            rows,
-            cols,
-            pixel_width: 0,
-            pixel_height: 0,
-        })?;
+        let pair = outpost_vt::pty::open(cols, rows)?;
         let command = crate::ssh_bridge::build_local_command(shell, args, dir);
         let mut reader = pair.master.try_clone_reader()?;
         let mut writer = pair.master.take_writer()?;

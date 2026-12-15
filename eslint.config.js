@@ -32,7 +32,7 @@ export default defineConfig([
     languageOptions: { globals: globals.node },
   },
   {
-    files: ['scripts/promo-video/stage/**/*.js'],
+    files: ['scripts/promo-video/stage/**/*.js', 'mobile/web/site/*.js'],
     languageOptions: { globals: globals.browser },
   },
   {

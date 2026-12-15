@@ -8,6 +8,8 @@ pub use composer::{Composer, Draft};
 mod connection;
 mod controls;
 mod create;
+#[cfg(any(feature = "ui-tests", target_family = "wasm"))]
+mod demo;
 mod dictation;
 pub use dictation::{SpeechCommand, SpeechEvent};
 mod direct;
@@ -181,7 +183,7 @@ pub struct Phone {
     dictation: dictation::Dictation,
     drafts: HashMap<String, (String, bool)>,
     wheel: scroll::Wheel,
-    interrupted_scroll: Option<(Point<Pixels>, std::time::Instant)>,
+    interrupted_scroll: Option<(Point<Pixels>, web_time::Instant)>,
     tool: Tool,
     keyboard: keyboard::Keyboard,
     ime: direct::TerminalInput,
@@ -489,20 +491,28 @@ impl Render for Phone {
             Page::Todo => root.child(self.notes_view(cx)),
             Page::Confirm(action) => root.child(self.confirmation(action, cx)),
             Page::Preview | Page::Terminal => {
-                let action = self
-                    .live
-                    .as_ref()
-                    .map(|l| l.status)
-                    .filter(|s| matches!(s, Status::Stopped | Status::UpdateRequired));
-                let message = self
-                    .notice
-                    .clone()
-                    .or_else(|| self.live.as_ref()?.message.clone());
+                let status = match &self.live {
+                    Some(live) => live.status.clone(),
+                    None if self.page == Page::Preview => Status::Online,
+                    None if self.job.is_some() => Status::Connecting,
+                    None => Status::Closed(self.notice.clone().unwrap_or_default()),
+                };
+                let message = if self.live.is_none() && matches!(status, Status::Closed(_)) {
+                    None // The failed launch is already explained in the recovery card.
+                } else {
+                    self.notice
+                        .clone()
+                        .or_else(|| self.live.as_ref()?.message.clone())
+                };
                 root.relative()
                     .bg(rgb(PANEL))
                     .when(self.tool == Tool::Find, |s| s.child(self.search_bar(cx)))
                     .when(self.tool != Tool::Find && !compact, |s| {
-                        s.child(self.header(w.viewport_size().width - edges.left - edges.right, cx))
+                        s.child(self.header(
+                            w.viewport_size().width - edges.left - edges.right,
+                            &status,
+                            cx,
+                        ))
                     })
                     .when_some(self.waiting.clone(), |d, label| {
                         d.child(
@@ -553,19 +563,16 @@ impl Render for Phone {
                         )
                     })
                     .when_some(message, |s, msg| s.child(self.banner(msg, cx)))
-                    .when(self.screen.ready || action.is_none(), |s| {
-                        s.child(self.terminal(tight, cx))
-                    })
-                    .when_some(action, |s, status| {
-                        s.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .when(!self.screen.ready, |s| s.flex_1())
-                                .child(self.connection_action(status, cx)),
-                        )
-                    })
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .child(self.terminal(tight, cx))
+                            .children(self.connection_overlay(status, height < px(390.), cx)),
+                    )
                     .child(div().h(px(1.)).flex_shrink_0().bg(rgb(BORDER)).when(
                         self.page == Page::Preview && self.frame < self.example.frames().len(),
                         |s| {

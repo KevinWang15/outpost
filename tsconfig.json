@@ -17,5 +17,5 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["frontend", "shared"]
+  "include": ["frontend", "shared", "mobile/web/site/browser.tsx"]
 }

@@ -40,12 +40,11 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
-use tokio::{
-    sync::{mpsc, oneshot},
-    task::AbortHandle,
-};
+use web_time::{SystemTime, UNIX_EPOCH};
+use tokio::sync::{mpsc, oneshot};
+use crate::runtime::{self, AbortHandle};
 
 /// What a command still has to do once the pane has taken it.
 type Work = BoxFuture<Result<(), ServiceError>>;
@@ -366,7 +365,7 @@ impl Panes {
                     self.outbox.emit("opened", opened);
                     pane.set_scrollback(scrollback);
                     pane.open();
-                    tokio::spawn(pane.run(received));
+                    runtime::spawn(pane.run(received));
                     return Ok(());
                 }
             }
@@ -537,7 +536,7 @@ impl Pane {
             let wake = self.socket.next_deadline();
             let input = tokio::select! {
                 input = inbox.recv() => input,
-                () = tokio::time::sleep_until(wake.unwrap_or_else(socket::far_future)), if wake.is_some() => {
+                () = runtime::sleep_until(wake.unwrap_or_else(socket::far_future)), if wake.is_some() => {
                     self.timers();
                     continue;
                 }
@@ -722,10 +721,10 @@ impl Pane {
         self.socket.image = Some((serial, abort.clone()));
         let link = self.link();
         Box::pin(async move {
-            let timeout = tokio::spawn({
+            let timeout = runtime::spawn_abortable({
                 let abort = abort.clone();
                 async move {
-                    tokio::time::sleep(Duration::from_secs(150)).await;
+                    runtime::sleep(Duration::from_secs(150)).await;
                     abort.abort("Image upload timed out. Try attaching it again.");
                 }
             });
@@ -764,7 +763,7 @@ impl Pane {
         let Some(ack) = ack else { return };
         let answer = self.request(json!({ "type": "acknowledge", "completionId": ack.completion }), None);
         let (inbox, connection) = (self.inbox.clone(), self.connection);
-        tokio::spawn(async move {
+        runtime::spawn(async move {
             let result = answer.await.and_then(|reply| reply.check("")).map(drop).map_err(|e| e.message);
             let _ = inbox.send(Input::Acknowledged(connection, ack, result));
         });
@@ -890,11 +889,11 @@ impl Pane {
         self.emit("connection", json!({ "state": ConnectionState::Connecting }));
         let launch = self.host.launch(self.launch.session.clone());
         let inbox = self.inbox.clone();
-        let task = tokio::spawn(async move {
+        let task = runtime::spawn_abortable(async move {
             let launched = launch.await;
             let _ = inbox.send(Input::Launched(serial, start, launched));
         });
-        self.reconnecting = Some((serial, task.abort_handle()));
+        self.reconnecting = Some((serial, task));
     }
 
     fn launched(&mut self, serial: u64, start: StartPolicy, launched: Result<DesktopLaunch, ServiceError>) {

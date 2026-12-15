@@ -16,7 +16,7 @@ use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{
     CharsetIndex, Color, CursorShape, CursorStyle, KeyboardModes, NamedColor, Processor,
-    StandardCharset,
+    StandardCharset, Timeout,
 };
 use outpost_protocol::osc::INLINE_IMAGE_TILE_PREFIX;
 use outpost_protocol::terminal::{
@@ -857,7 +857,7 @@ impl CheckpointApplier {
         &mut self,
         part: &Checkpoint,
         term: &mut Term<E>,
-        parser: &mut Processor,
+        parser: &mut Processor<impl Timeout>,
         config: Config,
         make_listener: impl FnOnce() -> E,
     ) -> Result<bool, CheckpointError> {
@@ -918,7 +918,7 @@ impl CheckpointApplier {
 pub fn restore_checkpoint<E: EventListener>(
     parts: &[Checkpoint],
     term: &mut Term<E>,
-    parser: &mut Processor,
+    parser: &mut Processor<impl Timeout>,
     config: Config,
     listener: E,
 ) -> Result<bool, CheckpointError> {

@@ -25,11 +25,15 @@ impl Example {
             Self::Compact => "cargo test --color never",
             Self::Desktop => "cargo test -p outpost-mobile --lib",
         };
-        let history =
-            "\x1b[90m$ pwd\r\n~/workspace\r\n$ rustc --version\r\nrustc 1.99.1\x1b[0m\r\n";
+        // Leave scrollback to explore even when a tall phone expands the grid.
+        let mut history = String::from("\x1b[90m$ sha256sum -c SHA256SUMS\r\n");
+        for part in 1..=96 {
+            history.push_str(&format!("release.part{part:03}: OK\r\n"));
+        }
+        history.push_str("$ pwd\r\n~/workspace\r\n$ rustc --version\r\nrustc 1.99.1\x1b[0m\r\n");
         let blank = "\r\n".repeat(usize::from(ROWS - 1));
         let mut data = format!(
-            "{history}{blank}\x1b[H\x1b[1;97moutpost\x1b[0m  \x1b[90m~/workspace\x1b[0m\r\n\x1b[37m❯\x1b[0m {command}\r\n\r\n"
+            "{history}{blank}\x1b[H\x1b[1;97moutpost\x1b[0m  \x1b[90m~/workspace\x1b[0m\r\n{PROMPT}{command}\r\n\r\n"
         );
         if self == Self::Desktop {
             data.push_str(
@@ -69,7 +73,7 @@ impl Example {
 
 const BORDER: &str = "\x1b[90m╭────────────────────────────────────╮\r\n│\x1b[0m 你好，世界    🦀    cafe\u{301}\x1b[13;38H\x1b[90m│\r\n╰────────────────────────────────────╯\x1b[0m\r\n\r\n";
 const IMAGE: &str = "\x1b]7502;0123456789abcdef0123456789abcdef;8;4;fixed\x07\x1b[17;11H\x1b[1mOutpost\x1b[0m\x1b[18;11H\x1b[90mInline image\x1b[0m\x1b[21;1H";
-const PROMPT: &str = "\x1b[37m❯\x1b[0m ";
+pub(crate) const PROMPT: &str = "\x1b[37m›\x1b[0m ";
 
 const COMPACT: &[&str] = &[
     "\x1b[1;37m   Compiling\x1b[0m outpost-terminal-view\r\n",

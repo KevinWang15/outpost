@@ -89,6 +89,14 @@ fn android_main(app: android_activity::AndroidApp) {
                 document: Some(document),
             };
             cx.open_window(WindowOptions::default(), |w, cx| {
+                w.set_haptic_handler(|feedback| {
+                    use gpui::HapticFeedback;
+                    activity_action(match feedback {
+                        HapticFeedback::Selection => ::jni::jni_str!("selectionFeedback"),
+                        HapticFeedback::Impact => ::jni::jni_str!("impactFeedback"),
+                        HapticFeedback::LongPress => ::jni::jni_str!("holdFeedback"),
+                    });
+                });
                 cx.new(|cx| {
                     Phone::start(rx, platform, w, cx)
                         .with_composer(composer::init(), cx)

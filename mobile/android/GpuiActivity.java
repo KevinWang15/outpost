@@ -8,6 +8,7 @@ import android.media.MediaPlayer;
 import android.net.Uri;
 import java.io.IOException;
 import android.os.Bundle;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.inputmethod.InputMethodManager;
@@ -23,6 +24,14 @@ public final class GpuiActivity extends GpuiInputActivity {
     private final Composer composer = new Composer(this);
     private final Documents documents = new Documents(this);
     private final Dictation dictation = new Dictation(this);
+
+    private void feedback(int effect) {
+        runOnUiThread(() -> getWindow().getDecorView().performHapticFeedback(effect));
+    }
+
+    public void selectionFeedback() { feedback(HapticFeedbackConstants.CLOCK_TICK); }
+    public void impactFeedback() { feedback(HapticFeedbackConstants.VIRTUAL_KEY); }
+    public void holdFeedback() { feedback(HapticFeedbackConstants.LONG_PRESS); }
 
     public void dictate(long id, String command, String language) {
         runOnUiThread(() -> dictation.command(id, command, language));

@@ -1,16 +1,17 @@
 //! Requests to an Outpost server, marked as Outpost's own, with the app login's
 //! bearer token for authenticated Desktop API calls. They never follow
 //! redirects or keep cookies, and give up after 30 seconds unless they allow longer.
-use super::{
-    auth::{self, server_origin},
-    types::SessionRef,
-};
+use super::{auth, types::SessionRef};
 use crate::{ServiceError, error::Result};
+use futures_util::StreamExt;
 use reqwest::{Method, StatusCode};
+#[cfg(not(target_family = "wasm"))]
+use crate::auth::server_origin;
 use serde_json::{Value, json};
 use std::{fmt::Write, time::Duration};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+#[cfg(not(target_family = "wasm"))]
 const SERVER_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 /// The most a response may hold.
 const RESPONSE_LIMIT: usize = 4 * 1024 * 1024;
@@ -35,6 +36,7 @@ const ERROR_FIELDS: &[&str] = &[
 ];
 
 /// HTTPS and WSS share one provider even when the app enables several.
+#[cfg(not(target_family = "wasm"))]
 pub fn install_tls() {
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
@@ -42,6 +44,7 @@ pub fn install_tls() {
 
 /// The client every request uses: no redirects, no cookies and no proxy, as the
 /// terminal connections.
+#[cfg(not(target_family = "wasm"))]
 pub fn client() -> Result<reqwest::Client> {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -87,6 +90,16 @@ impl Credential {
     }
 }
 
+#[cfg(target_family = "wasm")]
+pub use crate::browser::{client, resolve_server_address};
+#[cfg(target_family = "wasm")]
+pub(crate) use crate::browser::endpoint;
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn endpoint(origin: &str, path: &str) -> Result<String> {
+    Ok(format!("{origin}{path}"))
+}
+
 pub async fn exchange(
     client: &reqwest::Client,
     origin: &str,
@@ -111,6 +124,7 @@ pub fn launch_call(session: &SessionRef) -> Call {
 }
 
 /// Resolve a typed server address before asking for trust or starting sign-in.
+#[cfg(not(target_family = "wasm"))]
 pub async fn resolve_server_address(client: &reqwest::Client, address: &str) -> Result<String> {
     let address = address.trim();
     if address.is_empty() || address.starts_with('/') || address.contains("://") {
@@ -135,6 +149,7 @@ pub async fn resolve_server_address(client: &reqwest::Client, address: &str) -> 
 }
 
 /// Discover Outpost in local mode without sending credentials or starting sign-in.
+#[cfg(not(target_family = "wasm"))]
 pub async fn local_server_running(client: &reqwest::Client, origin: &str) -> bool {
     let call = Call {
         method: Method::GET,
@@ -156,6 +171,11 @@ pub struct Call {
 }
 
 impl Call {
+    #[cfg(target_family = "wasm")]
+    pub fn get_path(&self) -> Option<&str> {
+        (self.method == Method::GET).then_some(&self.path)
+    }
+
     pub fn new(method: Method, path: impl Into<String>) -> Self {
         Self { method, path: format!("/api/desktop{}", path.into()), body: None, timeout: DEFAULT_TIMEOUT }
     }
@@ -216,13 +236,13 @@ pub(crate) async fn send_with(
 ) -> Result<Option<Value>> {
     let exchange = async {
         let mut request = client
-            .request(call.method.clone(), format!("{origin}{}", call.path))
+            .request(call.method.clone(), endpoint(origin, &call.path)?)
             .header("x-outpost-request", "1")
             .headers(headers);
         if let Some(body) = &call.body {
             request = request.json(body);
         }
-        let mut response = request.send().await.map_err(unreachable)?;
+        let response = request.send().await.map_err(unreachable)?;
         let status = response.status();
         if status == StatusCode::NO_CONTENT {
             return Ok(None);
@@ -234,7 +254,9 @@ pub(crate) async fn send_with(
             return Err(ServiceError::new("The server returned an empty response."));
         }
         let mut body = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(unreachable)? {
+        let mut stream = Box::pin(response.bytes_stream());
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(unreachable)?;
             if body.len() + chunk.len() > RESPONSE_LIMIT {
                 return Err(ServiceError::new("The server response is too large."));
             }
@@ -251,7 +273,10 @@ pub(crate) async fn send_with(
         }
         Ok(Some(data))
     };
-    tokio::time::timeout(call.timeout, exchange)
+    // Fetch futures hold JS objects. The web client polls them only on the browser thread.
+    #[cfg(target_family = "wasm")]
+    let exchange = send_wrapper::SendWrapper::new(exchange);
+    crate::runtime::timeout(call.timeout, exchange)
         .await
         .unwrap_or_else(|_| Err(ServiceError::new("The server did not respond in time.")))
 }
@@ -272,6 +297,12 @@ fn refusal(status: u16, data: &Value) -> ServiceError {
     error
 }
 
+#[cfg(target_family = "wasm")]
+fn unreachable(_: reqwest::Error) -> ServiceError {
+    ServiceError::new("Could not contact the preview server.")
+}
+
+#[cfg(not(target_family = "wasm"))]
 fn unreachable(error: reqwest::Error) -> ServiceError {
     ServiceError::new(if error.is_connect() {
         "Could not connect to this server."
@@ -282,6 +313,7 @@ fn unreachable(error: reqwest::Error) -> ServiceError {
 
 /// Revoke an app login on its server, in the background: signing out never waits
 /// for the network, and a failure changes nothing here.
+#[cfg(not(target_family = "wasm"))]
 pub fn revoke(client: &reqwest::Client, origin: &str, token: &str) {
     let (client, origin, token) = (client.clone(), origin.to_owned(), token.to_owned());
     tokio::spawn(async move {

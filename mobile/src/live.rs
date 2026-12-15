@@ -1,6 +1,8 @@
 //! One attached session per phone. No GPUI types or platform APIs. The ordered
 //! channel and its pane registry have the same lifetime, so an abandoned
 //! connection cannot write into the next session.
+#[cfg(target_family = "wasm")]
+use crate::web::{Sample, Tasks as Handle};
 use crate::{Viewer, account::Account};
 use outpost_client::{
     Outbox, ServiceError, ServiceEvent,
@@ -10,20 +12,19 @@ use outpost_client::{
 };
 use outpost_protocol::{files::SessionFile, terminal::Checkpoint};
 use serde_json::{Value, json};
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::sync::Arc;
+#[cfg(not(target_family = "wasm"))]
 use tokio::runtime::Handle;
+use web_time::{Duration, Instant};
 
 pub const UNCONFIRMED: &str = "Delivery unconfirmed. Check the terminal before resending.";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {
     Connecting,
     Online,
-    Reconnecting,
-    Closed,
+    Reconnecting(u64),
+    Closed(String),
     Stopped,
     UpdateRequired,
 }
@@ -32,10 +33,10 @@ impl Status {
     fn from_connection(state: &Value) -> Self {
         match state["kind"].as_str() {
             Some("connected") => Self::Online,
-            Some("reconnecting") => Self::Reconnecting,
+            Some("reconnecting") => Self::Reconnecting(state["attempt"].as_u64().unwrap_or(1)),
             Some("closed") if state["reason"] == "ended" => Self::Stopped,
             Some("closed") if state["reason"] == "outdated" => Self::UpdateRequired,
-            Some("closed") => Self::Closed,
+            Some("closed") => Self::Closed(state["message"].as_str().unwrap_or_default().into()),
             _ => Self::Connecting,
         }
     }
@@ -146,6 +147,8 @@ impl Reflow {
 
 pub struct Live {
     panes: Arc<Panes>,
+    #[cfg(target_family = "wasm")]
+    sample: Option<Sample>,
     outbox: Outbox,
     runtime: Handle,
     pane: Option<u64>,
@@ -170,6 +173,14 @@ impl Live {
         session: SessionRef,
         start: StartPolicy,
     ) -> Result<(Self, async_channel::Receiver<ServiceEvent>)> {
+        #[cfg(target_family = "wasm")]
+        if account.is_sample() {
+            let (mut live, rx) = Self::new(account, Handle::current());
+            let sample = Sample(live.outbox.clone());
+            sample.open();
+            live.sample = Some(sample);
+            return Ok((live, rx));
+        }
         let launch = account.launch(session).await?;
         let (live, rx) = Self::new(account, Handle::current());
         live.panes.attach(launch, start, None, None).await?;
@@ -186,6 +197,8 @@ impl Live {
         (
             Self {
                 panes,
+                #[cfg(target_family = "wasm")]
+                sample: None,
                 outbox,
                 runtime,
                 pane: None,
@@ -200,6 +213,10 @@ impl Live {
         )
     }
 
+    pub(crate) fn has_pane(&self) -> bool {
+        self.pane.is_some()
+    }
+
     pub fn reconnect(&mut self, start: StartPolicy) {
         let Some(pane) = self.pane else { return };
         if self.submitting
@@ -207,16 +224,30 @@ impl Live {
         {
             return;
         }
-        self.message = None;
+        if self.message.as_deref() != Some(UNCONFIRMED) {
+            self.message = None;
+        }
         self.status = Status::Connecting;
+        #[cfg(target_family = "wasm")]
+        if let Some(sample) = &self.sample {
+            return sample.reconnect(pane);
+        }
         self.panes.reconnect(pane, start);
+    }
+
+    fn dispatch(&self, command: Value) -> BoxFuture<Result<()>> {
+        #[cfg(target_family = "wasm")]
+        if let Some(sample) = &self.sample {
+            return sample.handle(command);
+        }
+        self.panes.handle(command)
     }
 
     fn command(&self, mut command: Value) {
         let Some(pane) = self.pane else { return };
         command["pane"] = json!(pane);
         let op = command["op"].clone();
-        let work = self.panes.handle(command);
+        let work = self.dispatch(command);
         let events = self.outbox.clone();
         self.runtime.spawn(async move {
             if let Err(error) = work.await {
@@ -236,6 +267,11 @@ impl Live {
         };
         let now = Instant::now();
         if let Some((cols, rows)) = self.reflow.measure(size, now) {
+            #[cfg(target_family = "wasm")]
+            if self.sample.is_some() {
+                self.outbox
+                    .send(ServiceEvent::Geometry { pane, cols, rows });
+            }
             self.runtime
                 .spawn(self.panes.handle_resize(pane, cols, rows));
         }
@@ -337,6 +373,10 @@ impl Live {
         if self.can_send()
             && let Some(pane) = self.pane
         {
+            #[cfg(target_family = "wasm")]
+            if let Some(sample) = &self.sample {
+                return sample.input(pane, bytes.into());
+            }
             self.runtime
                 .spawn(self.panes.handle_input(pane, bytes.into()));
         }
@@ -360,8 +400,7 @@ impl Live {
             }
             ServiceEvent::Checkpoint { part, .. } => {
                 if let Err(message) = screen.restore(&part) {
-                    self.status = Status::Closed;
-                    self.message = Some(message);
+                    self.status = Status::Closed(message);
                     self.panes.close_all();
                     self.outbox.close();
                     self.pane = None;
@@ -390,9 +429,6 @@ impl Live {
                                 self.submitting = false;
                                 self.message = Some(UNCONFIRMED.into());
                             }
-                        }
-                        if self.status == Status::Closed && self.message.is_none() {
-                            self.message = v["state"]["message"].as_str().map(str::to_owned);
                         }
                     }
                     Some("activity") => {
@@ -485,14 +521,25 @@ mod tests {
     }
 
     #[test]
+    fn terminal_recovery_distinguishes_retries_from_stopped_sessions() {
+        let retry = json!({"kind": "reconnecting", "attempt": 3});
+        assert_eq!(Status::from_connection(&retry), Status::Reconnecting(3));
+        let ended = json!({"kind": "closed", "reason": "ended"});
+        assert_eq!(Status::from_connection(&ended), Status::Stopped);
+        for reason in ["expired", "unavailable", "error"] {
+            let state = json!({"kind": "closed", "reason": reason, "message": "Machine offline"});
+            assert_eq!(
+                Status::from_connection(&state),
+                Status::Closed("Machine offline".into())
+            );
+        }
+    }
+
+    #[test]
     fn protocol_rejection_requires_a_server_update_instead_of_a_reload() {
         let rejected = json!({"kind":"closed", "reason":"outdated",
             "message":"Outpost was updated. Reload this terminal to reconnect."});
         assert_eq!(Status::from_connection(&rejected), Status::UpdateRequired);
-        for reason in ["expired", "unavailable", "error", "ended"] {
-            let state = json!({"kind": "closed", "reason": reason});
-            assert_ne!(Status::from_connection(&state), Status::UpdateRequired);
-        }
     }
 
     #[test]

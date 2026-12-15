@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=overlays-content"
+    />
+    <title>Outpost phone</title>
+    <link rel="stylesheet" href="./keyboard.css" />
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        background: #0c0c0c;
+        color: #eee;
+      }
+      #loading {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        font: 14px/1.5 system-ui;
+      }
+      #browser {
+        margin: 0;
+        padding: 0;
+        border: 0;
+        width: 100%;
+        height: 100%;
+        max-width: none;
+        max-height: none;
+        color: #17253b;
+        background: #f7f9fc;
+        font: 14px system-ui;
+      }
+      #browser[open] {
+        display: flex;
+        flex-direction: column;
+      }
+      #browser header {
+        display: grid;
+        grid-template-columns: 64px 1fr 64px;
+        align-items: center;
+        min-height: 48px;
+        border-bottom: 1px solid #dce3ec;
+        background: white;
+      }
+      #browser button {
+        color: #2563eb;
+        font: inherit;
+        font-weight: 600;
+        background: none;
+        border: none;
+        cursor: pointer;
+        height: 44px;
+      }
+      #browser strong {
+        text-align: center;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      #browser iframe {
+        border: none;
+        flex: 1;
+        width: 100%;
+        min-height: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="loading" role="status">Starting phone…</div>
+    <div id="virtual-keyboard" role="group" aria-label="System keyboard"></div>
+    <dialog id="browser" aria-label="System browser">
+      <header><button type="button">Done</button><strong></strong></header>
+      <iframe title="Outpost sign-in"></iframe>
+    </dialog>
+    <script type="module" src="./keyboard.js"></script>
+    <script type="module">
+      import { install } from './device.js'
+      const loading = document.querySelector('#loading')
+      try {
+        const module = new URL('/phone.js', location.href).href
+        const { default: init, callback } = await import(/* @vite-ignore */ module)
+        install(callback)
+        await init()
+        loading.remove()
+      } catch (error) {
+        loading.textContent = 'Could not start the phone. ' + error.message
+        throw error
+      }
+    </script>
+  </body>
+</html>

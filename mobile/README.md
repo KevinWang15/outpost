@@ -10,11 +10,13 @@ Use the same release on the phone, server and machine. The phone, desktop and br
 
 1. Enter your server or Gateway address, or tap **Paste** to fill it from the clipboard. Review the address before tapping **Continue**. Use HTTPS with a trusted certificate. An HTTP loopback address works for local development. On a physical phone, `localhost` refers to the phone.
 2. Choose **Stay signed in** if desired. Approve the request in your browser and return to Outpost. A saved login uses iOS Keychain or an Android Keystore key and private encrypted app storage. The default is memory only. Signing out removes the current account on this phone and requests server revocation. Other logins remain available.
-3. Use **Needs you** to find sessions waiting for your attention. Open a session or tap **+** to choose a machine, name the session, browse or enter the working directory and select an installed tool. Enable **Create folder if missing** to make a new directory. **Create and start** launches the new session. Existing stopped sessions require **Start session**.
+3. Use **Needs you** to find sessions waiting for your attention. Open a session or tap **+** to choose a machine, name the session, browse or enter the working directory and select an installed tool. Enable **Create folder if missing** to make a new directory. **Create and start** launches the new session. To resume a stopped session, tap **Restart**.
 4. The active terminal reflows to the available space at a default of 10.125 pt when you open it, rotate or show the keyboard. **Terminal preferences** previews each text size and the column count at the current width. While typing, the viewport follows the cursor vertically unless you scroll back. Pinch or tap **−** and **+** to zoom locally, then swipe to pan or read history. Tap the dimensions to fit the full grid again. The down arrow returns to live output without changing zoom.
 5. Tap a live terminal to type directly with the system keyboard. Tap the keyboard icon in the toolbar for a full terminal keyboard. Backspace edits the remote prompt, even for text entered from another device. Return goes straight to the terminal. Use the clipboard button above the system keyboard to paste. If the program has not enabled bracketed paste, multiline clipboard text opens in Compose for review.
 6. Tap **Compose** (pencil) for a local draft. Use the native selection handles and edit menu. A paste shortcut also appears when there is room. Return adds a line. Dismiss the keyboard to save the draft or tap the send arrow to submit. Check the screen before resending any unconfirmed submission.
 7. Use the search icon to navigate matches. The copy icon opens selection mode. Tap a word, then a second word to extend the range. Copy the selection or the displayed grid. The terminal key strip and its hardware shortcuts send input immediately.
+
+If the connection drops, the phone keeps the last terminal screen visible and retries automatically. Tap **Retry now** to skip the wait. If retries stop, tap **Reconnect** to attach again or **Close** to return to Sessions. Reconnecting never starts a stopped tool.
 
 In **Compose**, tap the microphone to dictate. The strip above the draft shows the latest words. Tap Stop to finish, or **Cancel** to discard the recording. The recognizer can also finish after a pause. The final text replaces the selection or goes at the cursor. Review and edit it before tapping Send.
 
@@ -82,6 +84,37 @@ Start at the repository root. Native applications inherit the workspace version 
 [Dictation](src/ui/dictation.rs) accepts a backend that starts, finishes or cancels one recognition request. The backend owns microphone access. It reports progress, provisional words and a single result using the request ID. Closing Compose invalidates the request before cancelling it. The [iOS](ios/Dictation.m) and [Android](android/Dictation.java) adapters use on-device recognition. A future cloud provider can use the same commands and events with its own capture and consent flow.
 
 [The phone](src/live.rs) requests its first grid immediately. Later changes settle for 120 ms before resizing the remote terminal. At the same width, changes of up to three rows (at most one eighth of the grid) stay local. [The viewport](src/viewport.rs) uses spare space above the grid or tightens the line spacing while keeping the bottom row aligned. The dictation strip borrows space only from this local view.
+
+## Preview in a browser
+
+Run the shared Rust phone UI in a local browser with WebGPU or WebGL 2. The sample screens work without a mobile SDK, account or server. From the repository root, prepare the tools once and start the preview.
+
+```sh
+npm ci
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --locked --version 0.2.130
+npm run dev:mobile
+```
+
+The command opens [the mobile preview](http://127.0.0.1:5180/) on loopback. Use `npm run dev:mobile -- --no-open` to start it without launching a browser. The CLI version must match `wasm-bindgen` in `Cargo.lock`. The launcher prints the matching install command if needed.
+
+Choose **Live server** to connect to an Outpost instance at `http://127.0.0.1:6620`. To start directly in live mode with another server or Gateway, use `npm run dev:mobile -- --server https://outpost.example.org`. The address must be a single HTTPS origin or loopback HTTP. The process running Vite must be able to reach it. In WSL, Windows and Linux may have separate loopback addresses.
+
+- Tap **Continue**. The phone opens Outpost's web sign-in and approval pages in a full-screen iframe. Sign in if prompted, then choose **Connect app** or **Cancel** to return to the app. **Done** closes the browser without deciding. **Stay signed in** saves the app login in this tab's session storage across rebuilds. Sign out to revoke it.
+- Live input, uploads and session changes take effect on the selected server. [Sample sessions](src/sample.rs) in the other starting screens use a [local echo](src/web.rs) and sample dictation. Live mode has no simulated microphone.
+- The browser runs the shared Rust client, including authorization, requests, event streaming, terminal reconnects and file transfers. [Browser device hooks](web/device.rs) handle storage, link handoff and the file picker. The [loopback proxy](../scripts/mobile-proxy.mjs) forwards API calls and terminal sockets to the configured origin. It keeps the preview's web sign-in cookie in memory for up to ten minutes and strips unrelated localhost cookies. Native builds use the phone's APIs and connect directly.
+
+Choose a starting screen, set a phone size and rotate or resize it while interacting with the app. Bookmark the URL to return to that combination. Saving Rust changes in [the mobile UI](src/ui) or shared client and terminal crates rebuilds the WASM module and reloads the page. Reloading returns to the selected starting screen and size. Restart the command after changing dependencies or build settings.
+
+Use the left mouse button like a finger. In Sessions, pull down from the top of the list and release to refresh. Drag back up before releasing to cancel. Drag down in the terminal to read earlier output, drag up to return, or release while moving to fling. A tap stops a fling. The mouse wheel also works.
+
+Tap a terminal or text field to bring up the simulated system keyboard. Click the keys or type on your computer. The footer's **Auto keyboard** menu lets you switch to a compact or tall keyboard while editing, or select **Hardware only** to hide it. Outpost's terminal keyboard remains available separately. The preview reports the space covered by the system keyboard through GPUI's keyboard inset so the shared layout responds to changes in height and orientation.
+
+With the preview running and Playwright Chromium installed, use `node --test scripts/mobile-preview.test.mjs` to check mouse drags, keyboard input, dismissal and draft visibility after rotation.
+
+For the live smoke test, build the local test binaries with `cargo build --locked -p outpost-server -p outpost-machine --bins`. Run `node --import tsx tests/browser/server.ts` and `npm run dev:mobile -- --server http://127.0.0.1:4179 --no-open` in separate terminals. Then run `MOBILE_LIVE_TEST=1 node --test scripts/mobile-preview.test.mjs`. This creates a real session using the disposable server's fixture coding tool. Check native fonts, keyboard behavior, microphone, OS pickers and app lifecycle on a device.
+
+The preview is a development tool only. Its [launcher](../scripts/mobile-preview.mjs) builds the `phone` binary for WebAssembly with the `web-preview` feature, using the same GPUI revision and Cargo.lock as the native clients. Native builds and the public web client do not include the preview.
 
 ## Run on an Apple Silicon Mac
 

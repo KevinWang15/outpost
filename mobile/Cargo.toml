@@ -11,16 +11,16 @@ client = ["dep:outpost-client", "dep:tokio", "dep:async-channel", "dep:serde_jso
 ui = ["client", "dep:tempfile", "dep:outpost-native-ui", "dep:gpui", "outpost-terminal-view/paint"]
 ios = ["ui", "dep:objc2-foundation", "dep:objc2", "dep:objc2-ui-kit", "dep:gpui_platform", "dep:gpui_ios"]
 ui-tests = ["ui", "gpui_platform/test-support"]
+web-preview = ["ui", "gpui/bundled-fonts", "dep:gpui_web", "dep:log", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys"]
 
 [build-dependencies]
 cc = "1"
 
 [dependencies]
-tempfile = { workspace = true, optional = true }
 alacritty_terminal.workspace = true
 outpost-native-ui = { workspace = true, optional = true }
 outpost-client = { workspace = true, optional = true }
-tokio = { workspace = true, optional = true }
+web-time = "1"
 async-channel = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
@@ -46,6 +46,24 @@ objc2-ui-kit = { version = "0.3", optional = true, default-features = false, fea
 name = "outpost-ios"
 path = "ios/main.rs"
 required-features = ["ios"]
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+tempfile = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+bytes.workspace = true
+gpui_web = { workspace = true, optional = true }
+log = { version = "0.4", optional = true }
+wasm-bindgen = { version = "0.2", optional = true }
+wasm-bindgen-futures = { version = "0.4", optional = true }
+web-sys = { version = "0.3", optional = true, features = ["Window", "Document", "Element", "Location", "UrlSearchParams", "Storage", "File"] }
+tokio = { version = "1.48", features = ["sync", "macros"], optional = true }
+
+[[bin]]
+name = "phone"
+path = "web/main.rs"
+required-features = ["web-preview"]
 
 [dev-dependencies]
 image.workspace = true

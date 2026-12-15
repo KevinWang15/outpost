@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "concurrently --kill-others --names api,web \"npm:dev:server\" \"npm:dev:client\"",
     "dev:client": "vite",
+    "dev:mobile": "node scripts/mobile-preview.mjs",
     "dev:server": "cargo run -p outpost-server",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.tests.json",
     "build": "npm run typecheck && npm run build:client && cargo build --release -p outpost-server --features embed-client",

@@ -242,29 +242,7 @@ impl Phone {
         // The socket needs a measured grid before it can request a checkpoint.
         // Reserve the toolbar so the first frame already has the final size.
         if !self.screen.ready {
-            let loading = self.job.is_some()
-                || self
-                    .live
-                    .as_ref()
-                    .is_some_and(|l| l.status != Status::Closed);
-            return surface
-                .relative()
-                .mb(px(super::chrome::TOOLBAR_HEIGHT))
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(px(15.))
-                        .text_color(rgb(MUTED))
-                        .child(if loading {
-                            "Restoring terminal…"
-                        } else {
-                            "Session unavailable"
-                        }),
-                );
+            return surface.mb(px(super::chrome::TOOLBAR_HEIGHT));
         }
         surface
             .when(

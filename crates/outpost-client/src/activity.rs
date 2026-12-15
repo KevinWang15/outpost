@@ -179,26 +179,27 @@ where
         return;
     }
     let Ok(headers) = workspace.headers() else { return };
-    let url = format!("{}/api/desktop/events", workspace.origin);
+    let Ok(url) = crate::api::endpoint(&workspace.origin, "/api/desktop/events") else { return };
     let mut backoff = INITIAL_RETRY;
     let mut transitions = Transitions::default();
     loop {
         let request = client
             .get(&url)
             .header(reqwest::header::ACCEPT, "text/event-stream")
+            .header("x-outpost-request", "1")
             .headers(headers.clone())
             .send();
-        if let Ok(Ok(response)) = tokio::time::timeout(Duration::from_secs(30), request).await {
+        if let Ok(Ok(response)) = crate::runtime::timeout(Duration::from_secs(30), request).await {
             match response.status() {
                 StatusCode::OK => {
                     if !emit(Feed::Connected).await {
                         return;
                     }
-                    let mut stream = response.bytes_stream();
+                    let mut stream = Box::pin(response.bytes_stream());
                     let mut decoder = Decoder::default();
                     // The server sends a heartbeat every 25 seconds.
                     'read: while let Ok(Some(Ok(data))) =
-                        tokio::time::timeout(Duration::from_secs(60), stream.next()).await
+                        crate::runtime::timeout(Duration::from_secs(60), stream.next()).await
                     {
                         backoff = INITIAL_RETRY;
                         for &byte in &data {
@@ -224,7 +225,7 @@ where
         if !emit(Feed::Disconnected).await {
             return;
         }
-        tokio::time::sleep(backoff).await;
+        crate::runtime::sleep(backoff).await;
         backoff = (backoff * 2).min(MAX_RETRY);
     }
 }

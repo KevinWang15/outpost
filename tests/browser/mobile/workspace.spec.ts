@@ -3,6 +3,30 @@ import { join } from 'node:path'
 import { test, expect, viewport, fitsScreen } from './helpers'
 import type { Session, Target, TargetInput } from '../../../shared/model'
 
+test('app approval starts near the top and keeps both choices in reach on phones', async ({ page }) => {
+  const request = 'r'.repeat(43)
+  await page.route('**/api/desktop/authorizations/' + request, route => route.fulfill({ json: { accountId: null } }))
+  await page.setViewportSize({ width: 390, height: 795 })
+  await page.goto('/desktop/authorize?request=' + request)
+  const connect = page.getByRole('button', { name: 'Connect app' })
+  const cancel = page.getByRole('button', { name: 'Cancel' })
+  await expect(connect).toBeEnabled()
+  const logo = (await page.getByRole('img', { name: 'Outpost' }).boundingBox())!
+  expect(logo.y).toBeLessThan(64)
+
+  for (const size of [
+    { width: 320, height: 568 },
+    { width: 812, height: 375 },
+  ]) {
+    await page.setViewportSize(size)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(size.width)
+    for (const button of [cancel, connect]) {
+      await expect(button).toBeInViewport({ ratio: 1 })
+      expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+    }
+  }
+})
+
 test('Gateway sign-in fits a small phone and stays usable on a short screen', async ({ page }) => {
   const gateway = { servers: [], notice: null, signupOpen: false, recovery: false }
   await page.route('**/api/auth/session', route => route.fulfill({ json: { mode: 'hosted', user: null, gateway } }))

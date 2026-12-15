@@ -8,7 +8,11 @@ pub mod inspection;
 #[cfg(feature = "client")]
 pub mod live;
 pub mod replay;
+#[cfg(any(feature = "ui-tests", all(feature = "client", target_family = "wasm")))]
+mod sample;
 pub mod viewport;
+#[cfg(all(feature = "client", target_family = "wasm"))]
+mod web;
 
 pub use outpost_terminal_view::stream::Viewer;
 

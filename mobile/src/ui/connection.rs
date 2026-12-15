@@ -1,17 +1,19 @@
 //! Bridge the UI thread and the async client. Replacing a task drops its
 //! receiver, so stale requests can't navigate or change the current view.
 use super::*;
+#[cfg(target_family = "wasm")]
+pub(super) use crate::web::Tasks as CLIENT;
 use outpost_client::{ServiceError, ServiceEvent, error::Result};
-use std::sync::LazyLock;
-use tokio::runtime::Runtime;
 
-pub(super) static CLIENT: LazyLock<Runtime> = LazyLock::new(|| {
-    tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()
-        .expect("mobile network runtime")
-});
+#[cfg(not(target_family = "wasm"))]
+pub(super) static CLIENT: std::sync::LazyLock<tokio::runtime::Runtime> =
+    std::sync::LazyLock::new(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("mobile network runtime")
+    });
 
 impl Phone {
     pub(super) fn run<T: Send + 'static>(
@@ -144,11 +146,16 @@ impl Phone {
             return;
         }
         self.notice = None;
-        if let Some(live) = &mut self.live {
+        if let Some(live) = &mut self.live
+            && live.has_pane()
+        {
             live.reconnect(start);
             cx.notify();
             return;
         }
+        // A failed checkpoint retires the entire pane and its event queue.
+        self.stream = None;
+        self.live = None;
         let (Some(account), Some(choice)) = (self.account.clone(), &self.selected) else {
             return;
         };
@@ -165,7 +172,7 @@ impl Phone {
                         let result = this.update(cx, |s, cx| {
                             // A PTY write may be one character or a full screen. Limit
                             // time on the UI thread independently of packet boundaries.
-                            let start = std::time::Instant::now();
+                            let start = web_time::Instant::now();
                             s.receive(event, cx);
                             while start.elapsed() < Duration::from_millis(4) {
                                 let Ok(event) = events.try_recv() else { break };

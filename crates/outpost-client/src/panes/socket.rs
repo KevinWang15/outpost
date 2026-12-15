@@ -14,7 +14,6 @@ use crate::{
     types::{DesktopLaunch, Scrollback},
 };
 use bytes::Bytes;
-use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -24,17 +23,16 @@ use std::{
     },
     time::Duration,
 };
-use tokio::{
-    sync::{mpsc, oneshot},
-    task::AbortHandle,
-    time::Instant,
-};
-use tokio_tungstenite::tungstenite::{
-    Message,
-    client::IntoClientRequest,
-    http::{HeaderValue, header::ORIGIN},
-    protocol::WebSocketConfig,
-};
+use crate::runtime::{self, AbortHandle, Instant};
+use tokio::sync::{mpsc, oneshot};
+#[cfg(not(target_family = "wasm"))]
+mod native;
+#[cfg(not(target_family = "wasm"))]
+use native::{Message, run_wire};
+#[cfg(target_family = "wasm")]
+mod browser;
+#[cfg(target_family = "wasm")]
+use browser::{Message, run_wire};
 
 // Leading-edge coalescing keeps the worst-case frame rate (input <= 100/s, resize
 // <= 40/s, ack <= 100/s) under the server's 300 messages a second, without
@@ -46,8 +44,6 @@ const ACK_DELAY: Duration = Duration::from_millis(20);
 const ACK_BATCH: usize = 64 * 1024;
 /// One paste may carry this much input.
 const MAX_PASTE: usize = 1024 * 1024;
-/// A closing WebSocket waits this long for its close handshake.
-const CLOSE_GRACE: Duration = Duration::from_secs(5);
 
 const NOT_CONNECTED: &str = "The terminal is not connected. Your draft is kept.";
 
@@ -57,6 +53,7 @@ pub enum WireEvent {
     Opened,
     Text(String),
     Binary(Bytes),
+    #[cfg(not(target_family = "wasm"))]
     Rejected(CloseReason, &'static str),
     /// The close code (1006 when the connection failed) and reason.
     Closed(u16, String),
@@ -125,7 +122,7 @@ pub async fn answer(
     answer: oneshot::Receiver<Result<Reply, ServiceError>>,
     timeout: Duration,
 ) -> Result<Reply, ServiceError> {
-    match tokio::time::timeout(timeout, answer).await {
+    match runtime::timeout(timeout, answer).await {
         Err(_) => {
             Err(ServiceError::new("Outpost did not confirm in time. Check the terminal before retrying."))
         }
@@ -247,7 +244,7 @@ impl Pane {
         let id = self.next_serial();
         let (frames, outgoing) = mpsc::unbounded_channel();
         let buffered = Arc::new(AtomicUsize::new(0));
-        let task = tokio::spawn(run_wire(
+        let task = runtime::spawn_abortable(run_wire(
             url,
             self.socket.origin.clone(),
             self.launch.gateway.as_ref().map(|route| route.headers.clone()),
@@ -267,7 +264,7 @@ impl Pane {
             frames,
             buffered,
             open: false,
-            task: task.abort_handle(),
+            task,
             requested_scrollback: requested,
             acknowledged: 0,
             last_ack: None,
@@ -719,6 +716,7 @@ impl Pane {
                 self.socket.received_at = Instant::now();
                 self.text(attempt, &text);
             }
+            #[cfg(not(target_family = "wasm"))]
             WireEvent::Rejected(reason, message) => self.lost(attempt, reason, message.into()),
             WireEvent::Closed(code, reason) => {
                 let (reason, message) = if code == 1008 {
@@ -803,83 +801,5 @@ impl Pane {
             Server::Closed(reason, message) => self.lost(attempt, reason, message),
             Server::Other => {}
         }
-    }
-}
-
-/// One WebSocket attempt: connect, then carry frames both ways until either side ends.
-async fn run_wire(
-    url: String,
-    origin: String,
-    gateway: Option<reqwest::header::HeaderMap>,
-    attempt: u64,
-    inbox: mpsc::UnboundedSender<Input>,
-    mut frames: mpsc::UnboundedReceiver<Message>,
-    buffered: Arc<AtomicUsize>,
-) {
-    let report = |event| {
-        let _ = inbox.send(Input::Wire(attempt, event));
-    };
-    let Ok(mut request) = url.into_client_request() else {
-        return report(WireEvent::Closed(1006, String::new()));
-    };
-    let routed = gateway.is_some();
-    if let Some(headers) = gateway {
-        request.headers_mut().extend(headers);
-    }
-    if let Ok(origin) = HeaderValue::from_str(&origin) {
-        request.headers_mut().insert(ORIGIN, origin);
-    }
-    let config =
-        WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE));
-    // A redirect is a failed upgrade: it is never followed. Disable Nagle so
-    // interactive keystrokes do not stall on Windows's 200ms delayed ACK.
-    let socket = match tokio_tungstenite::connect_async_with_config(request, Some(config), true).await {
-        Ok((socket, _)) => socket,
-        // A retry with the same login and policy revision cannot fix an
-        // admission rejection. Keep retrying transient failures, including 503.
-        Err(tokio_tungstenite::tungstenite::Error::Http(response)) if routed => {
-            let event = match response.status().as_u16() {
-                401 => WireEvent::Rejected(CloseReason::Expired, "Sign in to the Gateway again."),
-                403 | 412 => WireEvent::Rejected(
-                    CloseReason::Unavailable,
-                    "Refresh your server list and review Gateway access.",
-                ),
-                426 => WireEvent::Rejected(CloseReason::Outdated, "Update Outpost before reconnecting."),
-                _ => WireEvent::Closed(1006, String::new()),
-            };
-            return report(event);
-        }
-        Err(_) => return report(WireEvent::Closed(1006, String::new())),
-    };
-    report(WireEvent::Opened);
-    let (mut sink, mut stream) = socket.split();
-    let write = async {
-        while let Some(frame) = frames.recv().await {
-            let length = frame.len();
-            if sink.send(frame).await.is_err() {
-                // The reader reports how the connection ended.
-                return std::future::pending().await;
-            }
-            buffered.fetch_sub(length, Ordering::SeqCst);
-        }
-        // The pane let go of this attempt.
-        let _ = tokio::time::timeout(CLOSE_GRACE, sink.close()).await;
-    };
-    let read = async {
-        let mut closed = (1006, String::new());
-        while let Some(Ok(message)) = stream.next().await {
-            match message {
-                Message::Text(text) => report(WireEvent::Text(text.as_str().to_owned())),
-                Message::Binary(bytes) => report(WireEvent::Binary(bytes)),
-                Message::Close(Some(frame)) => closed = (frame.code.into(), frame.reason.as_str().to_owned()),
-                Message::Close(None) => closed = (1005, String::new()),
-                Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}
-            }
-        }
-        closed
-    };
-    tokio::select! {
-        () = write => {}
-        (code, reason) = read => report(WireEvent::Closed(code, reason)),
     }
 }

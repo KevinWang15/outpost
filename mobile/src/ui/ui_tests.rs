@@ -1,8 +1,7 @@
 //! Offline interaction tests for the actual phone list, settings and banner.
+use super::demo::catalogue;
 use super::*;
 use crate::activity::Alert;
-use outpost_client::{activity::Status, auth::ListedSession};
-use outpost_protocol::activity::{ActivityState::*, BlockedKind::*};
 use serde_json::json;
 
 fn test_platform() -> PlatformHooks {
@@ -16,92 +15,6 @@ fn test_platform() -> PlatformHooks {
         storage: || None,
         document: Some(|_, _, _| Task::ready(Ok(None))),
     }
-}
-
-fn catalogue(w: &mut Window, cx: &mut Context<Phone>) -> Phone {
-    let (tx, events) = async_channel::unbounded();
-    let recognize = move |id, command| {
-        let result = match command {
-            SpeechCommand::Start(_) => {
-                tx.try_send((id, SpeechEvent::Listening)).unwrap();
-                SpeechEvent::Partial(
-                    "Check the changes and summarize the results in Chinese".into(),
-                )
-            }
-            SpeechCommand::Cancel => SpeechEvent::Final("Late result".into()),
-            SpeechCommand::Finish => SpeechEvent::Final("。请检查".into()),
-        };
-        tx.try_send((id, result)).unwrap();
-    };
-    let mut phone = Phone::empty(w, cx).with_dictation(recognize, events, w, cx);
-    phone.page = Page::Sessions;
-    let origin = "https://terminal.example";
-    phone.account = Account::restore(
-        &json!({"origin":origin,"credential":{
-            "account":{"id":"demo","name":"Workspace","email":null},
-            "token":format!("op_app_{}",outpost_client::auth::random_proof()),
-            "expiresAt":4102444800000_i64
-        }})
-        .to_string(),
-    );
-    phone.logins.select(phone.account.clone().unwrap(), true);
-    phone
-        .catalogue
-        .targets
-        .push(outpost_client::catalogue::Target {
-            id: "box-0".into(),
-            name: "Studio".into(),
-        });
-    let rows = [
-        ("Release checks", "codex", "Studio", Working, None, Some(68)),
-        (
-            "Refactor API client",
-            "claude",
-            "Studio",
-            Waiting,
-            Some(Permission),
-            None,
-        ),
-        (
-            "iOS keyboard",
-            "codex",
-            "MacBook Pro",
-            Waiting,
-            Some(Question),
-            None,
-        ),
-        ("Search indexing", "claude", "Linux", Finished, None, None),
-        ("Build pipeline", "codex", "Linux", Error, None, None),
-        ("Update docs", "codex", "Studio", Idle, None, None),
-    ];
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as f64;
-    for (i, (title, tool, machine, state, blocked_kind, progress)) in rows.into_iter().enumerate() {
-        let choice = ListedSession {
-            session_id: format!("session-{i}"),
-            target_id: format!("box-{i}"),
-            title: format!("{title} · {machine}"),
-            tool: tool.into(),
-            detail: String::new(),
-            last_used_at: Some(now - [0., 60., 180., 720., 1860., 7200.][i] * 1000.),
-            last_activity_at: None,
-            pending_prompts: if i == 0 { 2 } else { 0 },
-            activity: None,
-        }
-        .choice(origin, "demo", machine);
-        phone.alerts.activity.statuses.insert(
-            choice.id.clone(),
-            Status {
-                state,
-                blocked_kind,
-                progress,
-            },
-        );
-        phone.catalogue.sessions.push(choice);
-    }
-    phone
 }
 
 pub fn exercise_alerts(test: &mut HeadlessAppContext) {
@@ -380,21 +293,7 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
         test.update_window(window.into(), |root, _, cx| {
             root.downcast::<Phone>().unwrap().update(cx, |s, cx| {
                 assert!(s.page == Page::Menu);
-                let notes = outpost_protocol::session::SessionTodo {
-                    scratchpad: "Release notes\nCheck the mobile builds before tagging.".into(),
-                    prompts: [
-                        "Run the integration tests on both platforms.",
-                        "Summarize the changes in Chinese.",
-                    ]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, text)| outpost_protocol::session::SessionTodoPrompt {
-                        id: format!("p{i}"),
-                        text: text.into(),
-                    })
-                    .collect(),
-                    updated_at: None,
-                };
+                let notes = crate::sample::notes();
                 s.todo = Some(todo::Notes::new(notes, cx));
                 s.page = Page::Todo;
                 cx.notify();
@@ -409,30 +308,7 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
                 assert!(s.page == Page::Menu && s.todo.is_none());
                 s.platform = Some(test_platform());
                 s.page = Page::Files;
-                let data: Vec<_> = [
-                    (
-                        "build-report.md",
-                        "application/octet-stream",
-                        "published",
-                        3240,
-                    ),
-                    ("terminal.png", "image/png", "published", 321745),
-                    (
-                        "release.zip",
-                        "application/octet-stream",
-                        "received",
-                        12300415,
-                    ),
-                ]
-                .into_iter()
-                .enumerate()
-                .map(|(i, (name, mime, source, size))| {
-                    json!({
-                        "name": name, "mediaType": mime, "source": source, "size": size,
-                        "id": format!("{i:032x}"), "createdAt": "2026-12-13T00:00:00Z"
-                    })
-                })
-                .collect();
+                let data = crate::sample::files();
                 s.file_event(&json!({"event":"files","files":data}));
                 assert_eq!(s.files.list.as_ref().unwrap().len(), 3);
                 cx.notify();

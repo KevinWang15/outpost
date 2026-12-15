@@ -4,7 +4,7 @@ use alacritty_terminal::{
     event::{EventListener, VoidListener},
     grid::{Dimensions, Scroll},
     term::{Config, Term},
-    vte::ansi::Processor,
+    vte::ansi::{Processor, Timeout},
 };
 use outpost_protocol::terminal::Checkpoint;
 use outpost_vt::{
@@ -42,10 +42,32 @@ pub enum Source {
     Remote,
 }
 
+// The viewer consumes an ordered stream and has no PTY timer loop. VTE only
+// needs to know whether to buffer a synchronized redraw (DEC 2026) here.
+// Its default handler also reads std::time::Instant, unavailable on web WASM.
+#[derive(Default)]
+struct SyncUpdate {
+    pending: bool,
+}
+
+impl Timeout for SyncUpdate {
+    fn set_timeout(&mut self, _: std::time::Duration) {
+        self.pending = true;
+    }
+
+    fn clear_timeout(&mut self) {
+        self.pending = false;
+    }
+
+    fn pending_timeout(&self) -> bool {
+        self.pending
+    }
+}
+
 /// Reset the whole stream alongside its grid when starting a new session.
 #[derive(Default)]
 pub struct TerminalStream {
-    parser: Processor,
+    parser: Processor<SyncUpdate>,
     checkpoint: CheckpointApplier,
     placements: PlacementScanner,
     seen_images: bool,

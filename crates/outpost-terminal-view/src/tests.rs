@@ -107,6 +107,20 @@ fn focused_block_cursor_on_wide_char_covers_both_columns() {
 const PLACE: &[u8] = b"\x1b]7502;0123456789abcdef0123456789abcdef;6;3;fixed\x07";
 
 #[test]
+fn synchronized_redraw_after_a_resize_waits_for_the_end_marker() {
+    let snapshot = capture_checkpoint(&term_with(b"old", 285, 62), 0);
+    let mut viewer = Viewer::restore(&snapshot).unwrap();
+    viewer.geometry(60, 50);
+    let first = CellPoint::new(Line(0), Column(0));
+    viewer.output(b"\x1b[?2026h\x1b[Hnew\x1b[?20");
+    assert_eq!(viewer.term().grid()[first].c, 'o');
+    viewer.output(b"26l");
+    assert_eq!(viewer.term().grid()[first].c, 'n');
+    viewer.output(b"!");
+    assert_eq!(viewer.term().grid()[Line(0)][Column(3)].c, '!');
+}
+
+#[test]
 fn only_remote_placements_use_machine_image_ids() {
     for source in [Source::Local, Source::Remote] {
         let mut term = term_with(b"", 80, 24);

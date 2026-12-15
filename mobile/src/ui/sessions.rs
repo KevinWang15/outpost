@@ -1,9 +1,12 @@
 //! Searchable, virtualized account catalogue and attention filter.
 use super::{controls::count_badge, *};
+use gpui::components::mobile::pull_to_refresh;
 use outpost_client::activity::Status as TurnStatus;
 use outpost_native_ui::agent_mark::AgentMark;
 use outpost_protocol::activity::{ActivityState, BlockedKind};
-use std::time::{SystemTime, UNIX_EPOCH};
+use web_time::{SystemTime, UNIX_EPOCH};
+
+const REFRESH_TURN: Duration = Duration::from_millis(650);
 
 pub(super) fn activity_label(status: TurnStatus) -> String {
     match (status.state, status.blocked_kind) {
@@ -94,6 +97,25 @@ pub(super) fn agent_tile(session: &SessionChoice, attention: bool) -> Div {
 }
 
 impl Phone {
+    fn refreshing(&self) -> bool {
+        self.alerts.refresh_turn.is_some() || self.alerts.loading.is_some()
+    }
+
+    fn refresh_tapped(&mut self, cx: &mut Context<Self>) {
+        if self.refreshing() {
+            return;
+        }
+        // Give even a local refresh one visible turn. Results appear immediately.
+        self.alerts.refresh_turn = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(REFRESH_TURN).await;
+            let _ = this.update(cx, |s, cx| {
+                s.alerts.refresh_turn = None;
+                cx.notify();
+            });
+        }));
+        self.refresh(cx);
+    }
+
     fn sessions_header(&self, cx: &mut Context<Self>) -> Div {
         div()
             .flex()
@@ -131,17 +153,16 @@ impl Phone {
                 },
                 cx,
             ))
-            .child(self.button(
-                "refresh",
-                if self.alerts.loading.is_some() {
-                    LucideIcon::LoaderCircle
-                } else {
-                    LucideIcon::RefreshCw
-                },
-                "Refresh sessions",
-                |s, _, cx| s.refresh(cx),
-                cx,
-            ))
+            .child(
+                self.icon_button(
+                    "refresh",
+                    lucide_icon(LucideIcon::RefreshCw)
+                        .when(self.refreshing(), |icon| icon.spin_duration(REFRESH_TURN)),
+                    "Refresh sessions",
+                    |s, _, cx| s.refresh_tapped(cx),
+                    cx,
+                ),
+            )
             .child(
                 div()
                     .id("new")
@@ -292,10 +313,19 @@ impl Phone {
                         })),
                 )
             })
-            .when(!empty, |s| s.child(list))
-            .when(empty, |s| {
-                s.child(self.empty_sessions(!query.is_empty(), compact, cx))
-            });
+            .child(
+                pull_to_refresh(
+                    "refresh-sessions",
+                    self.refreshing(),
+                    cx.listener(|s, _, _, cx| s.refresh_tapped(cx)),
+                )
+                .flex_1()
+                .min_h_0()
+                .when(!empty, |s| s.child(list))
+                .when(empty, |s| {
+                    s.child(self.empty_sessions(!query.is_empty(), compact, cx))
+                }),
+            );
         let root = div().size_full().flex();
         if split {
             root.child(
@@ -410,7 +440,12 @@ impl Phone {
                         .bg(rgb(SURFACE))
                         .border_1()
                         .border_color(rgb(STROKE))
-                        .child(lucide_icon(icon).size(px(28.)).color(rgb(TEXT))),
+                        .child(
+                            lucide_icon(icon)
+                                .size(px(28.))
+                                .color(rgb(TEXT))
+                                .when(loading, |i| i.spin()),
+                        ),
                 )
             })
             .child(
@@ -606,7 +641,8 @@ impl Phone {
                 s.child(
                     lucide_icon(marker(status))
                         .size(px(15.))
-                        .color(rgb(status_color)),
+                        .color(rgb(status_color))
+                        .when(status.state == ActivityState::Working, |icon| icon.spin()),
                 )
             })
             .child(div().flex_shrink_0().child(label.clone()))

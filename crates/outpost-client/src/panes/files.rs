@@ -20,11 +20,15 @@ use futures_util::{
 };
 use serde_json::{Value, json};
 use std::{
-    path::Path,
     sync::{Arc, Mutex, OnceLock},
-    time::{Duration, Instant},
+    time::Duration,
 };
-use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use web_time::Instant;
+use tokio::io::{AsyncWrite, AsyncWriteExt};
+#[cfg(not(target_family = "wasm"))]
+use {std::path::Path, tokio::io::AsyncReadExt};
+#[cfg(target_family = "wasm")]
+use crate::browser::files::{Download, Source};
 
 /// Why work stopped when nobody gave a reason, as an `AbortSignal` says it.
 pub const ABORTED: &str = "This operation was aborted";
@@ -111,7 +115,7 @@ impl FileCache {
         let serial = state.serial;
         let abort = Abort::default();
         let (cache, id) = (self.clone(), file.id.clone());
-        let task = tokio::spawn({
+        let task = crate::runtime::spawn({
             let abort = abort.clone();
             async move {
                 let _reading = cache.reads.lock().await;
@@ -314,10 +318,14 @@ pub fn save(link: Link, cache: &Arc<FileCache>, file: Value, path: String) -> Wo
     let cache = cache.clone();
     Box::pin(async move {
         // Keep the destination intact on disconnect, a bad chunk or a full disk.
-        let destination = Path::new(&path);
-        let dir = destination.parent().unwrap_or_else(|| Path::new("."));
-        let (writer, temporary) = tempfile::NamedTempFile::new_in(dir)?.into_parts();
-        let mut output = tokio::fs::File::from_std(writer);
+        #[cfg(not(target_family = "wasm"))]
+        let (mut output, temporary) = {
+            let dir = Path::new(&path).parent().unwrap_or_else(|| Path::new("."));
+            let (writer, temporary) = tempfile::NamedTempFile::new_in(dir)?.into_parts();
+            (tokio::fs::File::from_std(writer), temporary)
+        };
+        #[cfg(target_family = "wasm")]
+        let mut output = Download::new();
         if let Some(preview) = preview {
             output.write_all(preview.await?.as_slice()).await?;
             output.flush().await?;
@@ -325,8 +333,13 @@ pub fn save(link: Link, cache: &Arc<FileCache>, file: Value, path: String) -> Wo
             let _reading = cache.reads.lock().await;
             read_file(&link, &file, &Abort::default(), &mut output).await?;
         }
-        drop(output);
-        temporary.persist(destination).map_err(|err| err.error)?;
+        #[cfg(not(target_family = "wasm"))]
+        {
+            drop(output);
+            temporary.persist(&path).map_err(|err| err.error)?;
+        }
+        #[cfg(target_family = "wasm")]
+        output.save(&file.name)?;
         link.events.emit_always("fileSaved", json!({ "path": path }));
         Ok(())
     })
@@ -494,10 +507,23 @@ pub async fn paste_image(
 }
 
 /// A file dropped on a pane, read from this computer's disk when its turn comes.
-struct Source<'a> {
+#[cfg(not(target_family = "wasm"))]
+struct Source {
     name: String,
     size: u64,
-    path: &'a str,
+    path: String,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl Source {
+    async fn open(path: &str) -> Result<Self, ServiceError> {
+        let name = Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let info = tokio::fs::metadata(path).await?;
+        if !info.is_file() {
+            return Err(ServiceError::new(format!("{name} is a folder. Only files can be uploaded.")));
+        }
+        Ok(Self { name, size: info.len(), path: path.to_owned() })
+    }
 }
 
 /// Upload files dropped on the pane, one after another, then paste their paths. A
@@ -506,12 +532,7 @@ struct Source<'a> {
 pub async fn upload(link: &Link, paths: &[String], abort: &Abort) -> Result<(), ServiceError> {
     let mut files = Vec::with_capacity(paths.len());
     for path in paths {
-        let name = Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let info = tokio::fs::metadata(path).await?;
-        if !info.is_file() {
-            return Err(ServiceError::new(format!("{name} is a folder. Only files can be uploaded.")));
-        }
-        files.push(Source { name, size: info.len(), path });
+        files.push(Source::open(path).await?);
     }
     if let Some(problem) = files.iter().find_map(|file| upload_problem(&file.name, file.size)) {
         return Err(ServiceError::new(problem));
@@ -564,7 +585,7 @@ pub async fn upload(link: &Link, paths: &[String], abort: &Abort) -> Result<(), 
 /// stops the upload; the machine deletes what arrived.
 async fn upload_file(
     link: &Link,
-    file: &Source<'_>,
+    file: &Source,
     abort: &Abort,
     mut progress: impl FnMut(u64),
 ) -> Result<(SessionFile, String), ServiceError> {
@@ -581,10 +602,17 @@ async fn upload_file(
     let mut in_flight = FuturesOrdered::new();
     let mut sent = 0;
     let result = async {
-        let mut reader = tokio::fs::File::open(file.path).await?;
+        #[cfg(not(target_family = "wasm"))]
+        let mut reader = tokio::fs::File::open(&file.path).await?;
         for (offset, length) in chunks(file.size) {
-            let mut bytes = vec![0; length];
-            reader.read_exact(&mut bytes).await?;
+            #[cfg(not(target_family = "wasm"))]
+            let bytes = {
+                let mut bytes = vec![0; length];
+                reader.read_exact(&mut bytes).await?;
+                bytes
+            };
+            #[cfg(target_family = "wasm")]
+            let bytes = file.chunk(offset, length).await?;
             abort.check()?;
             // Sent in order now; only the answers are awaited out of turn.
             let message = json!({

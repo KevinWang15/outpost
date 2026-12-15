@@ -14,7 +14,7 @@ impl Phone {
         }
         match e.touch_phase {
             TouchPhase::Started => {
-                self.interrupted_scroll = Some((e.position, std::time::Instant::now()));
+                self.interrupted_scroll = Some((e.position, web_time::Instant::now()));
                 false
             }
             TouchPhase::Ended => start.is_some_and(|(at, time)| {

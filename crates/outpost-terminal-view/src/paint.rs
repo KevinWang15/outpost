@@ -17,6 +17,8 @@ pub const FAMILY: &str = if cfg!(any(target_os = "macos", target_os = "ios")) {
     "Consolas"
 } else if cfg!(target_os = "android") {
     "Droid Sans Mono"
+} else if cfg!(target_family = "wasm") {
+    "Lilex"
 } else {
     "DejaVu Sans Mono"
 };

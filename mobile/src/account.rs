@@ -12,10 +12,8 @@ use outpost_client::{
     types::{BoxFuture, DesktopLaunch, PaneHost, RecentEntry, Scrollback, SessionRef},
     workspace::{self, Workspace},
 };
-use std::{
-    sync::Arc,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
-};
+use std::sync::Arc;
+use web_time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub struct SignIn {
     client: reqwest::Client,
@@ -227,6 +225,10 @@ impl Account {
     }
 
     pub async fn logout(&self) -> Result<()> {
+        #[cfg(target_family = "wasm")]
+        if self.is_sample() {
+            return Ok(());
+        }
         api::send(
             &self.client,
             self.server(),
@@ -238,6 +240,10 @@ impl Account {
     }
 
     pub(crate) async fn request(&self, call: Call) -> Result<Option<serde_json::Value>> {
+        #[cfg(target_family = "wasm")]
+        if self.is_sample() {
+            return crate::web::sample_request(call);
+        }
         if self.workspace.credential.expires_at <= now_ms() {
             return Err(ServiceError::new("Your sign-in expired. Sign in again."));
         }
@@ -260,6 +266,10 @@ impl Account {
     }
 
     pub async fn watch(&self, tx: async_channel::Sender<Feed>) {
+        #[cfg(target_family = "wasm")]
+        if self.is_sample() {
+            return tx.closed().await;
+        }
         let expires = Duration::from_millis(
             self.workspace
                 .credential
@@ -274,7 +284,7 @@ impl Account {
         tokio::select! {
             _ = watch => {}
             _ = tx.closed() => {}
-            _ = tokio::time::sleep(expires) => {}
+            _ = outpost_client::runtime::sleep(expires) => {}
         }
     }
 
@@ -287,6 +297,10 @@ impl Account {
     }
 
     pub async fn catalogue(&self) -> Result<Catalogue> {
+        #[cfg(target_family = "wasm")]
+        if self.is_sample() {
+            return Ok(crate::sample::sessions());
+        }
         let targets = parse_targets(self.request(Call::get("/targets")).await?)?;
         let mut requests = stream::iter(targets.iter().cloned())
             .map(|target| async move {

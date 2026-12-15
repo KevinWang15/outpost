@@ -12,6 +12,17 @@ impl Phone {
         action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        self.icon_button(id, lucide_icon(icon), label, action, cx)
+    }
+
+    pub(super) fn icon_button(
+        &self,
+        id: &'static str,
+        icon: gpui::icons::Icon,
+        label: &'static str,
+        action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         div()
             .id(id)
             .aria_label(label)
@@ -24,10 +35,15 @@ impl Phone {
             .cursor_pointer()
             .active(|s| s.bg(rgb(BORDER)))
             .on_click(cx.listener(move |s, _, w, cx| action(s, w, cx)))
-            .child(lucide_icon(icon).size(px(20.)).color(rgb(TEXT)))
+            .child(icon.size(px(20.)).color(rgb(TEXT)))
     }
 
-    pub(super) fn header(&self, width: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn header(
+        &self,
+        width: Pixels,
+        connection: &Status,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let preview = self.page == Page::Preview;
         let narrow = width < px(365.);
         let short = preview && narrow;
@@ -41,15 +57,14 @@ impl Phone {
             .as_ref()
             .and_then(|live| live.activity)
             .map(super::sessions::activity_label);
-        let status = match self.live.as_ref().map(|l| l.status) {
-            Some(Status::Online) => activity.as_deref().unwrap_or("Connected"),
-            Some(Status::Closed) => "Disconnected",
-            Some(Status::Stopped) => "Stopped",
-            Some(Status::UpdateRequired) => "Disconnected",
-            Some(Status::Reconnecting) => "Reconnecting…",
+        let status = match connection {
             _ if preview => "Offline preview",
-            _ if self.job.is_none() => "Disconnected",
-            _ => "Connecting…",
+            Status::Online => activity.as_deref().unwrap_or("Connected"),
+            Status::Connecting => "Connecting…",
+            Status::Reconnecting(_) => "Reconnecting…",
+            Status::Closed(_) => "Disconnected",
+            Status::Stopped => "Stopped",
+            Status::UpdateRequired => "Update required",
         };
         let subtitle =
             if let Some(machine) = self.selected.as_ref().and_then(|v| v.machine.as_ref()) {
@@ -200,98 +215,126 @@ impl Phone {
         switch
     }
 
-    pub(super) fn connection_action(
+    /// Keep the terminal mounted underneath so a new attachment can measure
+    /// its grid immediately and a reconnect never resizes the running tool.
+    pub(super) fn connection_overlay(
         &self,
         status: Status,
+        compact: bool,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let update = status == Status::UpdateRequired;
-        let (title, detail, label, id, icon) = if update {
-            let server = self
-                .account
-                .as_ref()
-                .map(|a| a.server())
-                .unwrap_or("this server");
-            let host = server
-                .strip_prefix("https://")
-                .or_else(|| server.strip_prefix("http://"))
-                .unwrap_or(server);
-            (
+    ) -> Option<Div> {
+        let pending = matches!(status, Status::Connecting | Status::Reconnecting(_));
+        let stopped = status == Status::Stopped;
+        let (title, detail, action) = match status {
+            Status::Connecting => ("Connecting…", String::new(), None),
+            Status::Reconnecting(attempt) => (
+                "Reconnecting…",
+                format!("Retrying automatically · Attempt {attempt}"),
+                Some("Retry now"),
+            ),
+            Status::Stopped => (
+                "Session stopped",
+                "Restart the coding tool to continue.".into(),
+                Some("Restart"),
+            ),
+            Status::Closed(reason) => ("Disconnected", reason, Some("Reconnect")),
+            Status::UpdateRequired => (
                 "Server update needed",
                 format!(
-                    "Update Outpost on {host} and the machine to {} (terminal protocol {}). Your terminal size hasn’t changed.",
-                    outpost_protocol::WORKSPACE_VERSION,
-                    outpost_protocol::terminal::TERMINAL_PROTOCOL_VERSION
+                    "Update the server and machine to Outpost {}.",
+                    outpost_protocol::WORKSPACE_VERSION
                 ),
-                "Try again",
-                "retry-server",
-                LucideIcon::RefreshCw,
-            )
-        } else {
-            (
-                "Session stopped",
-                "Start the tool to continue this conversation.".to_owned(),
-                "Start session",
-                "start-session",
-                LucideIcon::Play,
-            )
+                Some("Try again"),
+            ),
+            Status::Online => return None,
         };
-        div()
+        let icon = if pending {
+            lucide_icon(LucideIcon::LoaderCircle)
+                .color(rgb(TEXT))
+                .spin()
+        } else if stopped {
+            lucide_icon(LucideIcon::CircleStop).color(rgb(MUTED))
+        } else {
+            lucide_icon(LucideIcon::WifiOff).color(rgb(0xf87171))
+        };
+        let card = div()
+            .id("terminal-status")
+            .occlude()
             .flex()
             .flex_col()
-            .max_w(px(356.))
-            .min_w_0()
             .items_center()
-            .gap(px(14.))
-            .p(px(14.))
-            .flex_shrink_0()
-            .when(!self.screen.ready || update, |s| {
-                s.child(
-                    lucide_icon(LucideIcon::SquareTerminal)
-                        .size(px(36.))
-                        .color(rgb(MUTED)),
-                )
-                .child(
+            .gap(px(if compact { 9. } else { 16. }))
+            .max_w(px(342.))
+            .min_w_0()
+            .p(px(if compact { 10. } else { 20. }))
+            .rounded(px(20.))
+            .border_1()
+            .border_color(rgb(STROKE))
+            .bg(rgba(0x1b1b1df7))
+            .shadow_lg()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(9.))
+                    .text_size(px(17.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(icon.size(px(20.)))
+                    .child(title),
+            )
+            .when(!compact && !detail.is_empty(), |d| {
+                d.child(
                     div()
-                        .text_size(px(18.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_size(px(14.))
-                        .text_color(rgb(MUTED))
+                        .id("disconnect-detail")
+                        .max_h(px(84.))
+                        .overflow_y_scroll()
                         .text_center()
+                        .text_size(px(14.))
+                        .line_height(px(20.))
+                        .text_color(rgb(MUTED))
                         .child(detail),
                 )
             })
-            .child(
-                div()
-                    .id(id)
-                    .aria_label(label)
-                    .h(px(48.))
-                    .px(px(22.))
-                    .mt(px(if self.screen.ready { 0. } else { 8. }))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .rounded(px(14.))
-                    .bg(rgb(TEXT))
-                    .text_color(rgb(BLACK))
-                    .text_size(px(15.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .active(|s| s.bg(rgb(MUTED)))
-                    .child(lucide_icon(icon).size(px(16.)).color(rgb(BLACK)))
-                    .child(label)
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        if update {
-                            s.reconnect(cx);
-                        } else if let Some(live) = &mut s.live {
-                            live.reconnect(StartPolicy::StartIfStopped);
-                            cx.notify();
-                        }
-                    })),
-            )
+            .when_some(action, |d, label| {
+                d.w_full().child(
+                    div()
+                        .flex()
+                        .w_full()
+                        .gap(px(10.))
+                        .child(
+                            controls::action("close-terminal", "Close", true)
+                                .flex_1()
+                                .h(px(44.))
+                                .bg(rgb(STROKE))
+                                .text_color(rgb(TEXT))
+                                .active(|d| d.bg(rgb(BORDER)))
+                                .on_click(cx.listener(|s, _, w, cx| s.back(w, cx))),
+                        )
+                        .child(
+                            controls::action("recover-terminal", label, true)
+                                .flex_1()
+                                .h(px(44.))
+                                .on_click(cx.listener(move |s, _, _, cx| {
+                                    if stopped {
+                                        s.attach(StartPolicy::StartIfStopped, cx);
+                                    } else {
+                                        s.reconnect(cx);
+                                    }
+                                })),
+                        ),
+                )
+            });
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .px(px(16.))
+                .bg(rgba(0x00000066))
+                .child(card),
+        )
     }
 
     pub(super) fn toolbar(&self, width: Pixels, cx: &mut Context<Self>) -> impl IntoElement {

@@ -6,7 +6,12 @@ import { Notice } from '../gateway/GatewayPage'
 import { useAuth } from '../auth/useAuth'
 import { useShowError } from '../ui/error-context'
 
-export default function DesktopAuthorizePage({ requestId }: { requestId: string }) {
+type Props = {
+  requestId: string
+  location?: Pick<Location, 'origin' | 'assign'>
+}
+
+export default function DesktopAuthorizePage({ requestId, location = window.location }: Props) {
   const { user, signOut, gateway } = useAuth()
   const [ready, setReady] = useState(false)
   const [expectedAccount, setExpectedAccount] = useState<string | null>(null)
@@ -47,7 +52,7 @@ export default function DesktopAuthorizePage({ requestId }: { requestId: string 
         accountId: user?.id ?? 'local',
       })
       setResult({ callback, allowed: allow })
-      window.location.assign(callback)
+      location.assign(callback)
     } catch (problem) {
       showError(allow ? 'Could not connect the Outpost app' : 'Could not cancel the sign-in', problem)
     } finally {
@@ -57,10 +62,12 @@ export default function DesktopAuthorizePage({ requestId }: { requestId: string 
   return (
     <main className="desktop-authorization">
       <div className="auth-card">
-        <img src="/outpost.svg" alt="Outpost" width="54" height="54" />
-        <h1>
-          {result ? (result.allowed ? 'App access approved.' : 'Sign-in cancelled.') : 'Connect the Outpost app?'}
-        </h1>
+        <header>
+          <img src="/outpost.svg" alt="Outpost" width="54" height="54" />
+          <h1>
+            {result ? (result.allowed ? 'App access approved.' : 'Sign-in cancelled.') : 'Connect the Outpost app?'}
+          </h1>
+        </header>
         {result ? (
           <>
             <p>
@@ -74,22 +81,24 @@ export default function DesktopAuthorizePage({ requestId }: { requestId: string 
           </>
         ) : (
           <>
-            <p>
-              <strong>{window.location.origin}</strong>
-            </p>
-            <p>
-              {user ? (
-                <>
-                  Signed in as{' '}
-                  <strong>
-                    {user.name} ({user.email})
-                  </strong>
-                  .
-                </>
-              ) : (
-                'Local server'
-              )}
-            </p>
+            <div className="authorization-server">
+              <p>
+                <strong>{location.origin}</strong>
+              </p>
+              <p>
+                {user ? (
+                  <>
+                    Signed in as{' '}
+                    <strong>
+                      {user.name} ({user.email})
+                    </strong>
+                    .
+                  </>
+                ) : (
+                  'Local server'
+                )}
+              </p>
+            </div>
             <p>
               For 30 days, the app can use your permissions{' '}
               {gateway ? 'on all servers paired with your account' : 'on this server'}. It can run commands, manage
@@ -106,7 +115,7 @@ export default function DesktopAuthorizePage({ requestId }: { requestId: string 
                 <Notice notice={gateway.notice} />
               </>
             )}
-            <p>
+            <p className="authorization-reminder">
               <ShieldCheck size={18} /> Only approve this if you started sign-in in the Outpost app.
             </p>
             {user && (

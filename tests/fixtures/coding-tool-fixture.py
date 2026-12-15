@@ -282,7 +282,11 @@ def ready(*_):
     last_size = size
     with open('sizes.log', 'a') as stream:
         stream.write(str(size.columns) + 'x' + str(size.lines) + '\n')
-    print('OUTPOST_FIXTURE_READY ' + str(pid) + ' ' + str(size.columns) + 'x' + str(size.lines), flush=True)
+    frame = f'OUTPOST_FIXTURE_READY {pid} {size.columns}x{size.lines}'
+    if tool == 'codex':
+        # Codex groups terminal redraws, including the first one after a resize.
+        frame = f'\x1b[?2026h{frame}\x1b[?2026l'
+    print(frame, flush=True)
 
 
 def answer(prompt):

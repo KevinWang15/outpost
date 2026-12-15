@@ -4,13 +4,14 @@ use super::*;
 use crate::activity::{Activity, Alert, Presentation};
 use outpost_client::activity::Feed;
 use outpost_protocol::activity::ActivityState;
-use std::time::Instant;
+use web_time::Instant;
 
 #[derive(Default)]
 pub(super) struct Foreground {
     pub activity: Activity,
     watch: Option<Task<()>>,
     pub loading: Option<Task<()>>,
+    pub refresh_turn: Option<Task<()>>,
     pub offline: bool,
     deadline: Option<(String, Task<()>)>,
     last_chime: Option<Instant>,
@@ -25,6 +26,7 @@ impl Foreground {
     pub fn pause(&mut self) {
         self.watch = None;
         self.loading = None;
+        self.refresh_turn = None;
         self.clear_banners();
     }
 }

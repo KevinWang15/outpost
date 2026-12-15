@@ -7,6 +7,9 @@ pub mod creation;
 pub mod error;
 pub mod health;
 pub mod panes;
+pub mod runtime;
+#[cfg(target_family = "wasm")]
+pub mod browser;
 pub mod profiles;
 pub mod session;
 pub mod types;

@@ -82,6 +82,12 @@ fn decode(format: image::ImageFormat, bytes: &[u8]) -> Result<DynamicImage> {
     Ok(image)
 }
 
+#[cfg(target_family = "wasm")]
+fn encode_webp(_: &DynamicImage, _: bool) -> Option<Vec<u8>> {
+    None
+}
+
+#[cfg(not(target_family = "wasm"))]
 fn encode_webp(image: &DynamicImage, lossless: bool) -> Option<Vec<u8>> {
     let (w, h) = (image.width(), image.height());
     if w > 16383 || h > 16383 {

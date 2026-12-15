@@ -12,6 +12,8 @@ serde_json.workspace = true
 anyhow.workspace = true
 image.workspace = true
 outpost-protocol.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
 webp = { version = "0.3", default-features = false }
 
 [dev-dependencies]

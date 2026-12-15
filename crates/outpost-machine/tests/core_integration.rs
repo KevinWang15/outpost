@@ -211,6 +211,7 @@ async fn pty_serve_restores_images_and_handles_files_activity_and_orphan_exit() 
         grid::Dimensions,
         index::{Column, Line},
         term::{Config, Term},
+        vte::ansi::Processor,
     };
     struct Dim(usize, usize);
     impl Dimensions for Dim {
@@ -220,7 +221,7 @@ async fn pty_serve_restores_images_and_handles_files_activity_and_orphan_exit() 
     }
     let cfg = Config { scrolling_history: 10_000, ..Default::default() };
     let mut restored = Term::new(cfg.clone(), &Dim(80, 24), VoidListener);
-    let mut parser = outpost_vt::alacritty_terminal::vte::ansi::Processor::new();
+    let mut parser: Processor = Processor::new();
     let seen_images = restore_checkpoint(&checkpoints, &mut restored, &mut parser, cfg, VoidListener).unwrap();
     assert!(seen_images, "the PTY must preserve the PNG preview");
     let tile = outpost_vt::inline_image::image_tile_at(&restored, Line(2), 4).unwrap();

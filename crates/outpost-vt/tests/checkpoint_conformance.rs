@@ -351,7 +351,7 @@ fn extended_attributes_title_stack_cursor_style_and_inline_images_round_trip() {
     let parts = ht.capture_checkpoint(None);
     let mut restored_term =
         Term::new(Config::default(), &Size { cols: 2, rows: 2 }, VoidListener);
-    let mut parser = Processor::new();
+    let mut parser: Processor = Processor::new();
     let seen = restore_checkpoint(
         &parts,
         &mut restored_term,
@@ -415,7 +415,7 @@ fn large_scrollback_chunks_cleanly_and_respects_max_scrollback() {
 
     let mut restored_full =
         Term::new(Config::default(), &Size { cols: 2, rows: 2 }, VoidListener);
-    let mut parser = Processor::new();
+    let mut parser: Processor = Processor::new();
     restore_checkpoint(
         &full,
         &mut restored_full,
@@ -430,7 +430,7 @@ fn large_scrollback_chunks_cleanly_and_respects_max_scrollback() {
     let trimmed = ht.capture_checkpoint(Some(Scrollback::Lines(40)));
     let mut restored_trimmed =
         Term::new(Config::default(), &Size { cols: 2, rows: 2 }, VoidListener);
-    let mut parser2 = Processor::new();
+    let mut parser2: Processor = Processor::new();
     restore_checkpoint(
         &trimmed,
         &mut restored_trimmed,

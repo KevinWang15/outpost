@@ -50,11 +50,6 @@ impl Phone {
     }
 
     pub fn compose(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.viewport.at_live_end()
-            && let Some(live) = &self.live
-        {
-            live.observe();
-        }
         self.set_tool(Tool::Compose, w, cx);
     }
 

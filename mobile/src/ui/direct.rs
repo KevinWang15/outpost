@@ -89,11 +89,6 @@ impl Phone {
 
     pub(super) fn type_here(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.can_type() {
-            if let Some(live) = &self.live
-                && self.viewport.at_live_end()
-            {
-                live.observe();
-            }
             self.set_tool(Tool::Direct, w, cx);
         } else if self.page == Page::Preview {
             self.compose(w, cx);

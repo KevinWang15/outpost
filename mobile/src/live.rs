@@ -171,15 +171,23 @@ impl Live {
         start: StartPolicy,
     ) -> Result<(Self, async_channel::Receiver<ServiceEvent>)> {
         let launch = account.launch(session).await?;
+        let (live, rx) = Self::new(account, Handle::current());
+        live.panes.attach(launch, start, None, None).await?;
+        Ok((live, rx))
+    }
+
+    pub(crate) fn new(
+        account: Arc<Account>,
+        runtime: Handle,
+    ) -> (Self, async_channel::Receiver<ServiceEvent>) {
         let (tx, rx) = async_channel::unbounded();
         let outbox = Outbox::new(tx);
         let panes = Panes::new(outbox.clone(), account);
-        panes.attach(launch, start, None, None).await?;
-        Ok((
+        (
             Self {
                 panes,
                 outbox,
-                runtime: Handle::current(),
+                runtime,
                 pane: None,
                 reflow: Reflow::default(),
                 focused: false,
@@ -189,7 +197,7 @@ impl Live {
                 activity: None,
             },
             rx,
-        ))
+        )
     }
 
     pub fn reconnect(&mut self, start: StartPolicy) {

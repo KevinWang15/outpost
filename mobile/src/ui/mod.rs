@@ -15,6 +15,7 @@ mod files;
 mod health;
 mod home;
 mod input;
+mod keyboard;
 mod login;
 mod menu;
 mod todo;
@@ -182,6 +183,7 @@ pub struct Phone {
     wheel: scroll::Wheel,
     interrupted_scroll: Option<(Point<Pixels>, std::time::Instant)>,
     tool: Tool,
+    keyboard: keyboard::Keyboard,
     ime: direct::TerminalInput,
     inspection: crate::inspection::Inspection,
     query: Entity<InputState>,
@@ -243,6 +245,7 @@ impl Phone {
                 }
             } else {
                 s.alerts.pause();
+                s.keyboard = Default::default();
                 if let Some(live) = &mut s.live {
                     live.blur();
                 }
@@ -335,6 +338,7 @@ impl Phone {
             wheel: Default::default(),
             interrupted_scroll: None,
             tool: Tool::None,
+            keyboard: Default::default(),
             ime: Default::default(),
             inspection: Default::default(),
             query: Self::search_field(window, cx),
@@ -402,7 +406,8 @@ impl Render for Phone {
         let height = w.viewport_size().height - edges.top - edges.bottom;
         let composing = self.tool == Tool::Compose;
         let direct = self.tool == Tool::Direct;
-        let compact = (composing || direct) && height <= px(260.);
+        let keys = self.tool == Tool::Keys;
+        let compact = ((composing || direct) && height <= px(260.)) || (keys && height <= px(400.));
         // Wait for the actual keyboard inset before reclaiming vertical padding.
         // Otherwise opening a draft resizes the PTY once before the IME arrives.
         let tight = compact || edges.bottom > insets.safe_area.bottom;
@@ -583,10 +588,9 @@ impl Render for Phone {
                     .when(self.tool == Tool::Select, |s| {
                         s.child(self.selection_bar(cx))
                     })
-                    .when(self.tool == Tool::Keys, |s| s.child(self.keys(cx)))
+                    .when(keys, |s| s.child(self.keyboard(height, cx)))
                     .when(
-                        self.screen.ready
-                            && !matches!(self.tool, Tool::Compose | Tool::Select | Tool::Direct),
+                        self.screen.ready && matches!(self.tool, Tool::None | Tool::Find),
                         |s| {
                             s.child(
                                 self.toolbar(

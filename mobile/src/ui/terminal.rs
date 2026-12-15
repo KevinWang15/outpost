@@ -150,7 +150,7 @@ impl Phone {
         }
         // Scale the measured cell and the glyphs together. Rounding each line
         // height back to whole points can push the last row off the screen.
-        let typing = matches!(self.tool, Tool::Compose | Tool::Direct);
+        let typing = matches!(self.tool, Tool::Compose | Tool::Direct | Tool::Keys);
         let Layout {
             scale,
             row_scale,

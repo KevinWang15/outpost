@@ -227,6 +227,7 @@ impl Phone {
                 }
                 Some("connection") => {
                     self.waiting = None;
+                    self.keyboard = Default::default();
                     self.draft_active = false;
                     self.ime = Default::default();
                 }

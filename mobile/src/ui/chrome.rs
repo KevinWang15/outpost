@@ -379,21 +379,12 @@ impl Phone {
                         cx,
                     )),
             )
-            .when(self.tool == Tool::Keys, |s| {
-                s.child(self.button(
-                    "close-keys",
-                    LucideIcon::X,
-                    "Close terminal keys",
-                    |s, w, cx| s.set_tool(Tool::None, w, cx),
-                    cx,
-                ))
-            })
-            .when(self.tool != Tool::Keys && self.can_type(), |s| {
+            .when(self.can_type(), |s| {
                 s.child(self.button(
                     "keyboard",
                     LucideIcon::Keyboard,
-                    "Type in terminal",
-                    |s, w, cx| s.type_here(w, cx),
+                    "Show terminal keyboard",
+                    |s, w, cx| s.set_tool(Tool::Keys, w, cx),
                     cx,
                 ))
             })

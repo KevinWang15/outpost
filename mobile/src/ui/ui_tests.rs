@@ -140,6 +140,70 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
             })
             .unwrap();
         };
+        // Use a connected pane with no network transport. Exercise the same
+        // touch targets a terminal session provides on both phone platforms.
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Phone>().unwrap().update(cx, |s, cx| {
+                s.preview(w, cx);
+                s.page = Page::Terminal;
+                let (mut live, _) = Live::new(
+                    s.account.clone().unwrap(),
+                    connection::CLIENT.handle().clone(),
+                );
+                live.apply(
+                    &mut s.screen,
+                    outpost_client::ServiceEvent::Json(json!({"event":"opened","pane":1})),
+                );
+                live.status = crate::live::Status::Online;
+                s.live = Some(live);
+            });
+        })
+        .unwrap();
+        draw(test, "keyboard-closed");
+        let open_x = if width > height {
+            478.
+        } else if width < 365. {
+            232.
+        } else {
+            253.
+        };
+        tap(test, open_x, height - 30.);
+        let letters = draw(test, "keyboard");
+        let control_x = width * 0.07;
+        tap(test, control_x, height - 25.);
+        assert!(draw(test, "keyboard-control") != letters);
+        tap(
+            test,
+            width * 0.2,
+            height - if width > height { 100. } else { 128. },
+        );
+        assert!(draw(test, "keyboard-released") == letters);
+        let top_row = height - if width > height { 175. } else { 230. };
+        // Switching back to the system keyboard cancels a pending Alt.
+        tap(test, width * 0.2, height - 25.);
+        draw(test, "keyboard-alt");
+        tap(test, width - 76., top_row);
+        let direct = draw(test, "keyboard-system");
+        assert!(direct != letters);
+        tap(test, width - 116., height - 30.);
+        assert!(draw(test, "keyboard-return") == letters);
+        tap(test, width * 0.32, height - 25.);
+        let symbols = draw(test, "keyboard-symbols");
+        assert!(symbols != letters);
+        tap(test, width * 0.77, height - 25.);
+        let functions = draw(test, "keyboard-functions");
+        assert!(functions != letters && functions != symbols);
+        tap(test, width - 27., top_row);
+        draw(test, "keyboard-dismissed");
+        test.update_window(window.into(), |root, _, cx| {
+            root.downcast::<Phone>().unwrap().update(cx, |s, cx| {
+                assert!(s.tool == Tool::None);
+                s.live = None;
+                s.page = Page::Sessions;
+                cx.notify();
+            });
+        })
+        .unwrap();
         if width > height {
             let all = draw(test, "sessions");
             tap(test, 225., 155.);

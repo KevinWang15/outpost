@@ -267,6 +267,24 @@ impl Phone {
                 );
         }
         surface
+            .when(
+                self.screen.loading_history && self.tool != Tool::Find,
+                |s| {
+                    s.relative().child(
+                        div()
+                            .absolute()
+                            .top(px(6.))
+                            .right(px(GUTTER))
+                            .rounded_full()
+                            .bg(rgb(super::PANEL))
+                            .text_color(rgb(MUTED))
+                            .text_size(px(12.))
+                            .px(px(10.))
+                            .py(px(3.))
+                            .child("Loading earlier lines…"),
+                    )
+                },
+            )
             .on_click(cx.listener(|s, e: &ClickEvent, w, cx| match s.tool {
                 Tool::None | Tool::Direct | Tool::Compose => s.type_here(w, cx),
                 Tool::Find => s.dismiss_keyboard(w, cx),

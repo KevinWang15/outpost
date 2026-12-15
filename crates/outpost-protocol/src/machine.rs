@@ -145,9 +145,20 @@ pub struct AgentCall {
     pub arguments: Value,
 }
 
+/// A windowed viewer can replace its display with another checkpoint while
+/// attached. Only a direct, adaptive viewer may skip intermediate output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TerminalWindow {
+    Lossless,
+    Adaptive,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TerminalStreamArgs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<TerminalWindow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scrollback: Option<Scrollback>,
     pub session: String,

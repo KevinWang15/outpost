@@ -326,6 +326,17 @@ impl HeadlessTerm {
     pub fn capture_checkpoint(&self, max_scrollback: Option<Scrollback>) -> Vec<Checkpoint> {
         capture_checkpoint(&self.term, scrollback_to_lines(max_scrollback))
     }
+
+    /// Limit a single restore without shrinking the authoritative history or
+    /// changing another viewer's restore. Scrollback belongs to the normal grid.
+    pub fn capture_window(&mut self, retention: Option<Scrollback>, rows: u32) -> Vec<Checkpoint> {
+        // A replacement viewer starts with an empty parser. Include even the
+        // part of a synchronized update that arrived before this snapshot.
+        if self.parser.sync_bytes_count() > 0 {
+            self.parser.stop_sync(&mut self.term);
+        }
+        crate::checkpoint::capture_window(&self.term, scrollback_to_lines(retention), rows as usize)
+    }
 }
 
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -339,6 +350,21 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 mod tests {
     use super::*;
     use crate::osc7501::ProgramStatusState;
+
+    #[test]
+    fn window_includes_pending_synchronized_output_and_counts_only_retained_rows() {
+        let mut ht = HeadlessTerm::new(40, 10, None);
+        ht.feed_raw(&b"line\r\n".repeat(100));
+        ht.feed_raw(b"\x1b[?2026hpending");
+        let parts = ht.capture_window(Some(Scrollback::Lines(50)), 10);
+        assert!(matches!(parts[0], Checkpoint::Begin { earlier_rows: Some(40), .. }));
+        assert!(parts.iter().any(|p| matches!(p, Checkpoint::Data { data, .. } if data.contains("pending"))));
+        ht.feed_raw(b" text\x1b[?2026l");
+        let full = ht.capture_checkpoint(None);
+        assert!(matches!(full[0], Checkpoint::Begin { earlier_rows: None, .. }));
+        assert!(full.iter().any(|p| matches!(p, Checkpoint::Data { data, .. } if data.contains("pending text"))));
+        assert_eq!(ht.term().history_size(), 91);
+    }
 
     #[test]
     fn answers_color_cell_size_and_osc7501_queries_in_order() {

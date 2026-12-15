@@ -99,10 +99,15 @@ impl Rendering {
     /// Apply one Checkpoint v1 part (`Begin`, `Data`, `End`).
     /// Parts before `End` stream straight to the pane and return `Ok(Some(done))` so byte acks
     /// keep flowing smoothly during large restores; `End` places a rendering barrier.
-    pub fn restore_checkpoint(&mut self, part: Checkpoint, done: Done) -> Result<Option<Done>, String> {
+    pub fn restore_checkpoint(
+        &mut self,
+        part: Checkpoint,
+        done: Done,
+        windowed: bool,
+    ) -> Result<Option<Done>, String> {
         match &part {
             Checkpoint::Begin { version, cols, rows, .. } => {
-                if self.live || self.in_checkpoint {
+                if (self.live && !windowed) || self.in_checkpoint {
                     return Err("Invalid checkpoint header".into());
                 }
                 if *version != CHECKPOINT_VERSION {
@@ -111,6 +116,7 @@ impl Rendering {
                 if !valid_terminal_size(*cols, *rows) {
                     return Err("Invalid checkpoint header".into());
                 }
+                self.live = false;
                 self.in_checkpoint = true;
                 self.events.send(ServiceEvent::Checkpoint {
                     pane: self.events.pane,

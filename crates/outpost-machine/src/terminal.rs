@@ -3,6 +3,7 @@
 //! loopback proxy tunnel, inline image store, and multi-viewer Checkpoint v1 streaming.
 
 mod layout;
+mod window;
 
 use crate::activity::{is_user_input, TerminalActivity};
 use crate::clipboard::{configure_clipboard_env, paste_terminal_image, TerminalClipboard};
@@ -25,12 +26,12 @@ use bytes::Bytes;
 use futures_util::StreamExt;
 use outpost_protocol::chat::CHAT_MAX_FILES;
 use outpost_protocol::files::{is_session_file_id, SessionFile};
-use outpost_protocol::frame::{Frame, FrameKind};
+use outpost_protocol::frame::{encode_control, Frame, FrameKind};
 use outpost_protocol::harness::{DriverKind, HarnessId, HarnessImagePaste};
 use outpost_protocol::machine::MachineEvent;
 use outpost_protocol::terminal::{
-    valid_terminal_size, ImagePasteDelivery, ImagePasteMode, Scrollback, MAX_INPUT_MESSAGE_BYTES,
-    TerminalAttachment, TERMINAL_PROTOCOL_VERSION,
+    valid_terminal_size, Checkpoint, ImagePasteDelivery, ImagePasteMode, Scrollback, MAX_INPUT_MESSAGE_BYTES,
+    ServerMessage, TerminalAttachment, TERMINAL_PROTOCOL_VERSION,
 };
 use outpost_protocol::validate::{is_hex_lower, is_key_id};
 use outpost_vt::headless::{scrollback_to_lines, HeadlessTerm, DEFAULT_HISTORY};
@@ -73,6 +74,7 @@ impl Drop for RestoreGuard {
 #[derive(Debug)]
 enum WriterItem {
     Packet(Bytes),
+    Restore(Vec<Checkpoint>),
     FinishRestore(RestoreGuard),
     Shutdown,
 }
@@ -86,7 +88,7 @@ struct ConnWriter {
 }
 
 impl ConnWriter {
-    fn spawn(mut writer: tokio::io::WriteHalf<IpcStream>) -> Self {
+    fn spawn(mut writer: impl tokio::io::AsyncWrite + Send + Unpin + 'static) -> Self {
         let (tx, mut rx) = mpsc::unbounded_channel::<WriterItem>();
         let queued_bytes = Arc::new(AtomicUsize::new(0));
         let closed = Arc::new(AtomicBool::new(false));
@@ -94,18 +96,28 @@ impl ConnWriter {
         let cl = closed.clone();
 
         tokio::spawn(async move {
-            while let Some(item) = rx.recv().await {
+            async fn write_packet(writer: &mut (impl tokio::io::AsyncWrite + Unpin), bytes: Bytes) -> bool {
+                let result = tokio::time::timeout(Duration::from_secs(30), writer.write_all(&bytes)).await;
+                matches!(result, Ok(Ok(())))
+            }
+            'write: while let Some(item) = rx.recv().await {
                 match item {
                     WriterItem::Packet(bytes) => {
                         let len = bytes.len();
-                        let res = tokio::time::timeout(
-                            Duration::from_secs(30),
-                            writer.write_all(&bytes),
-                        )
-                        .await;
+                        let sent = write_packet(&mut writer, bytes).await;
                         qb.fetch_sub(len, Ordering::SeqCst);
-                        if !matches!(res, Ok(Ok(()))) {
+                        if !sent {
                             break;
+                        }
+                    }
+                    WriterItem::Restore(parts) => {
+                        for checkpoint in parts {
+                            let Ok(bytes) = encode_control(&ServerMessage::Restore { checkpoint }) else {
+                                break 'write;
+                            };
+                            if !write_packet(&mut writer, bytes).await {
+                                break 'write;
+                            }
                         }
                     }
                     WriterItem::FinishRestore(_guard) => {
@@ -144,8 +156,16 @@ impl ConnWriter {
     }
 
     fn send_control(&self, msg: &Value) {
-        if let Ok(vec) = serde_json::to_vec(msg) {
-            self.send_packet(Frame::control(Bytes::from(vec)).encode());
+        if let Ok(packet) = encode_control(msg) {
+            self.send_packet(packet);
+        }
+    }
+
+    fn send_restore(&self, parts: Vec<Checkpoint>) {
+        // A retained grid may exceed the live queue limit. Keep the snapshot
+        // ordered with output and serialize one part at a time as IPC drains.
+        if !self.ending && !self.closed.load(Ordering::Relaxed) {
+            let _ = self.tx.send(WriterItem::Restore(parts));
         }
     }
 
@@ -173,9 +193,26 @@ impl ConnWriter {
 
 struct ViewerState {
     scrollback: Option<Scrollback>,
+    window: Option<window::Window>,
     images: TerminalImages,
     uploads: TerminalUploads,
     file_reads: usize,
+}
+
+impl ViewerState {
+    fn restore(&self, term: &mut HeadlessTerm, writer: &ConnWriter) {
+        let parts = match &self.window {
+            Some(window) => window.capture(term, self.scrollback),
+            None => term.capture_checkpoint(self.scrollback),
+        };
+        writer.send_restore(parts);
+    }
+
+    fn drain(&mut self, term: &mut HeadlessTerm, writer: &ConnWriter) {
+        if self.window.as_mut().is_some_and(window::Window::drain) {
+            self.restore(term, writer);
+        }
+    }
 }
 
 struct ConnState {
@@ -704,11 +741,20 @@ pub async fn serve_terminal_with_config(
                                 );
                             }
                         }
-                        if !out.viewer_bytes.is_empty() {
-                            let bytes = Bytes::from(out.viewer_bytes);
-                            for chunk in bytes.chunks(64 * 1024) {
-                                let pkt = Frame::output(Bytes::copy_from_slice(chunk)).encode();
-                                broadcast_viewers(pkt, &conns, &viewers);
+                        for chunk in out.viewer_bytes.chunks(64 * 1024) {
+                            let mut packet = None;
+                            for (id, viewer) in &mut viewers {
+                                let Some(conn) = conns.get(id) else { continue };
+                                let action = viewer.window.as_mut()
+                                    .map_or(window::Output::Send, |w| w.output(chunk.len()));
+                                if action == window::Output::Defer {
+                                    continue;
+                                }
+                                let bytes = packet.get_or_insert_with(|| Frame::output(Bytes::copy_from_slice(chunk)).encode());
+                                conn.writer.send_packet(bytes.clone());
+                                if action == window::Output::SendAndProbe {
+                                    conn.writer.send_control(&json!({ "type": "output-drain" }));
+                                }
                             }
                         }
                     }
@@ -1233,17 +1279,18 @@ pub async fn serve_terminal_with_config(
                                 resize_term(cols, rows, child_exited, &mut term, &mut pty_master, &conns, &viewers);
                             }
                             term.ensure_scrollback(scrollback);
-                            let checkpoint_parts = term.capture_checkpoint(scrollback);
+                            let viewer = ViewerState {
+                                scrollback,
+                                window: serde_json::from_value(message["window"].clone()).ok().map(window::Window::new),
+                                images: TerminalImages::default(),
+                                uploads: TerminalUploads::new(state.clone(), record.id.clone()),
+                                file_reads: 0,
+                            };
 
                             if let Some(conn) = conns.get_mut(&conn_id) {
                                 conn.attached = true;
                                 let guard = RestoreGuard::acquire(restoring_count.clone());
-                                for part in checkpoint_parts {
-                                    conn.writer.send_control(&json!({
-                                        "type": "restore",
-                                        "checkpoint": part,
-                                    }));
-                                }
+                                viewer.restore(&mut term, &conn.writer);
                                 conn.writer.send_control(&json!({ "type": "ready" }));
                                 conn.writer.mark_restore_end(guard);
                                 conn.writer.send_control(&json!({
@@ -1257,15 +1304,7 @@ pub async fn serve_terminal_with_config(
                                 );
                                 conn.writer.send_control(&deliveries_control_payload(delivery_status));
                             }
-                            viewers.insert(
-                                conn_id,
-                                ViewerState {
-                                    scrollback,
-                                    images: TerminalImages::default(),
-                                    uploads: TerminalUploads::new(state.clone(), record.id.clone()),
-                                    file_reads: 0,
-                                },
-                            );
+                            viewers.insert(conn_id, viewer);
                             continue;
                         }
 
@@ -1334,6 +1373,20 @@ pub async fn serve_terminal_with_config(
                                 broadcast_control(&json!({ "type": "clear" }), &conns, &viewers);
                                 if let Some(c) = conns.get(&conn_id) {
                                     c.writer.send_control(&json!({ "type": "result", "id": req_id, "ok": true }));
+                                }
+                            }
+                            "output-drain" => {
+                                if let (Some(viewer), Some(conn)) = (viewers.get_mut(&conn_id), conns.get(&conn_id)) {
+                                    viewer.drain(&mut term, &conn.writer);
+                                }
+                            }
+                            "history" => {
+                                if let (Some(viewer), Some(conn)) = (viewers.get_mut(&conn_id), conns.get(&conn_id))
+                                    && let Some(window) = &mut viewer.window
+                                    && let Some(lines) = message["lines"].as_u64().and_then(|n| u32::try_from(n).ok())
+                                    && window.expand(lines, viewer.scrollback)
+                                {
+                                    viewer.restore(&mut term, &conn.writer);
                                 }
                             }
                             "scrollback" => {
@@ -1646,7 +1699,8 @@ pub async fn serve_terminal_with_config(
         }
     }
     for (cid, conn) in &mut conns {
-        if viewers.contains_key(cid) {
+        if let Some(viewer) = viewers.get_mut(cid) {
+            viewer.drain(&mut term, &conn.writer);
             conn.writer.end_viewer();
         } else {
             conn.writer.end();
@@ -1818,6 +1872,28 @@ mod tests {
     use outpost_protocol::session::{DeliveryMode, SessionConfig};
     use std::collections::BTreeMap;
     use std::path::Path;
+
+    #[tokio::test]
+    async fn large_history_streams_in_order_to_a_slow_reader() {
+        use outpost_protocol::terminal::CheckpointBuffer;
+        let (socket, reader) = tokio::io::duplex(4096);
+        let mut writer = ConnWriter::spawn(socket);
+        // 50k retained rows with 180 bytes per row exceed the live output queue.
+        let row = "文".repeat(60);
+        let chunk = Checkpoint::Data { buffer: CheckpointBuffer::Normal, data: row.repeat(200) };
+        let expected = encode_control(&ServerMessage::Restore { checkpoint: chunk.clone() }).unwrap();
+        writer.send_restore(vec![chunk; 250]);
+        writer.send_packet(Frame::output(Bytes::from_static(b"next prompt")).encode());
+        writer.end();
+        let mut frames = FramedRead::new(reader, FrameCodec);
+        for _ in 0..250 {
+            assert_eq!(frames.next().await.unwrap().unwrap().encode(), expected);
+        }
+        let prompt = frames.next().await.unwrap().unwrap();
+        assert_eq!(prompt.kind, FrameKind::Output);
+        assert_eq!(prompt.payload, "next prompt");
+        assert!(frames.next().await.is_none());
+    }
 
     fn agy_session(gemini_dir: &Path) -> StoredSession {
         let mut storage = BTreeMap::new();

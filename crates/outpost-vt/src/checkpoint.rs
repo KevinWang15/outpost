@@ -681,12 +681,23 @@ fn active_kitty_bits(mode: TermMode) -> u8 {
 /// Capture an atomic Checkpoint v1 sequence from `term`, retaining at most `max_scrollback`
 /// history rows from the normal buffer.
 pub fn capture_checkpoint<E>(term: &Term<E>, max_scrollback: usize) -> Vec<Checkpoint> {
+    capture_window(term, max_scrollback, max_scrollback)
+}
+
+pub(crate) fn capture_window<E>(term: &Term<E>, retention: usize, window: usize) -> Vec<Checkpoint> {
     let cols = term.columns() as u16;
     let rows = term.screen_lines() as u16;
     let mode = *term.mode();
     let alt_screen = mode.contains(TermMode::ALT_SCREEN);
     let title = term.title().map(sanitize_osc_text).filter(|s| !s.is_empty());
 
+    let (normal_grid, alt_grid) = if alt_screen {
+        (term.inactive_grid(), Some(term.grid()))
+    } else {
+        (term.grid(), None)
+    };
+    let available = normal_grid.history_size().min(retention);
+    let max_scrollback = available.min(window);
     let mut parts = Vec::new();
     parts.push(Checkpoint::Begin {
         version: CHECKPOINT_VERSION,
@@ -694,14 +705,10 @@ pub fn capture_checkpoint<E>(term: &Term<E>, max_scrollback: usize) -> Vec<Check
         rows,
         alt_screen,
         title,
+        earlier_rows: (available > max_scrollback).then_some((available - max_scrollback) as u32),
     });
 
     let tabs = term.tab_stops();
-    let (normal_grid, alt_grid) = if alt_screen {
-        (term.inactive_grid(), Some(term.grid()))
-    } else {
-        (term.grid(), None)
-    };
 
     // 1. Normal buffer rows.
     let mut normal_tail =

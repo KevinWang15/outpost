@@ -92,7 +92,7 @@ fn roundtrip_through_rendering(source: &Term<Quiet>, max_scrollback: usize) -> (
     rendering.begin();
     for part in parts {
         rendering
-            .restore_checkpoint(part, Done::Rendered { attempt: 1, length: 0 })
+            .restore_checkpoint(part, Done::Rendered { attempt: 1, length: 0 }, false)
             .expect("valid checkpoint part");
     }
     rendering.flush(Done::Ready { attempt: 1 }).expect("flush after end");

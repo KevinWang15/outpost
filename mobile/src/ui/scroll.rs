@@ -94,6 +94,12 @@ impl Phone {
             let delta = e.delta.pixel_delta(grid.cell.height);
             self.viewport
                 .pan(-delta.x / grid.cell.width, -delta.y / grid.cell.height);
+            if delta.y > px(0.)
+                && self.viewport.near_history_start(viewer)
+                && let Some(live) = &self.live
+            {
+                live.load_history(&mut self.screen, self.tool == Tool::Find);
+            }
             cx.notify();
         } else if let Some(live) = &self.live
             && let Some(report) = self.wheel.report(e, grid, viewer)

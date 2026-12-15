@@ -905,6 +905,7 @@ async fn verify_session_messaging(
         // Deliberately start after refresh to exercise a stale driver in inventory.
         let terminal = if via == DeliveryVia::Terminal {
             let args = outpost_protocol::machine::TerminalStreamArgs {
+                window: None,
                 session: peer.id.clone(),
                 attachment: outpost_protocol::terminal::TerminalAttachment::Control { cols: 80, rows: 24 },
                 start: true,

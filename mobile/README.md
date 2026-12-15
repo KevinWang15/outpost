@@ -42,6 +42,10 @@ The row above the keyboard includes Escape, Tab and arrows. Tap its terminal ico
 
 Swipe vertically to scroll. At live output, mouse-aware programs receive wheel events. Full-screen programs using alternate scroll receive cursor keys unless Compose is open. Shell history, search and selection scroll locally. Zooming in lets you pan the grid. Switch to key mode to use the wheel while zoomed in.
 
+The phone opens the current screen and up to 500 recent scrollback rows. Scroll toward the top to load earlier lines. **Find** loads the available scrollback up to the limit in **Terminal preferences**. Both use the terminal history retained on the machine.
+
+During a large burst, a direct connection that falls behind can catch up from a fresh screen. Once you load earlier lines, the phone keeps the expanded history and receives continuous output until you reconnect. Gateway connections always carry the full live stream for recording.
+
 The apps are remote clients. Shells, coding tools and Outpost services run on the connected computers. Desktop owns local service management, direct SSH connections and window layouts.
 
 ## Agent activity

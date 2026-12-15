@@ -15,12 +15,12 @@ use outpost_protocol::activity::SessionActivity;
 use outpost_protocol::files::{SessionFile, MAX_SESSION_FILES, TERMINAL_FILE_CHUNK};
 use outpost_protocol::frame::{encode_control, encode_frame, FrameDecoder, FrameKind};
 use outpost_protocol::logs::{LogDetailValue, LogKind, LogLevel};
-use outpost_protocol::machine::TerminalStreamArgs;
+use outpost_protocol::machine::{TerminalStreamArgs, TerminalWindow};
 use outpost_protocol::terminal::{
     Checkpoint, ClientMessage, CloseReason, ImagePasteDelivery, Scrollback, ServerMessage,
     SignalMessage, TerminalAttachment, TerminalSessionMeta, TerminalTargetMeta, ATTACH_TIMEOUT_MS,
     HEARTBEAT_MS, MAX_INPUT_MESSAGE_BYTES, MAX_INPUT_QUEUE_BYTES,
-    OUTPUT_STALL_MS, PROBE_TIMEOUT_MS, TERMINAL_PROTOCOL_VERSION,
+    OUTPUT_STALL_MS, OUTPUT_WINDOW_BYTES as HIGH_WATER_BYTES, PROBE_TIMEOUT_MS, TERMINAL_PROTOCOL_VERSION,
 };
 use outpost_protocol::validate::{is_absolute_machine_path, valid_browser_url};
 use serde::Deserialize;
@@ -34,7 +34,6 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-const HIGH_WATER_BYTES: usize = 256 * 1024;
 const MAX_CONNECTIONS_PER_USER: usize = 16;
 const CHUNK_BASE64_LEN: usize = 4 * TERMINAL_FILE_CHUNK.div_ceil(3);
 
@@ -117,9 +116,20 @@ pub struct TerminalQuery {
     pub protocol: Option<String>,
     pub start: Option<String>,
     pub scrollback: Option<String>,
+    pub windowed: Option<String>,
 }
 
 impl TerminalQuery {
+    fn window(&self, scope: &crate::auth::GrantScope) -> Option<TerminalWindow> {
+        // Gateway recording must see every live byte. Only the authenticated
+        // route determines this, regardless of what the viewer asks for.
+        (self.windowed.as_deref() == Some("1")).then_some(if scope.0.is_some() {
+            TerminalWindow::Lossless
+        } else {
+            TerminalWindow::Adaptive
+        })
+    }
+
     fn attachment(&self) -> Option<TerminalAttachment> {
         let attachment = match (self.mode.as_deref(), self.cols.as_deref(), self.rows.as_deref()) {
             (Some("follow"), None, None) => TerminalAttachment::Follow,
@@ -309,6 +319,7 @@ impl TerminalBroker {
         }
 
         let args = TerminalStreamArgs {
+            window: query.window(&scope),
             session: grant.session_id.clone(),
             attachment,
             start: query.start.as_deref() == Some("1"),
@@ -399,6 +410,7 @@ impl TerminalBroker {
         let mut started = false;
         let mut paused = false;
         let mut unacked: usize = 0;
+        let mut drain_requested = false;
         let mut last_output_progress = Instant::now();
         let mut pending_frames: Vec<Bytes> = Vec::new();
         let mut pending_bytes: usize = 0;
@@ -519,6 +531,9 @@ impl TerminalBroker {
                                 };
                                 let mtype = obj.get("type").and_then(Value::as_str).unwrap_or("");
                                 match mtype {
+                                    "output-drain" if args.window == Some(TerminalWindow::Adaptive) => {
+                                        drain_requested = true;
+                                    }
                                     "restore" => {
                                         if !started {
                                             attach_deadline = Instant::now() + Duration::from_millis(ATTACH_TIMEOUT_MS);
@@ -964,6 +979,15 @@ impl TerminalBroker {
                                 }
                                 ClientMessage::Resize { .. } | ClientMessage::Focus { .. }
                                     if args.attachment == TerminalAttachment::Follow => {}
+                                ClientMessage::History { .. } => {
+                                    if started && args.window.is_some()
+                                        && let Ok(f) = encode_control(&client_msg)
+                                        && !stream_wr.try_write(&f)
+                                    {
+                                        closing_reason = Some((CloseReason::Error, "Could not load terminal history.".into()));
+                                        break 'main;
+                                    }
+                                }
                                 ClientMessage::Ping { .. }
                                 | ClientMessage::Acknowledge { .. }
                                 | ClientMessage::Resize { .. }
@@ -984,6 +1008,17 @@ impl TerminalBroker {
                         }
                     }
                 }
+            }
+            // This marker follows the output it covers. Wait for the same
+            // low-water point as normal flow control, without pausing input.
+            if drain_requested && unacked <= HIGH_WATER_BYTES / 2 {
+                let sent = encode_control(&json!({ "type": "output-drain" }))
+                    .is_ok_and(|frame| stream_wr.try_write(&frame));
+                if !sent {
+                    closing_reason = Some((CloseReason::Error, "Could not resume terminal output.".into()));
+                    break 'main;
+                }
+                drain_requested = false;
             }
         }
 
@@ -1113,6 +1148,19 @@ async fn send_close_split(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gateway_viewers_always_receive_the_full_live_stream() {
+        use crate::auth::GrantScope;
+        let direct = GrantScope(None);
+        let gateway = GrantScope(Some(Owner::gateway("user".into(), "server", "login")));
+        let mut query = TerminalQuery::default();
+        assert_eq!(query.window(&direct), None);
+        assert_eq!(query.window(&gateway), None);
+        query.windowed = Some("1".into());
+        assert_eq!(query.window(&direct), Some(TerminalWindow::Adaptive));
+        assert_eq!(query.window(&gateway), Some(TerminalWindow::Lossless));
+    }
 
     #[test]
     fn attachment_requires_an_explicit_mode_and_matching_dimensions() {

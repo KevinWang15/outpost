@@ -72,6 +72,10 @@ pub trait PaneHost: Send + Sync + 'static {
     /// A fresh launch for the session: a reconnect asks the server again.
     fn launch(&self, session: SessionRef) -> BoxFuture<Result<DesktopLaunch, ServiceError>>;
     fn scrollback(&self) -> Scrollback;
+    /// Can the viewer atomically replace a live screen and request older rows?
+    fn windowed_history(&self) -> bool {
+        false
+    }
     /// The coding tool last seen for a session key, before its catalogue entry arrives.
     fn known_tool(&self, session_key: &str) -> Option<String>;
     fn remember_session(&self, entry: RecentEntry);

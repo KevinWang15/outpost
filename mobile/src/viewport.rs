@@ -104,6 +104,10 @@ impl Viewport {
         !self.scrolled_up
     }
 
+    pub fn near_history_start(&self, viewer: &Viewer) -> bool {
+        self.top < 0. && self.top + viewer.history_size() as f32 <= 2. * viewer.rows() as f32
+    }
+
     /// Center a search result without forcing a resize or scrolling past the grid.
     pub fn reveal(&mut self, col: usize, row: i32, width: f32, height: f32) {
         self.left = (col as f32 - width / 2.).floor();

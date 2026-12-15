@@ -138,6 +138,7 @@ pub async fn open_terminal_view(
         "protocol": TERMINAL_PROTOCOL_VERSION,
         "attachment": args.attachment,
         "scrollback": args.scrollback,
+        "window": args.window,
     });
     let frame = Frame::control(Bytes::from(serde_json::to_vec(&attach)?)).encode();
     stream.write_all(&frame).await?;

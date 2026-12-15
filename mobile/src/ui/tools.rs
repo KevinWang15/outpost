@@ -80,6 +80,11 @@ impl Phone {
             }
             match event {
                 InputEvent::CommittedChange(query) => {
+                    if !query.is_empty()
+                        && let Some(live) = &s.live
+                    {
+                        live.load_history(&mut s.screen, true);
+                    }
                     s.inspection.find(&s.screen.viewer, query, true);
                 }
                 InputEvent::Submit(_) => s.dismiss_keyboard(w, cx),
@@ -105,8 +110,14 @@ impl Phone {
                 .await;
             let _ = this.update(cx, |s, cx| {
                 s.search_update = None;
-                s.inspection
-                    .find(&s.screen.viewer, s.query.read(cx).value(), false);
+                let query = s.query.read(cx).value();
+                if !query.is_empty()
+                    && let Some(live) = &s.live
+                {
+                    live.load_history(&mut s.screen, true);
+                }
+                let reveal = s.inspection.current().is_none();
+                s.inspection.find(&s.screen.viewer, query, reveal);
                 cx.notify();
             });
         }));
@@ -128,7 +139,11 @@ impl Phone {
                         .ml(px(6.))
                         .text_size(px(12.))
                         .text_color(rgb(MUTED))
-                        .child(self.inspection.count()),
+                        .child(if self.screen.loading_history {
+                            "…".into()
+                        } else {
+                            self.inspection.count()
+                        }),
                 )
             })
             .child(self.button(

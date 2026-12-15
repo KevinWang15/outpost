@@ -93,7 +93,8 @@ export class TerminalRenderer implements TerminalRendering {
         this.terminal.refresh(0, this.terminal.rows - 1)
       } else {
         if (message.checkpoint.phase === 'begin') {
-          if (this.phase !== 'waiting') throw new Error('Unexpected terminal checkpoint')
+          // Recordings may include a complete redraw when a viewer loads older rows.
+          if (this.restoring) throw new Error('Unexpected terminal checkpoint')
           this.phase = 'restoring'
         } else if (!this.restoring) throw new Error('Missing terminal checkpoint header')
         const done = await this.checkpoints.accept(message.checkpoint)

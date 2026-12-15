@@ -163,9 +163,11 @@ impl Phone {
                 s.stream = Some(cx.spawn(async move |this, cx| {
                     while let Ok(event) = events.recv().await {
                         let result = this.update(cx, |s, cx| {
+                            // A PTY write may be one character or a full screen. Limit
+                            // time on the UI thread independently of packet boundaries.
+                            let start = std::time::Instant::now();
                             s.receive(event, cx);
-                            // Coalesce small bursts but yield between batches of a long restore.
-                            for _ in 0..7 {
+                            while start.elapsed() < Duration::from_millis(4) {
                                 let Ok(event) = events.try_recv() else { break };
                                 s.receive(event, cx);
                             }
@@ -248,7 +250,10 @@ impl Phone {
             ServiceEvent::Output { .. }
                 | ServiceEvent::Geometry { .. }
                 | ServiceEvent::Clear { .. }
-                | ServiceEvent::Checkpoint { .. }
+                | ServiceEvent::Checkpoint {
+                    part: outpost_protocol::terminal::Checkpoint::End { .. },
+                    ..
+                }
         );
         if let Some(live) = &mut self.live
             && let Some(text) = live.apply(&mut self.screen, event)

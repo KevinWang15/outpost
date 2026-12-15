@@ -821,32 +821,36 @@ async fn live_rust_server_and_machine_outbound_terminal_streaming_files_and_prev
     let _ = ws_tx.close().await;
 
     // Use a non-default grid so a reset to 80x24 cannot accidentally pass.
-    let ticket: Value = http
-        .post(format!("{base}/api/targets/{target_id}/sessions/{session_id}/connect"))
-        .header("x-outpost-request", "1")
-        .json(&json!({}))
-        .send().await.unwrap().json().await.unwrap();
-    let token = ticket["token"].as_str().unwrap();
-    let url = format!("{endpoint}?protocol={protocol}&mode=follow&token={token}&start=0");
-    let (mut phone, _) = tokio_tungstenite::connect_async(url).await.unwrap();
-    let mut restored = false;
-    tokio::time::timeout(Duration::from_secs(10), async {
-        while let Some(Ok(frame)) = phone.next().await {
+    let follow = async |windowed: bool| {
+        let ticket: Value = http
+            .post(format!("{base}/api/targets/{target_id}/sessions/{session_id}/connect"))
+            .header("x-outpost-request", "1")
+            .json(&json!({}))
+            .send().await.unwrap().json().await.unwrap();
+        let token = ticket["token"].as_str().unwrap();
+        let extra = if windowed { "&windowed=1" } else { "" };
+        let url = format!("{endpoint}?protocol={protocol}&mode=follow&token={token}&start=0{extra}");
+        let (mut viewer, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+        let mut restored = false;
+        while let Some(Ok(frame)) = viewer.next().await {
             if let WsMessage::Text(txt) = frame {
                 let event: Value = serde_json::from_str(&txt).unwrap();
-                if event["checkpoint"]["phase"] == "begin" {
-                    assert_eq!(event["checkpoint"]["cols"], 117);
-                    assert_eq!(event["checkpoint"]["rows"], 31);
-                    restored = true;
-                }
-                if event["type"] == "ready" {
+                if event["type"] == "restore" {
+                    if event["checkpoint"]["phase"] == "begin" {
+                        assert_eq!(event["checkpoint"]["cols"], 117);
+                        assert_eq!(event["checkpoint"]["rows"], 31);
+                        restored = true;
+                    }
+                    viewer.send(WsMessage::text(json!({"type":"ack","bytes":txt.len()}).to_string())).await.unwrap();
+                } else if event["type"] == "ready" {
                     assert!(restored);
-                    return;
+                    return viewer;
                 }
             }
         }
-        panic!("The phone did not attach to the existing PTY");
-    }).await.unwrap();
+        panic!("The viewer did not attach to the existing PTY");
+    };
+    let mut phone = tokio::time::timeout(Duration::from_secs(10), follow(true)).await.unwrap();
     // Wait for the actual PTY to answer after the two messages. This also
     // checks that a follower can still type, even when no desktop is present.
     for message in [
@@ -875,6 +879,81 @@ async fn live_rust_server_and_machine_outbound_terminal_streaming_files_and_prev
         }
         panic!("The follower disconnected before reporting the terminal size");
     }).await.expect("The PTY did not retain its 117x31 size");
+    tokio::time::timeout(Duration::from_secs(30), async {
+        // Hold phone acknowledgements until a regular viewer on the same PTY
+        // receives every line. The phone should catch up without reconnecting.
+        let mut observer = follow(false).await;
+        phone.send(WsMessage::binary(
+            b"awk 'BEGIN {for (n=1;n<=100000;n++) printf \"ROW-%06d output from a long conversation\\n\",n}'\n".as_slice(),
+        )).await.unwrap();
+        let mut full = String::new();
+        let mut pending = 0;
+        while !full[full.len().saturating_sub(100)..].contains("ROW-100000 output from a long conversation") {
+            if let WsMessage::Binary(data) = observer.next().await.unwrap().unwrap() {
+                full.push_str(std::str::from_utf8(&data).unwrap());
+                pending += data.len();
+                if pending >= 65536 {
+                    observer.send(WsMessage::text(json!({"type":"ack","bytes":pending}).to_string())).await.unwrap();
+                    pending = 0;
+                }
+            }
+        }
+        assert_eq!(full.lines().filter(|line| line.starts_with("ROW-")).count(), 100_000);
+        let _ = observer.close(None).await;
+        let mut live_bytes = 0;
+        for lines in [500, 2000] {
+            if lines > 500 {
+                phone.send(WsMessage::text(json!({"type":"history", "lines":lines}).to_string())).await.unwrap();
+            }
+            let mut redraw = String::new();
+            let mut checkpoint_bytes = 0;
+            let mut pending = 0;
+            loop {
+                let done = match phone.next().await.unwrap().unwrap() {
+                    WsMessage::Binary(data) => {
+                        pending += data.len();
+                        live_bytes += data.len();
+                        false
+                    }
+                    WsMessage::Text(text) => {
+                        let event: Value = serde_json::from_str(&text).unwrap();
+                        assert_ne!(event["type"], "closed", "{event}");
+                        if event["type"] != "restore" { continue; }
+                        pending += text.len();
+                        checkpoint_bytes += text.len();
+                        let part = &event["checkpoint"];
+                        match part["phase"].as_str() {
+                            Some("begin") => assert!(part["earlierRows"].as_u64().unwrap() > 0),
+                            Some("data") => redraw.push_str(part["data"].as_str().unwrap()),
+                            _ => {}
+                        }
+                        part["phase"] == "end"
+                    }
+                    _ => continue,
+                };
+                if pending >= 65536 || done {
+                    phone.send(WsMessage::text(json!({"type":"ack","bytes":pending}).to_string())).await.unwrap();
+                    pending = 0;
+                }
+                if done { break; }
+            }
+            assert!(redraw.contains("ROW-100000"));
+            if lines == 500 {
+                eprintln!("100k rows: {} bytes full, {live_bytes} live + {checkpoint_bytes} checkpoint", full.len());
+                assert!(live_bytes + checkpoint_bytes < full.len() / 4);
+            }
+            assert_eq!(redraw.contains("ROW-099000"), lines == 2000);
+            assert!(!redraw.contains("ROW-097000"));
+        }
+        assert!(live_bytes <= 512 * 1024, "received {live_bytes} bytes before catching up");
+        phone.send(WsMessage::binary(b"echo still-$(echo interactive)\n".as_slice())).await.unwrap();
+        let mut output = String::new();
+        while !output.contains("still-interactive") {
+            if let WsMessage::Binary(bytes) = phone.next().await.unwrap().unwrap() {
+                output.push_str(&String::from_utf8_lossy(&bytes));
+            }
+        }
+    }).await.expect("slow terminal did not catch up");
     let _ = phone.close(None).await;
 
     // 6) Streaming 12 MiB file upload (> 128 KiB JSON limit!) + streaming download hash parity!

@@ -43,6 +43,7 @@ impl Example {
                 rows: ROWS,
                 alt_screen: false,
                 title: None,
+                earlier_rows: None,
             },
             Checkpoint::Data {
                 buffer: CheckpointBuffer::Normal,

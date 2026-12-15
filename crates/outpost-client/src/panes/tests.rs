@@ -28,11 +28,16 @@ const WAIT: Duration = Duration::from_secs(10);
 
 /// What the panes need from the accounts, for tests.
 struct Host {
+    windowed: bool,
     launches: Mutex<VecDeque<Result<DesktopLaunch, ServiceError>>>,
     remembered: Mutex<Vec<RecentEntry>>,
 }
 
 impl PaneHost for Host {
+    fn windowed_history(&self) -> bool {
+        self.windowed
+    }
+
     fn owns_session(&self, _: &SessionRef) -> bool {
         true
     }
@@ -55,6 +60,7 @@ impl PaneHost for Host {
 /// How the fake server treats a connection.
 #[derive(Clone, Default)]
 struct Script {
+    windowed: bool,
     reject_protocol: bool,
     drop_mid_restore: bool,
     drop_mid_send: bool,
@@ -290,9 +296,10 @@ impl Harness {
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let server =
             Arc::new(Mutex::new(ServerState { grant: "fixture.grant".into(), ..Default::default() }));
+        let windowed = script.windowed;
         tokio::spawn(serve(listener, script, server.clone()));
         let (sender, events) = async_channel::unbounded();
-        let host = Arc::new(Host { launches: Mutex::default(), remembered: Mutex::default() });
+        let host = Arc::new(Host { windowed, launches: Mutex::default(), remembered: Mutex::default() });
         let panes = Panes::new(Outbox::new(sender), host.clone());
         Self {
             panes,
@@ -431,6 +438,22 @@ impl Harness {
 }
 
 #[tokio::test]
+async fn windowed_viewer_can_replace_the_grid_without_a_second_handshake() {
+    let mut h = Harness::new(Script { windowed: true, ..Default::default() }).await;
+    let pane = h.open().await;
+    assert_eq!(h.server().connections[0].0["windowed"], "1");
+    h.command(pane, "history", json!({"lines": 2000})).await.unwrap().unwrap();
+    h.sync(pane, "before-history").await;
+    assert_eq!(h.sent("history"), [json!({"type":"history","lines":2000})]);
+    for part in checkpoint_v1() {
+        h.push(json!({"type":"restore","checkpoint":part}));
+    }
+    h.next_event(|e| matches!(e, ServiceEvent::Checkpoint { part: Checkpoint::End { .. }, .. })).await;
+    h.sync(pane, "after-history").await;
+    assert_eq!(h.server().connections.len(), 1);
+}
+
+#[tokio::test]
 async fn gateway_terminal_keeps_the_route_on_resume_and_credentials_out_of_links() {
     use crate::{api::Credential, auth, workspace::Workspace};
     let mut h = Harness::new(Script::default()).await;
@@ -513,6 +536,7 @@ async fn a_pane_restores_its_terminal_and_carries_input_and_resizes() {
         let server = h.server();
         let (query, origin) = &server.connections[0];
         let field = |name: &str| query.get(name).map(String::as_str);
+        assert_eq!(field("windowed"), None);
         assert_eq!((field("cols"), field("rows")), (Some("137"), Some("41")));
         assert_eq!(
             (field("token"), field("start"), field("scrollback")),

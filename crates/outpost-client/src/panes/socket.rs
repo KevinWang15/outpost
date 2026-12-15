@@ -209,6 +209,12 @@ fn since(at: Option<Instant>) -> Duration {
 }
 
 impl Pane {
+    pub(super) fn load_history(&mut self, lines: u32) {
+        if self.host.windowed_history() && self.socket.connected() {
+            self.send(json!({ "type": "history", "lines": lines }));
+        }
+    }
+
     pub(super) fn set_scrollback(&mut self, lines: Scrollback) {
         if self.socket.scrollback == Some(lines) {
             return;
@@ -283,6 +289,9 @@ impl Pane {
         {
             let mut query = url.query_pairs_mut();
             query.clear().append_pair("token", &self.socket.token);
+            if self.host.windowed_history() {
+                query.append_pair("windowed", "1");
+            }
             match self.socket.scrollback {
                 Some(Scrollback::Lines(lines)) => {
                     query.append_pair("scrollback", &lines.to_string());
@@ -741,7 +750,11 @@ impl Pane {
                 }
                 match self
                     .rendering
-                    .restore_checkpoint(part, Done::Rendered { attempt, length: text.len() })
+                    .restore_checkpoint(
+                        part,
+                        Done::Rendered { attempt, length: text.len() },
+                        self.host.windowed_history(),
+                    )
                 {
                     Ok(Some(done)) => self.done(done),
                     Ok(None) => {}

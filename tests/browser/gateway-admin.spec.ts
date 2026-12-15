@@ -339,8 +339,12 @@ test('Gateway admin reviews the journal and saves policy without changing live a
   screen({ type: 'restore', checkpoint: { phase: 'end', footer: '' } })
   screen({ type: 'ready' })
   append(100000, 'input', null)
+  // A windowed viewer requests older rows on the same connection.
+  screen({ type: 'restore', checkpoint: { phase: 'begin', version: 1, cols: 80, rows: 12, altScreen: false } }, 120000)
+  screen({ type: 'restore', checkpoint: { phase: 'data', buffer: 'normal', data: 'Older rows\r\n' } }, 120000)
+  screen({ type: 'restore', checkpoint: { phase: 'end', footer: '' } }, 120000)
   // Cross an API page and split both a color sequence and a multibyte character.
-  for (let n = 0; n < 250; n++) append(150000, 'output', Buffer.from('\r'))
+  for (let n = 0; n < 247; n++) append(150000, 'output', Buffer.from('\r'))
   const sample = Buffer.from('\x1b[32m中文 release ready\x1b[0m')
   append(200000, 'output', sample.subarray(0, 3))
   append(250000, 'output', sample.subarray(3, 6))
@@ -409,6 +413,7 @@ test('Gateway admin reviews the journal and saves policy without changing live a
   await expect(review).toContainText('7 B input')
   await click('Play')
   await expect(review).toContainText('168 × 43')
+  await expect(review.locator('.xterm-rows')).toContainText('Older rows')
   await expect(review.locator('.xterm-rows')).toContainText('中文 release ready')
   await page.keyboard.press('End')
   const screenArea = review.locator('#review-screen')

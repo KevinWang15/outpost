@@ -50,6 +50,8 @@ pub const MAX_TERMINAL_COLS: u16 = 400;
 pub const MAX_TERMINAL_ROWS: u16 = 200;
 pub const MAX_INPUT_MESSAGE_BYTES: usize = 64 * 1024;
 pub const MAX_INPUT_QUEUE_BYTES: usize = 2 * 1024 * 1024;
+/// Outstanding output at which the broker pauses and the machine requests a drain.
+pub const OUTPUT_WINDOW_BYTES: usize = 256 * 1024;
 
 pub const ATTACH_TIMEOUT_MS: u64 = 60_000;
 pub const CLIENT_ATTACH_TIMEOUT_MS: u64 = 75_000;
@@ -188,6 +190,9 @@ pub enum Checkpoint {
         alt_screen: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
+        // Retained rows preceding this window. Omitted on a complete restore.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        earlier_rows: Option<u32>,
     },
     /// Chunk of sanitized VT redraw bytes (UTF-8 string; normal scrollback/screen, then alt screen if active).
     Data {
@@ -196,7 +201,7 @@ pub enum Checkpoint {
     },
     /// Finalizes cursor position, DEC private modes, scroll margins, tab stops, and cursor style.
     End {
-        /// Final VT control suffix restoring exact cursor, saved cursor, margins, modes, and tab stops.
+        // Final VT control suffix restoring exact cursor, saved cursor, margins, modes, and tab stops.
         footer: String,
     },
 }
@@ -262,6 +267,9 @@ pub enum ClientMessage {
     Resize { cols: u16, rows: u16 },
     #[serde(rename = "scrollback")]
     Scrollback { lines: Scrollback },
+    // Expand the current checkpoint window without changing retention.
+    #[serde(rename = "history")]
+    History { lines: u32 },
     #[serde(rename = "focus")]
     Focus { active: bool },
     #[serde(rename = "ack")]
@@ -369,6 +377,10 @@ impl ClientMessage {
                     return Err("Invalid terminal size.");
                 }
             }
+            Self::History { lines } if *lines == 0 || *lines > MAX_SCROLLBACK_LINES => {
+                return Err("Invalid history window.");
+            }
+            Self::History { .. } => {}
             Self::Scrollback { lines } => {
                 if !lines.is_valid() {
                     return Err("Invalid scrollback line limit.");

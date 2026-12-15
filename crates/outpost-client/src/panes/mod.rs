@@ -199,6 +199,7 @@ impl Link {
 enum Command {
     Ack { seq: u64 },
     Resize { cols: Value, rows: Value },
+    History { lines: u32 },
     Focus { active: bool },
     Observe {},
     Resume {},
@@ -619,6 +620,7 @@ impl Pane {
                     self.resize(size);
                 }
             }
+            Command::History { lines } => self.load_history(lines),
             Command::Focus { active } => {
                 self.focused = active;
                 self.set_active(active);

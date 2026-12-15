@@ -46,6 +46,8 @@ pub struct Screen {
     pub viewer: Viewer,
     restoring: Option<Viewer>,
     history: Option<u32>,
+    earlier_rows: u32,
+    pub loading_history: bool,
     pub ready: bool,
 }
 
@@ -58,7 +60,8 @@ impl Screen {
         }
     }
     fn restore(&mut self, part: &Checkpoint) -> std::result::Result<(), String> {
-        if matches!(part, Checkpoint::Begin { .. }) {
+        if let Checkpoint::Begin { earlier_rows, .. } = part {
+            self.earlier_rows = earlier_rows.unwrap_or_default();
             self.restoring = Some(Viewer::default());
         }
         let staging = self.restoring.as_mut().ok_or("Missing checkpoint header")?;
@@ -67,9 +70,29 @@ impl Screen {
             .map_err(|e| e.to_string())?
         {
             self.viewer = self.restoring.take().expect("completed checkpoint");
+            self.loading_history = false;
             self.ready = true;
         }
         Ok(())
+    }
+
+    /// Grow geometrically as the reader scrolls back. Find needs the entire
+    /// retained window, even when the first match is thousands of rows away.
+    fn request_history(&mut self, all: bool) -> Option<u32> {
+        if self.earlier_rows == 0 || self.loading_history || self.restoring.is_some() {
+            return None;
+        }
+        let current = self.viewer.history_size() as u32;
+        let limit = self.history?;
+        if current == 0 || current >= limit {
+            return None;
+        }
+        self.loading_history = true;
+        Some(if all {
+            limit
+        } else {
+            current.saturating_mul(4).min(limit)
+        })
     }
 }
 
@@ -235,6 +258,14 @@ impl Live {
         self.panes
             .set_scrollback(outpost_client::types::Scrollback::Lines(lines));
     }
+
+    pub fn load_history(&self, screen: &mut Screen, all: bool) {
+        if self.status == Status::Online
+            && let Some(lines) = screen.request_history(all)
+        {
+            self.command(json!({"op": "history", "lines": lines}));
+        }
+    }
     pub fn files(&self) {
         self.command(json!({"op":"files"}));
     }
@@ -335,6 +366,7 @@ impl Live {
             }
             ServiceEvent::Clear { .. } => {
                 screen.viewer.clear();
+                screen.earlier_rows = 0;
                 None
             }
             ServiceEvent::Barrier { seq, .. } => Some(seq),
@@ -345,6 +377,7 @@ impl Live {
                         self.status = Status::from_connection(&v["state"]);
                         if self.status != Status::Online {
                             screen.restoring = None;
+                            screen.loading_history = false;
                             if self.submitting {
                                 self.submitting = false;
                                 self.message = Some(UNCONFIRMED.into());
@@ -452,6 +485,63 @@ mod tests {
             let state = json!({"kind": "closed", "reason": reason});
             assert_ne!(Status::from_connection(&state), Status::UpdateRequired);
         }
+    }
+
+    #[test]
+    fn loading_older_rows_preserves_the_view_and_find_reaches_the_full_history() {
+        use crate::{inspection::Inspection, viewport::Viewport};
+        use outpost_vt::headless::HeadlessTerm;
+
+        let mut term = HeadlessTerm::new(60, 24, None);
+        term.feed_raw("最早的消息\r\n".as_bytes());
+        term.feed_raw(&b"line\r\n".repeat(3000));
+        let mut screen = Screen::default();
+        screen.set_history(10_000);
+        for part in term.capture_window(None, 500) {
+            screen.restore(&part).unwrap();
+        }
+        assert_eq!(screen.viewer.history_size(), 500);
+        let mut viewport = Viewport::default();
+        viewport.pan(0., -460.);
+        viewport.position(&mut screen.viewer, 60., 24.);
+        assert!(viewport.near_history_start(&screen.viewer));
+        let rows = screen.request_history(false).unwrap();
+        assert_eq!(rows, 2000);
+        assert_eq!(screen.request_history(false), None);
+        for part in term.capture_window(None, rows) {
+            assert_eq!(screen.viewer.history_size(), 500);
+            screen.restore(&part).unwrap();
+        }
+        viewport.position(&mut screen.viewer, 60., 24.);
+        assert_eq!(screen.viewer.term().grid().display_offset(), 460);
+        assert!(!viewport.near_history_start(&screen.viewer));
+        let mut search = Inspection::default();
+        search.find(&screen.viewer, "最早的消息", true);
+        assert!(search.current().is_none());
+        let rows = screen.request_history(true).unwrap();
+        assert_eq!(rows, 10_000);
+        for part in term.capture_window(None, rows) {
+            screen.restore(&part).unwrap();
+        }
+        search.find(&screen.viewer, "最早的消息", true);
+        assert_eq!(search.count(), "1/1");
+        assert_eq!(screen.request_history(true), None);
+    }
+
+    #[test]
+    fn alternate_screen_returns_to_the_windowed_normal_grid() {
+        let mut term = outpost_vt::headless::HeadlessTerm::new(60, 24, None);
+        term.feed_raw(&b"line\r\n".repeat(1500));
+        term.feed_raw(b"\x1b[?1049hfullscreen");
+        let mut screen = Screen::default();
+        screen.set_history(10_000);
+        for part in term.capture_window(None, 500) {
+            screen.restore(&part).unwrap();
+        }
+        assert_eq!(screen.request_history(true), None);
+        screen.viewer.output(b"\x1b[?1049l");
+        assert_eq!(screen.viewer.history_size(), 500);
+        assert_eq!(screen.request_history(false), Some(2000));
     }
 
     #[test]

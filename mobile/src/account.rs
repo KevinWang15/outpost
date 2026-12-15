@@ -369,6 +369,10 @@ impl PaneHost for Account {
     fn scrollback(&self) -> Scrollback {
         Scrollback::Lines(self.scrollback)
     }
+
+    fn windowed_history(&self) -> bool {
+        true
+    }
     fn known_tool(&self, _: &str) -> Option<String> {
         None
     }

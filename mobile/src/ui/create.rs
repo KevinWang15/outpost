@@ -462,7 +462,7 @@ impl Phone {
 
 mod view;
 
-#[cfg(all(feature = "ui-tests", target_os = "macos"))]
+#[cfg(all(feature = "ui-tests", any(target_os = "macos", target_os = "linux")))]
 pub(super) fn example(cx: &mut Context<Phone>) -> Form {
     let machine = Target {
         id: "box-0".into(),

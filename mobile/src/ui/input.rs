@@ -5,7 +5,7 @@ use gpui::components::text_box;
 impl Phone {
     // GPUI turns the touch that stops a fling into a scroll, even over a
     // stationary toolbar. Only a short, motionless start/end pair is a tap.
-    pub(super) fn tapped_during_scroll(&mut self, e: &ScrollEvent) -> bool {
+    fn tapped_during_scroll(&mut self, e: &ScrollEvent) -> bool {
         let start = self.interrupted_scroll.take();
         if e.source != ScrollSource::Touch
             || !matches!(e.delta, ScrollDelta::Pixels(delta) if delta == Point::default())
@@ -68,7 +68,7 @@ impl Phone {
     }
 
     fn send(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if !self.read_editor(cx) {
+        if self.dictation.busy() || !self.read_editor(cx) {
             return;
         }
         let Some(live) = &mut self.live else { return };
@@ -142,9 +142,11 @@ impl Phone {
             })
     }
 
-    pub(super) fn editor(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn editor(&self, width: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
         let preview = self.page == Page::Preview;
-        let active = !self.editor.marked
+        let voice = self.dictation.backend.is_some();
+        let active = !self.dictation.busy()
+            && !self.editor.marked
             && self.live.as_ref().is_some_and(Live::can_send)
             && !self.draft.read(cx).value().trim().is_empty();
         let waiting = self.live.as_ref().is_some_and(|live| live.submitting);
@@ -166,22 +168,26 @@ impl Phone {
                     cx,
                 ))
             })
-            .child(self.button(
-                "paste",
-                LucideIcon::ClipboardPaste,
-                "Paste into draft",
-                |s, w, cx| {
-                    if let Some(native) = &s.editor.native {
-                        (native.paste)();
-                    } else if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
-                    {
-                        s.draft.update(cx, |edit, cx| {
-                            edit.replace_text_in_range(None, &text, w, cx)
-                        });
-                    }
-                },
-                cx,
-            ))
+            // On compact phones the native edit menu still provides Paste.
+            .when(!voice || width >= px(375.), |s| {
+                s.child(self.button(
+                    "paste",
+                    LucideIcon::ClipboardPaste,
+                    "Paste into draft",
+                    |s, w, cx| {
+                        if let Some(native) = &s.editor.native {
+                            (native.paste)();
+                        } else if let Some(text) =
+                            cx.read_from_clipboard().and_then(|item| item.text())
+                        {
+                            s.draft.update(cx, |edit, cx| {
+                                edit.replace_text_in_range(None, &text, w, cx)
+                            });
+                        }
+                    },
+                    cx,
+                ))
+            })
             .child(
                 div()
                     .flex_1()
@@ -192,7 +198,8 @@ impl Phone {
                         text_box(&self.draft).w_full().into_any_element()
                     }),
             )
-            .when(preview, |s| s.child(self.compose_button(false, cx)))
+            .when(voice, |s| s.child(self.microphone(cx)))
+            .when(preview, |s| s.child(self.compose_button(voice, cx)))
             .when(!preview, |s| {
                 s.child(
                     div()

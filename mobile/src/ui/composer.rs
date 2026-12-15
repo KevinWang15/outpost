@@ -28,6 +28,7 @@ pub struct Composer {
     pub layout: fn(Bounds<Pixels>, Option<&str>, &str),
     pub read: fn() -> Option<Draft>,
     pub paste: fn(),
+    pub insert: fn(&str),
     pub hide: fn(),
 }
 
@@ -83,6 +84,7 @@ impl Phone {
     }
 
     pub(super) fn close_editor(&mut self, cx: &mut Context<Self>) {
+        self.dictation.cancel();
         if self.editor.bounds.is_some() {
             self.read_editor(cx);
             self.editor.bounds = None;

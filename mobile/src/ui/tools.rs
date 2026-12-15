@@ -44,7 +44,7 @@ impl Phone {
                 _ => {}
             }
             self.inspection = Default::default();
-            self.wheel_fraction = 0.;
+            self.wheel = Default::default();
             self.tool = tool;
         }
         let focus = match tool {

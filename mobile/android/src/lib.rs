@@ -2,6 +2,7 @@
 #![cfg(target_os = "android")]
 
 mod composer;
+mod dictation;
 
 use gpui::{Application, WindowOptions, icons::LucideAssetSource, prelude::*};
 use gpui_mobile::{
@@ -88,7 +89,11 @@ fn android_main(app: android_activity::AndroidApp) {
                 document: Some(document),
             };
             cx.open_window(WindowOptions::default(), |w, cx| {
-                cx.new(|cx| Phone::start(rx, platform, w, cx).with_composer(composer::init(), cx))
+                cx.new(|cx| {
+                    Phone::start(rx, platform, w, cx)
+                        .with_composer(composer::init(), cx)
+                        .with_native_dictation(dictation::on_device, w, cx)
+                })
             })
             .expect("open Android terminal");
             cx.activate(true);

@@ -10,7 +10,10 @@ use outpost_client::{
 };
 use outpost_protocol::{files::SessionFile, terminal::Checkpoint};
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tokio::runtime::Handle;
 
 pub const UNCONFIRMED: &str = "Delivery unconfirmed. Check the terminal before resending.";
@@ -76,12 +79,55 @@ pub enum Transfer {
     Paste(&'static str, Vec<u8>),
 }
 
+type GridSize = (u16, u16);
+
+#[derive(Default)]
+struct Reflow {
+    requested: Option<GridSize>,
+    pending: Option<(GridSize, Instant)>,
+}
+
+impl Reflow {
+    const SETTLE: Duration = Duration::from_millis(120);
+
+    fn measure(&mut self, size: GridSize, now: Instant) -> Option<GridSize> {
+        if let Some(requested) = self.requested {
+            let fits = |(cols, rows): GridSize| {
+                size.0 == cols && crate::viewport::fits_locally(rows, size.1)
+            };
+            // Keep the original baseline through changes of keyboard, candidate
+            // strip and draft height. Small changes can add up to a real resize.
+            if fits(requested) {
+                self.pending = None;
+                return None;
+            }
+            // A candidate can settle even if a fractional row flickers in
+            // and out. Use the latest measurement when the timer expires.
+            if let Some((candidate, since)) = self.pending
+                && fits(candidate)
+            {
+                if now.duration_since(since) < Self::SETTLE {
+                    return None;
+                }
+            } else {
+                self.pending = Some((size, now));
+                return None;
+            }
+        }
+        // The first measurement unblocks the session's initial checkpoint.
+        self.pending = None;
+        self.requested = Some(size);
+        Some(size)
+    }
+}
+
 pub struct Live {
     panes: Arc<Panes>,
     outbox: Outbox,
     runtime: Handle,
     pane: Option<u64>,
-    active_size: Option<(u16, u16)>,
+    reflow: Reflow,
+    focused: bool,
     pub status: Status,
     pub message: Option<String>,
     pub submitting: bool,
@@ -112,7 +158,8 @@ impl Live {
                 outbox,
                 runtime: Handle::current(),
                 pane: None,
-                active_size: None,
+                reflow: Reflow::default(),
+                focused: false,
                 status: Status::Connecting,
                 message: None,
                 submitting: false,
@@ -149,23 +196,33 @@ impl Live {
 
     /// Advertise our own measured size before taking focus. The shared grid
     /// may currently belong to a desktop, so never derive this from its echo.
-    pub fn layout(&mut self, columns: f32, rows: f32) {
-        let Some(pane) = self.pane else { return };
-        let Some((cols, rows)) = outpost_terminal_view::grid_size(columns, rows) else {
-            return;
+    /// Return the delay until the next measurement, if one is needed.
+    pub fn layout(&mut self, columns: f32, rows: f32) -> Option<Duration> {
+        let pane = self.pane?;
+        let Some(size) = outpost_terminal_view::grid_size(columns, rows) else {
+            self.reflow.pending = None;
+            return None;
         };
-        if self.active_size == Some((cols, rows)) {
-            return;
+        let now = Instant::now();
+        if let Some((cols, rows)) = self.reflow.measure(size, now) {
+            self.runtime
+                .spawn(self.panes.handle_resize(pane, cols, rows));
         }
-        self.runtime
-            .spawn(self.panes.handle_resize(pane, cols, rows));
-        if self.active_size.replace((cols, rows)).is_none() {
+        // Focus applies our last advertised grid. After a rotation while
+        // backgrounded, wait for the new size before reclaiming the terminal.
+        if let Some((_, since)) = self.reflow.pending {
+            return Some((since + Reflow::SETTLE).saturating_duration_since(now));
+        }
+        if !self.focused {
+            self.focused = true;
             self.command(json!({"op":"focus", "active":true}));
         }
+        None
     }
 
     pub fn blur(&mut self) {
-        if self.active_size.take().is_some() {
+        self.reflow.pending = None;
+        if std::mem::take(&mut self.focused) {
             self.command(json!({"op":"focus", "active":false}));
         }
     }
@@ -330,6 +387,61 @@ impl Live {
 mod tests {
     use super::*;
     use crate::replay::Example;
+
+    #[test]
+    fn keyboard_animation_sends_only_the_settled_grid() {
+        let mut reflow = Reflow::default();
+        let start = Instant::now();
+        let mut measure = |ms, size| reflow.measure(size, start + Duration::from_millis(ms));
+        assert_eq!(measure(0, (60, 52)), Some((60, 52)));
+        for (ms, rows) in [(50, 48), (110, 37), (180, 31), (200, 27), (300, 27)] {
+            assert_eq!(measure(ms, (60, rows)), None);
+        }
+        assert_eq!(measure(320, (60, 27)), Some((60, 27)));
+        for (ms, rows) in [(400, 24), (600, 25), (800, 28), (1000, 30)] {
+            assert_eq!(measure(ms, (60, rows)), None);
+        }
+        // Returning to the tolerance band also cancels a pending resize.
+        assert_eq!(measure(1100, (60, 36)), None);
+        assert_eq!(measure(1200, (60, 28)), None);
+        assert_eq!(measure(1300, (60, 36)), None);
+        assert_eq!(measure(1400, (60, 52)), None);
+        assert_eq!(measure(1520, (60, 52)), Some((60, 52)));
+        assert!(reflow.pending.is_none());
+    }
+
+    #[test]
+    fn row_jitter_does_not_keep_a_new_keyboard_size_pending_forever() {
+        let mut reflow = Reflow::default();
+        let start = Instant::now();
+        let mut measure = |ms, rows| reflow.measure((60, rows), start + Duration::from_millis(ms));
+        assert_eq!(measure(0, 52), Some((60, 52)));
+        for (ms, rows) in [(10, 27), (50, 28), (90, 27)] {
+            assert_eq!(measure(ms, rows), None);
+        }
+        assert_eq!(measure(130, 28), Some((60, 28)));
+        assert_eq!(measure(250, 27), None);
+        assert!(reflow.pending.is_none());
+    }
+
+    #[test]
+    fn small_steps_can_add_up_and_width_changes_always_matter() {
+        let mut reflow = Reflow::default();
+        let mut now = Instant::now();
+        let mut settle = |size| {
+            let result = reflow.measure(size, now);
+            now += Reflow::SETTLE;
+            result.or_else(|| reflow.measure(size, now))
+        };
+        assert_eq!(settle((60, 24)), Some((60, 24)));
+        for rows in (21..24).rev() {
+            assert_eq!(settle((60, rows)), None);
+        }
+        assert_eq!(settle((60, 20)), Some((60, 20)));
+        assert_eq!(settle((59, 20)), Some((59, 20)));
+        assert_eq!(settle((110, 4)), Some((110, 4)));
+        assert_eq!(settle((110, 3)), Some((110, 3)));
+    }
 
     #[test]
     fn protocol_rejection_requires_a_server_update_instead_of_a_reload() {

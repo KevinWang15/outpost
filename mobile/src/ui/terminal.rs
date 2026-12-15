@@ -4,7 +4,7 @@ use crate::replay::IMAGE_ID;
 use crate::viewport::Layout;
 use alacritty_terminal::term::TermMode;
 use gpui::{prelude::*, *};
-use outpost_terminal_view::keys::{accumulate_scroll_steps, encode_mouse_sequence};
+use outpost_terminal_view::keys::encode_mouse_sequence;
 use outpost_terminal_view::paint::{Grid, cell_size};
 use outpost_vt::{colors, inline_image::MAX_CONCURRENT_LOADS};
 
@@ -42,15 +42,11 @@ impl Phone {
         .detach();
     }
 
-    // Mouse-aware tools get discrete taps and wheel reports only in explicit
-    // key mode. A normal swipe, selection or reading history always stays local.
-    fn mouse_input(&mut self, position: Point<Pixels>, wheel: Option<ScrollDelta>) -> bool {
+    // Only Keys mode turns a tap into a click. Elsewhere a tap opens the keyboard.
+    fn mouse_click(&self, position: Point<Pixels>) -> bool {
         let term = self.screen.viewer.term();
         let mode = *term.mode();
-        if self.tool != Tool::Keys
-            || !mode.intersects(TermMode::MOUSE_MODE)
-            || term.grid().display_offset() != 0
-        {
+        if !mode.intersects(TermMode::MOUSE_MODE) || term.grid().display_offset() != 0 {
             return false;
         }
         let (Some(grid), Some(live)) = (self.grid, self.live.as_ref().filter(|l| l.can_send()))
@@ -67,16 +63,7 @@ impl Phone {
         {
             return false;
         }
-        if let Some(delta) = wheel {
-            let (steps, up) =
-                accumulate_scroll_steps(&mut self.wheel_fraction, delta, grid.cell.height);
-            if steps > 0
-                && let Some(scroll) =
-                    encode_mouse_sequence(mode, if up { 64 } else { 65 }, x, y, false, 0)
-            {
-                live.key(scroll.repeat(steps));
-            }
-        } else if let (Some(mut down), Some(up)) = (
+        if let (Some(mut down), Some(up)) = (
             encode_mouse_sequence(mode, 0, x, y, false, 0),
             encode_mouse_sequence(mode, 0, x, y, true, 0),
         ) {
@@ -127,7 +114,7 @@ impl Phone {
         }
     }
 
-    fn paint(&mut self, bounds: Bounds<Pixels>, w: &mut Window, cx: &mut App) {
+    fn paint(&mut self, bounds: Bounds<Pixels>, w: &mut Window, cx: &mut Context<Self>) {
         if bounds.size.width <= px(0.) || bounds.size.height <= px(0.) {
             self.grid = None;
             return;
@@ -136,10 +123,27 @@ impl Phone {
         let base = cell_size(points, cx.text_system());
         let width = bounds.size.width / base.width;
         let height = bounds.size.height / base.height;
+        // Dictation temporarily borrows space from the viewport, leaving the
+        // remote grid untouched and the last line visible above the preview.
+        let measured_height = if self.dictation.busy() {
+            height + px(super::dictation::PREVIEW_HEIGHT) / base.height
+        } else {
+            height
+        };
         if w.is_window_active()
             && let Some(live) = &mut self.live
+            && let Some(delay) = live.layout(width, measured_height)
+            && self.resize_timer.is_none()
         {
-            live.layout(width, height);
+            // Keyboard animation already produces layout events. Wake once to
+            // remeasure a quiet screen, without repainting at display rate.
+            self.resize_timer = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(delay).await;
+                let _ = this.update(cx, |s, cx| {
+                    s.resize_timer = None;
+                    cx.notify();
+                });
+            }));
         }
         if !self.screen.ready {
             return;
@@ -149,13 +153,14 @@ impl Phone {
         let typing = matches!(self.tool, Tool::Compose | Tool::Direct);
         let Layout {
             scale,
+            row_scale,
             visible_cols,
             visible_rows,
         } = self
             .zoom
             .layout_at(&self.screen.viewer, width, height, points, typing);
         let font_size = points * scale;
-        let cell = size(base.width * scale, base.height * scale);
+        let cell = size(base.width * scale, base.height * row_scale);
         if std::mem::take(&mut self.inspection.reveal)
             && let Some(m) = self.inspection.current()
         {
@@ -199,7 +204,7 @@ impl Phone {
         if visible_cols + 0.5 < columns {
             let unit = bounds.size.width / columns;
             let thumb = Bounds::new(
-                point(bounds.left() + unit * left, bounds.bottom() + px(4.)),
+                point(bounds.left() + unit * left, bounds.bottom() - px(3.)),
                 size(unit * visible_cols, px(3.)),
             );
             w.paint_quad(fill(thumb, rgba(0xffffff55)).corner_radii(px(2.)));
@@ -214,7 +219,7 @@ impl Phone {
             .min_h_0()
             .bg(rgb(colors::BG))
             .px(px(GUTTER))
-            .py(px(if tight { 4. } else { 12. }))
+            .pt(px(if tight { 4. } else { 12. }))
             .overflow_hidden()
             .child(
                 canvas(
@@ -266,7 +271,7 @@ impl Phone {
                 Tool::None | Tool::Direct | Tool::Compose => s.type_here(w, cx),
                 Tool::Find => s.dismiss_keyboard(w, cx),
                 Tool::Keys => {
-                    if !s.mouse_input(e.position(), None) {
+                    if !s.mouse_click(e.position()) {
                         s.type_here(w, cx);
                     }
                 }
@@ -283,24 +288,10 @@ impl Phone {
                     }
                 }
             }))
-            .on_scroll(cx.listener(|s, e: &ScrollEvent, w, cx| {
-                if s.tapped_during_scroll(e)
-                    && matches!(s.tool, Tool::None | Tool::Compose | Tool::Direct)
-                    && s.screen.viewer.term().grid().display_offset() == 0
-                {
-                    s.type_here(w, cx);
-                }
-                let Some(Grid { cell, .. }) = s.grid else {
-                    return;
-                };
-                if s.mouse_input(e.position, Some(e.delta)) {
-                    cx.stop_propagation();
-                    return;
-                }
-                let delta = e.delta.pixel_delta(cell.height);
-                s.viewport
-                    .pan(-delta.x / cell.width, -delta.y / cell.height);
-                cx.notify();
+            // A touch that catches a fling stops the terminal. Only a fresh
+            // click above should change input modes or dismiss a draft.
+            .on_scroll(cx.listener(|s, e: &ScrollEvent, _, cx| {
+                s.scroll_terminal(e, cx);
                 cx.stop_propagation();
             }))
             .on_pinch(cx.listener(|s, e: &PinchEvent, _, cx| {

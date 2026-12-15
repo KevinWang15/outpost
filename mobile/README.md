@@ -13,8 +13,12 @@ Use the same release on the phone, server and machine. The phone, desktop and br
 3. Use **Needs you** to find sessions waiting for your attention. Open a session or tap **+** to choose a machine, name the session, browse or enter the working directory and select an installed tool. Enable **Create folder if missing** to make a new directory. **Create and start** launches the new session. Existing stopped sessions require **Start session**.
 4. The active terminal reflows to the available space at a default of 10.125 pt when you open it, rotate or show the keyboard. **Terminal preferences** previews each text size and the column count at the current width. While typing, the viewport follows the cursor vertically unless you scroll back. Pinch or tap **−** and **+** to zoom locally, then swipe to pan or read history. Tap the dimensions to fit the full grid again. The down arrow returns to live output without changing zoom.
 5. Tap a live terminal or the keyboard icon to type directly. Backspace edits the remote prompt, even for text entered from another device. Return goes straight to the terminal. Use the clipboard button to paste. If the program has not enabled bracketed paste, multiline clipboard text opens in Compose for review.
-6. Tap **Compose** (pencil) for a local draft. Use the native selection handles and edit menu or the paste button. Return adds a line. Dismiss the keyboard to save the draft or tap the send arrow to submit. Check the screen before resending any unconfirmed submission.
+6. Tap **Compose** (pencil) for a local draft. Use the native selection handles and edit menu. A paste shortcut also appears when there is room. Return adds a line. Dismiss the keyboard to save the draft or tap the send arrow to submit. Check the screen before resending any unconfirmed submission.
 7. Use the search icon to navigate matches. The copy icon opens selection mode. Tap a word, then a second word to extend the range. Copy the selection or the displayed grid. The terminal key strip and its hardware shortcuts send input immediately.
+
+In **Compose**, tap the microphone to dictate. The strip above the draft shows the latest words. Tap Stop to finish, or **Cancel** to discard the recording. The recognizer can also finish after a pause. The final text replaces the selection or goes at the cursor. Review and edit it before tapping Send.
+
+**Terminal preferences → Dictation language** uses the device language by default. You can select English (US) or Mandarin (普通话). Dictation uses the device’s speech service and requires a supported offline language. Android requires Android 12 or later and an on-device recognizer. Outpost has no cloud fallback. It sends no microphone audio or partial transcripts to your server or Gateway.
 
 Drafts survive rotation, backgrounding and navigation between sessions while the app process lives. Signing out discards drafts for that account. Ending the app process discards all drafts. App controls use the neutral Desktop palette. Terminal programs retain their original ANSI colors.
 
@@ -22,7 +26,7 @@ Drafts survive rotation, backgrounding and navigation between sessions while the
 
 With a Gateway login, the account list shows all paired servers. Select a server to view its sessions and receive its live alerts. Refresh **Sessions** after pairing or removing a server. Signing out of that Gateway on this phone removes access to all of its servers.
 
-Tap the account at the bottom of **Sessions** to add or switch accounts, check **Server status**, manage a remote machine’s **Providers and proxies**, or change device settings. **Terminal preferences** controls text size, scrollback and clipboard image quality.
+Tap the account at the bottom of **Sessions** to add or switch accounts, check **Server status**, manage a remote machine’s **Providers and proxies**, or change device settings. **Terminal preferences** controls text size, scrollback, dictation language and clipboard image quality.
 
 Tap the terminal title to switch sessions. The phone shows one full-screen pane at a time. Switching detaches the viewer and leaves the remote process running. The **…** menu opens **Session actions**.
 
@@ -34,7 +38,9 @@ Tap the terminal title to switch sessions. The phone shows one full-screen pane 
 | Receive a file | Tap a shared file to preview it or **Save to device**. Text previews are bounded and show Markdown and HTML as source. Save PDFs and other unsupported formats to open them in a device app. |
 | Recover a connection | **Reconnect** reattaches to the existing process. Clearing shared output, stopping the tool and restarting it require confirmation and affect other viewers. |
 
-The row above the keyboard includes Escape, Tab and arrows. Tap its terminal icon for control keys, paging and forward delete. In key mode, programs that enable terminal mouse reporting can receive taps and wheel events. The composer keeps input local until you send it.
+The row above the keyboard includes Escape, Tab and arrows. Tap its terminal icon for control keys, paging and forward delete. In key mode, taps can click inside a program that has enabled mouse reporting.
+
+Swipe vertically to scroll. At live output, mouse-aware programs receive wheel events. Full-screen programs using alternate scroll receive cursor keys unless Compose is open. Shell history, search and selection scroll locally. Zooming in lets you pan the grid. Switch to key mode to use the wheel while zoomed in.
 
 The apps are remote clients. Shells, coding tools and Outpost services run on the connected computers. Desktop owns local service management, direct SSH connections and window layouts.
 
@@ -66,6 +72,10 @@ Start at the repository root. Native applications inherit the workspace version 
 [Direct typing](src/ui/direct.rs) uses GPUI’s input handler. Only uncommitted IME text lives locally. The remote program owns the line and cursor, so a Backspace still has to cross the wire when the phone has no text. [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm/blob/main/Sources/SwiftTerm/iOS/iOSTerminalView.swift#L3387) and [Termux](https://github.com/termux/termux-app/blob/master/terminal-view/src/main/java/com/termux/view/TerminalView.java#L332) handle this same case. Outpost uses the shared terminal key encoder and bracketed paste implementation.
 
 [Compose](src/ui/composer.rs) gives the platform editor the initial draft and the bounds of its slot in the GPUI layout. UIKit and Android manage text selection, the edit menu and composition. Rust reads the current draft on change, dismiss and Send. Resizing the slot preserves the platform editor’s selection and undo history.
+
+[Dictation](src/ui/dictation.rs) accepts a backend that starts, finishes or cancels one recognition request. The backend owns microphone access. It reports progress, provisional words and a single result using the request ID. Closing Compose invalidates the request before cancelling it. The [iOS](ios/Dictation.m) and [Android](android/Dictation.java) adapters use on-device recognition. A future cloud provider can use the same commands and events with its own capture and consent flow.
+
+[The phone](src/live.rs) requests its first grid immediately. Later changes settle for 120 ms before resizing the remote terminal. At the same width, changes of up to three rows (at most one eighth of the grid) stay local. [The viewport](src/viewport.rs) uses spare space above the grid or tightens the line spacing while keeping the bottom row aligned. The dictation strip borrows space only from this local view.
 
 ## Run on an Apple Silicon Mac
 
@@ -118,11 +128,11 @@ The script uses the NDK at `$ANDROID_NDK_HOME` or the version above. It packages
 ## Verify
 
 ```sh
-cargo test --locked --lib -p outpost-client -p outpost-mobile -p outpost-terminal-view -p outpost-vt --features outpost-mobile/client
+cargo test --locked --lib -p outpost-client -p outpost-mobile -p outpost-terminal-view -p outpost-vt --features outpost-mobile/ui
 cargo build --locked -p outpost-machine --bin outpost-terminal
 cargo test --locked -p outpost-server --test phase5_integration live_rust_server
 
-# macOS with Metal
+# macOS with Metal or Linux with Vulkan
 mkdir -p target/mobile-checks
 OUTPOST_TEST_SCREENSHOTS="$PWD/target/mobile-checks" \
   cargo test --locked -p outpost-mobile --features ui-tests --test renderer
@@ -132,6 +142,9 @@ The manual CI **mobile** suite runs portable tests and builds both iOS bundles a
 
 - Type `abc` on Desktop without pressing Return. On the phone, tap the terminal, press Backspace three times and type a word. Check that Desktop sees the new word exactly once and that it stays on the same line until Return.
 - In Compose, select text and replace it with Paste from the system menu. Check the clipboard button, newline, undo, emoji and marked input. Verify that only Send submits the draft.
+- Dictate into a selection, cancel, retry and stop. Check denied permissions, a missing language, backgrounding, a session change during recognition and speech with networking disabled.
+- Switch keyboards and toggle the suggestion row. Watch the reported dimensions on Desktop and check the phone’s bottom edge. Rotate the phone and check that the final size takes effect.
+- Swipe in a shell with scrollback and in a full-screen editor with mouse reporting. Check both directions, zoom and selection. Confirm that scrolling back to the prompt never changes the command line.
 - Keep a draft open, change sessions and accounts, then return. Check sign-out and cold launch with one temporary and one remembered login.
 - Browse a folder, create and fork a session, edit its launch settings and cancel a restart. Check the terminal on Desktop after reconnecting.
 - Edit a TODO on Desktop while it is open on the phone. Check for a conflict before saving. Confirm that **Add to draft** does not submit a prompt.

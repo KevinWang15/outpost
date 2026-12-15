@@ -93,6 +93,18 @@ pub fn init() -> Composer {
                     .v()
             });
         },
+        insert: |text| {
+            with_editor(|env, editor| {
+                let text = env.new_string(text)?;
+                env.call_method(
+                    editor,
+                    jni_str!("insert"),
+                    jni_sig!("(Ljava/lang/String;)V"),
+                    &[JValue::Object(&text)],
+                )?
+                .v()
+            });
+        },
         paste: || {
             with_editor(|env, editor| {
                 env.call_method(editor, jni_str!("paste"), jni_sig!("()V"), &[])?

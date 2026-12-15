@@ -48,6 +48,12 @@ final class Composer {
         changed();
     }
 
+    private synchronized void edited(EditText input) {
+        // Only mounting the field or completing an insert can make a null
+        // snapshot readable again. IME callbacks may run before either one.
+        if (input == field && draft != null) publish();
+    }
+
     private int px(float dp) {
         return Math.round(dp * activity.getResources().getDisplayMetrics().density);
     }
@@ -99,18 +105,19 @@ final class Composer {
                 }
                 @Override protected void onTextChanged(CharSequence text, int start, int before, int after) {
                     super.onTextChanged(text, start, before, after);
-                    if (field == this) publish();
+                    edited(this);
                 }
                 @Override protected void onSelectionChanged(int start, int end) {
                     super.onSelectionChanged(start, end);
-                    if (field == this) publish();
+                    edited(this);
                 }
                 @Override protected void onDraw(Canvas canvas) {
                     super.onDraw(canvas);
                     // Word wrapping and IME spans can change without a text edit.
-                    if (field == this && draft != null && (draft.lines != getLineCount()
-                            || draft.marked != (BaseInputConnection.getComposingSpanStart(getText()) >= 0))) {
-                        publish();
+                    Draft snapshot = draft;
+                    if (snapshot != null && (snapshot.lines != getLineCount()
+                            || snapshot.marked != (BaseInputConnection.getComposingSpanStart(getText()) >= 0))) {
+                        edited(this);
                     }
                 }
             };
@@ -146,6 +153,27 @@ final class Composer {
     void paste() {
         activity.runOnUiThread(() -> {
             if (field != null) field.onTextContextMenuItem(android.R.id.pasteAsPlainText);
+        });
+    }
+
+    synchronized void insert(String text) {
+        int session = requested;
+        // Until the UI thread commits this edit, Send must not see the old draft.
+        draft = null;
+        activity.runOnUiThread(() -> {
+            if (field == null || session != mounted || session != requested) return;
+            var editable = field.getText();
+            int start = Math.min(field.getSelectionStart(), field.getSelectionEnd());
+            int end = Math.max(field.getSelectionStart(), field.getSelectionEnd());
+            if (start < 0 || BaseInputConnection.getComposingSpanStart(editable) >= 0) {
+                publish();
+                return;
+            }
+            field.beginBatchEdit();
+            editable.replace(start, end, text);
+            field.setSelection(start + text.length());
+            field.endBatchEdit();
+            publish();
         });
     }
 

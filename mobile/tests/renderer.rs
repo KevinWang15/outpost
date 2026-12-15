@@ -1,5 +1,5 @@
-//! Run on the macOS main thread, using the same headless Metal renderer as Desktop.
-#[cfg(target_os = "macos")]
+//! Headless Metal on macOS and WGPU on Linux.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn main() {
     use gpui::{prelude::*, *};
     use outpost_mobile::ui::Phone;
@@ -145,11 +145,11 @@ fn main() {
         if width == 390. {
             // GPUI delivers a tap that interrupts momentum as two scroll
             // events with zero movement, even when it targets the toolbar.
-            let scroll = |test: &mut HeadlessAppContext, phase, dy| {
+            let scroll_at = |test: &mut HeadlessAppContext, y, phase, dy| {
                 test.update_window(window.into(), |_, w, cx| {
                     w.dispatch_event(
                         PlatformInput::Scroll(ScrollEvent {
-                            position: point(px(width - 55.), px(height - 30.)),
+                            position: point(px(width - 55.), px(y)),
                             delta: ScrollDelta::Pixels(point(px(0.), px(dy))),
                             modifiers: Modifiers::default(),
                             touch_phase: phase,
@@ -159,6 +159,14 @@ fn main() {
                     );
                 })
                 .unwrap();
+            };
+            // Catching a moving terminal stops the scroll without opening
+            // the keyboard. The explicit Compose button still accepts taps.
+            scroll_at(&mut test, height / 2., TouchPhase::Started, 0.);
+            scroll_at(&mut test, height / 2., TouchPhase::Ended, 0.);
+            assert!(capture(&mut test, "stop-scroll") == before);
+            let scroll = |test: &mut HeadlessAppContext, phase, dy| {
+                scroll_at(test, height - 30., phase, dy);
             };
             scroll(&mut test, TouchPhase::Started, 0.);
             scroll(&mut test, TouchPhase::Moved, 15.);
@@ -174,7 +182,8 @@ fn main() {
             let copying = capture(&mut test, "copy");
             assert!(copying != before);
             assert_neutral_chrome(&copying, true);
-            tap(&mut test, 40., 84.);
+            // Select a word on the result line of the bottom-aligned recording.
+            tap(&mut test, 40., height - 96.);
             let selection = capture(&mut test, "selection");
             assert!(selection != copying);
             tap(&mut test, 28., height - 30.);
@@ -228,5 +237,5 @@ fn main() {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn main() {}

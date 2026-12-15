@@ -87,6 +87,10 @@ NSString *outpost_editor_read(bool *marked, size_t *lines) {
     return editor.text;
 }
 
+void outpost_editor_insert(NSString *text) {
+    if (editor && !editor.markedTextRange) [editor insertText:text];
+}
+
 void outpost_editor_paste(void) {
     [editor paste:nil];
 }

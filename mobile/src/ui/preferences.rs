@@ -9,6 +9,7 @@ const HISTORY: [u32; 4] = [
     25_000,
     50_000,
 ];
+const LANGUAGES: [&str; 3] = ["", "en-US", "zh-CN"];
 const QUALITY: [ImagePasteQuality; 3] = [Auto, Original, Bandwidth];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -16,6 +17,7 @@ pub(super) struct TerminalPreferences {
     pub font_size: f32,
     pub history: u32,
     pub quality: ImagePasteQuality,
+    pub language: &'static str,
 }
 impl Default for TerminalPreferences {
     fn default() -> Self {
@@ -29,6 +31,10 @@ impl TerminalPreferences {
             font_size: *FONTS.get(((bits >> 3) & 7) as usize).unwrap_or(&FONTS[0]),
             history: HISTORY[((bits >> 6) & 3) as usize],
             quality: *QUALITY.get(((bits >> 8) & 3) as usize).unwrap_or(&Auto),
+            language: LANGUAGES
+                .get(((bits >> 10) & 3) as usize)
+                .copied()
+                .unwrap_or_default(),
         }
     }
     fn bits(self) -> u16 {
@@ -44,7 +50,11 @@ impl TerminalPreferences {
             .iter()
             .position(|p| *p == self.quality)
             .unwrap_or_default();
-        ((font << 3) | (history << 6) | (quality << 8)) as u16
+        let language = LANGUAGES
+            .iter()
+            .position(|l| *l == self.language)
+            .unwrap_or_default();
+        ((font << 3) | (history << 6) | (quality << 8) | (language << 10)) as u16
     }
 }
 fn segmented<T: Copy + PartialEq + 'static>(
@@ -196,6 +206,12 @@ impl Phone {
             .child(hint("Text size sets the grid when this phone takes focus. Pinch to zoom without resizing."))
             .child(section("Scrollback lines"))
             .child(history)
+            .when(self.dictation.backend.is_some(), |body| body
+                .child(section("Dictation language"))
+                .child(segmented("dictation-language", LANGUAGES, prefs.language,
+                    |tag| match tag { "en-US" => "English", "zh-CN" => "普通话", _ => "Device" }.into(),
+                    |p, tag| p.language = tag, cx))
+                .child(hint("Tap the mic in Compose to dictate on this device. Review the draft before sending.")))
             .child(section("Clipboard images"))
             .child(quality)
             .child(hint("Automatic keeps small images intact and compresses large screenshots before upload."))
@@ -207,19 +223,22 @@ impl Phone {
 
 #[cfg(test)]
 mod tests {
-    use super::{FONTS, HISTORY, QUALITY, TerminalPreferences};
+    use super::{FONTS, HISTORY, LANGUAGES, QUALITY, TerminalPreferences};
     #[test]
     fn settings_are_independent_of_alerts() {
         for font_size in FONTS {
             for history in HISTORY {
                 for quality in QUALITY {
-                    let p = TerminalPreferences {
-                        font_size,
-                        history,
-                        quality,
-                    };
-                    assert_eq!(p.bits() & 7, 0);
-                    assert_eq!(TerminalPreferences::load(p.bits() | 7), p);
+                    for language in LANGUAGES {
+                        let p = TerminalPreferences {
+                            language,
+                            font_size,
+                            history,
+                            quality,
+                        };
+                        assert_eq!(p.bits() & 7, 0);
+                        assert_eq!(TerminalPreferences::load(p.bits() | 7), p);
+                    }
                 }
             }
         }

@@ -8,6 +8,8 @@ pub use composer::{Composer, Draft};
 mod connection;
 mod controls;
 mod create;
+mod dictation;
+pub use dictation::{SpeechCommand, SpeechEvent};
 mod direct;
 mod files;
 mod health;
@@ -20,13 +22,14 @@ mod transfer;
 use menu::Confirm;
 mod preferences;
 mod profiles;
+mod scroll;
 mod sessions;
 mod terminal;
 mod tools;
-#[cfg(all(feature = "ui-tests", target_os = "macos"))]
+#[cfg(all(feature = "ui-tests", any(target_os = "macos", target_os = "linux")))]
 mod ui_tests;
 use tools::Tool;
-#[cfg(all(feature = "ui-tests", target_os = "macos"))]
+#[cfg(all(feature = "ui-tests", any(target_os = "macos", target_os = "linux")))]
 pub use ui_tests::exercise_alerts;
 
 use crate::{
@@ -163,6 +166,7 @@ pub struct Phone {
     stream: Option<Task<()>>,
     screen: Screen,
     viewport: Viewport,
+    resize_timer: Option<Task<()>>,
     grid: Option<Grid>,
     zoom: Zoom,
     example: Example,
@@ -173,8 +177,9 @@ pub struct Phone {
     focus: FocusHandle,
     draft: Entity<TextBoxState>,
     editor: composer::Editor,
+    dictation: dictation::Dictation,
     drafts: HashMap<String, (String, bool)>,
-    wheel_fraction: f32,
+    wheel: scroll::Wheel,
     interrupted_scroll: Option<(Point<Pixels>, std::time::Instant)>,
     tool: Tool,
     ime: direct::TerminalInput,
@@ -310,6 +315,7 @@ impl Phone {
             stream: None,
             screen: Screen::default(),
             viewport: Viewport::default(),
+            resize_timer: None,
             grid: None,
             zoom: Zoom::default(),
             example: Example::Compact,
@@ -324,8 +330,9 @@ impl Phone {
             focus,
             draft,
             editor: Default::default(),
+            dictation: Default::default(),
             drafts: HashMap::new(),
-            wheel_fraction: 0.,
+            wheel: Default::default(),
             interrupted_scroll: None,
             tool: Tool::None,
             ime: Default::default(),
@@ -350,6 +357,8 @@ impl Phone {
         cx.notify();
     }
     fn reset_view(&mut self) {
+        self.wheel = Default::default();
+        self.resize_timer = None;
         self.viewport = Viewport::default();
         self.grid = None;
         self.zoom = Zoom::default();
@@ -566,7 +575,11 @@ impl Render for Phone {
                         },
                     ))
                     .when(direct, |s| s.child(self.direct_bar(cx)))
-                    .when(composing, |s| s.child(self.editor(cx)))
+                    .when(composing, |s| {
+                        s.children(self.speech_preview(cx)).child(
+                            self.editor(w.viewport_size().width - edges.left - edges.right, cx),
+                        )
+                    })
                     .when(self.tool == Tool::Select, |s| {
                         s.child(self.selection_bar(cx))
                     })

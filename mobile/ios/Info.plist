@@ -23,6 +23,10 @@
             <array><string>AppIcon60x60</string></array>
         </dict>
     </dict>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Use the microphone when you tap Dictate to write a draft on this device.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Turn speech into an editable draft on this device. You decide when to send it.</string>
     <key>MinimumOSVersion</key><string>15.0</string>
     <key>UIDeviceFamily</key><array><integer>1</integer></array>
     <key>UIApplicationSceneManifest</key>

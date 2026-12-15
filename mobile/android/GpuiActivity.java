@@ -22,6 +22,21 @@ public final class GpuiActivity extends GpuiInputActivity {
     private int lastOverlap = -1;
     private final Composer composer = new Composer(this);
     private final Documents documents = new Documents(this);
+    private final Dictation dictation = new Dictation(this);
+
+    public void dictate(long id, String command, String language) {
+        runOnUiThread(() -> dictation.command(id, command, language));
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        if (code == Dictation.REQUEST) dictation.permissionResult();
+        else super.onRequestPermissionsResult(code, permissions, results);
+    }
+
+    @Override protected void onStop() {
+        dictation.cancel();
+        super.onStop();
+    }
 
     public String document(int op, String path) throws Exception {
         return documents.perform(op, path);

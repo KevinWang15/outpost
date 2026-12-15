@@ -15,6 +15,7 @@ unsafe extern "C" {
     fn outpost_editor_read(marked: &mut bool, lines: &mut usize) -> *const NSString;
     fn outpost_editor_hide();
     fn outpost_editor_paste();
+    fn outpost_editor_insert(text: &NSString);
 }
 
 fn layout(bounds: Bounds<Pixels>, initial: Option<&str>, placeholder: &str) {
@@ -52,5 +53,6 @@ pub fn init() -> Composer {
         read,
         hide: || unsafe { outpost_editor_hide() },
         paste: || unsafe { outpost_editor_paste() },
+        insert: |text| unsafe { outpost_editor_insert(&NSString::from_str(text)) },
     }
 }

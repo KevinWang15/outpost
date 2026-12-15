@@ -1,4 +1,4 @@
-//! Offline Metal interaction tests for the actual phone list, settings and banner.
+//! Offline interaction tests for the actual phone list, settings and banner.
 use super::*;
 use crate::activity::Alert;
 use outpost_client::{activity::Status, auth::ListedSession};
@@ -19,7 +19,21 @@ fn test_platform() -> PlatformHooks {
 }
 
 fn catalogue(w: &mut Window, cx: &mut Context<Phone>) -> Phone {
-    let mut phone = Phone::empty(w, cx);
+    let (tx, events) = async_channel::unbounded();
+    let recognize = move |id, command| {
+        let result = match command {
+            SpeechCommand::Start(_) => {
+                tx.try_send((id, SpeechEvent::Listening)).unwrap();
+                SpeechEvent::Partial(
+                    "Check the changes and summarize the results in Chinese".into(),
+                )
+            }
+            SpeechCommand::Cancel => SpeechEvent::Final("Late result".into()),
+            SpeechCommand::Finish => SpeechEvent::Final("。请检查".into()),
+        };
+        tx.try_send((id, result)).unwrap();
+    };
+    let mut phone = Phone::empty(w, cx).with_dictation(recognize, events, w, cx);
     phone.page = Page::Sessions;
     let origin = "https://terminal.example";
     phone.account = Account::restore(
@@ -249,6 +263,46 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
         })
         .unwrap();
         draw(test, "terminal");
+        tap(test, width - 38., height - 30.);
+        let compose = draw(test, "draft");
+        let mic = (width - 84., height - 30.);
+        tap(test, mic.0, mic.1);
+        let listening = draw(test, "listening");
+        assert!(listening != compose);
+        // The same tap lands in the strip above both one- and two-line drafts.
+        tap(test, width - 42., height - 96.);
+        draw(test, "cancelled");
+        let draft = |test: &mut HeadlessAppContext| {
+            test.update_window(window.into(), |root, _, cx| {
+                let phone = root.downcast::<Phone>().unwrap();
+                let s = phone.read(cx);
+                assert!(!s.dictation.busy());
+                assert!(s.tool == Tool::Compose);
+                s.draft.read(cx).value().to_owned()
+            })
+            .unwrap()
+        };
+        assert_eq!(draft(test), "Keep this draft");
+        tap(test, mic.0, mic.1);
+        draw(test, "dictating");
+        tap(test, mic.0, mic.1);
+        draw(test, "dictated");
+        assert_eq!(draft(test), "Keep this draft。请检查");
+        // Closing the editor must cancel the next attempt. The backend
+        // deliberately delivers a late result after cancellation.
+        tap(test, mic.0, mic.1);
+        test.run_until_parked();
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Phone>().unwrap().update(cx, |s, cx| {
+                assert!(s.dictation.busy());
+                s.set_tool(Tool::None, w, cx);
+                assert!(!s.dictation.busy());
+                s.draft
+                    .update(cx, |editor, cx| editor.set_value("Keep this draft", cx));
+            });
+        })
+        .unwrap();
+        draw(test, "closed-draft");
         tap(test, 76., 27.);
         draw(test, "switch");
         test.update_window(window.into(), |root, _, cx| {

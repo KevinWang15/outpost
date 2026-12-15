@@ -10,13 +10,24 @@ pub struct Zoom {
 
 pub struct Layout {
     pub scale: f32,
+    pub row_scale: f32,
     pub visible_cols: f32,
     pub visible_rows: f32,
+}
+
+/// A few lines of keyboard or draft chrome can fit in the line spacing.
+/// Limit compression to an eighth, particularly in short landscape windows.
+pub(crate) fn fits_locally(rows: u16, available: u16) -> bool {
+    rows.abs_diff(available) <= (rows / 8).min(3)
 }
 
 impl Zoom {
     pub const BASE_SIZE: f32 = 10.125;
     const MAX_SIZE: f32 = 24.;
+
+    pub fn is_zoomed(&self) -> bool {
+        self.extra > 0.
+    }
 
     pub fn adjust(&mut self, points: f32) {
         self.extra = (self.extra + points).max(0.);
@@ -41,13 +52,22 @@ impl Zoom {
         // the line readable and let the viewport follow the cursor while
         // the remote grid resizes, or indefinitely for a fixed replay.
         let fit_width = (width / cols).min(1.);
-        let fit = if typing {
+        let compact_rows =
+            width.floor() == cols && height < rows && fits_locally(rows as u16, height as u16);
+        let fit = if typing || compact_rows {
             fit_width
         } else {
             fit_width.min(height / rows)
         };
         self.extra = self.extra.min(Self::MAX_SIZE - fit * points);
         let scale = fit + self.extra / points;
+        // Keep the glyph size and column layout fixed across minor height
+        // changes. Only take space out of line spacing at the fitted zoom.
+        let row_scale = if compact_rows && self.extra == 0. {
+            height / rows
+        } else {
+            scale
+        };
         // Keep an exact fit from losing its last row to floating-point rounding.
         let visible = |space: f32, cells: f32| {
             let count = space / scale;
@@ -59,8 +79,11 @@ impl Zoom {
         };
         Layout {
             scale,
+            row_scale,
             visible_cols: visible(width, cols),
-            visible_rows: if typing {
+            visible_rows: if compact_rows && self.extra == 0. {
+                rows
+            } else if typing {
                 height / scale
             } else {
                 visible(height, rows)
@@ -113,14 +136,15 @@ impl Viewport {
             .clamp(0., (viewer.columns() as f32 - width).max(0.));
         // Keep the live rows in view on rotation and keyboard transitions
         // unless the reader has explicitly scrolled back.
-        let rows = height.floor().max(1.);
+        let rows = height.max(1.);
         let bottom = (viewer.rows() as f32 - rows).max(0.);
+        let cursor = viewer.term().grid().cursor.point.line.0 as f32;
         self.top = if self.scrolled_up {
             self.top.clamp(-(viewer.history_size() as f32), bottom)
-        } else if composing {
+        } else if composing && cursor < bottom {
             // In landscape the IME may leave only one or two rows. Prefer
             // the live prompt over blank lines at the bottom of the grid.
-            (viewer.term().grid().cursor.point.line.0 as f32 + 1. - rows).clamp(0., bottom)
+            (cursor + 1. - rows).clamp(0., bottom)
         } else {
             bottom
         };
@@ -128,7 +152,10 @@ impl Viewport {
         // The VT grid presents complete rows. Use a fractional offset when
         // panning across an oversized screen, snapping at history boundaries.
         viewer.set_display_offset((-self.top).max(0.).round() as usize);
-        (self.left, self.top.max(0.))
+        // Extra space belongs above the grid. This is a paint translation,
+        // never a scrollback offset, even for a fractional last row.
+        let slack = (height - viewer.rows() as f32).max(0.);
+        (self.left, self.top.max(0.) - slack)
     }
 }
 
@@ -152,7 +179,7 @@ mod tests {
             viewport.pan(200., 40.);
             assert_eq!(
                 viewport.position(&mut viewer, layout.visible_cols, layout.visible_rows),
-                (0., 0.)
+                (0., 48. - layout.visible_rows)
             );
             assert_eq!((viewer.columns(), viewer.rows()), (204, 48));
         }
@@ -182,7 +209,7 @@ mod tests {
         let mut viewport = Viewport::default();
         assert_eq!(
             viewport.position_with_keyboard(&mut viewer, 82., 1.7, true),
-            (0., 19.)
+            (0., 18.3)
         );
         assert_eq!(
             viewport.position_with_keyboard(&mut viewer, 82., 3., true),
@@ -193,7 +220,7 @@ mod tests {
             viewport.position_with_keyboard(&mut viewer, 82., 3., true),
             (0., 13.)
         );
-        assert_eq!(viewport.position(&mut viewer, 42., 30.), (0., 0.));
+        assert_eq!(viewport.position(&mut viewer, 42., 30.), (0., -6.));
         assert_eq!((viewer.columns(), viewer.rows()), (42, 24));
     }
 
@@ -237,7 +264,7 @@ mod tests {
             scrolled_up: true,
         };
         assert_eq!(viewport.position(&mut viewer, 40., 12.), (140., 12.));
-        assert_eq!(viewport.position(&mut viewer, 90., 32.), (90., 0.));
+        assert_eq!(viewport.position(&mut viewer, 90., 32.), (90., -8.));
         assert_eq!((viewer.columns(), viewer.rows()), (180, 24));
     }
 
@@ -245,7 +272,7 @@ mod tests {
     fn keyboard_tracks_the_live_bottom_unless_reading_history() {
         let mut viewer = Example::Compact.open();
         let mut viewport = Viewport::default();
-        assert_eq!(viewport.position(&mut viewer, 42., 26.), (0., 0.));
+        assert_eq!(viewport.position(&mut viewer, 42., 26.), (0., -2.));
         assert_eq!(viewport.position(&mut viewer, 42., 16.), (0., 8.));
         viewport.pan(0., -3.);
         assert_eq!(viewport.position(&mut viewer, 42., 16.), (0., 5.));
@@ -253,6 +280,30 @@ mod tests {
         viewport.pan(0., 12.);
         assert_eq!(viewport.position(&mut viewer, 42., 14.), (0., 10.));
         assert_eq!(viewport.position(&mut viewer, 42., 24.), (0., 0.));
+    }
+
+    #[test]
+    fn bottom_edge_tracks_fractional_keyboard_heights_without_rewrapping() {
+        let mut viewer = Example::Compact.open();
+        viewer.output(b"\x1b[23;1Hprompt");
+        let mut viewport = Viewport::default();
+        let mut zoom = Zoom::default();
+        for height in [24.75, 22.4, 21., 25., 24., 27.5, 15.8] {
+            let layout = zoom.layout_at(&viewer, 42.1, height, Zoom::BASE_SIZE, true);
+            assert_eq!(layout.scale, 1.);
+            let (_, top) = viewport.position_with_keyboard(
+                &mut viewer,
+                layout.visible_cols,
+                layout.visible_rows,
+                true,
+            );
+            let bottom = (viewer.rows() as f32 - top) * layout.row_scale;
+            assert!((bottom - height).abs() < 0.001);
+            assert!(layout.row_scale >= 0.875);
+            assert_eq!(viewer.term().grid().display_offset(), 0);
+            assert!(viewport.at_live_end());
+        }
+        assert_eq!((viewer.columns(), viewer.rows()), (42, 24));
     }
 
     #[test]

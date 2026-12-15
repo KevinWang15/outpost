@@ -143,11 +143,15 @@ pub struct PlatformHooks {
 /// describe only occlusion of the Rust surface, never the full display.
 pub enum PlatformEvent {
     OpenUrl(String),
-    KeyboardInset { bottom: f32, visible: bool },
+    HostRecreated,
+    Insets {
+        edges: Edges<Pixels>,
+        keyboard_visible: bool,
+    },
 }
 
 pub struct Phone {
-    bottom_inset: Option<(Pixels, bool)>,
+    surface_insets: Option<(Edges<Pixels>, bool)>,
     platform: Option<PlatformHooks>,
     remember: bool,
     storing: bool,
@@ -211,11 +215,20 @@ impl Phone {
             while let Ok(event) = callbacks.recv().await {
                 if this
                     .update(cx, |s, cx| match event {
+                        PlatformEvent::HostRecreated => {
+                            // The replacement Activity has no native editor. Remount it
+                            // from the current draft even if the layout is unchanged.
+                            s.close_editor(cx);
+                            cx.notify();
+                        }
                         PlatformEvent::OpenUrl(link) => {
                             s.login_callback(&link, platform.dismiss, cx)
                         }
-                        PlatformEvent::KeyboardInset { bottom, visible } => {
-                            s.bottom_inset = Some((px(bottom), visible));
+                        PlatformEvent::Insets {
+                            edges,
+                            keyboard_visible,
+                        } => {
+                            s.surface_insets = Some((edges, keyboard_visible));
                             cx.notify();
                         }
                     })
@@ -301,7 +314,7 @@ impl Phone {
             platform: None,
             remember: false,
             storing: false,
-            bottom_inset: None,
+            surface_insets: None,
             page: Page::Welcome,
             address,
             filter,
@@ -405,16 +418,10 @@ impl Phone {
 
 impl Render for Phone {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let insets = w.insets();
-        let mut edges = insets.effective();
-        // Android reports the actual overlap of its native surface, including
-        // the navigation bar. The platform's cached content rect may be older.
-        let keyboard_visible = if let Some((bottom, visible)) = self.bottom_inset {
-            edges.bottom = bottom;
-            visible
-        } else {
-            insets.ime.bottom > px(0.)
-        };
+        let (edges, keyboard_visible) = self.surface_insets.unwrap_or_else(|| {
+            let insets = w.insets();
+            (insets.effective(), insets.ime.bottom > px(0.))
+        });
         let height = w.viewport_size().height - edges.top - edges.bottom;
         let root = div()
             .track_focus(&self.focus)

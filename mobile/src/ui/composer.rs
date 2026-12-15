@@ -4,8 +4,8 @@
 use super::*;
 use std::sync::Mutex;
 
-// Each app hosts a single native editor. Rebind the sender when Android
-// recreates its Activity. Never send text through an asynchronous callback.
+// Each app hosts a single native editor. A replacement Android Activity
+// reuses this channel. Never send text through an asynchronous callback.
 static CHANGES: Mutex<Option<async_channel::Sender<()>>> = Mutex::new(None);
 
 impl Composer {

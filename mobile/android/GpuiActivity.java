@@ -19,8 +19,9 @@ import android.widget.EditText;
 public final class GpuiActivity extends GpuiInputActivity {
     private static native void nativeOnDeepLink(String link);
 
-    private static native void nativeKeyboardInset(float bottom, boolean visible);
-    private int lastOverlap = -1;
+    private static native void nativeInsets(float left, float top, float right, float bottom,
+                                             boolean keyboardVisible);
+    private final Rect lastInsets = new Rect(0, 0, 0, -1);
     private boolean lastKeyboardVisible;
     private final Composer composer = new Composer(this);
     private final Documents documents = new Documents(this);
@@ -94,7 +95,8 @@ public final class GpuiActivity extends GpuiInputActivity {
             getWindow().getDecorView().setOnApplyWindowInsetsListener((view, insets) -> {
                 int types = WindowInsets.Type.ime() | WindowInsets.Type.systemBars()
                         | WindowInsets.Type.displayCutout();
-                updateOverlap(insets.getInsets(types).bottom, insets);
+                var edges = insets.getInsets(types);
+                updateInsets(edges.left, edges.top, edges.right, edges.bottom, insets);
                 return view.onApplyWindowInsets(insets);
             });
             return;
@@ -107,23 +109,25 @@ public final class GpuiActivity extends GpuiInputActivity {
             // Older Android versions resize the surface itself. Count only
             // the portion actually covered, avoiding a second keyboard gap.
             int overlap = Math.max(0, origin[1] + surface.getHeight() - frame.bottom);
-            if (frame.height() > 0) updateOverlap(overlap, surface.getRootWindowInsets());
+            if (frame.height() > 0) updateInsets(0, 0, 0, overlap, surface.getRootWindowInsets());
         });
     }
 
-    private void updateOverlap(int overlap, WindowInsets insets) {
+    private void updateInsets(int left, int top, int right, int bottom, WindowInsets insets) {
+        if (isFinishing() || isDestroyed()) return;
         // A resized surface can have zero overlap with a visible keyboard.
-        boolean visible = overlap > 0;
+        boolean visible = bottom > 0;
         if (insets != null) {
             visible = android.os.Build.VERSION.SDK_INT >= 30
                     ? insets.isVisible(WindowInsets.Type.ime())
                     : insets.getSystemWindowInsetBottom() > insets.getStableInsetBottom() || visible;
         }
-        if (overlap != lastOverlap || visible != lastKeyboardVisible) {
-            lastOverlap = overlap;
-            lastKeyboardVisible = visible;
-            nativeKeyboardInset(overlap / getResources().getDisplayMetrics().density, visible);
-        }
+        if (visible == lastKeyboardVisible && left == lastInsets.left && right == lastInsets.right
+                && top == lastInsets.top && bottom == lastInsets.bottom) return;
+        lastInsets.set(left, top, right, bottom);
+        lastKeyboardVisible = visible;
+        float scale = getResources().getDisplayMetrics().density;
+        nativeInsets(left / scale, top / scale, right / scale, bottom / scale, visible);
     }
 
     public int foregroundAlerts(int update) {

@@ -266,7 +266,13 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
             let submit_visible = |test: &mut HeadlessAppContext, bottom: f32, visible, name| {
                 test.update_window(window.into(), |root, _, cx| {
                     root.downcast::<Phone>().unwrap().update(cx, |s, cx| {
-                        s.bottom_inset = Some((px(bottom), visible));
+                        s.surface_insets = Some((
+                            Edges {
+                                bottom: px(bottom),
+                                ..Default::default()
+                            },
+                            visible,
+                        ));
                         cx.notify();
                     });
                 })
@@ -282,7 +288,7 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
             assert!(submit_visible(test, 32., false, "system-bar"));
             test.update_window(window.into(), |root, _, cx| {
                 root.downcast::<Phone>().unwrap().update(cx, |s, cx| {
-                    s.bottom_inset = None;
+                    s.surface_insets = None;
                     cx.notify();
                 });
             })

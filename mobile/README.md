@@ -165,7 +165,11 @@ ANDROID_SERIAL="your-serial" mobile/android/build.sh run
 
 The script uses the NDK at `$ANDROID_NDK_HOME` or the version above. It packages the pinned platform's Java and emoji assets, strips the packaged copy of the library, signs and verifies `target/android/Outpost.apk` with a local debug key. Omit `run` to build only. Use a Vulkan-capable device or emulator. The minimum SDK is 28. To test a development server on the host's loopback port, use `adb reverse tcp:PORT tcp:PORT` on the selected emulator and enter `http://127.0.0.1:PORT`. Remove the forwarding after testing.
 
+Android creates a new native event loop for each Activity. The [Android adapter](android/src/activity.rs) forwards input and surfaces to one GPUI render thread for the lifetime of the process. Only the current Activity can detach its surface. When Android replaces it, the existing phone view mounts a new native editor from the current draft.
+
 ## Verify
+
+On a disposable Android emulator, install the APK and run the [lifecycle test](android/test-lifecycle.sh) with `ANDROID_SERIAL=emulator-5554 mobile/android/test-lifecycle.sh` (use the serial from `adb devices`). It replaces the Activity three times and checks that Outpost resumes in the original process. To check the UI, start in **Preview terminal** with a draft in **Compose**. After the test, edit the draft, dismiss the keyboard and switch between 42 and 180 columns. The draft should survive and the layout should update immediately.
 
 ```sh
 cargo test --locked --lib -p outpost-client -p outpost-mobile -p outpost-terminal-view -p outpost-vt --features outpost-mobile/ui

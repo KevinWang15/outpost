@@ -1,13 +1,13 @@
 //! Android lifecycle and platform services. All views and sessions live in outpost-mobile.
 #![cfg(target_os = "android")]
 
+mod activity;
 mod composer;
 mod dictation;
 
-use gpui::{Application, WindowOptions, icons::LucideAssetSource, prelude::*};
+use gpui::{App, Edges, WindowOptions, icons::LucideAssetSource, prelude::*, px};
 use gpui_mobile::{
-    StatusBarContentStyle, SystemChromeStyle,
-    android::jni,
+    android::{host, jni},
     packages::{deeplink, url_launcher},
 };
 use outpost_mobile::ui::{self, Phone, PlatformEvent, PlatformHooks};
@@ -19,94 +19,102 @@ static EVENTS: OnceLock<async_channel::Sender<PlatformEvent>> = OnceLock::new();
 // On Android 15+ the app draws edge to edge. A virtual keyboard covers part
 // of the surface without sending a resize event to the NativeActivity.
 #[unsafe(no_mangle)]
-extern "system" fn Java_dev_gpui_mobile_GpuiActivity_nativeKeyboardInset(
+extern "system" fn Java_dev_gpui_mobile_GpuiActivity_nativeInsets(
     _env: *mut c_void,
     _class: *mut c_void,
+    left: f32,
+    top: f32,
+    right: f32,
     bottom: f32,
-    visible: ::jni::sys::jboolean,
+    keyboard_visible: ::jni::sys::jboolean,
 ) {
     if let Some(tx) = EVENTS.get() {
-        let _ = tx.try_send(PlatformEvent::KeyboardInset { bottom, visible });
+        let _ = tx.try_send(PlatformEvent::Insets {
+            edges: Edges {
+                left: px(left),
+                top: px(top),
+                right: px(right),
+                bottom: px(bottom),
+            },
+            keyboard_visible,
+        });
     }
 }
 
-#[unsafe(no_mangle)]
-fn android_main(app: android_activity::AndroidApp) {
-    android_logger::init_once(
-        android_logger::Config::default()
-            .with_tag("Outpost")
-            .with_max_level(log::LevelFilter::Warn),
-    );
+fn start(app: &android_activity::AndroidApp) {
+    if let Some(events) = EVENTS.get() {
+        let _ = events.try_send(PlatformEvent::HostRecreated);
+        return;
+    }
     jni::install_panic_hook();
     outpost_client::api::install_tls();
     if let Some(path) = app.internal_data_path() {
         let _ = STORAGE.set(path);
     }
-    jni::init_platform(&app);
-    let platform = jni::shared_platform().expect("initialize Android platform");
-    let (tx, rx) = async_channel::bounded(32);
-    let _ = EVENTS.set(tx.clone());
+    // The embedded renderer has no AndroidApp from which to load APK assets.
+    // Copy the fallback font without retaining this Activity's AssetManager.
+    let emoji = app
+        .asset_manager()
+        .open(c"fonts/NotoColorEmoji.ttf")
+        .and_then(|mut asset| asset.buffer().ok().map(<[u8]>::to_vec));
+    let (tx, rx) = async_channel::unbounded();
+    EVENTS
+        .set(tx.clone())
+        .expect("initialize Android events once");
     deeplink::set_deep_link_handler(move |url| {
         if url.starts_with("outpost://login/") && url.len() < 128 {
             let _ = tx.try_send(PlatformEvent::OpenUrl(url.to_owned()));
         }
     });
-    Application::with_platform(platform.into_rc())
-        .with_assets(LucideAssetSource::new())
-        .run(move |cx| {
-            // Recent Android builds ship only variable Roboto. GPUI's Android
-            // renderer matches static faces for regular, semibold and bold.
-            let fonts = [
-                "SourceSansPro-Regular.ttf",
-                "SourceSansPro-SemiBold.ttf",
-                "SourceSansPro-Bold.ttf",
-                "NotoSansSymbols-Regular-Subsetted.ttf",
-                "NotoSansSymbols-Regular-Subsetted2.ttf",
-            ]
-            .into_iter()
-            .filter_map(|name| std::fs::read(format!("/system/fonts/{name}")).ok())
-            .map(std::borrow::Cow::Owned)
-            .collect();
-            if let Err(err) = cx.text_system().add_fonts(fonts) {
-                log::warn!("Could not load additional system fonts: {err}");
-            }
-            ui::init(cx);
-            gpui_mobile::set_system_chrome_with_navigation_bar_style(
-                &SystemChromeStyle {
-                    status_bar_color: Some(0x0c0c0c),
-                    status_bar_style: StatusBarContentStyle::Light,
-                    navigation_bar_color: Some(0x0c0c0c),
-                },
-                StatusBarContentStyle::Light,
-            );
-            let platform = PlatformHooks {
-                login_store: Some(store),
-                open: |url, _| url_launcher::launch_url(url).unwrap_or(false),
-                dismiss: || {},
-                settings,
-                chime: || activity_action(::jni::jni_str!("playChime")),
-                show_keyboard: |_| activity_action(::jni::jni_str!("showKeyboard")),
-                storage: || STORAGE.get().cloned(),
-                document: Some(document),
-            };
-            cx.open_window(WindowOptions::default(), |w, cx| {
-                w.set_haptic_handler(|feedback| {
-                    use gpui::HapticFeedback;
-                    activity_action(match feedback {
-                        HapticFeedback::Selection => ::jni::jni_str!("selectionFeedback"),
-                        HapticFeedback::Impact => ::jni::jni_str!("impactFeedback"),
-                        HapticFeedback::LongPress => ::jni::jni_str!("holdFeedback"),
-                    });
-                });
-                cx.new(|cx| {
-                    Phone::start(rx, platform, w, cx)
-                        .with_composer(composer::init(), cx)
-                        .with_native_dictation(dictation::on_device, w, cx)
-                })
-            })
-            .expect("open Android terminal");
-            cx.activate(true);
+    host::start_with_assets(LucideAssetSource::new(), move |cx| launch(cx, rx, emoji));
+}
+
+fn launch(cx: &mut App, rx: async_channel::Receiver<PlatformEvent>, emoji: Option<Vec<u8>>) {
+    // Recent Android builds ship only variable Roboto. GPUI's Android
+    // renderer matches static faces for regular, semibold and bold.
+    let fonts = [
+        "SourceSansPro-Regular.ttf",
+        "SourceSansPro-SemiBold.ttf",
+        "SourceSansPro-Bold.ttf",
+        "NotoSansSymbols-Regular-Subsetted.ttf",
+        "NotoSansSymbols-Regular-Subsetted2.ttf",
+    ]
+    .into_iter()
+    .filter_map(|name| std::fs::read(format!("/system/fonts/{name}")).ok())
+    .chain(emoji)
+    .map(std::borrow::Cow::Owned)
+    .collect();
+    if let Err(err) = cx.text_system().add_fonts(fonts) {
+        log::warn!("Could not load additional system fonts: {err}");
+    }
+    ui::init(cx);
+    let platform = PlatformHooks {
+        login_store: Some(store),
+        open: |url, _| url_launcher::launch_url(url).unwrap_or(false),
+        dismiss: || {},
+        settings,
+        chime: || activity_action(::jni::jni_str!("playChime")),
+        show_keyboard: |_| activity_action(::jni::jni_str!("showKeyboard")),
+        storage: || STORAGE.get().cloned(),
+        document: Some(document),
+    };
+    cx.open_window(WindowOptions::default(), |w, cx| {
+        w.set_haptic_handler(|feedback| {
+            use gpui::HapticFeedback;
+            activity_action(match feedback {
+                HapticFeedback::Selection => ::jni::jni_str!("selectionFeedback"),
+                HapticFeedback::Impact => ::jni::jni_str!("impactFeedback"),
+                HapticFeedback::LongPress => ::jni::jni_str!("holdFeedback"),
+            });
         });
+        cx.new(|cx| {
+            Phone::start(rx, platform, w, cx)
+                .with_composer(composer::init(), cx)
+                .with_native_dictation(dictation::on_device, w, cx)
+        })
+    })
+    .expect("open Android terminal");
+    cx.activate(true);
 }
 
 fn settings(update: Option<u16>) -> u16 {

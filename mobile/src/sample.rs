@@ -9,10 +9,12 @@ pub const ORIGIN: &str = "https://terminal.example";
 
 pub fn sessions() -> Catalogue {
     let mut catalogue = Catalogue::default();
-    catalogue.targets.push(outpost_client::catalogue::Target {
-        id: "box-0".into(),
-        name: "Studio".into(),
-    });
+    for (i, name) in ["Studio", "MacBook Pro", "Linux"].into_iter().enumerate() {
+        catalogue.targets.push(outpost_client::catalogue::Target {
+            id: format!("box-{i}"),
+            name: name.into(),
+        });
+    }
     let rows = [
         ("Release checks", "codex", "Studio", Working, None, Some(68)),
         (
@@ -42,7 +44,13 @@ pub fn sessions() -> Catalogue {
     for (i, (title, tool, machine, state, blocked_kind, progress)) in rows.into_iter().enumerate() {
         let choice = ListedSession {
             session_id: format!("session-{i}"),
-            target_id: format!("box-{i}"),
+            target_id: catalogue
+                .targets
+                .iter()
+                .find(|t| t.name == machine)
+                .unwrap()
+                .id
+                .clone(),
             title: format!("{title} · {machine}"),
             tool: tool.into(),
             detail: String::new(),

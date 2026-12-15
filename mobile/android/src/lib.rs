@@ -23,9 +23,10 @@ extern "system" fn Java_dev_gpui_mobile_GpuiActivity_nativeKeyboardInset(
     _env: *mut c_void,
     _class: *mut c_void,
     bottom: f32,
+    visible: ::jni::sys::jboolean,
 ) {
     if let Some(tx) = EVENTS.get() {
-        let _ = tx.try_send(PlatformEvent::KeyboardInset(bottom));
+        let _ = tx.try_send(PlatformEvent::KeyboardInset { bottom, visible });
     }
 }
 

@@ -37,21 +37,29 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
             }
             frame
         };
-        let tap = |test: &mut HeadlessAppContext, x, y| {
+        let touch = |test: &mut HeadlessAppContext, phase, x, y| {
             test.update_window(window.into(), |_, w, cx| {
-                for phase in [TouchPhase::Started, TouchPhase::Ended] {
-                    w.dispatch_event(
-                        PlatformInput::Touch(TouchEvent {
-                            id: TouchId(1),
-                            phase,
-                            position: point(px(x), px(y)),
-                            ..Default::default()
-                        }),
-                        cx,
-                    );
-                }
+                w.dispatch_event(
+                    PlatformInput::Touch(TouchEvent {
+                        id: TouchId(1),
+                        phase,
+                        position: point(px(x), px(y)),
+                        ..Default::default()
+                    }),
+                    cx,
+                );
             })
             .unwrap();
+        };
+        let tap = |test: &mut HeadlessAppContext, x, y| {
+            touch(test, TouchPhase::Started, x, y);
+            touch(test, TouchPhase::Ended, x, y);
+        };
+        let swipe = |test: &mut HeadlessAppContext, from, to, y| {
+            touch(test, TouchPhase::Started, from, y);
+            touch(test, TouchPhase::Moved, to, y);
+            touch(test, TouchPhase::Ended, to, y);
+            test.advance_clock(Duration::from_millis(350));
         };
         // Use a connected pane with no network transport. Exercise the same
         // touch targets a terminal session provides on both phone platforms.
@@ -156,6 +164,35 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
         })
         .unwrap();
         let full = draw(test, "sessions");
+        if width == 390. {
+            // A refresh can reorder the catalogue while Compose is revealed.
+            // The action must follow the original row and a swipe must not attach.
+            swipe(test, 300., 154., 235.);
+            let actions = |test: &mut HeadlessAppContext, name| {
+                let frame = draw(test, name);
+                let scale = frame.width() as f32 / width;
+                [235., 315.].map(|y| {
+                    frame.get_pixel(((width - 8.) * scale) as u32, (y * scale) as u32)[0] > 200
+                })
+            };
+            assert_eq!(actions(test, "compose-action"), [true, false]);
+            let swap = |test: &mut HeadlessAppContext| {
+                test.update_window(window.into(), |root, _, cx| {
+                    root.downcast::<Phone>().unwrap().update(cx, |s, cx| {
+                        assert!(s.page == Page::Sessions && s.live.is_none());
+                        s.catalogue.sessions.swap(0, 1);
+                        cx.notify();
+                    });
+                })
+                .unwrap();
+            };
+            swap(test);
+            assert_eq!(actions(test, "compose-reordered"), [false, true]);
+            tap(test, 150., 315.);
+            swap(test);
+            test.advance_clock(Duration::from_millis(350));
+            draw(test, "compose-dismissed");
+        }
         test.update_window(window.into(), |root, _, cx| {
             let phone = root.downcast::<Phone>().unwrap();
             phone
@@ -204,6 +241,46 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
         })
         .unwrap();
         draw(test, "new-session");
+        if width == 390. {
+            // Android can resize the surface for the keyboard, or cover just
+            // the navigation bar. Only the former should replace Submit.
+            let submit_visible = |test: &mut HeadlessAppContext, bottom: f32, visible, name| {
+                test.update_window(window.into(), |root, _, cx| {
+                    root.downcast::<Phone>().unwrap().update(cx, |s, cx| {
+                        s.bottom_inset = Some((px(bottom), visible));
+                        cx.notify();
+                    });
+                })
+                .unwrap();
+                let frame = draw(test, name);
+                let scale = frame.width() as f32 / width;
+                frame.get_pixel(
+                    (60. * scale) as u32,
+                    ((height - bottom - 37.) * scale) as u32,
+                )[0] > 200
+            };
+            assert!(!submit_visible(test, 0., true, "resized-ime"));
+            assert!(submit_visible(test, 32., false, "system-bar"));
+            test.update_window(window.into(), |root, _, cx| {
+                root.downcast::<Phone>().unwrap().update(cx, |s, cx| {
+                    s.bottom_inset = None;
+                    cx.notify();
+                });
+            })
+            .unwrap();
+            tap(test, 132., 132.);
+            draw(test, "open-machine");
+            test.advance_clock(Duration::from_millis(350));
+            draw(test, "machines");
+            swipe(test, 6., 264., 220.);
+            draw(test, "machine-back");
+            test.update_window(window.into(), |root, _, cx| {
+                let phone = root.downcast::<Phone>().unwrap();
+                let s = phone.read(cx);
+                assert!(s.page == Page::New && s.creation.is_some());
+            })
+            .unwrap();
+        }
         tap(test, 29., 32.);
         draw(test, "back-list");
         tap(test, width * 0.75, 155.);
@@ -301,6 +378,29 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
         })
         .unwrap();
         draw(test, "todo");
+        if width == 390. {
+            let changed = |test: &mut HeadlessAppContext| {
+                test.update_window(window.into(), |root, _, cx| {
+                    root.downcast::<Phone>()
+                        .unwrap()
+                        .read(cx)
+                        .todo
+                        .as_ref()
+                        .unwrap()
+                        .changed(cx)
+                })
+                .unwrap()
+            };
+            tap(test, width - 40., 406.);
+            draw(test, "removed-prompt");
+            assert!(changed(test));
+            tap(test, width - 59., 726.);
+            draw(test, "restored-prompt");
+            assert!(
+                !changed(test),
+                "Undo restores prompt identity, position and text"
+            );
+        }
         tap(test, 28., 26.);
         draw(test, "return-menu");
         test.update_window(window.into(), |root, _, cx| {
@@ -315,7 +415,29 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
             });
         })
         .unwrap();
-        draw(test, "files");
+        let file_list = draw(test, "files");
+        if width == 390. {
+            touch(test, TouchPhase::Started, 124., 296.);
+            test.advance_clock(Duration::from_millis(700));
+            touch(test, TouchPhase::Ended, 124., 296.);
+            let first = draw(test, "select-file");
+            tap(test, 124., 362.);
+            let selected = draw(test, "select-multiple");
+            assert!(first != file_list && first != selected);
+            tap(test, width - 30., 26.);
+            draw(test, "opening-confirmation");
+            test.advance_clock(Duration::from_millis(350));
+            assert!(draw(test, "confirm-removal") != selected);
+            tap(test, 178., 805.);
+            draw(test, "closing-confirmation");
+            test.advance_clock(Duration::from_millis(350));
+            assert!(
+                draw(test, "cancel-removal") == selected,
+                "cancel preserves selection"
+            );
+            tap(test, 25., 25.);
+            assert!(draw(test, "clear-selection") == file_list);
+        }
         test.update_window(window.into(), |root, _, cx| {
             root.downcast::<Phone>().unwrap().update(cx, |s, cx| {
                 let file = s.files.list.as_ref().unwrap()[0].clone();

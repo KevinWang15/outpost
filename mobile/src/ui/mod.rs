@@ -14,6 +14,8 @@ mod dictation;
 pub use dictation::{SpeechCommand, SpeechEvent};
 mod direct;
 mod files;
+mod form;
+use form::Fields;
 mod health;
 mod home;
 mod input;
@@ -44,6 +46,7 @@ use crate::{
 use gpui::{
     components::{
         ActiveTheme, ComponentSize, InputState, TextBoxEvent, TextBoxState, Theme, init_components,
+        mobile,
     },
     icons::{LucideIcon, lucide_icon},
     prelude::*,
@@ -76,6 +79,9 @@ pub fn init(cx: &mut App) {
         theme.font_family = Some("Source Sans Pro".into());
     }
     theme.radius_md = px(13.);
+    theme.surface = rgb(SURFACE).into();
+    theme.border = rgb(BORDER).into();
+    theme.muted_foreground = rgb(MUTED).into();
     theme.input_bg = rgb(SURFACE).into();
     theme.input_border = rgb(STROKE).into();
     theme.ring = rgb(MUTED).into();
@@ -136,17 +142,18 @@ pub struct PlatformHooks {
 /// describe only occlusion of the Rust surface, never the full display.
 pub enum PlatformEvent {
     OpenUrl(String),
-    KeyboardInset(f32),
+    KeyboardInset { bottom: f32, visible: bool },
 }
 
 pub struct Phone {
-    bottom_inset: Option<Pixels>,
+    bottom_inset: Option<(Pixels, bool)>,
     platform: Option<PlatformHooks>,
     remember: bool,
     storing: bool,
     page: Page,
     address: Entity<TextBoxState>,
     filter: Entity<InputState>,
+    session_actions: mobile::SwipeGroup,
     account: Option<Arc<Account>>,
     logins: login::Logins,
     signing_in: Option<SignIn>,
@@ -207,8 +214,8 @@ impl Phone {
                         PlatformEvent::OpenUrl(link) => {
                             s.login_callback(&link, platform.dismiss, cx)
                         }
-                        PlatformEvent::KeyboardInset(bottom) => {
-                            s.bottom_inset = Some(px(bottom));
+                        PlatformEvent::KeyboardInset { bottom, visible } => {
+                            s.bottom_inset = Some((px(bottom), visible));
                             cx.notify();
                         }
                     })
@@ -298,6 +305,7 @@ impl Phone {
             page: Page::Welcome,
             address,
             filter,
+            session_actions: Default::default(),
             account: None,
             logins: Default::default(),
             signing_in: None,
@@ -402,9 +410,12 @@ impl Render for Phone {
         let mut edges = insets.effective();
         // Android reports the actual overlap of its native surface, including
         // the navigation bar. The platform's cached content rect may be older.
-        if let Some(bottom) = self.bottom_inset {
+        let keyboard_visible = if let Some((bottom, visible)) = self.bottom_inset {
             edges.bottom = bottom;
-        }
+            visible
+        } else {
+            insets.ime.bottom > px(0.)
+        };
         let height = w.viewport_size().height - edges.top - edges.bottom;
         let composing = self.tool == Tool::Compose;
         let direct = self.tool == Tool::Direct;
@@ -469,7 +480,8 @@ impl Render for Phone {
         match self.page {
             Page::Welcome => root.child(self.welcome(height, cx)),
             Page::Sessions => {
-                let searching = tight && self.filter.read(cx).focus_handle(cx).is_focused(w);
+                let searching =
+                    keyboard_visible && self.filter.read(cx).focus_handle(cx).is_focused(w);
                 root.child(self.sessions(
                     w.viewport_size().width - edges.left - edges.right,
                     height,
@@ -480,15 +492,15 @@ impl Render for Phone {
             Page::Alerts { .. } => root.child(self.alert_settings(cx)),
             Page::Accounts => root.child(self.accounts_view(cx)),
             Page::Health => root.child(self.health_view(cx)),
-            Page::Profiles => root.child(self.profiles_view(cx)),
+            Page::Profiles => root.child(self.profiles_view(keyboard_visible, cx)),
             Page::Preferences => root.child(
                 self.terminal_preferences(w.viewport_size().width - edges.left - edges.right, cx),
             ),
-            Page::New => root.child(self.new_session(cx)),
+            Page::New => root.child(self.new_session(keyboard_visible, cx)),
             Page::Switch => root.child(self.switch_view(cx)),
-            Page::Files => root.child(self.file_view(w, cx)),
+            Page::Files => root.child(self.file_view(cx)),
             Page::Menu => root.child(self.session_menu(cx)),
-            Page::Todo => root.child(self.notes_view(cx)),
+            Page::Todo => root.child(self.notes_view(keyboard_visible, cx)),
             Page::Confirm(action) => root.child(self.confirmation(action, cx)),
             Page::Preview | Page::Terminal => {
                 let status = match &self.live {

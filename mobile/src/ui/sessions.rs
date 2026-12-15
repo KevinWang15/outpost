@@ -1,6 +1,6 @@
 //! Searchable, virtualized account catalogue and attention filter.
 use super::{controls::count_badge, *};
-use gpui::components::mobile::pull_to_refresh;
+use mobile::{MobileAction, pull_to_refresh, swipe_actions};
 use outpost_client::activity::Status as TurnStatus;
 use outpost_native_ui::agent_mark::AgentMark;
 use outpost_protocol::activity::{ActivityState, BlockedKind};
@@ -227,7 +227,10 @@ impl Phone {
                         .child(count_badge(total, needs && total > 0))
                         .on_click(cx.listener(move |s, _, w, cx| {
                             s.dismiss_keyboard(w, cx);
-                            s.alerts.activity.needs_only = needs;
+                            if s.alerts.activity.needs_only != needs {
+                                w.haptic_feedback(HapticFeedback::Selection);
+                                s.alerts.activity.needs_only = needs;
+                            }
                             cx.notify();
                         }))
                 }),
@@ -523,7 +526,7 @@ impl Phone {
                         s.catalogue
                             .sessions
                             .get(rows[i])
-                            .map(|v| s.row(v.clone(), i, cx))
+                            .map(|v| s.row(v.clone(), cx))
                     })
                     .collect()
             }),
@@ -565,7 +568,7 @@ impl Phone {
             })
     }
 
-    fn row(&self, v: SessionChoice, i: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn row(&self, v: SessionChoice, cx: &mut Context<Self>) -> AnyElement {
         let machine = v.machine.as_deref().unwrap_or_default();
         let title = session_title(&v).to_owned();
         let tool = outpost_protocol::harness::HarnessId::from_str_id(&v.tool)
@@ -656,8 +659,13 @@ impl Phone {
                         .child(format!("·  {machine}")),
                 )
             });
-        div()
-            .id(("session", i))
+        // The live catalogue reorders as activity arrives. Key a revealed
+        // action by session so it can never move to a different conversation.
+        let id = v.id.clone();
+        let compose = v.clone();
+        let row = div()
+            .id("session")
+            .bg(rgb(BLACK))
             .aria_label(format!("{title}, {label}, {machine}"))
             .w_full()
             .h(px(80.))
@@ -682,7 +690,18 @@ impl Phone {
                     .child(name)
                     .child(description),
             )
-            .on_click(cx.listener(move |s, _, w, cx| s.open(v.clone(), w, cx)))
+            .on_click(cx.listener(move |s, _, w, cx| s.open(v.clone(), w, cx)));
+        swipe_actions(id)
+            .group(&self.session_actions)
+            .trailing(MobileAction::new(
+                "Compose",
+                LucideIcon::SquarePen,
+                cx.listener(move |s, _, w, cx| {
+                    s.open(compose.clone(), w, cx);
+                    s.compose(w, cx);
+                }),
+            ))
+            .child(row)
             .into_any_element()
     }
 }

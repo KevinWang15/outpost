@@ -198,10 +198,13 @@ test(
     const input = page.locator('textarea[inputmode="text"]')
     await expect(input).toBeVisible()
     await page.keyboard.type(name)
-    await tap(115, 337)
+    await tap(72, 530) // Next field moves to Working directory
     await expect(input).toHaveValue('')
     await page.keyboard.type('~/phone-' + Date.now())
-    await tap(162, 513)
+    await tap(351, 530) // Done closes the keyboard without submitting
+    await expect(input).not.toBeVisible()
+    await waitForButton(61, 804)
+    await tap(162, 804)
     const rows = () => Number([...output.matchAll(/OUTPOST_FIXTURE_READY \d+ \d+x(\d+)/g)].at(-1)?.[1])
     await expect.poll(rows, { timeout: 15000 }).toBeGreaterThan(0)
     const fullHeight = rows()

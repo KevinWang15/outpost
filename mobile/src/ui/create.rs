@@ -1,7 +1,7 @@
 //! New, edit and fork use one form. A mutation freezes its inputs until the
 //! server answers. Retrying an unchanged creation reuses its request id.
 use super::{controls::*, *};
-use gpui::components::{input, text_box};
+use gpui::components::input;
 use outpost_client::{
     ServiceError,
     auth::random_uuid,
@@ -22,6 +22,13 @@ enum Mode {
     Fork,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Picker {
+    Machine,
+    Provider,
+    Proxy,
+}
+
 pub(super) struct Form {
     mode: Mode,
     machine: Target,
@@ -37,7 +44,7 @@ pub(super) struct Form {
     selected: Option<HarnessId>,
     launch: Launch,
     advanced: bool,
-    choosing: bool,
+    picker: Option<Picker>,
     pending: Option<(String, SessionInput, String)>,
     saving: bool,
 }
@@ -195,7 +202,7 @@ impl Form {
             selected: settings.as_ref().map(|s| s.tool),
             launch: Launch::new(settings.as_ref(), mode == Mode::Edit, cx),
             advanced: false,
-            choosing: false,
+            picker: None,
             pending: None,
             saving: false,
         }
@@ -259,7 +266,6 @@ impl Phone {
             form.pending = None;
         }
         form.machine = machine.clone();
-        form.choosing = false;
         form.options = None;
         self.run(
             async move { account.options(&machine).await },
@@ -312,8 +318,20 @@ impl Phone {
         );
     }
 
+    fn close_picker(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_keyboard(w, cx);
+        if let Some(form) = &mut self.creation {
+            form.picker = None;
+            cx.notify();
+        }
+    }
+
     pub(super) fn cancel_creation(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.job.is_some() && self.creation.as_ref().is_some_and(|f| f.saving) {
+            return;
+        }
+        if self.creation.as_ref().is_some_and(|f| f.picker.is_some()) {
+            self.close_picker(w, cx);
             return;
         }
         self.dismiss_keyboard(w, cx);

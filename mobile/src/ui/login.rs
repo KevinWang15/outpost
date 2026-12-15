@@ -164,7 +164,9 @@ impl Phone {
         cx.notify();
     }
     pub(super) fn accounts_view(&self, cx: &mut Context<Self>) -> Div {
-        let mut list = group();
+        let mut list = mobile::grouped_list()
+            .title("Accounts")
+            .footer("Live alerts follow the selected server.");
         let servers = self.logins.0.iter().flat_map(|(account, remember)| {
             account
                 .workspaces()
@@ -176,38 +178,21 @@ impl Phone {
             list = list.child(
                 div()
                     .id(("account", i))
-                    .h(px(70.))
-                    .flex()
-                    .items_center()
-                    .px(px(14.))
-                    .gap(px(14.))
+                    .aria_label(a.name().to_owned())
                     .aria_selected(selected)
+                    .active(|d| d.bg(rgb(BORDER)))
                     .child(
-                        lucide_icon(LucideIcon::Server)
-                            .size(px(20.))
-                            .color(rgb(MUTED)),
+                        mobile::grouped_row(a.name().to_owned())
+                            .icon(LucideIcon::Server)
+                            .description(a.subtitle())
+                            .when(selected, |r| {
+                                r.accessory(
+                                    lucide_icon(LucideIcon::Check)
+                                        .size(px(18.))
+                                        .color(rgb(TEXT)),
+                                )
+                            }),
                     )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().truncate().child(a.name().to_owned()))
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .mt(px(4.))
-                                    .text_color(rgb(MUTED))
-                                    .truncate()
-                                    .child(a.subtitle()),
-                            ),
-                    )
-                    .when(selected, |d| {
-                        d.child(
-                            lucide_icon(LucideIcon::Check)
-                                .size(px(18.))
-                                .color(rgb(TEXT)),
-                        )
-                    })
                     .when(!self.storing, |d| {
                         d.on_click(cx.listener(move |s, _, w, cx| {
                             if selected {
@@ -221,7 +206,10 @@ impl Phone {
             );
         }
         let body = div()
-            .child(section("Accounts"))
+            .flex()
+            .flex_col()
+            .gap(px(20.))
+            .pt(px(20.))
             .child(
                 list.child(row("add-account", LucideIcon::Plus, "Add account").when(
                     !self.storing,
@@ -236,10 +224,9 @@ impl Phone {
                     },
                 )),
             )
-            .child(hint("Live alerts follow the selected server."))
-            .child(section("Remote machines"))
             .child(
-                group()
+                mobile::grouped_list()
+                    .title("Remote machines")
                     .child(
                         row("health", LucideIcon::Activity, "Server status")
                             .child(chevron())
@@ -253,9 +240,9 @@ impl Phone {
                         )
                     }),
             )
-            .child(section("On this device"))
             .child(
-                group()
+                mobile::grouped_list()
+                    .title("On this device")
                     .child(
                         row(
                             "preferences",
@@ -280,7 +267,7 @@ impl Phone {
                     ),
             )
             .child(
-                group().mt(px(20.)).child(
+                mobile::grouped_list().child(
                     row(
                         "logout",
                         LucideIcon::LogOut,

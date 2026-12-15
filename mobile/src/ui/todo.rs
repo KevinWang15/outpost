@@ -1,7 +1,7 @@
 //! Session TODO is shared with every viewer. Loading a pending prompt only
 //! appends to the local draft. Sending still requires an explicit tap.
 use super::{controls::*, *};
-use gpui::components::text_box;
+use gpui::components::{ToastItem, text_box};
 use outpost_client::{ServiceError, auth::random_uuid, session};
 use outpost_protocol::session::{
     MAX_TODO_PROMPT_CHARS, MAX_TODO_PROMPTS, MAX_TODO_SCRATCHPAD_CHARS, SessionTodo,
@@ -10,6 +10,7 @@ use outpost_protocol::session::{
 
 pub(super) struct Notes {
     baseline: SessionTodo,
+    undo: Option<ToastItem>,
     pad: Entity<TextBoxState>,
     prompts: Vec<(String, Entity<TextBoxState>)>,
 }
@@ -30,6 +31,7 @@ impl Notes {
                 .map(|p| (p.id.clone(), prompt(&p.text, cx)))
                 .collect(),
             baseline: todo,
+            undo: None,
         }
     }
     fn snapshot(&self, cx: &App) -> SessionTodoInput {
@@ -146,7 +148,26 @@ impl Phone {
         }
     }
 
-    pub(super) fn notes_view(&self, cx: &mut Context<Self>) -> Div {
+    fn remove_prompt(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_keyboard(w, cx);
+        let Some(notes) = &mut self.todo else { return };
+        let removed = notes.prompts.remove(index);
+        let id = removed.1.entity_id().as_u64();
+        let phone = cx.weak_entity();
+        notes.undo = Some(
+            ToastItem::new(id, "Prompt removed").action("Undo", move |_, cx| {
+                let _ = phone.update(cx, |s, cx| {
+                    if let Some(notes) = &mut s.todo {
+                        notes.prompts.insert(index, removed.clone());
+                        cx.notify();
+                    }
+                });
+            }),
+        );
+        cx.notify();
+    }
+
+    pub(super) fn notes_view(&self, keyboard: bool, cx: &mut Context<Self>) -> Div {
         let panel = self.panel("Session TODO", Self::close_panel, cx);
         let busy = self.job.is_some();
         let Some(notes) = &self.todo else {
@@ -159,68 +180,66 @@ impl Phone {
         if busy {
             return panel.child(div().px(px(20.)).child(hint("Saving…")));
         }
-        let mut body = div()
-            .child(section("Scratch pad"))
-            .child(text_box(&notes.pad).w_full())
+        let mut body = Fields::new("session-todo")
+            .multiline("Scratch pad", &notes.pad, cx)
             .child(section("Pending prompts"));
         for (i, (_, edit)) in notes.prompts.iter().enumerate() {
-            body = body.child(
-                div().mb(px(10.)).child(text_box(edit).w_full()).child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .id(("compose-prompt", i))
-                                .px(px(6.))
-                                .h(px(44.))
-                                .flex()
-                                .items_center()
-                                .gap(px(7.))
-                                .text_size(px(14.))
-                                .child(
-                                    lucide_icon(LucideIcon::SquarePen)
-                                        .size(px(16.))
-                                        .color(rgb(TEXT)),
-                                )
-                                .child("Add to draft")
-                                .on_click(cx.listener(move |s, _, w, cx| s.use_prompt(i, w, cx))),
-                        )
-                        .child(
-                            div()
-                                .id(("remove-prompt", i))
-                                .aria_label("Remove prompt")
-                                .size(px(44.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    lucide_icon(LucideIcon::Trash)
-                                        .size(px(17.))
-                                        .color(rgb(MUTED)),
-                                )
-                                .on_click(cx.listener(move |s, _, w, cx| {
-                                    s.dismiss_keyboard(w, cx);
-                                    if let Some(t) = &mut s.todo
-                                        && i < t.prompts.len()
-                                    {
-                                        t.prompts.remove(i);
-                                    }
-                                    cx.notify();
-                                })),
-                        ),
-                ),
-            );
+            body = body
+                .field(edit.read(cx).focus_handle(cx), text_box(edit).w_full())
+                .child(
+                    div().mb(px(10.)).child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .id(("compose-prompt", i))
+                                    .px(px(6.))
+                                    .h(px(44.))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(7.))
+                                    .text_size(px(14.))
+                                    .child(
+                                        lucide_icon(LucideIcon::SquarePen)
+                                            .size(px(16.))
+                                            .color(rgb(TEXT)),
+                                    )
+                                    .child("Add to draft")
+                                    .on_click(
+                                        cx.listener(move |s, _, w, cx| s.use_prompt(i, w, cx)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id(("remove-prompt", i))
+                                    .aria_label("Remove prompt")
+                                    .size(px(44.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        lucide_icon(LucideIcon::Trash)
+                                            .size(px(17.))
+                                            .color(rgb(MUTED)),
+                                    )
+                                    .on_click(cx.listener(move |s, _, w, cx| {
+                                        s.remove_prompt(i, w, cx);
+                                    })),
+                            ),
+                    ),
+                );
         }
         if notes.prompts.len() < MAX_TODO_PROMPTS {
-            body = body.child(group().child(
+            body = body.child(mobile::grouped_list().child(
                 row("add-prompt", LucideIcon::Plus, "Add prompt").on_click(cx.listener(
                     |s, _, w, cx| {
                         if let Some(t) = &mut s.todo {
                             let editor = prompt("", cx);
                             editor.read(cx).focus_handle(cx).focus(w, cx);
                             w.request_virtual_keyboard();
+                            t.undo = None;
                             t.prompts.push((random_uuid(), editor));
                             cx.notify();
                         }
@@ -228,11 +247,25 @@ impl Phone {
                 )),
             ));
         }
-        panel.child(scroll("session-todo", body)).child(
-            action("save-notes", "Save", true)
-                .mx(px(18.))
-                .my(px(12.))
-                .on_click(cx.listener(|s, _, w, cx| s.save_notes(w, cx))),
+        if let Some(undo) = notes.undo.clone() {
+            body = body.overlay(mobile::snackbar(
+                "removed",
+                undo,
+                cx.listener(|s, _, _, cx| {
+                    if let Some(notes) = &mut s.todo {
+                        notes.undo = None;
+                        cx.notify();
+                    }
+                }),
+            ));
+        }
+        panel.child(
+            body.finish(
+                keyboard,
+                action("save-notes", "Save", true)
+                    .on_click(cx.listener(|s, _, w, cx| s.save_notes(w, cx))),
+                cx,
+            ),
         )
     }
 }

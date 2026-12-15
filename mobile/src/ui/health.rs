@@ -82,7 +82,7 @@ impl Phone {
         let account = self.account.as_ref().expect("active login");
         let busy = self.job.is_some();
         let mut view = div().child(section(account.server().to_owned())).child(
-            group().child(
+            mobile::grouped_list().child(
                 row(
                     "inspect",
                     LucideIcon::RefreshCw,
@@ -99,7 +99,7 @@ impl Phone {
         );
         if let Some(health) = &self.health {
             for (i, n) in health.notices(account.server()).into_iter().enumerate() {
-                let mut notice = group().mt(px(14.)).child(
+                let mut notice = mobile::grouped_list().child(
                     div()
                         .p(px(14.))
                         .child(div().font_weight(FontWeight::SEMIBOLD).child(n.title))
@@ -143,10 +143,10 @@ impl Phone {
                         },
                     ));
                 }
-                view = view.child(notice);
+                view = view.child(div().mt(px(14.)).child(notice));
             }
             view = view.child(section("Remote machines"));
-            let mut machines = group();
+            let mut machines = mobile::grouped_list();
             for m in &health.machines {
                 let status = if !m.connected {
                     "Offline".to_owned()

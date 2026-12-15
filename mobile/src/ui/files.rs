@@ -1,10 +1,15 @@
 //! Session files from the current pane. HTML is displayed as inert text.
 //! Limit text layout independently from the protocol's download limits.
 use super::{controls::*, *};
+use mobile::{
+    MobileAction, action_sheet, grouped_list, grouped_row, selection_mode, selection_row,
+    zoomable_view,
+};
 use outpost_protocol::files::{
     PreviewKind, SessionFile, SessionFileSource, preview_kind, preview_limit,
 };
 use serde_json::Value;
+use std::collections::HashSet;
 
 #[derive(Default)]
 pub(super) struct Browser {
@@ -13,7 +18,7 @@ pub(super) struct Browser {
     current: Option<SessionFile>,
     preview: Option<Preview>,
     remove: Vec<SessionFile>,
-    zoom: f32,
+    selected: HashSet<String>,
     pub(super) task: Option<Task<()>>,
     pub(super) progress: Option<String>,
     pub(super) cancellable: bool,
@@ -33,9 +38,47 @@ impl Browser {
             self.remove.clear();
             return true;
         }
+        if !self.selected.is_empty() {
+            self.selected.clear();
+            return true;
+        }
         self.preview = None;
         self.current.take().is_some()
     }
+    fn update_list(&mut self, items: Vec<SessionFile>) {
+        if self.current.as_ref().is_some_and(|f| !items.contains(f)) {
+            self.current = None;
+            self.preview = None;
+        }
+        if !self.selected.is_empty() {
+            self.selected = items
+                .iter()
+                .filter(|file| self.selected.contains(&file.id))
+                .map(|file| file.id.clone())
+                .collect();
+        }
+        self.list = Some(items);
+    }
+
+    fn select_all(&mut self) {
+        self.selected = self
+            .list
+            .iter()
+            .flatten()
+            .map(|file| file.id.clone())
+            .collect();
+    }
+
+    fn review_selection(&mut self) {
+        self.remove = self
+            .list
+            .iter()
+            .flatten()
+            .filter(|f| self.selected.contains(&f.id))
+            .cloned()
+            .collect();
+    }
+
     fn viewing(&self, id: &str) -> bool {
         self.current.as_ref().is_some_and(|f| f.id == id)
     }
@@ -84,11 +127,7 @@ impl Phone {
                 if let Ok(items) = serde_json::from_value::<Vec<SessionFile>>(v["files"].clone())
                     && items.iter().all(|f| f.validate().is_ok())
                 {
-                    if files.current.as_ref().is_some_and(|f| !items.contains(f)) {
-                        files.current = None;
-                        files.preview = None;
-                    }
-                    files.list = Some(items);
+                    files.update_list(items);
                 }
             }
             Some("upload") if files.transferring() && v["done"] != true => {
@@ -173,7 +212,6 @@ impl Phone {
 
     pub(super) fn view_file(&mut self, file: SessionFile, cx: &mut Context<Self>) {
         self.notice = None;
-        self.files.zoom = 1.;
         self.files.preview = match preview_kind(&file.name, file.media_type) {
             Some(kind) if kind != PreviewKind::Pdf && file.size <= preview_limit(kind) => {
                 if let Some(live) = &self.live {
@@ -189,15 +227,137 @@ impl Phone {
         cx.notify();
     }
 
-    pub(super) fn file_view(&self, w: &Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn file_view(&self, cx: &mut Context<Self>) -> Div {
+        // The sheet dismisses before running the action. Capture exactly the
+        // files the user reviewed, even if another viewer uploads during it.
+        let remove = self.files.remove.clone();
+        let what = match remove.as_slice() {
+            [] => "files".into(),
+            [one] => one.name.clone(),
+            many => format!("{} files", many.len()),
+        };
+        let sheet = action_sheet(
+            "remove-files",
+            !remove.is_empty(),
+            cx.listener(|s, _, _, cx| {
+                s.files.remove.clear();
+                cx.notify();
+            }),
+        )
+        .title(format!("Remove {what}?"))
+        .action(
+            MobileAction::new(
+                "Remove for all viewers",
+                LucideIcon::Trash,
+                cx.listener(move |s, _, _, cx| {
+                    if let Some(live) = &s.live {
+                        live.delete_files(&remove);
+                    }
+                    s.files.selected.clear();
+                    cx.notify();
+                }),
+            )
+            .destructive(),
+        );
+        div()
+            .relative()
+            .size_full()
+            .child(self.file_content(cx))
+            .child(sheet)
+    }
+
+    fn file_toolbar(&self, file: &SessionFile, picker: bool, cx: &mut Context<Self>) -> Div {
+        let remove = file.clone();
+        div()
+            .flex()
+            .items_center()
+            .flex_shrink_0()
+            .bg(rgb(PANEL))
+            .border_t_1()
+            .border_color(rgb(BORDER))
+            .pl(px(18.))
+            .pr(px(6.))
+            .py(px(5.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(14.))
+                    .text_color(rgb(MUTED))
+                    .child(format!("{}  ·  {}", source(file), size_label(file.size))),
+            )
+            .when(matches!(self.files.preview, Some(Preview::Text(_))), |d| {
+                d.child(self.button(
+                    "copy-file",
+                    LucideIcon::Copy,
+                    "Copy preview",
+                    |s, w, cx| {
+                        if let Some(Preview::Text(t)) = &s.files.preview {
+                            cx.write_to_clipboard(ClipboardItem::new_string(t.clone()));
+                            w.haptic_feedback(HapticFeedback::Selection);
+                        }
+                    },
+                    cx,
+                ))
+            })
+            .when(picker, |d| {
+                let download = file.clone();
+                d.child(self.button(
+                    "save-file",
+                    LucideIcon::Download,
+                    "Save to device",
+                    move |s, _, cx| s.pick(Document::Export, Some(download.clone()), cx),
+                    cx,
+                ))
+            })
+            .child(self.button(
+                "remove-file",
+                LucideIcon::Trash,
+                "Remove from session",
+                move |s, _, cx| {
+                    s.files.remove = vec![remove.clone()];
+                    cx.notify();
+                },
+                cx,
+            ))
+    }
+
+    fn file_content(&self, cx: &mut Context<Self>) -> Div {
         let files = &self.files;
         let picker = self.platform.is_some_and(|p| p.document.is_some());
-        let panel = self.panel("Session files", Self::close_panel, cx);
+        let selecting = !files.selected.is_empty();
+        let panel = if selecting {
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .text_size(px(16.))
+                .child(
+                    selection_mode(
+                        "file-selection",
+                        files.selected.len(),
+                        cx.listener(|s, _, w, cx| s.close_panel(w, cx)),
+                    )
+                    .action(MobileAction::new(
+                        "Remove selected files",
+                        LucideIcon::Trash,
+                        cx.listener(|s, _, _, cx| {
+                            s.files.review_selection();
+                            cx.notify();
+                        }),
+                    )),
+                )
+                .when_some(self.notice.clone(), |s, msg| s.child(self.banner(msg, cx)))
+        } else {
+            let title = files.current.as_ref().map_or("Session files", |f| &f.name);
+            self.panel(title.to_owned(), Self::close_panel, cx)
+        };
         if let Some(progress) = files.progress.clone() {
             return panel.child(div().px(px(18.)).child(section(progress)).when(
                 files.cancellable,
                 |d| {
-                    d.child(group().child(
+                    d.child(grouped_list().child(
                         row("cancel-upload", LucideIcon::X, "Cancel upload").on_click(cx.listener(
                             |s, _, _, _| {
                                 if let Some(live) = &s.live {
@@ -209,47 +369,9 @@ impl Phone {
                 },
             ));
         }
-        if !files.remove.is_empty() {
-            let what = match files.remove.as_slice() {
-                [one] => one.name.clone(),
-                many => format!("{} files", many.len()),
-            };
-            return panel.child(scroll(
-                "confirm-remove",
-                div()
-                    .child(section(format!("Remove {what}?")))
-                    .child(hint(
-                        "This deletes the stored files for all viewers of this session.",
-                    ))
-                    .child(action("delete-files", "Remove", true).mt(px(20.)).on_click(
-                        cx.listener(|s, _, _, cx| {
-                            let files = std::mem::take(&mut s.files.remove);
-                            if let Some(live) = &s.live {
-                                live.delete_files(&files);
-                            }
-                            cx.notify();
-                        }),
-                    )),
-            ));
-        }
         if let Some(file) = &files.current {
-            let download = file.clone();
-            let remove = file.clone();
-            let info = div()
-                .px(px(18.))
-                .py(px(12.))
-                .child(div().truncate().child(file.name.clone()))
-                .child(hint(format!(
-                    "{}  ·  {}",
-                    source(file),
-                    size_label(file.size)
-                )));
-            let preview = div()
-                .id("preview-content")
-                .flex_1()
-                .min_h_0()
-                .overflow_scroll()
-                .px(px(12.));
+            let toolbar = self.file_toolbar(file, picker, cx);
+            let preview = div().flex_1().min_h_0().px(px(12.));
             let preview = match &files.preview {
                 None => preview.child(hint("Loading preview…")),
                 Some(Preview::Info(t)) => preview.child(hint(t.clone())),
@@ -257,78 +379,64 @@ impl Phone {
                     let content = t.clone();
                     preview.child(
                         div()
-                            .font_family(FAMILY)
-                            .text_size(px(13.))
-                            .line_height(px(18.))
-                            .child(content),
+                            .id("preview-content")
+                            .size_full()
+                            .overflow_scroll()
+                            .child(
+                                div()
+                                    .font_family(FAMILY)
+                                    .text_size(px(13.))
+                                    .line_height(px(18.))
+                                    .child(content),
+                            ),
                     )
                 }
-                Some(Preview::Image((bitmap, width, height))) => {
-                    let scale =
-                        ((f32::from(w.viewport_size().width) - 30.) / width).min(1.) * files.zoom;
-                    preview
+                Some(Preview::Image((bitmap, _, _))) => preview.child(
+                    zoomable_view(file.id.clone())
+                        .max_zoom(6.)
+                        .controls(true)
                         .child(
-                            img(bitmap.clone())
-                                .w(px(width * scale))
-                                .h(px(height * scale)),
-                        )
-                        .on_pinch(cx.listener(|s, e: &PinchEvent, _, cx| {
-                            s.files.zoom = (s.files.zoom * (1. + e.delta)).clamp(1., 6.);
-                            cx.notify();
-                        }))
-                }
-            };
-            return panel.child(info).child(preview).child(
-                group()
-                    .m(px(14.))
-                    .when(matches!(files.preview, Some(Preview::Text(_))), |d| {
-                        d.child(row("copy-file", LucideIcon::Copy, "Copy preview").on_click(
-                            cx.listener(|s, _, _, cx| {
-                                if let Some(Preview::Text(t)) = &s.files.preview {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(t.clone()));
-                                }
-                            }),
-                        ))
-                    })
-                    .when(picker, |d| {
-                        d.child(
-                            row("save-file", LucideIcon::Download, "Save to device").on_click(
-                                cx.listener(move |s, _, _, cx| {
-                                    s.pick(Document::Export, Some(download.clone()), cx)
-                                }),
+                            div().size_full().flex().flex_col().child(
+                                img(bitmap.clone())
+                                    .flex_1()
+                                    .min_h_0()
+                                    .w_full()
+                                    .object_fit(ObjectFit::Contain),
                             ),
-                        )
-                    })
-                    .child(
-                        row("remove-file", LucideIcon::Trash, "Remove from session").on_click(
-                            cx.listener(move |s, _, _, cx| {
-                                s.files.remove = vec![remove.clone()];
-                                cx.notify();
-                            }),
                         ),
-                    ),
-            );
+                ),
+            };
+            return panel.child(preview).child(toolbar);
         }
         let mut body = div();
         if picker {
-            body = body.child(section("Paste into terminal")).child(
-                group()
-                    .child(
-                        row(
-                            "upload-file",
-                            LucideIcon::Upload,
-                            "Upload file and paste path",
-                        )
-                        .on_click(cx.listener(|s, _, _, cx| s.pick(Document::Import, None, cx))),
+            let uploads = grouped_list()
+                .title("Paste into terminal")
+                .child(
+                    row(
+                        "upload-file",
+                        LucideIcon::Upload,
+                        "Upload file and paste path",
                     )
-                    .child(
-                        row(
-                            "paste-image",
-                            LucideIcon::ClipboardPaste,
-                            "Paste clipboard image",
-                        )
-                        .on_click(cx.listener(|s, _, _, cx| s.pick(Document::Clipboard, None, cx))),
-                    ),
+                    .when(!selecting, |r| {
+                        r.on_click(cx.listener(|s, _, _, cx| s.pick(Document::Import, None, cx)))
+                    }),
+                )
+                .child(
+                    row(
+                        "paste-image",
+                        LucideIcon::ClipboardPaste,
+                        "Paste clipboard image",
+                    )
+                    .when(!selecting, |r| {
+                        r.on_click(cx.listener(|s, _, _, cx| s.pick(Document::Clipboard, None, cx)))
+                    }),
+                );
+            body = body.child(
+                div()
+                    .pt(px(14.))
+                    .child(uploads)
+                    .when(selecting, |d| d.opacity(0.4)),
             );
         }
         body = body.child(
@@ -352,63 +460,79 @@ impl Phone {
                     cx,
                 )),
         );
-        if let Some(list) = &files.list {
-            let mut items = group();
-            for (i, file) in list.iter().enumerate() {
-                let selected = file.clone();
-                let icon = if file.media_type.is_image() {
-                    LucideIcon::Image
-                } else {
-                    LucideIcon::File
-                };
-                items = items.child(
-                    div()
-                        .id(("session-file", i))
-                        .flex()
-                        .items_center()
-                        .gap(px(12.))
-                        .h(px(66.))
-                        .px(px(14.))
-                        .active(|d| d.bg(rgb(BORDER)))
-                        .child(lucide_icon(icon).size(px(21.)).color(rgb(TEXT)))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(div().truncate().child(file.name.clone()))
-                                .child(
-                                    div()
-                                        .mt(px(3.))
-                                        .text_size(px(13.))
-                                        .text_color(rgb(MUTED))
-                                        .child(format!(
-                                            "{}  ·  {}",
-                                            source(file),
-                                            size_label(file.size)
-                                        )),
-                                ),
-                        )
-                        .child(chevron())
-                        .on_click(
-                            cx.listener(move |s, _, _, cx| s.view_file(selected.clone(), cx)),
-                        ),
-                );
+        match &files.list {
+            None => body = body.child(hint("Loading files…")),
+            Some(list) if list.is_empty() => {
+                body = body.child(hint("No files in this session yet."))
             }
-            if list.is_empty() {
-                body = body.child(hint("No files in this session yet."));
-            } else {
-                body = body.child(items).child(group().mt(px(16.)).child(
-                    row("remove-all", LucideIcon::Trash, "Remove all files").on_click(cx.listener(
-                        |s, _, _, cx| {
-                            s.files.remove = s.files.list.clone().unwrap_or_default();
+            Some(list) => {
+                let mut items = grouped_list();
+                for file in list {
+                    let id = file.id.clone();
+                    let open = file.clone();
+                    let row = grouped_row(file.name.clone())
+                        .icon(if file.media_type.is_image() {
+                            LucideIcon::Image
+                        } else {
+                            LucideIcon::File
+                        })
+                        .description(format!("{}  ·  {}", source(file), size_label(file.size)))
+                        .when(!selecting, |r| r.accessory(chevron()));
+                    items = items.child(selection_row(
+                        id.clone(),
+                        selecting,
+                        files.selected.contains(&id),
+                        row,
+                        cx.listener(move |s, _, _, cx| {
+                            if !s.files.selected.remove(&id) {
+                                s.files.selected.insert(id.clone());
+                            }
                             cx.notify();
-                        },
-                    )),
-                ));
+                        }),
+                        cx.listener(move |s, _, _, cx| s.view_file(open.clone(), cx)),
+                    ));
+                }
+                body =
+                    body.child(items)
+                        .when(!selecting, |b| {
+                            b.child(hint("Touch and hold a file to select it."))
+                        })
+                        .when(files.selected.len() < list.len(), |b| {
+                            b.child(standalone_row(
+                                row("select-all", LucideIcon::ListChecks, "Select all files")
+                                    .on_click(cx.listener(|s, _, _, cx| {
+                                        s.files.select_all();
+                                        cx.notify();
+                                    })),
+                            ))
+                        });
             }
-        } else {
-            body = body.child(hint("Loading files…"))
         }
         panel.child(scroll("shared-files", body))
+    }
+}
+
+#[cfg(all(test, feature = "ui-tests"))]
+mod tests {
+    use super::{Browser, HashSet, SessionFile, Value};
+
+    #[test]
+    fn a_refresh_keeps_selection_by_id_and_never_expands_a_pending_removal() {
+        let items: Vec<SessionFile> =
+            serde_json::from_value(Value::Array(crate::sample::files())).unwrap();
+        let mut files = Browser::default();
+        files.update_list(items[..2].to_vec());
+        files.select_all();
+        files.review_selection();
+
+        // One selected file was removed elsewhere and a new one arrived.
+        files.update_list(vec![items[2].clone(), items[1].clone()]);
+        assert_eq!(files.selected, HashSet::from([items[1].id.clone()]));
+        assert_eq!(files.remove, items[..2]);
+        assert!(files.back());
+        assert!(files.remove.is_empty());
+        assert_eq!(files.selected.len(), 1);
+        assert!(files.back());
+        assert!(!files.back());
     }
 }

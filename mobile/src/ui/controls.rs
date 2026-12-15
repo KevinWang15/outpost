@@ -19,16 +19,8 @@ pub(super) fn hint(text: impl Into<SharedString>) -> Div {
         .text_color(rgb(MUTED))
         .child(text.into())
 }
-pub(super) fn group() -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .flex_shrink_0()
-        .rounded(px(16.))
-        .border_1()
-        .border_color(rgb(BORDER))
-        .bg(rgb(SURFACE))
-        .overflow_hidden()
+pub(super) fn standalone_row(row: impl IntoElement) -> Div {
+    div().mt(px(12.)).child(mobile::grouped_list().child(row))
 }
 
 /// The enclosing row owns the label, accessibility state and full tap target.
@@ -106,7 +98,21 @@ pub(super) fn row(
     icon: LucideIcon,
     title: impl Into<SharedString>,
 ) -> Stateful<Div> {
-    row_with_icon(id, lucide_icon(icon).size(px(19.)).color(rgb(TEXT)), title)
+    let title = title.into();
+    div()
+        .id(id)
+        .aria_label(title.clone())
+        .flex()
+        .items_center()
+        .pr(px(14.))
+        .gap(px(6.))
+        .active(|d| d.bg(rgb(BORDER)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(mobile::grouped_row(title).icon(icon)),
+        )
 }
 
 pub(super) fn row_with_icon(
@@ -122,17 +128,7 @@ pub(super) fn row_with_icon(
         .items_center()
         .gap(px(12.))
         .px(px(14.))
-        .h(px(52.))
-        .relative()
-        .child(
-            div()
-                .absolute()
-                .bottom(px(-1.))
-                .left(px(45.))
-                .right(px(14.))
-                .h(px(1.))
-                .bg(rgb(0x292929)),
-        )
+        .h(px(50.))
         .flex_shrink_0()
         .active(|d| d.bg(rgb(BORDER)))
         .child(icon)
@@ -205,7 +201,7 @@ pub(super) fn scroll(id: &'static str, body: impl IntoElement) -> Stateful<Div> 
 impl Phone {
     pub(super) fn panel(
         &self,
-        title: &'static str,
+        title: impl Into<SharedString>,
         back: fn(&mut Self, &mut Window, &mut Context<Self>),
         cx: &mut Context<Self>,
     ) -> Div {
@@ -232,23 +228,17 @@ impl Phone {
                             .truncate()
                             .text_size(px(18.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(title),
+                            .child(title.into()),
                     )
-                    .when(
-                        matches!(
-                            self.page,
-                            Page::Todo | Page::New | Page::Switch | Page::Profiles
-                        ),
-                        |d| {
-                            d.child(self.button(
-                                "dismiss-input",
-                                LucideIcon::KeyboardOff,
-                                "Dismiss keyboard",
-                                |s, w, cx| s.dismiss_keyboard(w, cx),
-                                cx,
-                            ))
-                        },
-                    ),
+                    .when(matches!(self.page, Page::Switch), |d| {
+                        d.child(self.button(
+                            "dismiss-input",
+                            LucideIcon::KeyboardOff,
+                            "Dismiss keyboard",
+                            |s, w, cx| s.dismiss_keyboard(w, cx),
+                            cx,
+                        ))
+                    }),
             )
             .when_some(self.notice.clone(), |s, msg| s.child(self.banner(msg, cx)))
     }

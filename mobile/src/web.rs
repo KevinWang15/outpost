@@ -35,9 +35,14 @@ impl Account {
 pub(crate) fn sample_request(call: Call) -> Result<Option<Value>> {
     match call.get_path() {
         Some(path) if path.ends_with("/todo") => Ok(Some(json!(sample::notes()))),
-        Some(path) if path.ends_with("/session-options") => Ok(Some(
-            json!({"tools":["codex","claude","opencode"], "missing":[],"proxies":[]}),
-        )),
+        Some(path) if path.ends_with("/session-options") => Ok(Some(json!({
+            "tools":["codex","claude","opencode"], "missing":[],
+            "proxies":[{"id":"a".repeat(32),"name":"Office"}],
+            "providers":[
+                {"id":"b".repeat(32),"name":"Development","api":"openai-responses"},
+                {"id":"c".repeat(32),"name":"Staging","api":"anthropic"}
+            ]
+        }))),
         _ => Err(unavailable()),
     }
 }

@@ -62,14 +62,17 @@ impl Phone {
                     .h(px(58.))
                     .when(disabled, |s| s.opacity(0.45))
                     .when(!disabled, |s| {
-                        s.on_click(cx.listener(move |s, _, _, cx| s.toggle_alert(setting, cx)))
+                        s.on_click(cx.listener(move |s, _, w, cx| {
+                            w.haptic_feedback(HapticFeedback::Selection);
+                            s.toggle_alert(setting, cx)
+                        }))
                     })
             });
-        let body = div()
-            .child(section("While Outpost is open"))
-            .child(group().children(choices))
-            .child(hint("Get an alert when another agent needs input or runs into an error. These settings apply only to this device."))
-            .child(hint("Session status is always visible in Sessions."));
+        let body = div().pt(px(20.)).child(
+            mobile::grouped_list().title("While Outpost is open")
+                .children(choices)
+                .footer("Alerts apply only to this device. Session status is always visible in Sessions.")
+        );
         self.panel("In-app alerts", Self::close_settings, cx)
             .child(scroll("alert-settings", body))
     }

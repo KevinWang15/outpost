@@ -65,8 +65,13 @@ fn segmented<T: Copy + PartialEq + 'static>(
     update: fn(&mut TerminalPreferences, T),
     cx: &mut Context<Phone>,
 ) -> Div {
-    group()
-        .flex_row()
+    div()
+        .flex()
+        .flex_shrink_0()
+        .rounded(px(16.))
+        .bg(rgb(SURFACE))
+        .border_1()
+        .border_color(rgb(BORDER))
         .p(px(4.))
         .children(options.into_iter().enumerate().map(|(i, value)| {
             let active = value == selected;
@@ -86,7 +91,10 @@ fn segmented<T: Copy + PartialEq + 'static>(
                 .when(active, |d| d.bg(rgb(TEXT)).text_color(rgb(BLACK)))
                 .when(!active, |d| d.active(|s| s.bg(rgb(BORDER))))
                 .child(text)
-                .on_click(cx.listener(move |s, _, _, cx| {
+                .on_click(cx.listener(move |s, _, w, cx| {
+                    if !active {
+                        w.haptic_feedback(HapticFeedback::Selection);
+                    }
                     let mut prefs = s.preferences;
                     update(&mut prefs, value);
                     s.update_preferences(prefs, cx);
@@ -161,7 +169,9 @@ impl Phone {
             |p, lines| p.history = lines,
             cx,
         );
-        let mut quality = group();
+        let mut quality = mobile::grouped_list().title("Clipboard images").footer(
+            "Automatic keeps small images intact and compresses large screenshots before upload.",
+        );
         for (i, (setting, name)) in [
             (Auto, "Automatic"),
             (Original, "Original"),
@@ -184,7 +194,10 @@ impl Phone {
                     ),
                     selected,
                 )
-                .on_click(cx.listener(move |s, _, _, cx| {
+                .on_click(cx.listener(move |s, _, w, cx| {
+                    if !selected {
+                        w.haptic_feedback(HapticFeedback::Selection);
+                    }
                     s.update_preferences(
                         TerminalPreferences {
                             quality: setting,
@@ -212,10 +225,8 @@ impl Phone {
                     |tag| match tag { "en-US" => "English", "zh-CN" => "普通话", _ => "Device" }.into(),
                     |p, tag| p.language = tag, cx))
                 .child(hint("Tap the mic in Compose to dictate on this device. Review the draft before sending.")))
-            .child(section("Clipboard images"))
-            .child(quality)
-            .child(hint("Automatic keeps small images intact and compresses large screenshots before upload."))
-            .child(group().mt(px(16.)).child(reset));
+            .child(div().mt(px(20.)).child(quality))
+            .child(standalone_row(reset));
         self.panel("Terminal preferences", Self::close_preferences, cx)
             .child(scroll("terminal-preferences", body))
     }

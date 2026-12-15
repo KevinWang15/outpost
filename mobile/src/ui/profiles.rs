@@ -1,7 +1,6 @@
 //! Connection settings belong to a remote machine. Keep secret inputs out
 //! of the catalogue, the login store, draft history and rendered summaries.
 use super::{controls::*, *};
-use gpui::components::input;
 use outpost_client::{
     catalogue::Target,
     profiles::{ListedProvider, ListedProxy, ProfileHost, ProviderView, ProxyDefaults, ProxyView},
@@ -271,7 +270,13 @@ impl Phone {
             cx,
         );
     }
-    fn profile_editor(&self, m: &Manager, e: &Editor, cx: &mut Context<Self>) -> Div {
+    fn profile_editor(
+        &self,
+        m: &Manager,
+        e: &Editor,
+        keyboard: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let provider = matches!(e.details, Details::Provider { .. });
         let title = match (provider, e.id.is_some()) {
             (true, true) => "Edit provider",
@@ -300,11 +305,10 @@ impl Phone {
                     ),
             ));
         }
-        let mut body = div()
+        let mut body = Fields::new("profile-editor")
             .child(hint(m.target.name.clone()))
-            .child(section("Name"))
-            .child(input(&e.name).w_full());
-        let mut kinds = group();
+            .input("Name", &e.name, cx);
+        let mut kinds = mobile::grouped_list();
         match &e.details {
             Details::Provider { api, url, model } => {
                 for a in ProviderApi::ALL {
@@ -322,12 +326,9 @@ impl Phone {
                 body = body
                     .child(section("API"))
                     .child(kinds)
-                    .child(section("Base URL"))
-                    .child(input(url).w_full())
-                    .child(section("API key"))
-                    .child(input(&e.secret).w_full())
-                    .child(section("Model"))
-                    .child(input(model).w_full());
+                    .input("Base URL", url, cx)
+                    .input("API key", &e.secret, cx)
+                    .input("Model", model, cx);
             }
             Details::Proxy {
                 kind,
@@ -363,81 +364,64 @@ impl Phone {
                 body = body
                     .child(section("Type"))
                     .child(kinds)
-                    .child(section("Host"))
-                    .child(input(host).w_full())
-                    .child(section("Port"))
-                    .child(input(port).w_full())
+                    .input("Host", host, cx)
+                    .input("Port", port, cx)
                     .when(*kind == ProxyType::Http, |d| {
-                        d.child(
-                            group().mt(px(10.)).child(
-                                toggle_row("use-tls", LucideIcon::LockKeyhole, "Use TLS", *tls)
-                                    .on_click(cx.listener(|s, _, _, cx| {
-                                        if let Some(e) =
-                                            s.profiles.as_mut().and_then(|m| m.editor.as_mut())
-                                            && let Details::Proxy { tls, .. } = &mut e.details
-                                        {
-                                            *tls = !*tls;
-                                            cx.notify()
-                                        }
-                                    })),
-                            ),
-                        )
+                        d.child(standalone_row(
+                            toggle_row("use-tls", LucideIcon::LockKeyhole, "Use TLS", *tls)
+                                .on_click(cx.listener(|s, _, _, cx| {
+                                    if let Some(e) =
+                                        s.profiles.as_mut().and_then(|m| m.editor.as_mut())
+                                        && let Details::Proxy { tls, .. } = &mut e.details
+                                    {
+                                        *tls = !*tls;
+                                        cx.notify()
+                                    }
+                                })),
+                        ))
                     })
-                    .child(section("Username"))
-                    .child(input(username).w_full())
-                    .when(!clear, |d| {
-                        d.child(section("Password"))
-                            .child(input(&e.secret).w_full())
-                    })
+                    .input("Username", username, cx)
+                    .when(!clear, |d| d.input("Password", &e.secret, cx))
                     .when(e.id.is_some(), |d| {
-                        d.child(
-                            group().mt(px(10.)).child(
-                                toggle_row(
-                                    "clear-password",
-                                    LucideIcon::Trash,
-                                    "Remove saved password",
-                                    *clear,
-                                )
-                                .on_click(cx.listener(
-                                    |s, _, _, cx| {
-                                        if let Some(e) =
-                                            s.profiles.as_mut().and_then(|m| m.editor.as_mut())
-                                            && let Details::Proxy { clear, .. } = &mut e.details
-                                        {
-                                            *clear = !*clear;
-                                            cx.notify()
-                                        }
-                                    },
-                                )),
-                            ),
-                        )
+                        d.child(standalone_row(
+                            toggle_row(
+                                "clear-password",
+                                LucideIcon::Trash,
+                                "Remove saved password",
+                                *clear,
+                            )
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                if let Some(e) = s.profiles.as_mut().and_then(|m| m.editor.as_mut())
+                                    && let Details::Proxy { clear, .. } = &mut e.details
+                                {
+                                    *clear = !*clear;
+                                    cx.notify()
+                                }
+                            })),
+                        ))
                     })
-                    .child(section("Bypass proxy for"))
-                    .child(input(bypass).w_full());
+                    .input("Bypass proxy for", bypass, cx);
             }
         }
         if provider || matches!(e.details, Details::Proxy { tls: true, .. }) {
-            body = body.child(
-                group().mt(px(12.)).child(
-                    toggle_row(
-                        "verify-tls",
-                        LucideIcon::ShieldCheck,
-                        "Verify TLS certificate",
-                        !e.skip_verify,
-                    )
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        if let Some(e) = s.profiles.as_mut().and_then(|m| m.editor.as_mut()) {
-                            e.skip_verify = !e.skip_verify;
-                            cx.notify();
-                        }
-                    })),
-                ),
-            );
+            body = body.child(standalone_row(
+                toggle_row(
+                    "verify-tls",
+                    LucideIcon::ShieldCheck,
+                    "Verify TLS certificate",
+                    !e.skip_verify,
+                )
+                .on_click(cx.listener(|s, _, _, cx| {
+                    if let Some(e) = s.profiles.as_mut().and_then(|m| m.editor.as_mut()) {
+                        e.skip_verify = !e.skip_verify;
+                        cx.notify();
+                    }
+                })),
+            ));
         }
         if e.id.is_some() {
-            body = body.child(
-                group()
-                    .mt(px(16.))
+            let actions =
+                mobile::grouped_list()
                     .when(!provider, |d| {
                         d.child(
                             row("test-proxy", LucideIcon::Network, "Test saved proxy").on_click(
@@ -453,22 +437,24 @@ impl Phone {
                                 cx.notify();
                             }
                         }),
-                    )),
-            );
+                    ));
+            body = body.child(div().mt(px(16.)).child(actions));
         }
-        panel.child(scroll("profile-editor", body)).child(
-            action("save-profile", "Save", true)
-                .mx(px(18.))
-                .my(px(12.))
-                .on_click(cx.listener(|s, _, w, cx| s.profile_operation(Op::Save, w, cx))),
+        panel.child(
+            body.finish(
+                keyboard,
+                action("save-profile", "Save", true)
+                    .on_click(cx.listener(|s, _, w, cx| s.profile_operation(Op::Save, w, cx))),
+                cx,
+            ),
         )
     }
-    pub(super) fn profiles_view(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn profiles_view(&self, keyboard: bool, cx: &mut Context<Self>) -> Div {
         let m = self.profiles.as_ref().expect("machine settings");
         if let Some(e) = &m.editor {
-            return self.profile_editor(m, e, cx);
+            return self.profile_editor(m, e, keyboard, cx);
         }
-        let mut machines = group();
+        let mut machines = mobile::grouped_list();
         for (i, t) in self.catalogue.targets.iter().enumerate() {
             let target = t.clone();
             machines = machines.child(
@@ -485,7 +471,7 @@ impl Phone {
         }
         let mut body = div().child(section("Machine")).child(machines);
         if let Some(list) = &m.list {
-            let mut providers = group();
+            let mut providers = mobile::grouped_list();
             for (i, p) in list.providers.iter().enumerate() {
                 let v = p.view.clone();
                 providers = providers.child(
@@ -511,7 +497,7 @@ impl Phone {
                         },
                     )),
                 ));
-            let mut proxies = group();
+            let mut proxies = mobile::grouped_list();
             for (i, p) in list.proxies.iter().enumerate() {
                 let v = p.view.clone();
                 proxies = proxies.child(

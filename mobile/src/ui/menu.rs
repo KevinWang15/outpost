@@ -63,6 +63,9 @@ impl Phone {
         let selected = self.selected.as_ref().expect("session menu");
         let attached = self.live.as_ref().is_some_and(Live::can_send);
         let body = div()
+            .flex()
+            .flex_col()
+            .gap(px(20.))
             .child(
                 div()
                     .flex()
@@ -94,9 +97,9 @@ impl Phone {
                             }),
                     ),
             )
-            .child(section("Session"))
             .child(
-                group()
+                mobile::grouped_list()
+                    .title("Session")
                     .child(
                         row(
                             "switch-session",
@@ -132,9 +135,9 @@ impl Phone {
                             .on_click(cx.listener(|s, _, w, cx| s.edit_session(true, w, cx))),
                     ),
             )
-            .child(section("Terminal"))
             .child(
-                group()
+                mobile::grouped_list()
+                    .title("Terminal")
                     .child(
                         row(
                             "terminal-settings",

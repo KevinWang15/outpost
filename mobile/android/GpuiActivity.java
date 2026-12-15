@@ -19,8 +19,9 @@ import android.widget.EditText;
 public final class GpuiActivity extends GpuiInputActivity {
     private static native void nativeOnDeepLink(String link);
 
-    private static native void nativeKeyboardInset(float bottom);
+    private static native void nativeKeyboardInset(float bottom, boolean visible);
     private int lastOverlap = -1;
+    private boolean lastKeyboardVisible;
     private final Composer composer = new Composer(this);
     private final Documents documents = new Documents(this);
     private final Dictation dictation = new Dictation(this);
@@ -93,7 +94,7 @@ public final class GpuiActivity extends GpuiInputActivity {
             getWindow().getDecorView().setOnApplyWindowInsetsListener((view, insets) -> {
                 int types = WindowInsets.Type.ime() | WindowInsets.Type.systemBars()
                         | WindowInsets.Type.displayCutout();
-                updateOverlap(insets.getInsets(types).bottom);
+                updateOverlap(insets.getInsets(types).bottom, insets);
                 return view.onApplyWindowInsets(insets);
             });
             return;
@@ -106,14 +107,22 @@ public final class GpuiActivity extends GpuiInputActivity {
             // Older Android versions resize the surface itself. Count only
             // the portion actually covered, avoiding a second keyboard gap.
             int overlap = Math.max(0, origin[1] + surface.getHeight() - frame.bottom);
-            if (frame.height() > 0) updateOverlap(overlap);
+            if (frame.height() > 0) updateOverlap(overlap, surface.getRootWindowInsets());
         });
     }
 
-    private void updateOverlap(int overlap) {
-        if (overlap != lastOverlap) {
+    private void updateOverlap(int overlap, WindowInsets insets) {
+        // A resized surface can have zero overlap with a visible keyboard.
+        boolean visible = overlap > 0;
+        if (insets != null) {
+            visible = android.os.Build.VERSION.SDK_INT >= 30
+                    ? insets.isVisible(WindowInsets.Type.ime())
+                    : insets.getSystemWindowInsetBottom() > insets.getStableInsetBottom() || visible;
+        }
+        if (overlap != lastOverlap || visible != lastKeyboardVisible) {
             lastOverlap = overlap;
-            nativeKeyboardInset(overlap / getResources().getDisplayMetrics().density);
+            lastKeyboardVisible = visible;
+            nativeKeyboardInset(overlap / getResources().getDisplayMetrics().density, visible);
         }
     }
 

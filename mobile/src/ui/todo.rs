@@ -168,7 +168,7 @@ impl Phone {
     }
 
     pub(super) fn notes_view(&self, keyboard: bool, cx: &mut Context<Self>) -> Div {
-        let panel = self.panel("Session TODO", Self::close_panel, cx);
+        let panel = self.panel("Session TODO", cx);
         let busy = self.job.is_some();
         let Some(notes) = &self.todo else {
             return panel.child(div().px(px(20.)).child(hint(if busy {

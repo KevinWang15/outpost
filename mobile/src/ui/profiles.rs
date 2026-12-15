@@ -205,8 +205,12 @@ impl Phone {
             cx,
         );
     }
+    pub(super) fn editing_profile(&self) -> bool {
+        self.profiles.as_ref().is_some_and(|m| m.editor.is_some())
+    }
+
     pub(super) fn close_profiles(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.job.is_some() && self.profiles.as_ref().is_some_and(|m| m.editor.is_some()) {
+        if self.job.is_some() && self.editing_profile() {
             return;
         }
         self.dismiss_keyboard(w, cx);
@@ -224,7 +228,7 @@ impl Phone {
             }
         }
         self.profiles = None;
-        self.page = Page::Accounts;
+        self.page = self.panel_parent();
         cx.notify();
     }
     fn profile_operation(&mut self, op: Op, w: &mut Window, cx: &mut Context<Self>) {
@@ -284,7 +288,7 @@ impl Phone {
             (false, true) => "Edit proxy",
             _ => "New proxy",
         };
-        let panel = self.panel(title, Self::close_profiles, cx);
+        let panel = self.panel(title, cx);
         if self.job.is_some() {
             return panel.child(div().px(px(18.)).child(section("Working…")));
         }
@@ -528,7 +532,7 @@ impl Phone {
         } else if self.job.is_some() {
             body = body.child(hint("Loading…"))
         }
-        self.panel("Providers and proxies", Self::close_profiles, cx)
+        self.panel("Providers and proxies", cx)
             .child(scroll("machine-profiles", body))
     }
 }

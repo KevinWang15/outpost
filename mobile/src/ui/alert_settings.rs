@@ -9,17 +9,6 @@ enum Setting {
 }
 
 impl Phone {
-    pub(super) fn close_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.dismiss_keyboard(w, cx);
-        self.page = match self.page {
-            Page::Alerts {
-                from_accounts: true,
-            } => Page::Accounts,
-            _ => Page::Sessions,
-        };
-        cx.notify();
-    }
-
     fn toggle_alert(&mut self, setting: Setting, cx: &mut Context<Self>) {
         let options = &mut self.alerts.activity.preferences;
         match setting {
@@ -73,7 +62,7 @@ impl Phone {
                 .children(choices)
                 .footer("Alerts apply only to this device. Session status is always visible in Sessions.")
         );
-        self.panel("In-app alerts", Self::close_settings, cx)
+        self.panel("In-app alerts", cx)
             .child(scroll("alert-settings", body))
     }
 }

@@ -3,7 +3,7 @@
 use super::{controls::*, *};
 use outpost_client::session::RemoteSession;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Confirm {
     Stop,
     Restart,
@@ -45,17 +45,14 @@ impl Phone {
         self.dismiss_keyboard(w, cx);
         self.job = None;
         self.notice = None;
-        self.page = match self.page {
-            Page::Menu | Page::Switch | Page::Confirm(Confirm::Restart) => Page::Terminal,
-            Page::Confirm(Confirm::DiscardNotes) => Page::Todo,
-            Page::Todo if self.todo.as_ref().is_some_and(|t| t.changed(cx)) => {
-                Page::Confirm(Confirm::DiscardNotes)
-            }
-            _ => {
+        if self.page == Page::Todo && self.todo.as_ref().is_some_and(|t| t.changed(cx)) {
+            self.page = Page::Confirm(Confirm::DiscardNotes);
+        } else {
+            self.page = self.panel_parent();
+            if self.page == Page::Menu {
                 self.todo = None;
-                Page::Menu
             }
-        };
+        }
         cx.notify();
     }
 
@@ -191,7 +188,7 @@ impl Phone {
                         },
                     ),
             );
-        self.panel("Session actions", Self::close_panel, cx)
+        self.panel("Session actions", cx)
             .child(scroll("menu", body))
     }
 
@@ -219,7 +216,7 @@ impl Phone {
             ),
         };
         let enabled = self.job.is_none();
-        self.panel(title, Self::close_panel, cx).child(scroll(
+        self.panel(title, cx).child(scroll(
             "confirm-panel",
             div()
                 .pt(px(14.))

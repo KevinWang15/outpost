@@ -75,7 +75,7 @@ impl Phone {
         self.health = None;
         self.job = None;
         self.notice = None;
-        self.page = Page::Accounts;
+        self.page = self.panel_parent();
         cx.notify();
     }
     pub(super) fn health_view(&self, cx: &mut Context<Self>) -> Div {
@@ -163,7 +163,7 @@ impl Phone {
             }
             view = view.child(machines);
         }
-        self.panel("Server status", Self::close_health, cx)
+        self.panel("Server status", cx)
             .child(scroll("health", view))
     }
 }

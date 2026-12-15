@@ -81,7 +81,7 @@ impl Phone {
         let busy = self.job.is_some();
         let Some(f) = &self.creation else {
             return self
-                .panel("Session settings", Self::cancel_creation, cx)
+                .panel("Session settings", cx)
                 .child(div().px(px(18.)).child(hint(if busy {
                     "Loading…"
                 } else {
@@ -93,7 +93,7 @@ impl Phone {
             Mode::Edit => ("Edit session", "Save changes"),
             Mode::Fork => ("Fork session", "Fork and start"),
         };
-        let view = self.panel(title, Self::cancel_creation, cx);
+        let view = self.panel(title, cx);
         if f.saving && busy {
             return view.child(div().px(px(18.)).child(hint("Saving…")));
         }
@@ -329,7 +329,7 @@ impl Phone {
                 )
             }
         };
-        self.panel(title, Self::close_picker, cx)
+        self.panel(title, cx)
             .child(div().flex_1().min_h_0().child(list))
     }
 

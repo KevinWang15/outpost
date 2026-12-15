@@ -22,6 +22,7 @@ mod input;
 mod keyboard;
 mod login;
 mod menu;
+mod navigation;
 mod todo;
 mod transfer;
 use menu::Confirm;
@@ -89,7 +90,7 @@ pub fn init(cx: &mut App) {
     Theme::set_global(theme, cx);
 }
 
-#[derive(PartialEq, Eq, Clone, Copy)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
 enum Page {
     Welcome,
     Sessions,
@@ -417,13 +418,6 @@ impl Render for Phone {
             insets.ime.bottom > px(0.)
         };
         let height = w.viewport_size().height - edges.top - edges.bottom;
-        let composing = self.tool == Tool::Compose;
-        let direct = self.tool == Tool::Direct;
-        let keys = self.tool == Tool::Keys;
-        let compact = ((composing || direct) && height <= px(260.)) || (keys && height <= px(400.));
-        // Wait for the actual keyboard inset before reclaiming vertical padding.
-        // Otherwise opening a draft resizes the PTY once before the IME arrives.
-        let tight = compact || edges.bottom > insets.safe_area.bottom;
         let root = div()
             .track_focus(&self.focus)
             .when_some(cx.theme().font_family.clone(), |d, family| {
@@ -450,52 +444,43 @@ impl Render for Phone {
                     s.send_key(&e.keystroke, cx);
                     cx.stop_propagation();
                 } else if e.keystroke.key == "escape" {
-                    if s.tool != Tool::None {
-                        s.set_tool(Tool::None, w, cx);
-                    } else if s.page == Page::Welcome && s.account.is_some() {
-                        s.cancel_add_account(w, cx);
-                    } else if s.page == Page::Health {
-                        s.close_health(w, cx);
-                    } else if s.page == Page::Profiles {
-                        s.close_profiles(w, cx);
-                    } else if s.page == Page::Preferences {
-                        s.close_preferences(w, cx);
-                    } else if matches!(s.page, Page::Alerts { .. } | Page::Accounts) {
-                        s.close_settings(w, cx);
-                    } else if matches!(
-                        s.page,
-                        Page::Menu | Page::Switch | Page::Files | Page::Todo | Page::Confirm(_)
-                    ) {
-                        s.close_panel(w, cx);
-                    } else if s.page == Page::New {
-                        s.cancel_creation(w, cx);
-                    } else if s.page == Page::Terminal || s.page == Page::Preview {
-                        s.back(w, cx);
-                    } else {
-                        s.dismiss_keyboard(w, cx);
-                    }
+                    s.navigate_back(w, cx);
                     cx.stop_propagation();
                 }
             }));
-        match self.page {
+        let size = size(w.viewport_size().width - edges.left - edges.right, height);
+        let content = self.page_view(self.page, size, keyboard_visible, w, cx);
+        root.relative()
+            .child(self.navigation(content, cx))
+            .when(matches!(self.page, Page::Terminal | Page::Preview), |d| {
+                d.children(self.alert_banner(edges.top, edges.left, edges.right, w, cx))
+            })
+    }
+}
+
+impl Phone {
+    fn page_view(
+        &self,
+        page: Page,
+        size: Size<Pixels>,
+        keyboard_visible: bool,
+        w: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let Size { width, height } = size;
+        let root = div().size_full().flex().flex_col().bg(rgb(BLACK));
+        match page {
             Page::Welcome => root.child(self.welcome(height, cx)),
             Page::Sessions => {
                 let searching =
                     keyboard_visible && self.filter.read(cx).focus_handle(cx).is_focused(w);
-                root.child(self.sessions(
-                    w.viewport_size().width - edges.left - edges.right,
-                    height,
-                    searching,
-                    cx,
-                ))
+                root.child(self.sessions(width, height, searching, cx))
             }
             Page::Alerts { .. } => root.child(self.alert_settings(cx)),
             Page::Accounts => root.child(self.accounts_view(cx)),
             Page::Health => root.child(self.health_view(cx)),
             Page::Profiles => root.child(self.profiles_view(keyboard_visible, cx)),
-            Page::Preferences => root.child(
-                self.terminal_preferences(w.viewport_size().width - edges.left - edges.right, cx),
-            ),
+            Page::Preferences => root.child(self.terminal_preferences(width, cx)),
             Page::New => root.child(self.new_session(keyboard_visible, cx)),
             Page::Switch => root.child(self.switch_view(cx)),
             Page::Files => root.child(self.file_view(cx)),
@@ -503,6 +488,14 @@ impl Render for Phone {
             Page::Todo => root.child(self.notes_view(keyboard_visible, cx)),
             Page::Confirm(action) => root.child(self.confirmation(action, cx)),
             Page::Preview | Page::Terminal => {
+                let composing = self.tool == Tool::Compose;
+                let direct = self.tool == Tool::Direct;
+                let keys = self.tool == Tool::Keys;
+                let compact =
+                    ((composing || direct) && height <= px(260.)) || (keys && height <= px(400.));
+                // Don't resize the PTY until the IME actually takes space.
+                let safe = w.insets().safe_area;
+                let tight = compact || height < w.viewport_size().height - safe.top - safe.bottom;
                 let status = match &self.live {
                     Some(live) => live.status.clone(),
                     None if self.page == Page::Preview => Status::Online,
@@ -520,11 +513,7 @@ impl Render for Phone {
                     .bg(rgb(PANEL))
                     .when(self.tool == Tool::Find, |s| s.child(self.search_bar(cx)))
                     .when(self.tool != Tool::Find && !compact, |s| {
-                        s.child(self.header(
-                            w.viewport_size().width - edges.left - edges.right,
-                            &status,
-                            cx,
-                        ))
+                        s.child(self.header(width, &status, cx))
                     })
                     .when_some(self.waiting.clone(), |d, label| {
                         d.child(
@@ -600,9 +589,8 @@ impl Render for Phone {
                     ))
                     .when(direct, |s| s.child(self.direct_bar(cx)))
                     .when(composing, |s| {
-                        s.children(self.speech_preview(cx)).child(
-                            self.editor(w.viewport_size().width - edges.left - edges.right, cx),
-                        )
+                        s.children(self.speech_preview(cx))
+                            .child(self.editor(width, cx))
                     })
                     .when(self.tool == Tool::Select, |s| {
                         s.child(self.selection_bar(cx))
@@ -610,16 +598,8 @@ impl Render for Phone {
                     .when(keys, |s| s.child(self.keyboard(height, cx)))
                     .when(
                         self.screen.ready && matches!(self.tool, Tool::None | Tool::Find),
-                        |s| {
-                            s.child(
-                                self.toolbar(
-                                    w.viewport_size().width - edges.left - edges.right,
-                                    cx,
-                                ),
-                            )
-                        },
+                        |s| s.child(self.toolbar(width, cx)),
                     )
-                    .children(self.alert_banner(edges.top, edges.left, edges.right, w, cx))
             }
         }
     }

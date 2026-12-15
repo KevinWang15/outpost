@@ -61,6 +61,12 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
             touch(test, TouchPhase::Ended, to, y);
             test.advance_clock(Duration::from_millis(350));
         };
+        let assert_page = |test: &mut HeadlessAppContext, expected| {
+            test.update_window(window.into(), |root, _, cx| {
+                assert_eq!(root.downcast::<Phone>().unwrap().read(cx).page, expected);
+            })
+            .unwrap();
+        };
         // Use a connected pane with no network transport. Exercise the same
         // touch targets a terminal session provides on both phone platforms.
         test.update_window(window.into(), |root, w, cx| {
@@ -227,9 +233,22 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
             });
         })
         .unwrap();
-        draw(test, "preferences");
+        let prefs = draw(test, "preferences");
+        swipe(test, width / 3., width - 4., 200.);
+        assert_page(test, Page::Preferences);
+        touch(test, TouchPhase::Started, 6., 200.);
+        touch(test, TouchPhase::Moved, width * 0.6, 200.);
+        assert!(draw(test, "back-drag") != prefs);
+        touch(test, TouchPhase::Cancelled, width * 0.6, 200.);
+        test.advance_clock(Duration::from_millis(350));
+        assert!(draw(test, "cancel-back") == prefs);
         tap(test, 42., 133.);
-        draw(test, "preferences-small");
+        draw(test, "preferences-updated");
+        swipe(test, 6., width - 16., 200.);
+        assert_page(test, Page::Accounts);
+        draw(test, "settings-parent");
+        swipe(test, 6., width - 16., 292.);
+        assert_page(test, Page::Sessions);
         test.update_window(window.into(), |root, _, cx| {
             root.downcast::<Phone>().unwrap().update(cx, |s, cx| {
                 assert_eq!(s.preferences.font_size, 8.);
@@ -359,11 +378,26 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
         draw(test, "closed-draft");
         tap(test, 76., 27.);
         draw(test, "switch");
-        test.update_window(window.into(), |root, _, cx| {
-            assert!(root.downcast::<Phone>().unwrap().read(cx).page == Page::Switch);
+        assert_page(test, Page::Switch);
+        // iOS delivers a system edge gesture instead of ordinary touch events.
+        test.update_window(window.into(), |_, w, cx| {
+            for (phase, progress) in [
+                (BackGesturePhase::Started, 0.),
+                (BackGesturePhase::Progressed, 0.7),
+                (BackGesturePhase::Committed, 1.),
+            ] {
+                w.dispatch_event(
+                    PlatformInput::BackGesture(BackGestureEvent {
+                        phase,
+                        progress,
+                        start_position: point(px(4.), px(200.)),
+                    }),
+                    cx,
+                );
+            }
         })
         .unwrap();
-        tap(test, 26., 30.);
+        assert_page(test, Page::Terminal);
         draw(test, "after-switch");
         tap(test, width - 32., 30.);
         draw(test, "menu");
@@ -393,6 +427,13 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
             };
             tap(test, width - 40., 406.);
             draw(test, "removed-prompt");
+            assert!(changed(test));
+            swipe(test, 6., width - 16., 340.);
+            assert_page(test, Page::Confirm(Confirm::DiscardNotes));
+            draw(test, "unsaved-notes");
+            tap(test, 28., 26.);
+            draw(test, "keep-notes");
+            assert_page(test, Page::Todo);
             assert!(changed(test));
             tap(test, width - 59., 726.);
             draw(test, "restored-prompt");
@@ -435,6 +476,8 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
                 draw(test, "cancel-removal") == selected,
                 "cancel preserves selection"
             );
+            swipe(test, 6., width - 16., 300.);
+            assert!(draw(test, "selection-stays") == selected);
             tap(test, 25., 25.);
             assert!(draw(test, "clear-selection") == file_list);
         }
@@ -453,11 +496,15 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
         })
         .unwrap();
         draw(test, "file-view");
-        tap(test, 26., 26.);
-        draw(test, "back-files");
-        tap(test, 26., 26.);
+        swipe(test, 6., width - 16., 320.);
+        assert!(draw(test, "back-files") == file_list);
+        swipe(test, 6., width - 16., 320.);
+        assert_page(test, Page::Menu);
         draw(test, "back-menu");
-        tap(test, 26., 26.);
+        touch(test, TouchPhase::Started, 6., 300.);
+        touch(test, TouchPhase::Moved, width - 16., 300.);
+        draw(test, "reveal-terminal");
+        touch(test, TouchPhase::Ended, width - 16., 300.);
         test.update_window(window.into(), |root, _, cx| {
             let phone = root.downcast::<Phone>().unwrap();
             let s = phone.read(cx);

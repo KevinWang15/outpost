@@ -199,12 +199,7 @@ pub(super) fn scroll(id: &'static str, body: impl IntoElement) -> Stateful<Div> 
         .child(div().flex().flex_col().px(px(18.)).pb(px(22.)).child(body))
 }
 impl Phone {
-    pub(super) fn panel(
-        &self,
-        title: impl Into<SharedString>,
-        back: fn(&mut Self, &mut Window, &mut Context<Self>),
-        cx: &mut Context<Self>,
-    ) -> Div {
+    pub(super) fn panel(&self, title: impl Into<SharedString>, cx: &mut Context<Self>) -> Div {
         div()
             .size_full()
             .flex()
@@ -220,7 +215,13 @@ impl Phone {
                     .flex_shrink_0()
                     .border_b_1()
                     .border_color(rgb(BORDER))
-                    .child(self.button("panel-back", LucideIcon::ChevronLeft, "Back", back, cx))
+                    .child(self.button(
+                        "panel-back",
+                        LucideIcon::ChevronLeft,
+                        "Back",
+                        Self::navigate_back,
+                        cx,
+                    ))
                     .child(
                         div()
                             .flex_1()

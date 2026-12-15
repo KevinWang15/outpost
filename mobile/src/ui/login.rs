@@ -196,7 +196,7 @@ impl Phone {
                     .when(!self.storing, |d| {
                         d.on_click(cx.listener(move |s, _, w, cx| {
                             if selected {
-                                s.close_settings(w, cx)
+                                s.navigate_back(w, cx)
                             } else {
                                 s.remember = remember;
                                 s.save_login(a.clone(), cx)
@@ -282,7 +282,7 @@ impl Phone {
                     }),
                 ),
             );
-        self.panel("Accounts and settings", Self::close_settings, cx)
+        self.panel("Accounts and settings", cx)
             .child(scroll("accounts-view", body))
     }
 }

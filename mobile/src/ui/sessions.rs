@@ -550,7 +550,7 @@ impl Phone {
     pub(super) fn switch_view(&self, cx: &mut Context<Self>) -> Div {
         let query = self.filter.read(cx).value().trim().to_lowercase();
         let (empty, list) = self.session_list(&query, true, cx);
-        self.panel("Switch session", Self::close_panel, cx)
+        self.panel("Switch session", cx)
             .child(
                 div()
                     .p(px(16.))

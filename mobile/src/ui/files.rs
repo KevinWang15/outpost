@@ -33,6 +33,17 @@ impl Browser {
     pub fn transferring(&self) -> bool {
         self.task.is_some()
     }
+    pub(super) fn has_preview(&self) -> bool {
+        self.current.is_some()
+    }
+
+    pub(super) fn can_swipe_back(&self) -> bool {
+        !self.transferring()
+            && self.remove.is_empty()
+            && self.selected.is_empty()
+            && !matches!(self.preview, Some(Preview::Image(_)))
+    }
+
     pub fn back(&mut self) -> bool {
         if !self.remove.is_empty() {
             self.remove.clear();
@@ -262,7 +273,7 @@ impl Phone {
         div()
             .relative()
             .size_full()
-            .child(self.file_content(cx))
+            .child(self.file_content(self.files.current.as_ref(), cx))
             .child(sheet)
     }
 
@@ -323,7 +334,11 @@ impl Phone {
             ))
     }
 
-    fn file_content(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn file_content(
+        &self,
+        current: Option<&SessionFile>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let files = &self.files;
         let picker = self.platform.is_some_and(|p| p.document.is_some());
         let selecting = !files.selected.is_empty();
@@ -350,8 +365,8 @@ impl Phone {
                 )
                 .when_some(self.notice.clone(), |s, msg| s.child(self.banner(msg, cx)))
         } else {
-            let title = files.current.as_ref().map_or("Session files", |f| &f.name);
-            self.panel(title.to_owned(), Self::close_panel, cx)
+            let title = current.map_or("Session files", |f| &f.name);
+            self.panel(title.to_owned(), cx)
         };
         if let Some(progress) = files.progress.clone() {
             return panel.child(div().px(px(18.)).child(section(progress)).when(
@@ -369,7 +384,7 @@ impl Phone {
                 },
             ));
         }
-        if let Some(file) = &files.current {
+        if let Some(file) = current {
             let toolbar = self.file_toolbar(file, picker, cx);
             let preview = div().flex_1().min_h_0().px(px(12.));
             let preview = match &files.preview {

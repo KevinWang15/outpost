@@ -110,15 +110,6 @@ impl Phone {
             ));
         }
     }
-    pub(super) fn close_preferences(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.dismiss_keyboard(w, cx);
-        self.page = if self.selected.is_some() {
-            Page::Menu
-        } else {
-            Page::Accounts
-        };
-        cx.notify();
-    }
     fn update_preferences(&mut self, next: TerminalPreferences, cx: &mut Context<Self>) {
         if self.preferences.history != next.history {
             self.screen.set_history(next.history);
@@ -227,7 +218,7 @@ impl Phone {
                 .child(hint("Tap the mic in Compose to dictate on this device. Review the draft before sending.")))
             .child(div().mt(px(20.)).child(quality))
             .child(standalone_row(reset));
-        self.panel("Terminal preferences", Self::close_preferences, cx)
+        self.panel("Terminal preferences", cx)
             .child(scroll("terminal-preferences", body))
     }
 }

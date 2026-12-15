@@ -130,7 +130,9 @@ impl Phone {
         } else {
             height
         };
-        if w.is_window_active()
+        // Revealing the terminal under an edge drag must not take PTY control.
+        if self.page == Page::Terminal
+            && w.is_window_active()
             && let Some(live) = &mut self.live
             && let Some(delay) = live.layout(width, measured_height)
             && self.resize_timer.is_none()

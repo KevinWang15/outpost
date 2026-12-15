@@ -23,12 +23,12 @@ license = "MIT"
 
 [workspace.dependencies]
 # Native clients and the phone preview share one GPUI revision.
-gpui = { git = "https://github.com/KevinWang15/gpui", rev = "18cb055a852b39de117ca6b9e121f79724d307a7", default-features = false }
-gpui_platform = { git = "https://github.com/KevinWang15/gpui", rev = "18cb055a852b39de117ca6b9e121f79724d307a7", default-features = false }
-gpui_apple = { git = "https://github.com/KevinWang15/gpui", rev = "18cb055a852b39de117ca6b9e121f79724d307a7" }
-gpui_wgpu = { git = "https://github.com/KevinWang15/gpui", rev = "18cb055a852b39de117ca6b9e121f79724d307a7", default-features = false }
-gpui_web = { git = "https://github.com/KevinWang15/gpui", rev = "18cb055a852b39de117ca6b9e121f79724d307a7", default-features = false }
-gpui_ios = { git = "https://github.com/KevinWang15/gpui", rev = "18cb055a852b39de117ca6b9e121f79724d307a7" }
+gpui = { git = "https://github.com/KevinWang15/gpui", rev = "4f8a06b946847bc82ad5d3d965bfbbfc7e30434e", default-features = false }
+gpui_platform = { git = "https://github.com/KevinWang15/gpui", rev = "4f8a06b946847bc82ad5d3d965bfbbfc7e30434e", default-features = false }
+gpui_apple = { git = "https://github.com/KevinWang15/gpui", rev = "4f8a06b946847bc82ad5d3d965bfbbfc7e30434e" }
+gpui_wgpu = { git = "https://github.com/KevinWang15/gpui", rev = "4f8a06b946847bc82ad5d3d965bfbbfc7e30434e", default-features = false }
+gpui_web = { git = "https://github.com/KevinWang15/gpui", rev = "4f8a06b946847bc82ad5d3d965bfbbfc7e30434e", default-features = false }
+gpui_ios = { git = "https://github.com/KevinWang15/gpui", rev = "4f8a06b946847bc82ad5d3d965bfbbfc7e30434e" }
 
 outpost-native-ui = { path = "crates/outpost-native-ui" }
 outpost-client = { path = "crates/outpost-client" }

@@ -88,7 +88,9 @@ pub fn init(cx: &mut App) {
     theme.input_bg = rgb(SURFACE).into();
     theme.input_border = rgb(STROKE).into();
     theme.ring = rgb(MUTED).into();
-    theme.selection = rgba(0xffffff50).into();
+    let caret = Hsla::from(rgb(0x3082e9));
+    theme.caret = Some(caret);
+    theme.selection = caret.opacity(0.30);
     theme.placeholder = rgb(0x929292).into();
     Theme::set_global(theme, cx);
 }

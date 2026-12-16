@@ -1,28 +1,39 @@
-//! One active account and foreground subscription. Unremembered logins
+//! One active server for management, with sessions from all signed-in servers. Unremembered logins
 //! stay in memory. The platform receives a single atomic secure-store update.
 use super::{controls::*, *};
 
 #[derive(Default)]
-pub(super) struct Logins(Vec<(Arc<Account>, bool)>);
+pub(super) struct Logins(pub(super) Vec<(Arc<Account>, bool)>);
 impl Logins {
     pub(super) fn select(&mut self, account: Arc<Account>, remember: bool) {
         self.remove(&account);
         self.0.insert(0, (account, remember));
     }
+    pub(super) fn servers(&self) -> impl Iterator<Item = Arc<Account>> + '_ {
+        self.0.iter().flat_map(|(account, _)| account.workspaces())
+    }
+    pub(super) fn remembered(&self, account: &Account) -> bool {
+        self.0
+            .iter()
+            .any(|(a, keep)| *keep && a.same_account(account))
+    }
+    pub(super) fn remembers(&self, key: &str) -> bool {
+        self.0
+            .iter()
+            .any(|(a, keep)| *keep && a.valid() && a.owns_key(key))
+    }
     fn remove(&mut self, account: &Account) {
         self.0.retain(|(a, _)| !a.same_account(account));
     }
-    fn stored(&self) -> LoginOperation {
+    pub(super) fn record(&self) -> Option<serde_json::Value> {
         let mut saved = self
             .0
             .iter()
             .filter(|(a, keep)| *keep && a.valid())
             .map(|(a, _)| a.record());
-        let Some(mut active) = saved.next() else {
-            return LoginOperation::Clear;
-        };
+        let mut active = saved.next()?;
         active["others"] = saved.collect::<Vec<_>>().into();
-        LoginOperation::Write(active.to_string())
+        Some(active)
     }
     fn restore(data: &str) -> Self {
         let mut records = Self::default();
@@ -50,7 +61,7 @@ impl Phone {
             .map_or_else(|| Task::ready(Ok(None)), |start| start(op, cx))
     }
 
-    fn enter_account(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn enter_account(&mut self, cx: &mut Context<Self>) {
         self.job = None;
         self.signing_in = None;
         self.notice = None;
@@ -58,6 +69,7 @@ impl Phone {
         self.alerts = Default::default();
         self.alerts.activity.preferences = preferences;
         self.catalogue = Catalogue::default();
+        self.servers = self.logins.servers().collect();
         self.filter.update(cx, |field, cx| field.clear(cx));
         self.account = self.logins.0.first().map(|(a, _)| a.clone());
         self.remember = self.logins.0.first().is_some_and(|(_, keep)| *keep);
@@ -82,6 +94,7 @@ impl Phone {
                 match value {
                     Ok(Some(data)) => {
                         s.logins = Logins::restore(&data);
+                        s.restore_recent(&data);
                         s.enter_account(cx);
                         if s.account.is_none() {
                             s.persist_logins(cx);
@@ -101,13 +114,21 @@ impl Phone {
         })
         .detach();
     }
-    fn persist_logins(&mut self, cx: &mut Context<Self>) {
-        let saved = self.store(self.logins.stored(), cx);
+    pub(super) fn persist_logins(&mut self, cx: &mut Context<Self>) {
+        self.recent.save_timer = None;
+        if self.storing {
+            self.recent.pending = true;
+            return;
+        }
+        let saved = self.store(self.saved_state(cx), cx);
         self.storing = true;
         cx.spawn(async move |this, cx| {
             let result = saved.await;
             let _ = this.update(cx, |s, cx| {
                 s.storing = false;
+                if std::mem::take(&mut s.recent.pending) {
+                    s.persist_logins(cx);
+                }
                 if result.is_err() {
                     s.notice = Some("Couldn’t update saved accounts. Check device storage.".into());
                 }
@@ -134,6 +155,7 @@ impl Phone {
         };
         self.logins.remove(&account);
         self.drafts.retain(|key, _| !account.owns_key(key));
+        self.recent.forget(&account);
         self.draft = Self::new_editor(true, cx);
         self.enter_account(cx);
         self.persist_logins(cx);
@@ -166,7 +188,7 @@ impl Phone {
     pub(super) fn accounts_view(&self, cx: &mut Context<Self>) -> Div {
         let mut list = mobile::grouped_list()
             .title("Accounts")
-            .footer("Live alerts follow the selected server.");
+            .footer("Sessions and alerts include all signed-in servers. Select a server for new sessions.");
         let servers = self.logins.0.iter().flat_map(|(account, remember)| {
             account
                 .workspaces()
@@ -256,7 +278,7 @@ impl Phone {
                         })),
                     )
                     .child(
-                        row("alerts", LucideIcon::Bell, "In-app alerts")
+                        row("alerts", LucideIcon::Bell, "Notifications")
                             .child(chevron())
                             .on_click(cx.listener(|s, _, _, cx| {
                                 s.page = Page::Alerts {
@@ -289,7 +311,7 @@ impl Phone {
 
 #[cfg(test)]
 mod tests {
-    use super::{Account, Arc, LoginOperation, Logins};
+    use super::{Account, Arc, Logins};
     fn account(origin: &str, id: &str) -> Arc<Account> {
         let record = serde_json::json!({
             "origin": origin,
@@ -317,9 +339,7 @@ mod tests {
         let mut logins = Logins::default();
         logins.select(first.clone(), true);
         logins.select(work.clone(), true);
-        let LoginOperation::Write(data) = logins.stored() else {
-            panic!()
-        };
+        let data = logins.record().unwrap().to_string();
         assert_eq!(data.matches("op_app_").count(), 1);
         let mut restored = Logins::restore(&data);
         assert_eq!(restored.0[0].0.name(), "Work");
@@ -327,7 +347,7 @@ mod tests {
         assert!(!restored.0[0].0.same_workspace(&first));
         assert_eq!(restored.0[0].0.workspaces().len(), 3);
         restored.remove(&first);
-        assert!(matches!(restored.stored(), LoginOperation::Clear));
+        assert!(restored.record().is_none());
     }
 
     #[test]
@@ -340,9 +360,7 @@ mod tests {
         list.select(a.clone(), true);
         list.select(b.clone(), true);
         list.select(c.clone(), false);
-        let LoginOperation::Write(data) = list.stored() else {
-            panic!()
-        };
+        let data = list.record().unwrap().to_string();
         assert!(!data.contains("temporary"));
         let mut list = Logins::restore(&data);
         assert_eq!(list.0.len(), 2);
@@ -354,6 +372,6 @@ mod tests {
         let key = serde_json::json!(["https://a.example", "one", "box", "session"]).to_string();
         assert!(a.owns_key(&key) && !b.owns_key(&key) && !c.owns_key(&key));
         list.remove(&b);
-        assert!(matches!(list.stored(), LoginOperation::Clear));
+        assert!(list.record().is_none());
     }
 }

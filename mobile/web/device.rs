@@ -13,6 +13,10 @@ extern "C" {
     fn dismiss();
     fn chime();
     #[wasm_bindgen(catch)]
+    async fn permission() -> Result<bool, JsValue>;
+    fn notify(finished: bool, sound: bool);
+    fn clearNotifications();
+    #[wasm_bindgen(catch)]
     async fn choose(clipboard: bool) -> Result<JsValue, JsValue>;
 }
 
@@ -75,6 +79,20 @@ fn document(op: Document, _: String, cx: &mut App) -> DocumentTask {
 pub fn hooks(events: Sender<PlatformEvent>) -> PlatformHooks {
     assert!(EVENTS.set(events).is_ok());
     PlatformHooks {
+        notifications: Some(|command| {
+            use outpost_mobile::notifications::Command;
+            match command {
+                Command::Request => wasm_bindgen_futures::spawn_local(async {
+                    if !permission().await.unwrap_or(false)
+                        && let Some(events) = EVENTS.get()
+                    {
+                        let _ = events.try_send(PlatformEvent::NotificationsDenied);
+                    }
+                }),
+                Command::Show { finished, sound } => notify(finished, sound),
+                Command::Clear => clearNotifications(),
+            }
+        }),
         login_store: Some(|op, _| Task::ready(store(op).map_err(|_| ()))),
         open: |url, _| open(url),
         dismiss: || dismiss(),

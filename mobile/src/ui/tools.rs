@@ -41,6 +41,7 @@ impl Phone {
                 _ => {}
             }
             self.inspection = Default::default();
+            self.reading = Default::default();
             self.wheel = Default::default();
             self.tool = tool;
         }
@@ -98,6 +99,7 @@ impl Phone {
     pub(super) fn output_changed(&mut self, cx: &mut Context<Self>) {
         // Never retain a selection against grid coordinates that might now refer to new text.
         if self.tool == Tool::Select {
+            self.reading = Default::default();
             self.inspection = Default::default();
         }
         if self.tool != Tool::Find || self.search_update.is_some() {
@@ -123,11 +125,47 @@ impl Phone {
     }
 
     pub(super) fn search_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        let options = self.inspection.options;
+        let switches = [
+            ("Case", options.case_sensitive),
+            ("Whole word", options.whole_word),
+            ("Regex", options.regex),
+        ];
+        let filters = div()
+            .px(px(12.))
+            .flex()
+            .gap(px(6.))
+            .h(px(42.))
+            .items_center()
+            .children(switches.into_iter().map(|(name, on)| {
+                div()
+                    .id(name)
+                    .aria_label(name)
+                    .aria_selected(on)
+                    .text_size(px(13.))
+                    .rounded(px(10.))
+                    .px(px(13.))
+                    .py(px(8.))
+                    .bg(rgb(if on { TEXT } else { SURFACE }))
+                    .text_color(rgb(if on { BLACK } else { TEXT }))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        let opts = &mut s.inspection.options;
+                        let flag = match name {
+                            "Case" => &mut opts.case_sensitive,
+                            "Regex" => &mut opts.regex,
+                            _ => &mut opts.whole_word,
+                        };
+                        *flag = !*flag;
+                        s.inspection
+                            .find(&s.screen.viewer, s.query.read(cx).value(), true);
+                        cx.notify()
+                    }))
+            }));
+        let search = div()
             .flex()
             .items_center()
             .px(px(8.))
-            .h(px(62.))
+            .h(px(54.))
             .flex_shrink_0()
             .border_b_1()
             .border_color(rgb(BORDER))
@@ -171,7 +209,13 @@ impl Phone {
                 "Close search",
                 |s, w, cx| s.set_tool(Tool::None, w, cx),
                 cx,
-            ))
+            ));
+        div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .child(search)
+            .child(filters)
     }
 
     pub(super) fn selection_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -245,7 +289,7 @@ impl Phone {
             "f" => self.set_tool(Tool::Find, w, cx),
             "r" => self.reconnect(cx),
             "p" => self.switch_session(w, cx),
-            "l" if m.shift => {
+            "l" if m.shift && self.parent.is_none() => {
                 self.open_menu(w, cx);
                 self.open_notes(w, cx);
             }

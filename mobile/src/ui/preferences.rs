@@ -106,7 +106,13 @@ impl Phone {
     pub(super) fn persist_preferences(&self) {
         if let Some(platform) = self.platform {
             (platform.settings)(Some(
-                self.preferences.bits() | u16::from(self.alerts.activity.preferences.bits()),
+                self.preferences.bits()
+                    | u16::from(self.alerts.activity.preferences.bits())
+                    | if self.notifications.enabled {
+                        crate::notifications::Local::BIT
+                    } else {
+                        0
+                    },
             ));
         }
     }

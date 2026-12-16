@@ -7,13 +7,13 @@ use outpost_native_ui::image_paste::{ImagePasteQuality, Source};
 use outpost_protocol::files::{SessionFile, sniff_media_type};
 
 #[cfg(not(target_family = "wasm"))]
-mod staging {
+pub(super) mod staging {
     use super::*;
     use outpost_protocol::files::is_valid_session_file_name;
     use std::{io::Read, path::PathBuf};
     use tempfile::TempDir;
 
-    pub(super) fn stage(platform: PlatformHooks) -> Result<TempDir> {
+    pub(in crate::ui) fn stage(platform: PlatformHooks) -> Result<TempDir> {
         let base = (platform.storage)()
             .ok_or_else(|| ServiceError::new("Device storage is unavailable."))?;
         Ok(tempfile::Builder::new()

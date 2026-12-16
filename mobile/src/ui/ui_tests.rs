@@ -6,6 +6,7 @@ use serde_json::json;
 
 fn test_platform() -> PlatformHooks {
     PlatformHooks {
+        notifications: None,
         login_store: Some(|_, _| Task::ready(Ok(None))),
         open: |_, _| false,
         dismiss: || {},
@@ -25,6 +26,30 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
                 cx.new(|cx| catalogue(w, cx))
             })
             .unwrap();
+        // A remembered login owns the saved draft. A temporary session or a
+        // stale key in storage must never leak into a different account.
+        test.update_window(window.into(), |root, _, cx| {
+            root.downcast::<Phone>().unwrap().update(cx, |s, cx| {
+                let key = s.catalogue.sessions[0].id.clone();
+                s.recent.visit(&key);
+                s.drafts
+                    .insert(key.clone(), ("unsubmitted 你好".into(), true));
+                s.drafts
+                    .insert("unrelated".into(), ("discard".into(), false));
+                let LoginOperation::Write(data) = s.saved_state(cx) else {
+                    panic!()
+                };
+                assert!(!data.contains("discard"));
+                s.recent = Default::default();
+                s.drafts.clear();
+                s.restore_recent(&data);
+                assert_eq!(s.recent.keys, std::slice::from_ref(&key));
+                assert_eq!(s.drafts[&key], ("unsubmitted 你好".into(), true));
+                s.recent = Default::default();
+                s.drafts.clear();
+            });
+        })
+        .unwrap();
         let draw = |test: &mut HeadlessAppContext, name: &str| {
             test.run_until_parked();
             test.update_window(window.into(), |_, w, cx| w.draw(cx).clear(cx))

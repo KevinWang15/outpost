@@ -109,6 +109,10 @@ impl Phone {
     }
 
     pub(super) fn open(&mut self, choice: SessionChoice, w: &mut Window, cx: &mut Context<Self>) {
+        if self.page == Page::Split {
+            self.open_second(choice, w, cx);
+            return;
+        }
         if self.selected.is_some() {
             self.leave_terminal(w, cx);
         }
@@ -123,6 +127,9 @@ impl Phone {
         start: StartPolicy,
         cx: &mut Context<Self>,
     ) {
+        if let Some(owner) = self.owner(&choice) {
+            self.activate_server(owner);
+        }
         self.alerts.activity.dismiss(&choice.id);
         self.page = Page::Terminal;
         self.reset_view();
@@ -131,7 +138,9 @@ impl Phone {
         let (prior, uncertain) = self.drafts.remove(&choice.id).unwrap_or_default();
         self.draft = Self::new_editor(true, cx);
         self.draft.update(cx, |edit, cx| edit.set_value(prior, cx));
+        self.recent.visit(&choice.id);
         self.selected = Some(choice);
+        self.queue_recent(cx);
         self.attach(start, cx);
         if uncertain {
             self.notice = Some(crate::live::UNCONFIRMED.into());
@@ -269,10 +278,26 @@ impl Phone {
         {
             if self.draft.read(cx).value() == text {
                 self.draft.update(cx, |editor, cx| editor.clear(cx));
+                self.queue_recent(cx);
             }
             self.viewport = Viewport::default();
         }
         self.sync_draft(cx);
+        if self.screen.ready
+            && let Some(key) = self.selected.as_ref().map(|v| &v.id)
+            && let Some((viewport, zoom)) = self.recent.positions.get(key).copied()
+        {
+            if viewport.near_history_start(&self.screen.viewer)
+                && let Some(live) = &self.live
+            {
+                live.load_history(&mut self.screen, true);
+            }
+            if !self.screen.loading_history {
+                self.recent.positions.remove(key);
+                self.viewport = viewport;
+                self.zoom = zoom;
+            }
+        }
         if output {
             self.output_changed(cx);
         }
@@ -290,6 +315,7 @@ impl Phone {
     }
 
     pub(super) fn detach_terminal(&mut self, cx: &mut Context<Self>) {
+        self.close_second(cx);
         self.close_editor(cx);
         self.job = None;
         self.stream = None;
@@ -301,6 +327,9 @@ impl Phone {
         self.playback = None;
         if let Some(selected) = self.selected.take() {
             let text = self.draft.read(cx).value().to_owned();
+            self.recent
+                .positions
+                .insert(selected.id.clone(), (self.viewport, self.zoom));
             if !text.is_empty() {
                 let uncertain = self
                     .live
@@ -309,13 +338,19 @@ impl Phone {
                 self.drafts.insert(selected.id, (text, uncertain));
             }
         }
+        self.queue_recent(cx);
         self.live = None;
+        self.photo = None;
         self.images.clear();
         self.screen = Screen::default();
         self.notice = None;
     }
 
     pub(super) fn back(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.parent.is_some() {
+            self.close_from_second(w, cx);
+            return;
+        }
         self.leave_terminal(w, cx);
         self.alerts.clear_banners();
         self.page = if self.account.is_some() {

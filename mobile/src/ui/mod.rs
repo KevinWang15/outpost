@@ -23,6 +23,7 @@ mod home;
 mod input;
 mod keyboard;
 mod login;
+mod media;
 mod menu;
 mod navigation;
 mod todo;
@@ -30,8 +31,12 @@ mod transfer;
 use menu::Confirm;
 mod preferences;
 mod profiles;
+mod reading;
+mod recent;
 mod scroll;
+mod servers;
 mod sessions;
+mod split;
 mod terminal;
 mod tools;
 #[cfg(all(feature = "ui-tests", any(target_os = "macos", target_os = "linux")))]
@@ -55,7 +60,7 @@ use gpui::{
     prelude::*,
     *,
 };
-use outpost_client::{auth::SessionChoice, panes::StartPolicy};
+use outpost_client::{auth::SessionChoice, panes::StartPolicy, types::PaneHost};
 use outpost_terminal_view::paint::{FAMILY, Grid, decode};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
@@ -99,6 +104,7 @@ pub fn init(cx: &mut App) {
 enum Page {
     Welcome,
     Sessions,
+    Scope,
     Alerts { from_accounts: bool },
     Accounts,
     Preferences,
@@ -107,9 +113,11 @@ enum Page {
     New,
     Menu,
     Switch,
+    Split,
     Files,
     Todo,
     Confirm(Confirm),
+    Image,
     Preview,
     Terminal,
 }
@@ -134,6 +142,7 @@ pub type DocumentTask = Task<Result<Option<String>, String>>;
 
 #[derive(Clone, Copy)]
 pub struct PlatformHooks {
+    pub notifications: Option<fn(crate::notifications::Command)>,
     pub login_store: Option<fn(LoginOperation, &mut App) -> LoginTask>,
     pub open: fn(&str, &mut App) -> bool,
     pub dismiss: fn(),
@@ -149,6 +158,7 @@ pub struct PlatformHooks {
 pub enum PlatformEvent {
     OpenUrl(String),
     HostRecreated,
+    NotificationsDenied,
     Insets {
         edges: Edges<Pixels>,
         keyboard_visible: bool,
@@ -156,6 +166,8 @@ pub enum PlatformEvent {
 }
 
 pub struct Phone {
+    second: Option<Entity<Phone>>,
+    parent: Option<WeakEntity<Phone>>,
     surface_insets: Option<(Edges<Pixels>, bool)>,
     platform: Option<PlatformHooks>,
     remember: bool,
@@ -170,6 +182,7 @@ pub struct Phone {
     catalogue: Catalogue,
     foreground: bool,
     alerts: alerts::Foreground,
+    notifications: crate::notifications::Local,
     creation: Option<create::Form>,
     todo: Option<todo::Notes>,
     files: files::Browser,
@@ -192,12 +205,16 @@ pub struct Phone {
     frame: usize,
     playback: Option<Task<()>>,
     logo: Bitmap,
+    photo: Option<media::Photo>,
     images: HashMap<String, terminal::ImageState>,
     focus: FocusHandle,
     draft: Entity<TextBoxState>,
     editor: editor::Editor,
     dictation: dictation::Dictation,
+    recent: recent::Recent,
+    servers: servers::Servers,
     drafts: HashMap<String, (String, bool)>,
+    reading: reading::Reading,
     wheel: scroll::Wheel,
     interrupted_scroll: Option<(Point<Pixels>, web_time::Instant)>,
     tool: Tool,
@@ -220,6 +237,15 @@ impl Phone {
             while let Ok(event) = callbacks.recv().await {
                 if this
                     .update(cx, |s, cx| match event {
+                        PlatformEvent::NotificationsDenied => {
+                            s.notifications.enabled = false;
+                            s.notifications.denied = true;
+                            if !s.foreground {
+                                s.pause_activity();
+                            }
+                            s.persist_preferences();
+                            cx.notify();
+                        }
                         PlatformEvent::HostRecreated => {
                             // The new Activity needs its own native control even
                             // when the field and its bounds have not changed.
@@ -234,6 +260,12 @@ impl Phone {
                             keyboard_visible,
                         } => {
                             s.surface_insets = Some((edges, keyboard_visible));
+                            if let Some(peer) = &s.second {
+                                peer.update(cx, |peer, cx| {
+                                    peer.surface_insets = s.surface_insets;
+                                    cx.notify()
+                                });
+                            }
                             cx.notify();
                         }
                     })
@@ -248,6 +280,9 @@ impl Phone {
         phone.platform = Some(platform);
         let bits = (platform.settings)(None);
         phone.alerts.activity.preferences = crate::activity::Preferences::load(bits as u8);
+        phone.notifications.deliver = platform.notifications;
+        phone.notifications.enabled = bits & crate::notifications::Local::BIT != 0;
+        phone.notifications.clear();
         phone.preferences = preferences::TerminalPreferences::load(bits);
         phone.restore_login(cx);
         phone
@@ -266,12 +301,18 @@ impl Phone {
         cx.observe_window_activation(window, |s, w, cx| {
             s.foreground = w.is_window_active();
             if s.foreground {
+                s.notifications.clear();
                 s.watch_activity(cx);
                 if let Some(live) = &s.live {
                     live.resume();
                 }
             } else {
-                s.alerts.pause();
+                s.flush_recent(cx);
+                if s.notifications.active() && !s.alerts.activity.preferences.muted {
+                    s.alerts.clear_banners();
+                } else {
+                    s.pause_activity();
+                }
                 s.keyboard = Default::default();
                 if let Some(live) = &mut s.live {
                     live.blur();
@@ -311,6 +352,8 @@ impl Phone {
         let filter = Field::search(field::SEARCH_HINT, cx);
         let draft = Self::new_editor(true, cx);
         Self {
+            second: None,
+            parent: None,
             platform: None,
             remember: false,
             storing: false,
@@ -325,6 +368,7 @@ impl Phone {
             catalogue: Catalogue::default(),
             foreground: window.is_window_active(),
             alerts: Default::default(),
+            notifications: Default::default(),
             creation: None,
             todo: None,
             files: Default::default(),
@@ -351,12 +395,16 @@ impl Phone {
                 include_bytes!("../../../public/apple-touch-icon.png"),
             )
             .expect("bundled PNG"),
+            photo: None,
             images: HashMap::new(),
             focus,
             draft,
             editor: Default::default(),
             dictation: Default::default(),
+            recent: Default::default(),
+            servers: Default::default(),
             drafts: HashMap::new(),
+            reading: Default::default(),
             wheel: Default::default(),
             interrupted_scroll: None,
             tool: Tool::None,
@@ -383,6 +431,7 @@ impl Phone {
         cx.notify();
     }
     fn reset_view(&mut self) {
+        self.reading = Default::default();
         self.wheel = Default::default();
         self.resize_timer = None;
         self.viewport = Viewport::default();
@@ -418,10 +467,22 @@ impl Phone {
 
 impl Render for Phone {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (edges, keyboard_visible) = self.surface_insets.unwrap_or_else(|| {
+        let (mut edges, keyboard_visible) = self.surface_insets.unwrap_or_else(|| {
             let insets = w.insets();
             (insets.effective(), insets.ime.bottom > px(0.))
         });
+        let mut width = w.viewport_size().width;
+        if self.second.is_some() && width < px(split::MIN_WIDTH) {
+            self.close_second(cx);
+        }
+        if self.second.is_some() || self.parent.is_some() {
+            width = (width - px(1.)) * 0.5;
+            if self.parent.is_some() {
+                edges.left = px(0.)
+            } else {
+                edges.right = px(0.)
+            }
+        }
         let height = w.viewport_size().height - edges.top;
         let root = div()
             .track_focus(&self.focus)
@@ -452,16 +513,37 @@ impl Render for Phone {
                     cx.stop_propagation();
                 }
             }));
-        let size = size(w.viewport_size().width - edges.left - edges.right, height);
+        let size = size(width - edges.left - edges.right, height);
         let content = self.page_view(self.page, size, edges.bottom, keyboard_visible, w, cx);
-        root.relative()
+        let root = root
+            .relative()
             .child(self.navigation(content, edges.bottom, cx))
             .when(self.editor.native.is_some(), |d| {
                 d.child(self.finish_editor(cx))
             })
             .when(matches!(self.page, Page::Terminal | Page::Preview), |d| {
                 d.children(self.alert_banner(edges.top, edges.left, edges.right, w, cx))
-            })
+            });
+        if let Some(peer) = &self.second {
+            div()
+                .size_full()
+                .flex()
+                .gap(px(1.))
+                .bg(rgb(STROKE))
+                .child(root.flex_1().min_w_0().overflow_hidden())
+                .child(
+                    div()
+                        .id("second-pane")
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .overflow_hidden()
+                        .child(peer.clone())
+                        .into_any_element(),
+                )
+        } else {
+            root
+        }
     }
 }
 
@@ -494,14 +576,16 @@ impl Phone {
                 root.child(self.sessions(width, height, searching, bar_inset, cx))
             }
             Page::Alerts { .. } => root.child(self.alert_settings(cx)),
+            Page::Scope => root.child(self.scope_view(cx)),
             Page::Accounts => root.child(self.accounts_view(cx)),
             Page::Health => root.child(self.health_view(cx)),
             Page::Profiles => root.child(self.profiles_view(keyboard_visible, cx)),
             Page::Preferences => root.child(self.terminal_preferences(width, cx)),
             Page::New => root.child(self.new_session(keyboard_visible, cx)),
-            Page::Switch => root.child(self.switch_view(cx)),
+            Page::Switch | Page::Split => root.child(self.switch_view(cx)),
+            Page::Image => root.child(self.photo_view(cx)),
             Page::Files => root.child(self.file_view(cx)),
-            Page::Menu => root.child(self.session_menu(cx)),
+            Page::Menu => root.child(self.session_menu(width, cx)),
             Page::Todo => root.child(self.notes_view(keyboard_visible, cx)),
             Page::Confirm(action) => root.child(self.confirmation(action, cx)),
             Page::Preview | Page::Terminal => {

@@ -1,5 +1,5 @@
 //! Paint the shared native terminal into a clipped, pannable phone viewport.
-use super::{Bitmap, MUTED, Page, Phone, Status, Tool, decode};
+use super::{MUTED, Page, Phone, Status, Tool, decode};
 use crate::replay::IMAGE_ID;
 use crate::viewport::Layout;
 use alacritty_terminal::term::TermMode;
@@ -12,7 +12,7 @@ pub(super) const GUTTER: f32 = 12.;
 
 pub(super) enum ImageState {
     Loading,
-    Ready(Bitmap),
+    Ready(super::media::Photo),
     Failed,
 }
 
@@ -21,14 +21,20 @@ impl Phone {
         &mut self,
         id: String,
         mime: String,
-        data: impl AsRef<[u8]> + Send + 'static,
+        data: bytes::Bytes,
         cx: &mut Context<Self>,
     ) {
         let key = self.selected.as_ref().map(|s| s.id.clone());
         cx.spawn(async move |this, cx| {
             let image = cx
                 .background_executor()
-                .spawn(async move { decode(&mime, data.as_ref()) })
+                .spawn(async move {
+                    decode(&mime, data.as_ref()).map(|bitmap| super::media::Photo {
+                        bitmap,
+                        data,
+                        mime,
+                    })
+                })
                 .await;
             let _ = this.update(cx, |s, cx| {
                 if key.as_ref() == s.selected.as_ref().map(|s| &s.id)
@@ -95,7 +101,7 @@ impl Phone {
                 &self.logo
             } else {
                 match self.images.get(id) {
-                    Some(ImageState::Ready(bitmap)) => bitmap,
+                    Some(ImageState::Ready(photo)) => &photo.bitmap,
                     Some(ImageState::Loading | ImageState::Failed) => continue,
                     None => {
                         if let Some(live) = live
@@ -201,6 +207,7 @@ impl Phone {
             grid.paint_cursor(self.screen.viewer.term(), true, &self.ime.marked, w, cx);
         });
 
+        self.paint_reading(bounds, visible_rows, w, cx);
         // Indicate the visible columns when zoomed in.
         let columns = self.screen.viewer.columns() as f32;
         if visible_cols + 0.5 < columns {
@@ -247,6 +254,9 @@ impl Phone {
             return surface.mb(px(super::chrome::TOOLBAR_HEIGHT));
         }
         surface
+            .relative()
+            .child(self.reading_events(cx))
+            .children(self.reading_menu(cx))
             .when(
                 self.screen.loading_history && self.tool != Tool::Find,
                 |s| {
@@ -266,7 +276,11 @@ impl Phone {
                 },
             )
             .on_click(cx.listener(|s, e: &ClickEvent, w, cx| match s.tool {
-                Tool::None | Tool::Direct | Tool::Compose => s.type_here(w, cx),
+                Tool::None | Tool::Direct | Tool::Compose => {
+                    if !s.open_photo(e.position(), w, cx) {
+                        s.type_here(w, cx);
+                    }
+                }
                 Tool::Find => s.dismiss_keyboard(w, cx),
                 Tool::Keys => {
                     if !s.mouse_click(e.position()) {
@@ -274,6 +288,7 @@ impl Phone {
                     }
                 }
                 Tool::Select => {
+                    s.reading.url = None;
                     let Some(grid) = s.grid else { return };
                     let at = e.position() - grid.origin;
                     if at.x >= px(0.) && at.y >= px(0.) {

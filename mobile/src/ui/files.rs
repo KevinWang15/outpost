@@ -13,6 +13,7 @@ use std::collections::HashSet;
 
 #[derive(Default)]
 pub(super) struct Browser {
+    pub(super) changed: bool,
     pub(super) generation: u64,
     pub(super) list: Option<Vec<SessionFile>>,
     current: Option<SessionFile>,
@@ -129,7 +130,8 @@ impl Phone {
                     live.files();
                 }
             }
-            Some("filesChanged") if self.page == Page::Files => {
+            Some("filesChanged") if self.page != Page::Files => files.changed = true,
+            Some("filesChanged") => {
                 if let Some(live) = &self.live {
                     live.files();
                 }
@@ -390,6 +392,20 @@ impl Phone {
             let preview = match &files.preview {
                 None => preview.child(hint("Loading preview…")),
                 Some(Preview::Info(t)) => preview.child(hint(t.clone())),
+                Some(Preview::Text(t))
+                    if preview_kind(&file.name, file.media_type) == Some(PreviewKind::Markdown) =>
+                {
+                    preview.child(
+                        div()
+                            .id(SharedString::from(format!("document-{}", file.id)))
+                            .size_full()
+                            .overflow_y_scroll()
+                            .child(gpui::components::markdown(
+                                SharedString::from(file.id.clone()),
+                                SharedString::from(t.clone()),
+                            )),
+                    )
+                }
                 Some(Preview::Text(t)) => {
                     let content = t.clone();
                     preview.child(
@@ -421,7 +437,43 @@ impl Phone {
                         ),
                 ),
             };
-            return panel.child(preview).child(toolbar);
+            let list = files.list.as_deref().unwrap_or_default();
+            let Some(index) = list
+                .iter()
+                .position(|f| f.id == file.id)
+                .filter(|_| list.len() > 1)
+            else {
+                return panel.child(preview).child(toolbar);
+            };
+            // The pager keeps just the active preview decoded. Neighboring slots
+            // show names until the drag commits and the server sends that file.
+            let mut active = Some(preview);
+            let pager = mobile::swipe_pager(
+                "session-files",
+                index,
+                cx.listener(|s, i: &usize, _, cx| {
+                    if let Some(next) = s.files.list.as_ref().and_then(|list| list.get(*i)).cloned()
+                    {
+                        s.view_file(next, cx);
+                    }
+                }),
+            )
+            .gestures_enabled(!files.transferring())
+            .children(list.iter().enumerate().map(|(i, f)| {
+                if i == index {
+                    active.take().unwrap().size_full()
+                } else {
+                    div()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(hint(f.name.clone()))
+                }
+            }));
+            return panel
+                .child(div().flex_1().min_h_0().child(pager))
+                .child(toolbar);
         }
         let mut body = div();
         if picker {

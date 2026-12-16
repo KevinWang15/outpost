@@ -4,6 +4,7 @@
 mod activity;
 mod dictation;
 mod editor;
+mod notifications;
 
 use gpui::{App, Edges, WindowOptions, icons::LucideAssetSource, prelude::*, px};
 use gpui_mobile::{
@@ -89,6 +90,7 @@ fn launch(cx: &mut App, rx: async_channel::Receiver<PlatformEvent>, emoji: Optio
     }
     ui::init(cx);
     let platform = PlatformHooks {
+        notifications: Some(notifications::deliver),
         login_store: Some(store),
         open: |url, _| url_launcher::launch_url(url).unwrap_or(false),
         dismiss: || {},

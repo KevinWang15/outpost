@@ -82,11 +82,21 @@ impl Phone {
             .gap(px(if narrow { 0. } else { 3. }))
             .border_b_1()
             .border_color(rgb(BORDER))
-            .child(self.button("back", LucideIcon::ChevronLeft, "Go back", Self::back, cx))
+            .child(if self.parent.is_some() {
+                self.button(
+                    "close-split",
+                    LucideIcon::X,
+                    "Close split view",
+                    Self::back,
+                    cx,
+                )
+            } else {
+                self.button("back", LucideIcon::ChevronLeft, "Go back", Self::back, cx)
+            })
             .child(
                 div()
                     .id("terminal-title")
-                    .when(!preview, |d| {
+                    .when(!preview && self.parent.is_none(), |d| {
                         d.aria_label("Switch session")
                             .on_click(cx.listener(|s, _, w, cx| s.switch_session(w, cx)))
                     })
@@ -111,7 +121,7 @@ impl Phone {
                                     .text_color(rgb(WHITE))
                                     .child(title),
                             )
-                            .when(!preview, |d| {
+                            .when(!preview && self.parent.is_none(), |d| {
                                 d.child(
                                     lucide_icon(LucideIcon::ChevronDown)
                                         .size(px(15.))
@@ -152,7 +162,7 @@ impl Phone {
                 )
             })
             .when(preview, |s| s.child(self.width_switch(cx)))
-            .when(!preview, |s| {
+            .when(!preview && self.parent.is_none(), |s| {
                 s.child(
                     self.button(
                         "session-menu",
@@ -163,6 +173,18 @@ impl Phone {
                     )
                     .rounded_full()
                     .bg(rgb(BORDER))
+                    .relative()
+                    .when(self.files.changed, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(2.))
+                                .right(px(2.))
+                                .size(px(9.))
+                                .rounded_full()
+                                .bg(rgb(WHITE)),
+                        )
+                    })
                     .active(|s| s.bg(rgb(STROKE))),
                 )
             })
@@ -348,6 +370,7 @@ impl Phone {
             .px(px(10.))
             .h(px(TOOLBAR_HEIGHT))
             .flex_shrink_0()
+            .on_scroll(cx.listener(|s, e: &ScrollEvent, w, cx| s.recent_swipe(e, w, cx)))
             .when(preview, |s| {
                 s.child(self.button(
                     "restart",

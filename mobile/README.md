@@ -14,7 +14,7 @@ Use the same release on the phone, server and machine. The phone, desktop and br
 4. The active terminal reflows to the available space at a default of 10.125 pt when you open it, rotate or show the keyboard. **Terminal preferences** previews each text size and the column count at the current width. While typing, the viewport follows the cursor vertically unless you scroll back. Pinch or tap **−** and **+** to zoom locally, then swipe to pan or read history. Tap the dimensions to fit the full grid again. The down arrow returns to live output without changing zoom.
 5. Tap a live terminal to type directly with the system keyboard. Tap the keyboard icon in the toolbar for a full terminal keyboard. Backspace edits the remote prompt, even for text entered from another device. Return goes straight to the terminal. Use the clipboard button above the system keyboard to paste. If the program has not enabled bracketed paste, multiline clipboard text opens in Compose for review.
 6. Tap **Compose** (pencil) for a local draft. Use the native selection handles and edit menu. A paste shortcut also appears when there is room. Return adds a line. Dismiss the keyboard to save the draft or tap the send arrow to submit. Check the screen before resending any unconfirmed submission.
-7. Use the search icon to navigate matches. The copy icon opens selection mode. Tap a word, then a second word to extend the range. Copy the selection or the displayed grid. The terminal key strip and its hardware shortcuts send input immediately.
+7. Use the search icon for **Find** with case, whole-word and regular-expression options. Hold a word to select it and drag either handle to adjust the range. Hold a web link to copy or open it. The copy icon also supports two-tap selection and copying the displayed grid. Tap an inline image to zoom or save it. The terminal key strip and its hardware shortcuts send input immediately.
 
 If the connection drops, the phone keeps the last terminal screen visible and retries automatically. Tap **Retry now** to skip the wait. If retries stop, tap **Reconnect** to attach again or **Close** to return to Sessions. Reconnecting never starts a stopped tool.
 
@@ -22,22 +22,22 @@ In **Compose**, tap the microphone to dictate. The strip above the draft shows t
 
 **Terminal preferences → Dictation language** uses the device language by default. You can select English (US) or Mandarin (普通话). Dictation uses the device’s speech service and requires a supported offline language. Android requires Android 12 or later and an on-device recognizer. Outpost has no cloud fallback. It sends no microphone audio or partial transcripts to your server or Gateway.
 
-Drafts survive rotation, backgrounding, reconnects and switching sessions while the app process lives. The server receives a flag while a draft is active so it can queue agent messages. Clearing the draft while offline clears that flag on reconnect. Signing out discards drafts for that account. Ending the app process discards all drafts. App controls use the neutral Desktop palette. Terminal programs retain their original ANSI colors.
+Terminal drafts survive rotation, backgrounding, reconnects and switching sessions. **Stay signed in** also saves drafts and recent session identifiers in the same protected account store. Temporary logins keep both in memory. The server receives a flag while a draft is active so it can queue agent messages. Clearing the draft while offline clears that flag on reconnect. Signing out discards drafts for that account. Restoring a draft never sends it. App controls use the neutral Desktop palette. Terminal programs retain their original ANSI colors.
 
 ## Remote servers
 
-With a Gateway login, the account list shows all paired servers. Select a server to view its sessions and receive its live alerts. Refresh **Sessions** after pairing or removing a server. Signing out of that Gateway on this phone removes access to all of its servers.
+**Sessions** combines all signed-in servers, including available servers paired through a Gateway. Each server’s sessions appear as soon as it responds. Use the filter next to search to narrow the list to a server or machine. Opening a session selects its server for new sessions. Refresh **Sessions** after pairing or removing a server. Signing out of that Gateway on this phone removes access to all of its servers.
 
 Tap the account at the bottom of **Sessions** to add or switch accounts, check **Server status**, manage a remote machine’s **Providers and proxies**, or change device settings. **Terminal preferences** controls text size, scrollback, dictation language and clipboard image quality.
 
-Tap the terminal title to switch sessions. The phone shows one full-screen pane at a time. Switching detaches the viewer and leaves the remote process running. The **…** menu opens **Session actions**.
+Tap the terminal title to switch sessions or swipe horizontally on the bottom toolbar to revisit recent sessions. Switching preserves the reading position during this app run and leaves the remote process running. On wide screens, choose **… → Open in split view** and select another session. Each side has its own connection, keyboard controls and draft. Tap **×** on the second pane to close it. Narrowing the window also closes that viewer.
 
 | Task | On the phone |
 | --- | --- |
 | Change how the tool starts | Choose **Edit session** or **Fork session**. Search for a machine, provider or proxy by name. Swipe from the left edge to return to the form. Use the arrows above the keyboard to move between fields and **Done** to close it. **Launch settings** covers the conversation, delivery mode, provider, proxy, model, instructions, arguments, environment and MCP configuration. Editing also supports session JSON. |
 | Prepare prompts | Open **Session TODO** to edit the scratch pad and pending prompts. **Add to draft** inserts a prompt in the composer. Review it before sending. Tap **Undo** to restore a removed prompt. Save edits to share them with other viewers. |
 | Send an attachment | In **Session files**, choose **Upload file and paste path** or **Paste clipboard image**. The picker stages a private copy. The app uses Desktop’s compression settings for clipboard images. |
-| Receive a file | Tap a shared file to preview it. Use the download button to save it to your device. Pinch or double-tap an image to zoom, then drag to pan. Text previews are bounded and show Markdown and HTML as source. Save PDFs and other unsupported formats to open them in a device app. |
+| Receive a file | Tap a shared file to preview it. Use the download button to save it to your device. Pinch or double-tap an image to zoom, then drag to pan. Swipe between previews. Small Markdown files are formatted. Larger files and HTML use bounded text previews. Save PDFs and other unsupported formats to open them in a device app. |
 | Remove shared files | Touch and hold a file to select it, then tap other files to include them. Tap the trash icon and confirm removal for all viewers. Cancelling keeps your selection. |
 | Recover a connection | **Reconnect** reattaches to the existing process. Clearing shared output, stopping the tool and restarting it require confirmation and affect other viewers. |
 
@@ -55,11 +55,11 @@ The apps are remote clients. Shells, coding tools and Outpost services run on th
 
 ## Agent activity
 
-Open **Sessions** to see who is working, waiting for an answer, approval or sign-in, finished or in error. **Needs you** filters the list to waits, errors and unread completions. The count and foreground alerts cover the selected account. Search narrows the selected list. Progress percentages appear when the agent reports them.
+Open **Sessions** to see who is working, waiting for an answer, approval or sign-in, finished or in error. **Needs you** filters the list to waits, errors and unread completions. The count follows your server and machine filters. Alerts cover all signed-in servers. Search narrows the selected list. Progress percentages appear when the agent reports them.
 
-While a terminal is open, another session needing input or reporting an error gets a six-second banner over the header. Tap its title to switch sessions with your draft preserved. Dismissing the banner leaves the request pending. Tap the bell in **Sessions** to mute foreground alerts or enable finished-turn alerts and the desktop chime. The latter two start off. Settings stay on this device.
+While a terminal is open, another session needing input or reporting an error gets a six-second banner over the header. Tap its title to switch sessions with your draft preserved. Dismissing the banner leaves the request pending. Tap the bell in **Sessions** to mute alerts or enable finished-turn alerts and sound. The latter two start off. Settings stay on this device.
 
-The app stops monitoring the account when backgrounded. It refreshes the catalogue silently on return. These features use your Outpost server directly, including with a temporary login. The [optional push relay](../docs/MOBILE-NOTIFICATIONS.md) for background delivery is still a proposal.
+By default, monitoring pauses when you leave the app. Enable **Device notifications** to keep listening for activity while the app can run in the background. The system receives only a generic attention or completion message. Returning to the app clears the notification and refreshes the session list. Alerts stop when the OS suspends or closes the app. The [local notification module](src/notifications.rs) uses the existing activity feed and device APIs. Push delivery remains a [proposal](../docs/MOBILE-NOTIFICATIONS.md).
 
 ## One Rust workspace
 

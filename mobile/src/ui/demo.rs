@@ -29,6 +29,10 @@ pub(super) fn catalogue(w: &mut Window, cx: &mut Context<Phone>) -> Phone {
     );
     phone.logins.select(phone.account.clone().unwrap(), true);
     phone.catalogue = crate::sample::sessions();
+    phone.servers.machines.push((
+        phone.account.clone().unwrap(),
+        phone.catalogue.targets.clone(),
+    ));
     phone.alerts.activity.statuses = std::mem::take(&mut phone.catalogue.activity);
     phone
 }

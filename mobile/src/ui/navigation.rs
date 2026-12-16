@@ -9,16 +9,20 @@ impl Phone {
         match self.page {
             Page::Welcome if self.account.is_some() => self.cancel_add_account(w, cx),
             Page::Welcome | Page::Sessions => self.dismiss_keyboard(w, cx),
+            Page::Image => self.close_photo(cx),
             Page::Health => self.close_health(w, cx),
             Page::Profiles => self.close_profiles(w, cx),
-            Page::Alerts { .. } | Page::Accounts | Page::Preferences => {
+            Page::Scope | Page::Alerts { .. } | Page::Accounts | Page::Preferences => {
                 self.dismiss_keyboard(w, cx);
                 self.page = self.panel_parent();
                 cx.notify();
             }
-            Page::Menu | Page::Switch | Page::Files | Page::Todo | Page::Confirm(_) => {
-                self.close_panel(w, cx)
-            }
+            Page::Menu
+            | Page::Split
+            | Page::Switch
+            | Page::Files
+            | Page::Todo
+            | Page::Confirm(_) => self.close_panel(w, cx),
             Page::New => self.cancel_creation(w, cx),
             Page::Terminal | Page::Preview => self.back(w, cx),
         }
@@ -27,9 +31,12 @@ impl Phone {
     // The back button and the page visible under the drag must agree.
     pub(super) fn panel_parent(&self) -> Page {
         match self.page {
-            Page::Menu | Page::Switch | Page::Confirm(Confirm::Restart) => Page::Terminal,
+            Page::Menu | Page::Split | Page::Switch | Page::Confirm(Confirm::Restart) => {
+                Page::Terminal
+            }
             Page::Confirm(Confirm::DiscardNotes) => Page::Todo,
-            Page::Accounts
+            Page::Scope
+            | Page::Accounts
             | Page::Alerts {
                 from_accounts: false,
             } => Page::Sessions,
@@ -51,13 +58,14 @@ impl Phone {
     ) -> AnyElement {
         // Separate stacks keep an outgoing page's spring from moving its parent.
         let (id, enabled) = match self.page {
+            Page::Scope => ("scope", true),
             Page::Accounts => ("accounts", true),
             Page::Alerts { .. } => ("alerts", true),
             Page::Preferences => ("preferences", true),
             Page::Health => ("health", true),
             Page::Profiles => ("profiles", !self.editing_profile()),
             Page::Menu => ("menu", true),
-            Page::Switch => ("switch", true),
+            Page::Switch | Page::Split => ("switch", true),
             Page::Files => {
                 let id = if self.files.has_preview() {
                     "file-preview"

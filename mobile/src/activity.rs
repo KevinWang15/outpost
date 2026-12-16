@@ -1,4 +1,4 @@
-//! Foreground notification policy and reconciliation, with no GPUI dependencies.
+//! Notification policy and reconciliation, with no GPUI dependencies.
 use outpost_client::activity::Status;
 use outpost_protocol::activity::ActivityState;
 use std::collections::{HashMap, VecDeque};
@@ -64,16 +64,27 @@ impl Activity {
         self.revision
     }
 
-    pub fn snapshot(&mut self, revision: u64, mut rows: HashMap<String, Status>) {
-        self.updated.retain(|key, (version, _)| {
-            if *version > revision
-                && let Some(status) = self.statuses.get(key)
+    pub fn snapshot(
+        &mut self,
+        revision: u64,
+        mut rows: HashMap<String, Status>,
+        belongs: impl Fn(&str) -> bool,
+    ) {
+        self.statuses.retain(|key, _| {
+            if self
+                .updated
+                .get(key)
+                .is_some_and(|(version, _)| *version > revision)
             {
-                rows.insert(key.clone(), *status);
+                rows.remove(key);
+                true
+            } else {
+                !belongs(key)
             }
-            rows.contains_key(key)
         });
-        self.statuses = rows;
+        self.statuses.extend(rows);
+        self.updated
+            .retain(|key, _| self.statuses.contains_key(key));
         self.queue.retain(|item| {
             self.statuses.get(&item.key).is_some_and(|s| {
                 s.state == item.status.state && s.blocked_kind == item.status.blocked_kind
@@ -147,7 +158,7 @@ mod tests {
         let rev = a.revision();
         assert!(a.transition(item("a", Waiting), 3, Presentation::Banner));
         assert!(a.transition(item("b", Error), 4, Presentation::Banner));
-        a.snapshot(rev, HashMap::new());
+        a.snapshot(rev, HashMap::new(), |_| true);
         assert!(a.needs("a"));
         assert!(!a.transition(item("a", Idle), 2, Presentation::Banner));
         assert_eq!(a.current().unwrap().key, "a");
@@ -160,12 +171,32 @@ mod tests {
     }
 
     #[test]
+    fn partial_snapshot_only_replaces_its_server_and_respects_live_events() {
+        let mut a = Activity::default();
+        let first = |key: &str| key.starts_with("a/");
+        a.transition(item("a/old", Waiting), 1, Presentation::Banner);
+        a.transition(item("b/keep", Error), 2, Presentation::Banner);
+        let rev = a.revision();
+        a.transition(item("a/live", Waiting), 3, Presentation::Banner);
+        let rows = HashMap::from([
+            ("a/live".into(), item("", Idle).status),
+            ("a/new".into(), item("", Waiting).status),
+        ]);
+        a.snapshot(rev, rows, first);
+        assert!(!a.needs("a/old"));
+        assert!(a.needs("b/keep"));
+        assert!(a.needs("a/new"));
+        assert!(a.needs("a/live"));
+        assert_eq!(a.current().unwrap().key, "b/keep");
+    }
+
+    #[test]
     fn list_updates_do_not_queue_banners_to_replay_when_entering_a_terminal() {
         let mut a = Activity::default();
         assert!(a.transition(item("a", Waiting), 1, Presentation::List));
         assert!(a.current().is_none());
         assert!(a.needs("a"));
-        a.snapshot(a.revision(), HashMap::new());
+        a.snapshot(a.revision(), HashMap::new(), |_| true);
         assert!(!a.needs("a"));
     }
 

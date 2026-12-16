@@ -180,6 +180,9 @@ impl Account {
         self.server() == other.server()
             && self.workspace.credential.account.id == other.workspace.credential.account.id
     }
+    pub(crate) fn available(&self) -> bool {
+        self.workspace.unavailable().is_none() && self.valid()
+    }
     pub fn same_workspace(&self, other: &Self) -> bool {
         self.same_account(other) && self.workspace.key == other.workspace.key
     }

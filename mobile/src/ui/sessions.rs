@@ -98,7 +98,7 @@ pub(super) fn agent_tile(session: &SessionChoice, attention: bool) -> Div {
 
 impl Phone {
     fn refreshing(&self) -> bool {
-        self.alerts.refresh_turn.is_some() || self.alerts.loading.is_some()
+        self.servers.refresh_turn.is_some() || self.servers.loading.is_some()
     }
 
     fn refresh_tapped(&mut self, cx: &mut Context<Self>) {
@@ -106,10 +106,10 @@ impl Phone {
             return;
         }
         // Give even a local refresh one visible turn. Results appear immediately.
-        self.alerts.refresh_turn = Some(cx.spawn(async move |this, cx| {
+        self.servers.refresh_turn = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(REFRESH_TURN).await;
             let _ = this.update(cx, |s, cx| {
-                s.alerts.refresh_turn = None;
+                s.servers.refresh_turn = None;
                 cx.notify();
             });
         }));
@@ -143,7 +143,7 @@ impl Phone {
                 } else {
                     LucideIcon::Bell
                 },
-                "In-app alerts",
+                "Notifications",
                 |s, w, cx| {
                     s.dismiss_keyboard(w, cx);
                     s.page = Page::Alerts {
@@ -187,7 +187,12 @@ impl Phone {
 
     fn session_filters(&self, cx: &mut Context<Self>) -> Div {
         let activity = &self.alerts.activity;
-        let sessions = &self.catalogue.sessions;
+        let sessions: Vec<_> = self
+            .catalogue
+            .sessions
+            .iter()
+            .filter(|v| self.in_scope(v))
+            .collect();
         let count = sessions.iter().filter(|v| activity.needs(&v.id)).count();
         div()
             .flex()
@@ -267,6 +272,28 @@ impl Phone {
                     .flex_shrink_0()
                     .when(collapse_header, |d| d.my(px(8.)))
                     .child(div().min_w_0().flex_1().child(self.filter.view(cx)))
+                    .when(
+                        !typing
+                            && (self.servers.scope.is_some()
+                                || self.servers.machines.len() > 1
+                                || self.catalogue.targets.len() > 1),
+                        |d| {
+                            d.child(
+                                self.button(
+                                    "scope",
+                                    LucideIcon::ListFilter,
+                                    "Filter by server or machine",
+                                    |s, w, cx| {
+                                        s.dismiss_keyboard(w, cx);
+                                        s.page = Page::Scope;
+                                        cx.notify()
+                                    },
+                                    cx,
+                                )
+                                .when(self.servers.scope.is_some(), |d| d.bg(rgb(STROKE))),
+                            )
+                        },
+                    )
                     .when(typing, |d| {
                         d.child(self.button(
                             "dismiss-search",
@@ -417,7 +444,7 @@ impl Phone {
 
     fn empty_sessions(&self, searching: bool, compact: bool, cx: &mut Context<Self>) -> Div {
         let needs = self.alerts.activity.needs_only;
-        let loading = self.alerts.loading.is_some();
+        let loading = self.servers.loading.is_some();
         let (icon, title) = if loading {
             (LucideIcon::LoaderCircle, "Loading sessions…")
         } else if searching {
@@ -499,7 +526,7 @@ impl Phone {
         cx: &mut Context<Self>,
     ) -> (bool, AnyElement) {
         let activity = &self.alerts.activity;
-        let rows: Vec<_> = self
+        let mut rows: Vec<_> = self
             .catalogue
             .sessions
             .iter()
@@ -508,8 +535,13 @@ impl Phone {
                 (!switching && (!activity.needs_only || activity.needs(&v.id)))
                     || (switching && self.selected.as_ref().is_none_or(|s| s.id != v.id))
             })
+            .filter(|(_, v)| switching || self.in_scope(v))
             .filter(|(_, v)| {
                 query.is_empty()
+                    || v.session.server.to_lowercase().contains(query)
+                    || self
+                        .owner(v)
+                        .is_some_and(|a| a.name().to_lowercase().contains(query))
                     || [
                         &v.title,
                         &v.detail,
@@ -521,6 +553,15 @@ impl Phone {
             })
             .map(|(index, _)| index)
             .collect();
+        if switching || (query.is_empty() && !activity.needs_only) {
+            rows.sort_by_key(|i| {
+                self.recent
+                    .keys
+                    .iter()
+                    .position(|k| k == &self.catalogue.sessions[*i].id)
+                    .unwrap_or(usize::MAX)
+            });
+        }
         let empty = rows.is_empty();
         let list = uniform_list(
             "sessions-list",
@@ -543,6 +584,9 @@ impl Phone {
         (empty, list)
     }
     pub(super) fn switch_session(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.parent.is_some() {
+            return;
+        }
         if self.job.is_some() || self.selected.is_none() {
             return;
         }
@@ -555,22 +599,39 @@ impl Phone {
     pub(super) fn switch_view(&self, cx: &mut Context<Self>) -> Div {
         let query = self.filter.read(cx).value().trim().to_lowercase();
         let (empty, list) = self.session_list(&query, true, cx);
-        self.panel("Switch session", cx)
-            .child(div().p(px(16.)).child(self.filter.view(cx)))
-            .when(!empty, |d| d.child(list))
-            .when(empty, |d| {
-                d.child(div().px(px(20.)).child(super::controls::hint(
-                    if self.alerts.loading.is_some() {
-                        "Loading…"
-                    } else {
-                        "No other matching sessions."
-                    },
-                )))
-            })
+        self.panel(
+            if self.page == Page::Split {
+                "Open alongside"
+            } else {
+                "Switch session"
+            },
+            cx,
+        )
+        .child(div().p(px(16.)).child(self.filter.view(cx)))
+        .when(!empty, |d| d.child(list))
+        .when(empty, |d| {
+            d.child(div().px(px(20.)).child(super::controls::hint(
+                if self.servers.loading.is_some() {
+                    "Loading…"
+                } else {
+                    "No other matching sessions."
+                },
+            )))
+        })
     }
 
     fn row(&self, v: SessionChoice, cx: &mut Context<Self>) -> AnyElement {
-        let machine = v.machine.as_deref().unwrap_or_default();
+        let mut machine = v.machine.clone().unwrap_or_default();
+        if self.servers.machines.len() > 1
+            && let Some(a) = self.owner(&v)
+        {
+            let name = if a.is_gateway() {
+                a.name()
+            } else {
+                a.server().split_once("://").map_or(a.server(), |(_, h)| h)
+            };
+            machine = format!("{name} · {machine}");
+        }
         let title = session_title(&v).to_owned();
         let tool = outpost_protocol::harness::HarnessId::from_str_id(&v.tool)
             .map(|id| id.label())
@@ -692,6 +753,9 @@ impl Phone {
                     .child(description),
             )
             .on_click(cx.listener(move |s, _, w, cx| s.open(v.clone(), w, cx)));
+        if self.page == Page::Split {
+            return row.into_any_element();
+        }
         swipe_actions(id)
             .group(&self.session_actions)
             .trailing(MobileAction::new(

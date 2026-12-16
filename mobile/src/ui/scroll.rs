@@ -100,6 +100,9 @@ impl Phone {
             {
                 live.load_history(&mut self.screen, self.tool == Tool::Find);
             }
+            if delta.y != px(0.) {
+                self.show_thumb(cx);
+            }
             cx.notify();
         } else if let Some(live) = &self.live
             && let Some(report) = self.wheel.report(e, grid, viewer)

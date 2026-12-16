@@ -7,6 +7,8 @@ pub mod activity;
 pub mod inspection;
 #[cfg(feature = "client")]
 pub mod live;
+#[cfg(feature = "client")]
+pub mod notifications;
 pub mod replay;
 #[cfg(any(feature = "ui-tests", all(feature = "client", target_family = "wasm")))]
 mod sample;

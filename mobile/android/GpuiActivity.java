@@ -35,12 +35,19 @@ public final class GpuiActivity extends GpuiInputActivity {
     public void impactFeedback() { feedback(HapticFeedbackConstants.VIRTUAL_KEY); }
     public void holdFeedback() { feedback(HapticFeedbackConstants.LONG_PRESS); }
 
+    public void requestNotifications() { runOnUiThread(() -> Notifications.request(this)); }
+    public void clearNotifications() { runOnUiThread(() -> Notifications.clear(this)); }
+    public void showNotification(boolean finished, boolean sound) {
+        runOnUiThread(() -> Notifications.show(this, finished, sound));
+    }
+
     public void dictate(long id, String command, String language) {
         runOnUiThread(() -> dictation.command(id, command, language));
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         if (code == Dictation.REQUEST) dictation.permissionResult();
+        else if (code == Notifications.REQUEST) Notifications.permissionResult(this);
         else super.onRequestPermissionsResult(code, permissions, results);
     }
 

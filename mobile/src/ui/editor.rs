@@ -253,17 +253,22 @@ impl Phone {
             return false;
         };
         let lines = draft.lines.clamp(1, 3);
-        if self.editor.marked != draft.marked || self.editor.lines != lines {
+        let was_marked = self.editor.marked;
+        if was_marked != draft.marked || self.editor.lines != lines {
             self.editor.marked = draft.marked;
             self.editor.lines = lines;
             cx.notify();
         }
-        if self.draft.read(cx).value() != draft.text {
+        let changed = self.draft.read(cx).value() != draft.text;
+        if changed {
             current.value = draft.text;
             self.draft
                 .update(cx, |edit, cx| edit.set_value_silent(&current.value, cx));
             self.sync_draft(cx);
             cx.notify();
+        }
+        if !draft.marked && (changed || was_marked) {
+            self.queue_recent(cx);
         }
         !self.editor.marked
     }

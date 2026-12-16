@@ -231,7 +231,7 @@ impl Phone {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(title.into()),
                     )
-                    .when(matches!(self.page, Page::Switch), |d| {
+                    .when(matches!(self.page, Page::Switch | Page::Split), |d| {
                         d.child(self.button(
                             "dismiss-input",
                             LucideIcon::KeyboardOff,

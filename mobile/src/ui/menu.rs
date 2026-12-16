@@ -56,7 +56,7 @@ impl Phone {
         cx.notify();
     }
 
-    pub(super) fn session_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn session_menu(&self, width: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
         let selected = self.selected.as_ref().expect("session menu");
         let attached = self.live.as_ref().is_some_and(Live::can_send);
         let body = div()
@@ -106,6 +106,19 @@ impl Phone {
                         .child(chevron())
                         .on_click(cx.listener(|s, _, w, cx| s.switch_session(w, cx))),
                     )
+                    .when(
+                        width >= px(split::MIN_WIDTH) && self.second.is_none(),
+                        |d| {
+                            d.child(
+                                row("open-split", LucideIcon::Columns2, "Open in split view")
+                                    .child(chevron())
+                                    .on_click(cx.listener(|s, _, w, cx| {
+                                        s.switch_session(w, cx);
+                                        s.page = Page::Split;
+                                    })),
+                            )
+                        },
+                    )
                     .child(
                         row("notes", LucideIcon::ListTodo, "Session TODO")
                             .when(selected.pending_prompts > 0, |s| {
@@ -116,9 +129,17 @@ impl Phone {
                     )
                     .when(attached, |d| {
                         d.child(
-                            row("files", LucideIcon::FolderOpen, "Session files")
-                                .child(chevron())
-                                .on_click(cx.listener(|s, _, _, cx| s.open_files(cx))),
+                            row(
+                                "files",
+                                LucideIcon::FolderOpen,
+                                if self.files.changed {
+                                    "Session files · Updated"
+                                } else {
+                                    "Session files"
+                                },
+                            )
+                            .child(chevron())
+                            .on_click(cx.listener(|s, _, _, cx| s.open_files(cx))),
                         )
                     })
                     .child(

@@ -41,6 +41,12 @@ impl Phone {
                 .submit_on_enter(false)
                 .placeholder(Self::placeholder(live))
         });
+        cx.subscribe(&editor, |s, _, event: &TextBoxEvent, cx| {
+            if matches!(event, TextBoxEvent::Change(_)) {
+                s.queue_recent(cx);
+            }
+        })
+        .detach();
         cx.observe(&editor, |s, _, cx| {
             s.sync_draft(cx);
             cx.notify()
@@ -80,6 +86,7 @@ impl Phone {
             self.screen.viewer.bracketed_paste(),
         );
         if live.submitting {
+            self.queue_recent(cx);
             self.set_tool(Tool::None, w, cx);
         }
         cx.notify();

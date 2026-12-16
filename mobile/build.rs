@@ -3,7 +3,10 @@ fn main() {
         println!("cargo:rerun-if-changed=ios/Documents.m");
         println!("cargo:rerun-if-changed=ios/Editor.m");
         println!("cargo:rerun-if-changed=ios/Dictation.m");
+        println!("cargo:rerun-if-changed=ios/Notifications.m");
+        println!("cargo:rustc-link-lib=framework=UserNotifications");
         cc::Build::new()
+            .file("ios/Notifications.m")
             .file("ios/Documents.m")
             .file("ios/Editor.m")
             .file("ios/Dictation.m")

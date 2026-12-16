@@ -7,7 +7,7 @@ publish = false
 
 # The default library can be built and tested without a window system or an SDK.
 [features]
-client = ["dep:outpost-client", "dep:tokio", "dep:async-channel", "dep:serde_json", "dep:reqwest", "dep:futures-util"]
+client = ["dep:bytes", "dep:outpost-client", "dep:tokio", "dep:async-channel", "dep:serde_json", "dep:reqwest", "dep:futures-util"]
 ui = ["client", "dep:tempfile", "dep:outpost-native-ui", "dep:gpui", "outpost-terminal-view/paint"]
 ios = ["ui", "dep:objc2-foundation", "dep:objc2", "dep:objc2-ui-kit", "dep:gpui_platform", "dep:gpui_ios"]
 ui-tests = ["ui", "gpui_platform/test-support"]
@@ -17,6 +17,7 @@ web-preview = ["ui", "gpui/bundled-fonts", "dep:gpui_web", "dep:log", "dep:wasm-
 cc = "1"
 
 [dependencies]
+bytes = { workspace = true, optional = true }
 alacritty_terminal.workspace = true
 outpost-native-ui = { workspace = true, optional = true }
 outpost-client = { workspace = true, optional = true }
@@ -52,7 +53,6 @@ tempfile = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-bytes.workspace = true
 gpui_web = { workspace = true, optional = true }
 log = { version = "0.4", optional = true }
 wasm-bindgen = { version = "0.2", optional = true }

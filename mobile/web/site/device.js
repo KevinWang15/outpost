@@ -35,7 +35,24 @@ export function install(callback) {
     )
       callback(event.data)
   })
+  let activity
   window.outpostPhone = {
+    async permission() {
+      return 'Notification' in window && (await Notification.requestPermission()) === 'granted'
+    },
+    notify(finished, sound) {
+      if (window.Notification?.permission !== 'granted') return
+      activity = new Notification('Outpost', {
+        body: finished ? 'An agent finished a turn' : 'An agent needs you',
+        tag: 'outpost-activity',
+        silent: !sound,
+      })
+      activity.onclick = () => window.focus()
+    },
+    clearNotifications() {
+      activity?.close()
+      activity = undefined
+    },
     server: () => server,
     open(value) {
       const url = new URL(value)

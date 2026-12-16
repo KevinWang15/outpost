@@ -334,7 +334,7 @@ impl Live {
     /// Draft presence belongs to the pane. It retains the latest value across
     /// socket changes, including a draft cleared while reconnecting.
     pub fn draft(&mut self, active: bool) {
-        if self.pane.is_some() && self.drafting != active {
+        if self.has_pane() && self.drafting != active {
             self.drafting = active;
             self.command(json!({"op":"draft","active":active}));
         }
@@ -373,7 +373,7 @@ impl Live {
     }
 
     pub fn can_send(&self) -> bool {
-        self.pane.is_some() && self.status == Status::Online && !self.submitting
+        self.has_pane() && self.status == Status::Online && !self.submitting
     }
 
     pub fn key(&self, bytes: Vec<u8>) {

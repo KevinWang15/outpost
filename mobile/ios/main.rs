@@ -6,6 +6,8 @@ mod dictation;
 mod documents;
 #[cfg(target_os = "ios")]
 mod editor;
+#[cfg(target_os = "ios")]
+mod notifications;
 
 #[cfg(any(target_os = "ios", target_os = "macos"))]
 fn main() {
@@ -26,6 +28,8 @@ fn main() {
     let compose = std::env::args().any(|arg| arg == "--compose");
     let app = gpui_platform::application().with_assets(icons::LucideAssetSource::new());
     let (links, callbacks) = async_channel::bounded(8);
+    #[cfg(target_os = "ios")]
+    let _ = notifications::EVENTS.set(links.clone());
     app.on_open_urls(move |urls| {
         for url in urls {
             if url.starts_with("outpost://login/") && url.len() < 128 {
@@ -64,6 +68,10 @@ fn main() {
                     Phone::start(
                         callbacks,
                         PlatformHooks {
+                            #[cfg(target_os = "ios")]
+                            notifications: Some(notifications::deliver),
+                            #[cfg(target_os = "macos")]
+                            notifications: None,
                             #[cfg(target_os = "ios")]
                             login_store: Some(keychain),
                             #[cfg(target_os = "macos")]

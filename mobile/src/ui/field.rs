@@ -118,7 +118,10 @@ impl RenderOnce for Control {
         // A navigation gesture also paints part of the previous page.
         // Never let its field take the keyboard or cover the active page.
         let mount = match kind {
-            EditorKind::Search => matches!(phone.page, Page::Sessions | Page::Switch | Page::New),
+            EditorKind::Search => matches!(
+                phone.page,
+                Page::Sessions | Page::Switch | Page::Split | Page::New
+            ),
             EditorKind::Find => {
                 matches!(phone.page, Page::Terminal | Page::Preview) && phone.tool == Tool::Find
             }

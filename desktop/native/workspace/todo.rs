@@ -9,18 +9,18 @@ use std::time::Duration;
 const AUTOSAVE_DEBOUNCE: Duration = Duration::from_millis(500);
 const AUTOSAVE_MAX_WAIT: Duration = Duration::from_millis(3_000);
 const PENDING_BADGE_TOOLTIP_DELAY: Duration = Duration::from_millis(450);
+const TODO_SHORTCUT: &str = if cfg!(target_os = "macos") {
+    "⌘⇧L"
+} else {
+    "Ctrl+Shift+L"
+};
 
 pub(super) fn pending_prompts_tooltip(count: u32, with_shortcut: bool, clickable: bool) -> String {
     let noun = if count == 1 { "prompt" } else { "prompts" };
-    let shortcut = if cfg!(target_os = "macos") {
-        "⌘⇧L"
-    } else {
-        "Ctrl+Shift+L"
-    };
     if with_shortcut && clickable {
-        format!("{count} pending {noun} in Session TODO · Click or press {shortcut}")
+        format!("{count} pending {noun} in Session TODO · Click or press {TODO_SHORTCUT}")
     } else if with_shortcut {
-        format!("{count} pending {noun} in Session TODO ({shortcut})")
+        format!("{count} pending {noun} in Session TODO ({TODO_SHORTCUT})")
     } else {
         format!("{count} pending {noun} in Session TODO")
     }
@@ -216,6 +216,19 @@ impl SessionTodoState {
 }
 
 impl Workspace {
+    pub(super) fn session_todo_menu_entry(&self, id: Id, cx: &Context<Self>) -> MenuEntry {
+        let entry = MenuEntry::item_with_icon(
+            "Session TODO…",
+            LucideIcon::ListTodo,
+            cx.listener(move |s, _, w, cx| s.open_session_todo(id, w, cx)),
+        );
+        if self.tabs.get(self.current).map(|tab| tab.active) == Some(id) {
+            entry.with_shortcut(TODO_SHORTCUT)
+        } else {
+            entry
+        }
+    }
+
     pub(super) fn open_session_todo(
         &mut self,
         id: Id,
@@ -1866,7 +1879,6 @@ mod ui_test {
         })?;
 
         // 5. Syncing catalogue update with pendingPrompts = 0 removes the badge cleanly.
-        let _ = tab1_center;
         test.update_window(window.into(), |root, w, cx| {
             root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
                 s.todo.badge_bounds.lock().unwrap().clear();
@@ -1897,6 +1909,39 @@ mod ui_test {
                 !bounds.contains_key(&format!("tab:{tab1_id}")),
                 "clearing pending prompts to 0 must remove tab badge"
             );
+        })?;
+
+        // A background split tab targets its last active pane, even with no pending prompts.
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.select(pane2, w, cx);
+                s.select(s.tabs[1].active, w, cx);
+            });
+            w.draw(cx).clear(cx);
+            w.dispatch_event(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    position: tab1_center,
+                    button: MouseButton::Right,
+                    ..Default::default()
+                }),
+                cx,
+            );
+        })?;
+        save(&mut test, "desktop-tab-context-menu-todo.png")?;
+        test.update_window(window.into(), |root, w, cx| {
+            let ws = root.downcast::<Workspace>().unwrap();
+            assert_eq!(ws.read(cx).current, 1);
+            // Skip Rename tab and choose Session TODO.
+            for key in ["down", "down", "enter"] {
+                let keystroke = Keystroke::parse(key).unwrap();
+                w.dispatch_keystroke(keystroke.clone(), cx);
+                w.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
+            }
+            let s = ws.read(cx);
+            assert!(s.overlay.is_none());
+            assert!(s.todo.open);
+            assert_eq!(s.current, 0);
+            assert_eq!(s.todo.pane, Some(pane2));
         })?;
         Ok(())
     }

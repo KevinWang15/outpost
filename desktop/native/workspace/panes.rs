@@ -547,10 +547,7 @@ impl Workspace {
             .with_shortcut(if mac { "⌘R" } else { "Ctrl+Shift+R" }),
         ]);
         if self.is_managed(id, cx) {
-            entries.push(
-                item("Session TODO…", LucideIcon::ListTodo, Self::open_session_todo)
-                    .with_shortcut(if mac { "⌘⇧L" } else { "Ctrl+Shift+L" }),
-            );
+            entries.push(self.session_todo_menu_entry(id, cx));
             entries.push(item(
                 "Edit session…",
                 LucideIcon::Settings2,
@@ -796,16 +793,17 @@ impl Workspace {
                     cx.listener(move |s, _, w, cx| s.open_tab_rename(tab_id, w, cx)),
                 ))
                 .when(self.is_managed(pane_id, cx), |menu| {
-                    menu.entry(MenuEntry::item_with_icon(
-                        "Edit session…",
-                        LucideIcon::Settings2,
-                        cx.listener(move |s, _, w, cx| s.open_edit_session(pane_id, w, cx)),
-                    ))
-                    .entry(MenuEntry::item_with_icon(
-                        "Fork Outpost session…",
-                        LucideIcon::GitFork,
-                        cx.listener(move |s, _, w, cx| s.open_fork_session(pane_id, w, cx)),
-                    ))
+                    menu.entry(self.session_todo_menu_entry(pane_id, cx))
+                        .entry(MenuEntry::item_with_icon(
+                            "Edit session…",
+                            LucideIcon::Settings2,
+                            cx.listener(move |s, _, w, cx| s.open_edit_session(pane_id, w, cx)),
+                        ))
+                        .entry(MenuEntry::item_with_icon(
+                            "Fork Outpost session…",
+                            LucideIcon::GitFork,
+                            cx.listener(move |s, _, w, cx| s.open_fork_session(pane_id, w, cx)),
+                        ))
                 })
                 .entry({
                     let entry = MenuEntry::item_with_icon(
@@ -1021,14 +1019,7 @@ impl Workspace {
                     .with_shortcut(if mac { "⌘↵" } else { "Ctrl+Shift+Enter" }),
                 );
             if managed {
-                menu = menu.entry(
-                    MenuEntry::item_with_icon(
-                        "Session TODO…",
-                        LucideIcon::ListTodo,
-                        cx.listener(move |s, _, w, cx| s.open_session_todo(id, w, cx)),
-                    )
-                    .with_shortcut(if mac { "⌘⇧L" } else { "Ctrl+Shift+L" }),
-                );
+                menu = menu.entry(self.session_todo_menu_entry(id, cx));
             }
             menu = menu
                 .entry(

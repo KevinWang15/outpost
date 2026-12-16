@@ -282,6 +282,7 @@ impl FromRequestParts<Arc<Service>> for Owner {
         let path = parts.uri.path();
         if path.starts_with("/api/desktop/")
             || (path == TERMINAL && parts.headers.contains_key("authorization"))
+            || crate::routes::app_operation(parts)
         {
             return s
                 .web

@@ -556,8 +556,10 @@ async fn two_real_workspaces_search_and_audit_are_isolated() {
     let dep = hosted(&data, &base).await;
     let Lab { server, tcp, tls, .. } = lab(dir).await;
     let mut cookies = Vec::new();
+    let mut owners = Vec::new();
     for i in 0..2 {
-        let (_, cookie) = login(&dep.db, &format!("user{i}")).await;
+        let (owner, cookie) = login(&dep.db, &format!("user{i}")).await;
+        owners.push(owner);
         cookies.push(cookie);
     }
     let (_, db) = tempfile::NamedTempFile::new_in(dir).unwrap().keep().unwrap();
@@ -825,6 +827,90 @@ async fn two_real_workspaces_search_and_audit_are_isolated() {
         assert!(!json!(events).to_string().contains(excluded));
     }
     assert!(!data.join("history.sqlite").exists() && !data.join("history").exists());
+
+    // Exercise the same audited routes with an app login, without a browser cookie.
+    {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let access = crate::auth::DesktopAccess::new(dep.clone());
+        let verifier = random_token_b64url();
+        let auth = access
+            .start(
+                sha256_b64url(verifier.as_bytes()),
+                random_token_b64url(),
+                None,
+            )
+            .unwrap();
+        let link = access.approve(&auth.request_id, &owners[0], true).unwrap();
+        let app = access
+            .exchange(link.rsplit('/').next().unwrap(), &verifier)
+            .await
+            .unwrap();
+        let request = |i: usize, path: &str| {
+            http.post(format!("{base}/api/history/{path}"))
+                .header(SERVER_HEADER, &clients[i].id)
+                .header(REVISION_HEADER, &revisions[i])
+                .header("x-outpost-request", "1")
+                .header("x-outpost-version", WORKSPACE_VERSION)
+                .bearer_auth(&app.token)
+        };
+        let hits: Value = request(0, "search")
+            .json(&query)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(hits["results"][0]["title"], "Private alpha");
+        for path in ["context", "message"] {
+            request(0, path)
+                .json(&cursors[0])
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+        }
+        assert_eq!(
+            request(1, "search")
+                .json(&query)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+        let invalid = post(0, "history/search", query.clone())
+            .bearer_auth("invalid")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(invalid.status(), StatusCode::UNAUTHORIZED);
+
+        let mut req = format!(
+            "{}/api/chat?protocol={}",
+            base.replace("http://", "ws://"),
+            outpost_protocol::chat::CHAT_PROTOCOL_VERSION
+        )
+        .into_client_request()
+        .unwrap();
+        let headers = req.headers_mut();
+        headers.insert("origin", base.parse().unwrap());
+        headers.insert(
+            "authorization",
+            format!("Bearer {}", app.token).parse().unwrap(),
+        );
+        headers.insert(SERVER_HEADER, clients[0].id.parse().unwrap());
+        headers.insert(REVISION_HEADER, revisions[0].parse().unwrap());
+        headers.insert("x-outpost-version", WORKSPACE_VERSION.parse().unwrap());
+        let (mut chat, _) = tokio_tungstenite::connect_async(req).await.unwrap();
+        let frame = timeout(WAIT, chat.next()).await.unwrap().unwrap().unwrap();
+        let hello: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
+        assert_eq!(hello["type"], "hello");
+        chat.close(None).await.unwrap();
+    }
 
     // Sign valid Chat grants on the correct server. Neither direct access nor
     // another Gateway login can authorize this browser's file request.

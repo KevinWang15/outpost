@@ -57,6 +57,16 @@ pub(crate) fn workspace_router() -> Router<AppState> {
     workspace_routes().fold(Router::new(), |router, (path, method)| router.route(path, method))
 }
 
+/// Mobile shares these web operations using the existing app credential.
+/// Never fall back to a browser cookie for an invalid app token.
+pub(crate) fn app_operation(parts: &Parts) -> bool {
+    parts.headers.contains_key("authorization")
+        && matches!(
+            parts.uri.path(),
+            CHAT | "/api/history/search" | "/api/history/context" | "/api/history/message"
+        )
+}
+
 // Only the authenticated tunnel can insert a bound owner. A browser cannot
 // supply or override it with a header, cookie or token.
 impl FromRequestParts<AppState> for Owner {
@@ -65,6 +75,12 @@ impl FromRequestParts<AppState> for Owner {
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
         if let Some(owner) = parts.extensions.get::<Owner>() {
             return Ok(owner.clone());
+        }
+        if app_operation(parts) {
+            return state
+                .desktop
+                .authorize(&parts.headers)
+                .map_err(|e| e.into_response_for_mode(state.deployment.mode()));
         }
         state
             .deployment

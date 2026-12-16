@@ -48,6 +48,8 @@ impl Phone {
             return;
         }
         self.servers.scope = None;
+        self.chat = Default::default();
+        self.history = Default::default();
         self.catalogue.targets = self
             .servers
             .machines
@@ -60,6 +62,12 @@ impl Phone {
         self.account = Some(account);
     }
     pub(super) fn set_scope(&mut self, scope: Option<Scope>) {
+        fn machine(scope: &Option<Scope>) -> Option<&str> {
+            scope.as_ref()?.target.as_ref().map(|t| t.id.as_str())
+        }
+        if machine(&self.servers.scope) != machine(&scope) {
+            self.history.clear_results();
+        }
         self.servers.scope = scope;
     }
 

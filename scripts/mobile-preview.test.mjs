@@ -226,7 +226,8 @@ test(
     const upstream = await phone.locator('body').evaluate(() => globalThis.outpostPhone.server())
     expect(upstream).toBe('http://127.0.0.1:4179')
     const [target] = await (await page.request.get(upstream + '/api/targets')).json()
-    expect(target.environment.home).toContain('/outpost-browser-')
+    const software = await (await page.request.get(upstream + '/api/targets/' + target.id + '/software')).json()
+    expect(software.environment.home).toContain('/outpost-browser-')
     // GPUI paints the phone onto one canvas. Use the same viewport as the
     // device screenshots and wait for actual app responses between screens.
     const waitForButton = (x, y) =>
@@ -252,6 +253,32 @@ test(
     await tap(180, 570) // Open browser again without restarting sign-in
     await Promise.all([sessions(), web.getByRole('button', { name: 'Connect app' }).click()])
     await expect(phone.getByRole('dialog', { name: 'System browser' })).toHaveCount(0)
+    await waitForButton(340, 36)
+
+    // Exercise both mobile-only clients through the preview's real app login.
+    // This fixture has no history index. A successful empty search is expected.
+    await tap(316, 805)
+    const search = phone.locator('textarea[inputmode="text"]')
+    await tap(130, 123)
+    await expect(search).toBeVisible()
+    await page.keyboard.insertText('构建 finished')
+    const [results] = await Promise.all([
+      page.waitForResponse(res => res.url().endsWith('/api/history/search')),
+      tap(355, 123),
+    ])
+    expect(results.status()).toBe(200)
+    expect((await results.json()).results).toEqual([])
+    await tap(28, 29)
+    await waitForButton(340, 36)
+    const chat = []
+    page.on('websocket', socket => {
+      if (new URL(socket.url()).pathname === '/api/chat')
+        socket.on('framereceived', frame => chat.push(JSON.parse(frame.payload).type))
+    })
+    await tap(260, 805)
+    await expect.poll(() => chat).toContain('sessions')
+    expect(chat[0]).toBe('hello')
+    expect(connections).toHaveLength(0)
     await Promise.all([sessions(), page.reload()])
     await waitForButton(340, 36)
     await pullSessions(page, 130, origin)

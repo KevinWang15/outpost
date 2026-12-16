@@ -9,6 +9,8 @@ impl Phone {
         match self.page {
             Page::Welcome if self.account.is_some() => self.cancel_add_account(w, cx),
             Page::Welcome | Page::Sessions => self.dismiss_keyboard(w, cx),
+            Page::Chat => self.close_chat(w, cx),
+            Page::History => self.history_back(w, cx),
             Page::Image => self.close_photo(cx),
             Page::Health => self.close_health(w, cx),
             Page::Profiles => self.close_profiles(w, cx),

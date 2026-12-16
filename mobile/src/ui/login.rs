@@ -70,6 +70,8 @@ impl Phone {
         self.alerts.activity.preferences = preferences;
         self.catalogue = Catalogue::default();
         self.servers = self.logins.servers().collect();
+        self.chat = Default::default();
+        self.history = Default::default();
         self.filter.update(cx, |field, cx| field.clear(cx));
         self.account = self.logins.0.first().map(|(a, _)| a.clone());
         self.remember = self.logins.0.first().is_some_and(|(_, keep)| *keep);
@@ -188,7 +190,7 @@ impl Phone {
     pub(super) fn accounts_view(&self, cx: &mut Context<Self>) -> Div {
         let mut list = mobile::grouped_list()
             .title("Accounts")
-            .footer("Sessions and alerts include all signed-in servers. Select a server for new sessions.");
+            .footer("Sessions and alerts include all signed-in servers. Select a server for new sessions, Chat and History Search.");
         let servers = self.logins.0.iter().flat_map(|(account, remember)| {
             account
                 .workspaces()

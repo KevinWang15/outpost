@@ -253,6 +253,19 @@ impl Account {
         self.workspace.request(&self.client, &call).await
     }
 
+    pub fn chat(&self) -> Result<outpost_client::chat::Chat> {
+        #[cfg(target_family = "wasm")]
+        if self.is_sample() {
+            return Err(ServiceError::new("Connect to a server to use Chat."));
+        }
+        if !self.available() {
+            return Err(ServiceError::new(
+                "Server unavailable. Refresh your accounts.",
+            ));
+        }
+        outpost_client::chat::Chat::connect(&self.workspace)
+    }
+
     pub fn remote(&self, session: &SessionRef) -> Result<outpost_client::session::RemoteSession> {
         if !self.owns_session(session) {
             return Err(ServiceError::new(

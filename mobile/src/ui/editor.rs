@@ -219,6 +219,7 @@ impl Phone {
             cx.notify();
         }
         // Never commit a candidate to a filter, a profile or a session.
+        self.editor.marked = snapshot.marked;
         if snapshot.marked {
             return;
         }
@@ -228,10 +229,10 @@ impl Phone {
             cx.notify();
         }
         if snapshot.submitted {
-            if current.slot.kind == EditorKind::Address && self.page == Page::Welcome {
-                self.connect(w, cx);
-            } else {
-                self.dismiss_keyboard(w, cx);
+            match (current.slot.kind, self.page) {
+                (EditorKind::Address, Page::Welcome) => self.connect(w, cx),
+                (EditorKind::Search, Page::History) => self.submit_history(w, cx),
+                _ => self.dismiss_keyboard(w, cx),
             }
         }
     }

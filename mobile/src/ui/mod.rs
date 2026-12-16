@@ -2,6 +2,7 @@
 //! launches this view and forwards browser callbacks.
 mod alert_settings;
 mod alerts;
+mod chat;
 mod chrome;
 mod editor;
 pub use editor::{EditorKind, Layout, NativeEditor, Snapshot};
@@ -19,6 +20,7 @@ mod files;
 mod form;
 use form::Fields;
 mod health;
+mod history;
 mod home;
 mod input;
 mod keyboard;
@@ -105,6 +107,8 @@ enum Page {
     Welcome,
     Sessions,
     Scope,
+    History,
+    Chat,
     Alerts { from_accounts: bool },
     Accounts,
     Preferences,
@@ -188,6 +192,8 @@ pub struct Phone {
     files: files::Browser,
     preferences: preferences::TerminalPreferences,
     profiles: Option<profiles::Manager>,
+    chat: chat::Chats,
+    history: history::History,
     health: Option<outpost_client::health::ServerHealth>,
     waiting: Option<String>,
     link: Option<String>,
@@ -374,6 +380,8 @@ impl Phone {
             files: Default::default(),
             preferences: Default::default(),
             profiles: None,
+            chat: Default::default(),
+            history: Default::default(),
             health: None,
             waiting: None,
             link: None,
@@ -576,6 +584,8 @@ impl Phone {
                 root.child(self.sessions(width, height, searching, bar_inset, cx))
             }
             Page::Alerts { .. } => root.child(self.alert_settings(cx)),
+            Page::Chat => root.child(self.chat_view(cx)),
+            Page::History => root.child(self.history_view(cx)),
             Page::Scope => root.child(self.scope_view(cx)),
             Page::Accounts => root.child(self.accounts_view(cx)),
             Page::Health => root.child(self.health_view(cx)),

@@ -435,6 +435,26 @@ impl Phone {
                             .child(account.subtitle()),
                     ),
             )
+            .child(self.button(
+                "chat",
+                LucideIcon::MessagesSquare,
+                "Chat",
+                |s, w, cx| {
+                    cx.stop_propagation();
+                    s.open_chat(w, cx)
+                },
+                cx,
+            ))
+            .child(self.button(
+                "history",
+                LucideIcon::BookSearch,
+                "History Search",
+                |s, w, cx| {
+                    cx.stop_propagation();
+                    s.open_history(w, cx)
+                },
+                cx,
+            ))
             .child(
                 lucide_icon(LucideIcon::Settings)
                     .size(px(21.))

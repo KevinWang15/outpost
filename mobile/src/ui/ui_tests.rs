@@ -736,6 +736,32 @@ pub fn exercise_editor(test: &mut HeadlessAppContext) {
     });
     draw(test);
     HOST.with_borrow(|h| assert_eq!(h.initial.len(), 2));
+    // Both pages use the native search control, but own different queries.
+    let history = |test: &mut HeadlessAppContext, open: bool| {
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Phone>().unwrap().update(cx, |s, cx| {
+                if open {
+                    s.open_history(w, cx);
+                } else {
+                    s.history_back(w, cx);
+                }
+            });
+        })
+        .unwrap();
+        draw(test);
+    };
+    history(test, true);
+    edit("构建", false, false);
+    draw(test);
+    history(test, false);
+    history(test, true);
+    HOST.with_borrow(|h| {
+        assert_eq!(
+            h.initial.last().unwrap(),
+            &(EditorKind::Search, "构建".into())
+        );
+    });
+    history(test, false);
     test.update_window(window.into(), |root, w, cx| {
         assert_eq!(filter.read(cx).value(), "");
         root.downcast::<Phone>().unwrap().update(cx, |s, cx| {

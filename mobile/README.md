@@ -26,11 +26,16 @@ Terminal drafts survive rotation, backgrounding, reconnects and switching sessio
 
 ## Remote servers
 
-**Sessions** combines all signed-in servers, including available servers paired through a Gateway. Each server’s sessions appear as soon as it responds. Use the filter next to search to narrow the list to a server or machine. Opening a session selects its server for new sessions. Refresh **Sessions** after pairing or removing a server. Signing out of that Gateway on this phone removes access to all of its servers.
+**Sessions** combines all signed-in servers, including available servers paired through a Gateway. Each server’s sessions appear as soon as it responds. Use the filter next to search to narrow the list to a server or machine. Opening a session selects its server for new sessions, Chat and History Search. Refresh **Sessions** after pairing or removing a server. Signing out of that Gateway on this phone removes access to all of its servers.
 
 Tap the account at the bottom of **Sessions** to add or switch accounts, check **Server status**, manage a remote machine’s **Providers and proxies**, or change device settings. **Terminal preferences** controls text size, scrollback, dictation language and clipboard image quality.
 
 Tap the terminal title to switch sessions or swipe horizontally on the bottom toolbar to revisit recent sessions. Switching preserves the reading position during this app run and leaves the remote process running. On wide screens, choose **… → Open in split view** and select another session. Each side has its own connection, keyboard controls and draft. Tap **×** on the second pane to close it. Narrowing the window also closes that viewer.
+
+The icons beside the account open **Chat** and **History Search** on the selected server. Choose another account or paired server to change where they connect.
+
+- In **Chat**, open a session to read the conversation, send a prompt or respond to an approval request. Review the command, path or URL supplied by the agent before approving. A stopped agent requires **Start session**. Open an existing channel to read or post messages. Returning to Sessions closes the Chat connection. Unsent chat text stays in memory while you use the same server. If a send was interrupted, Outpost checks the conversation for a receipt when you return. It never resends automatically.
+- In **History Search**, choose a search mode and role. A machine filter from Sessions also applies here. Changing machines clears the results and keeps your search text. Open a hit to see nearby messages, page earlier or later, read long messages in parts or return to a matching terminal. Search runs against the server’s existing index.
 
 | Task | On the phone |
 | --- | --- |

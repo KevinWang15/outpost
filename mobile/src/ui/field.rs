@@ -120,8 +120,9 @@ impl RenderOnce for Control {
         let mount = match kind {
             EditorKind::Search => matches!(
                 phone.page,
-                Page::Sessions | Page::Switch | Page::Split | Page::New
+                Page::Sessions | Page::Switch | Page::Split | Page::New | Page::History
             ),
+            EditorKind::Multiline if phone.page == Page::Chat => true,
             EditorKind::Find => {
                 matches!(phone.page, Page::Terminal | Page::Preview) && phone.tool == Tool::Find
             }

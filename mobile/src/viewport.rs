@@ -3,7 +3,7 @@ use super::Viewer;
 
 /// Extra points above the full-grid view. A zero offset follows changes to
 /// the remote geometry, phone orientation and available keyboard space.
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 pub struct Zoom {
     extra: f32,
 }
@@ -114,6 +114,11 @@ impl Viewport {
         let center = row as f32 - height / 2.;
         self.top = if row >= 0 { center.max(0.) } else { center }.floor();
         self.scrolled_up = true;
+    }
+
+    pub fn scrub(&mut self, history: usize, fraction: f32) {
+        self.scrolled_up = fraction < 1.;
+        self.top = -(history as f32) * (1. - fraction);
     }
 
     pub fn pan(&mut self, columns: f32, rows: f32) {
@@ -284,6 +289,16 @@ mod tests {
         viewport.pan(0., 12.);
         assert_eq!(viewport.position(&mut viewer, 42., 14.), (0., 10.));
         assert_eq!(viewport.position(&mut viewer, 42., 24.), (0., 0.));
+    }
+
+    #[test]
+    fn scrub_tracks_history_and_returns_to_live_output() {
+        let mut viewport = super::Viewport::default();
+        viewport.scrub(400, 0.25);
+        assert_eq!(viewport.top, -300.);
+        assert!(!viewport.at_live_end());
+        viewport.scrub(400, 1.);
+        assert!(viewport.at_live_end());
     }
 
     #[test]

@@ -23,7 +23,7 @@ public final class GpuiActivity extends GpuiInputActivity {
                                              boolean keyboardVisible);
     private final Rect lastInsets = new Rect(0, 0, 0, -1);
     private boolean lastKeyboardVisible;
-    private final Composer composer = new Composer(this);
+    private final Editor editor = new Editor(this);
     private final Documents documents = new Documents(this);
     private final Dictation dictation = new Dictation(this);
 
@@ -63,7 +63,7 @@ public final class GpuiActivity extends GpuiInputActivity {
         // The editor panel is part of this Activity. NativeActivity would
         // otherwise pause GPUI when the keyboard switches to the editor.
         // Normal backgrounding still reaches NativeActivity.onPause().
-        if (!focused && composer.showing()) return;
+        if (!focused && editor.showing()) return;
         super.onWindowFocusChanged(focused);
         // Switching straight from Compose to typing may focus GPUI's input
         // proxy while the panel still owns the IME. Retry on the next UI turn.
@@ -81,7 +81,7 @@ public final class GpuiActivity extends GpuiInputActivity {
     }
 
     @Override protected void onDestroy() {
-        composer.hide();
+        editor.hide();
         documents.finish(null);
         super.onDestroy();
     }

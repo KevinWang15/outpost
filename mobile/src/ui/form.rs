@@ -1,7 +1,6 @@
 //! The same visible fields drive focus traversal and scrolling. A conditional
 //! field disappears from both as soon as its row is removed.
 use super::*;
-use gpui::components::{input, text_box};
 
 pub(super) struct Fields {
     body: mobile::KeyboardAvoidingView,
@@ -31,17 +30,22 @@ impl Fields {
         self
     }
 
-    pub fn input(self, name: &'static str, field: &Entity<InputState>, cx: &App) -> Self {
+    pub fn input(self, name: &'static str, field: &Field<InputState>, cx: &Context<Phone>) -> Self {
         self.field(
             field.read(cx).focus_handle(cx),
-            labeled(name, input(field).w_full()),
+            labeled(name, field.view(cx)),
         )
     }
 
-    pub fn multiline(self, name: &'static str, field: &Entity<TextBoxState>, cx: &App) -> Self {
+    pub fn multiline(
+        self,
+        name: &'static str,
+        field: &Field<TextBoxState>,
+        cx: &Context<Phone>,
+    ) -> Self {
         self.field(
             field.read(cx).focus_handle(cx),
-            labeled(name, text_box(field).w_full()),
+            labeled(name, field.view(cx)),
         )
     }
 
@@ -58,17 +62,29 @@ impl Fields {
         } else {
             submit.mx(px(18.)).my(px(12.)).into_any_element()
         };
-        div().flex_1().min_h_0().child(
-            mobile::mobile_scaffold("editor")
-                .child(
-                    div()
-                        .size_full()
-                        .px(px(18.))
-                        .child(self.body.child(div().h(px(12.)))),
-                )
-                .children(self.overlay)
-                .bottom_bar(footer),
-        )
+        // page_view already reserves the keyboard inset. Measuring a second
+        // scaffold against the previous frame can briefly collapse the form
+        // and dismiss the editor while the keyboard is opening.
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .size_full()
+                            .px(px(18.))
+                            .child(self.body.child(div().h(px(12.)))),
+                    )
+                    .children(self.overlay),
+            )
+            .child(div().flex_shrink_0().child(footer))
     }
 }
 

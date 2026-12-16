@@ -608,3 +608,128 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
         .unwrap();
     }
 }
+
+/// Run the actual paint and focus cycle with a recorder in place of UIKit/JNI.
+/// Sending the initial value again would reset selection. Insets and IME
+/// updates must preserve the same control, including during composition.
+pub fn exercise_editor(test: &mut HeadlessAppContext) {
+    use std::cell::RefCell;
+
+    #[derive(Default)]
+    struct Host {
+        initial: Vec<(EditorKind, String)>,
+        focused: Option<bool>,
+        snapshot: Option<Snapshot>,
+    }
+    thread_local! { static HOST: RefCell<Host> = RefCell::default(); }
+    let host = NativeEditor {
+        layout: |frame| {
+            HOST.with_borrow_mut(|host| {
+                if let Some(text) = frame.initial {
+                    host.initial.push((frame.kind, text.to_owned()));
+                }
+                host.focused = Some(frame.focused);
+            })
+        },
+        hide: || {
+            HOST.with_borrow_mut(|host| {
+                host.snapshot = None;
+                host.focused = None;
+            })
+        },
+        read: || HOST.with_borrow_mut(|host| host.snapshot.take()),
+        paste: || unreachable!(),
+        insert: |_| unreachable!(),
+    };
+    let window = test
+        .open_window(size(px(390.), px(844.)), |w, cx| {
+            cx.new(|cx| catalogue(w, cx).with_editor(host, w, cx))
+        })
+        .unwrap();
+    let draw = |test: &mut HeadlessAppContext| {
+        test.run_until_parked();
+        test.update_window(window.into(), |_, w, cx| w.draw(cx).clear(cx))
+            .unwrap();
+    };
+    let edit = |text: &str, marked, submitted| {
+        HOST.with_borrow_mut(|host| {
+            host.snapshot = Some(Snapshot {
+                text: text.into(),
+                marked,
+                focused: true,
+                submitted,
+                lines: 1,
+            })
+        });
+        NativeEditor::changed();
+    };
+    draw(test);
+    HOST.with_borrow(|h| {
+        assert_eq!(h.focused, Some(false));
+        assert_eq!(h.initial, [(EditorKind::Search, String::new())]);
+    });
+    let filter = test
+        .update_window(window.into(), |root, _, cx| {
+            root.downcast::<Phone>().unwrap().read(cx).filter.clone()
+        })
+        .unwrap();
+    edit("zhong", true, false);
+    draw(test);
+    test.update(|cx| assert!(filter.read(cx).value().is_empty()));
+    edit("中", false, false);
+    draw(test);
+    test.update_window(window.into(), |root, w, cx| {
+        assert!(filter.read(cx).focus_handle(cx).is_focused(w));
+        assert_eq!(filter.read(cx).value(), "中");
+        root.downcast::<Phone>().unwrap().update(cx, |s, cx| {
+            s.surface_insets = Some((
+                Edges {
+                    bottom: px(320.),
+                    ..Default::default()
+                },
+                true,
+            ));
+            cx.notify();
+        });
+    })
+    .unwrap();
+    draw(test);
+    edit("中文", false, true);
+    draw(test);
+    HOST.with_borrow(|h| {
+        assert_eq!(h.initial.len(), 1);
+        assert_eq!(h.focused, Some(false));
+    });
+    test.update(|cx| {
+        assert_eq!(filter.read(cx).value(), "中文");
+        // Simulate an edit that's in the old native control just before
+        // Clear commits, with its notification still in the queue.
+        filter.update(cx, |f, cx| {
+            edit("stale", false, false);
+            f.clear(cx);
+        });
+    });
+    draw(test);
+    HOST.with_borrow(|h| assert_eq!(h.initial.len(), 2));
+    test.update_window(window.into(), |root, w, cx| {
+        assert_eq!(filter.read(cx).value(), "");
+        root.downcast::<Phone>().unwrap().update(cx, |s, cx| {
+            s.preview(w, cx);
+            s.set_tool(Tool::Find, w, cx);
+        });
+    })
+    .unwrap();
+    draw(test);
+    HOST.with_borrow(|h| {
+        assert_eq!(h.initial.last().unwrap().0, EditorKind::Find);
+        assert_eq!(h.focused, Some(true));
+    });
+    test.update_window(window.into(), |root, w, cx| {
+        root.downcast::<Phone>()
+            .unwrap()
+            .update(cx, |s, cx| s.set_tool(Tool::None, w, cx));
+    })
+    .unwrap();
+    draw(test);
+    HOST.with_borrow(|h| assert_eq!(h.focused, None));
+}

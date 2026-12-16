@@ -1,7 +1,7 @@
 //! Session TODO is shared with every viewer. Loading a pending prompt only
 //! appends to the local draft. Sending still requires an explicit tap.
 use super::{controls::*, *};
-use gpui::components::{ToastItem, text_box};
+use gpui::components::ToastItem;
 use outpost_client::{ServiceError, auth::random_uuid, session};
 use outpost_protocol::session::{
     MAX_TODO_PROMPT_CHARS, MAX_TODO_PROMPTS, MAX_TODO_SCRATCHPAD_CHARS, SessionTodo,
@@ -11,8 +11,8 @@ use outpost_protocol::session::{
 pub(super) struct Notes {
     baseline: SessionTodo,
     undo: Option<ToastItem>,
-    pad: Entity<TextBoxState>,
-    prompts: Vec<(String, Entity<TextBoxState>)>,
+    pad: Field<TextBoxState>,
+    prompts: Vec<(String, Field<TextBoxState>)>,
 }
 
 impl Notes {
@@ -53,7 +53,7 @@ impl Notes {
     }
 }
 
-fn prompt(text: &str, cx: &mut Context<Phone>) -> Entity<TextBoxState> {
+fn prompt(text: &str, cx: &mut Context<Phone>) -> Field<TextBoxState> {
     multiline("Write a prompt", text, MAX_TODO_PROMPT_CHARS, 3, cx)
 }
 
@@ -185,7 +185,7 @@ impl Phone {
             .child(section("Pending prompts"));
         for (i, (_, edit)) in notes.prompts.iter().enumerate() {
             body = body
-                .field(edit.read(cx).focus_handle(cx), text_box(edit).w_full())
+                .field(edit.read(cx).focus_handle(cx), edit.view(cx))
                 .child(
                     div().mb(px(10.)).child(
                         div()
@@ -238,7 +238,9 @@ impl Phone {
                         if let Some(t) = &mut s.todo {
                             let editor = prompt("", cx);
                             editor.read(cx).focus_handle(cx).focus(w, cx);
-                            w.request_virtual_keyboard();
+                            if s.editor.native.is_none() {
+                                w.request_virtual_keyboard();
+                            }
                             t.undo = None;
                             t.prompts.push((random_uuid(), editor));
                             cx.notify();

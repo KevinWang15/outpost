@@ -1,6 +1,5 @@
 //! Account entry and shared notices.
 use super::*;
-use gpui::components::text_box;
 impl Phone {
     pub(super) fn banner(&self, message: String, cx: &mut Context<Self>) -> impl IntoElement {
         div()
@@ -129,7 +128,7 @@ impl Phone {
                             }),
                     ),
             )
-            .child(text_box(&self.address).w_full())
+            .child(self.address.view(cx))
             .when(
                 self.platform.is_some_and(|p| p.login_store.is_some()),
                 |s| {

@@ -160,7 +160,7 @@ pub(super) fn field(
     value: &str,
     limit: usize,
     cx: &mut Context<Phone>,
-) -> Entity<InputState> {
+) -> Field<InputState> {
     let field = cx.new(|cx| {
         InputState::new(cx)
             .size(ComponentSize::Xl)
@@ -169,7 +169,7 @@ pub(super) fn field(
             .max_length(limit)
     });
     field.update(cx, |state, cx| state.set_value_silent(value.to_owned(), cx));
-    field
+    Field::new(field, hint, EditorKind::Text, 1)
 }
 pub(super) fn multiline(
     hint: &'static str,
@@ -177,7 +177,7 @@ pub(super) fn multiline(
     limit: usize,
     rows: usize,
     cx: &mut Context<Phone>,
-) -> Entity<TextBoxState> {
+) -> Field<TextBoxState> {
     let editor = cx.new(|cx| {
         TextBoxState::new(cx)
             .size(ComponentSize::Lg)
@@ -188,7 +188,7 @@ pub(super) fn multiline(
             .placeholder(hint)
     });
     editor.update(cx, |state, cx| state.set_value_silent(value.to_owned(), cx));
-    editor
+    Field::new(editor, hint, EditorKind::Multiline, rows)
 }
 pub(super) fn scroll(id: &'static str, body: impl IntoElement) -> Stateful<Div> {
     div()

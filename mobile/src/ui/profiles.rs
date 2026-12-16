@@ -21,38 +21,40 @@ struct Profiles {
 }
 struct Editor {
     id: Option<String>,
-    name: Entity<InputState>,
-    secret: Entity<InputState>,
+    name: Field<InputState>,
+    secret: Field<InputState>,
     skip_verify: bool,
     details: Details,
 }
 enum Details {
     Provider {
         api: ProviderApi,
-        url: Entity<InputState>,
-        model: Entity<InputState>,
+        url: Field<InputState>,
+        model: Field<InputState>,
     },
     Proxy {
         kind: ProxyType,
-        host: Entity<InputState>,
-        port: Entity<InputState>,
-        username: Entity<InputState>,
-        bypass: Entity<InputState>,
+        host: Field<InputState>,
+        port: Field<InputState>,
+        username: Field<InputState>,
+        bypass: Field<InputState>,
         tls: bool,
         clear: bool,
     },
 }
-fn secret(saved: bool, cx: &mut Context<Phone>) -> Entity<InputState> {
-    cx.new(|cx| {
+fn secret(saved: bool, cx: &mut Context<Phone>) -> Field<InputState> {
+    let hint = if saved {
+        "Leave blank to keep saved value"
+    } else {
+        "Enter secret"
+    };
+    let field = cx.new(|cx| {
         InputState::new(cx)
             .size(ComponentSize::Xl)
             .masked(true)
-            .placeholder(if saved {
-                "Leave blank to keep saved value"
-            } else {
-                "Enter secret"
-            })
-    })
+            .placeholder(hint)
+    });
+    Field::new(field, hint, EditorKind::Secret, 1)
 }
 
 impl Editor {

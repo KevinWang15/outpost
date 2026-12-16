@@ -76,11 +76,13 @@ Start at the repository root. Native applications inherit the workspace version 
 | [iOS](ios) | Rust executable, UIKit draft editor, native browser handoff, Keychain, document picker, clipboard and app bundle. Also supports a Mac preview window. |
 | [Android](android) | ARM64 Rust library, NativeActivity, EditText draft editor, IME occlusion, browser intent, system document picker, clipboard and Keystore. Two small [re-exports](android/compat) map the package names used by the pinned gpui-mobile backend to the workspace GPUI and WGPU crates. |
 
-### Terminal and draft input
+### Terminal input and text editing
 
 [Direct typing](src/ui/direct.rs) uses GPUI’s input handler. Only uncommitted IME text lives locally. The remote program owns the line and cursor, so a Backspace still has to cross the wire when the phone has no text. [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm/blob/main/Sources/SwiftTerm/iOS/iOSTerminalView.swift#L3387) and [Termux](https://github.com/termux/termux-app/blob/master/terminal-view/src/main/java/com/termux/view/TerminalView.java#L332) handle this same case. Outpost uses the shared terminal key encoder and bracketed paste implementation.
 
-[Compose](src/ui/composer.rs) gives the platform editor the initial draft and the bounds of its slot in the GPUI layout. UIKit and Android manage text selection, the edit menu and composition. Rust reads the current draft on change, dismiss and Send. Resizing the slot preserves the platform editor’s selection and undo history.
+[Text fields](src/ui/field.rs) share their values and validation with the GPUI preview. On phones, [UIKit](ios/Editor.m) and [Android](android/Editor.java) handle the caret, selection handles, edit menu, undo and IME composition. Search and the server address use a native field from the first tap. In scrolling forms, tapping a row opens the system editor there. The other rows stay scrollable and secrets stay masked.
+
+The [Rust editor bridge](src/ui/editor.rs) positions one native control over the active field and clips it to its scrolling container. Moving or resizing the field preserves selection and undo history. Rust seeds the text when the field changes or the app explicitly replaces its value. Search and forms receive committed edits. Compose tracks the draft separately and checks for uncommitted text before sending.
 
 [Dictation](src/ui/dictation.rs) accepts a backend that starts, finishes or cancels one recognition request. The backend owns microphone access. It reports progress, provisional words and a single result using the request ID. Closing Compose invalidates the request before cancelling it. The [iOS](ios/Dictation.m) and [Android](android/Dictation.java) adapters use on-device recognition. A future cloud provider can use the same commands and events with its own capture and consent flow.
 
@@ -185,6 +187,8 @@ OUTPOST_TEST_SCREENSHOTS="$PWD/target/mobile-checks" \
 The manual CI **mobile** suite runs portable tests and builds both iOS bundles and the Android APK. On both platforms, check 42- and 180-column replay, Unicode and inline images, Pinyin composition, keyboard occlusion, rotation, copy and paste, a stopped session and a live reconnect. Before distribution, run the following checks on each device family with a disposable remote session.
 
 - Type `abc` on Desktop without pressing Return. On the phone, tap the terminal, press Backspace three times and type a word. Check that Desktop sees the new word exactly once and that it stays on the same line until Return.
+- In Sessions, double-tap a word in Search, cut and paste it, dismiss the keyboard and reopen it. Confirm the query and results survive. Try a Chinese IME and check that choosing a candidate updates the results.
+- In New session, move between Name and Working directory, then scroll with the keyboard open. Check that Done keeps both values and hides the keyboard. Repeat in the multiline TODO scratch pad.
 - In Compose, select text and replace it with Paste from the system menu. Check the clipboard button, newline, undo, emoji and marked input. Verify that only Send submits the draft.
 - Dictate into a selection, cancel, retry and stop. Check denied permissions, a missing language, backgrounding, a session change during recognition and speech with networking disabled.
 - Switch keyboards and toggle the suggestion row. Watch the reported dimensions on Desktop and check the phone’s bottom edge. Rotate the phone and check that the final size takes effect.

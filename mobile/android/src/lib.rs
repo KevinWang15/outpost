@@ -2,8 +2,8 @@
 #![cfg(target_os = "android")]
 
 mod activity;
-mod composer;
 mod dictation;
+mod editor;
 
 use gpui::{App, Edges, WindowOptions, icons::LucideAssetSource, prelude::*, px};
 use gpui_mobile::{
@@ -109,7 +109,7 @@ fn launch(cx: &mut App, rx: async_channel::Receiver<PlatformEvent>, emoji: Optio
         });
         cx.new(|cx| {
             Phone::start(rx, platform, w, cx)
-                .with_composer(composer::init(), cx)
+                .with_editor(editor::init(), w, cx)
                 .with_native_dictation(dictation::on_device, w, cx)
         })
     })

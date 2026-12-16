@@ -266,12 +266,7 @@ impl Phone {
                     .mx(px(18.))
                     .flex_shrink_0()
                     .when(collapse_header, |d| d.my(px(8.)))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .child(gpui::components::input(&self.filter).w_full()),
-                    )
+                    .child(div().min_w_0().flex_1().child(self.filter.view(cx)))
                     .when(typing, |d| {
                         d.child(self.button(
                             "dismiss-search",
@@ -561,11 +556,7 @@ impl Phone {
         let query = self.filter.read(cx).value().trim().to_lowercase();
         let (empty, list) = self.session_list(&query, true, cx);
         self.panel("Switch session", cx)
-            .child(
-                div()
-                    .p(px(16.))
-                    .child(gpui::components::input(&self.filter).w_full()),
-            )
+            .child(div().p(px(16.)).child(self.filter.view(cx)))
             .when(!empty, |d| d.child(list))
             .when(empty, |d| {
                 d.child(div().px(px(20.)).child(super::controls::hint(

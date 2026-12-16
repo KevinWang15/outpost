@@ -60,7 +60,9 @@ impl Phone {
         let address = self.address.read(cx).value().trim().to_owned();
         if address.is_empty() {
             self.address.read(cx).focus_handle(cx).focus(w, cx);
-            w.request_virtual_keyboard();
+            if self.editor.native.is_none() {
+                w.request_virtual_keyboard();
+            }
             return;
         }
         self.run(

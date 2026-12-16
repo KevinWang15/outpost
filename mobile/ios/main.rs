@@ -1,11 +1,11 @@
 #[cfg(any(target_os = "ios", target_os = "macos"))]
 mod alerts;
 #[cfg(target_os = "ios")]
-mod composer;
-#[cfg(target_os = "ios")]
 mod dictation;
 #[cfg(target_os = "ios")]
 mod documents;
+#[cfg(target_os = "ios")]
+mod editor;
 
 #[cfg(any(target_os = "ios", target_os = "macos"))]
 fn main() {
@@ -88,7 +88,7 @@ fn main() {
                 };
                 #[cfg(target_os = "ios")]
                 let phone = phone
-                    .with_composer(composer::init(), cx)
+                    .with_editor(editor::init(), window, cx)
                     .with_native_dictation(dictation::on_device, window, cx);
                 phone
             })

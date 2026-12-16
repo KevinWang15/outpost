@@ -4,35 +4,8 @@ use outpost_protocol::provider::{
     ProviderApi, provider_compatibility_warning, provider_model_warning,
 };
 
-impl Picker {
-    fn title(self) -> &'static str {
-        match self {
-            Self::Machine => "Machine",
-            Self::Provider => "Provider",
-            Self::Proxy => "Proxy",
-        }
-    }
-
-    fn row(self, name: &str, cx: &mut Context<Phone>) -> Stateful<Div> {
-        let icon = if self == Self::Proxy {
-            LucideIcon::Network
-        } else {
-            LucideIcon::Server
-        };
-        row(self.title(), icon, name.to_owned())
-            .child(chevron())
-            .on_click(cx.listener(move |s, _, w, cx| {
-                s.dismiss_keyboard(w, cx);
-                if let Some(f) = &mut s.creation {
-                    f.picker = Some(self);
-                    cx.notify();
-                }
-            }))
-    }
-}
-
 impl Form {
-    fn profiles(&self, picker: Picker) -> (&Option<String>, Vec<(&String, &String)>) {
+    pub(super) fn profiles(&self, picker: Picker) -> (&Option<String>, Vec<(&String, &String)>) {
         let options = self.options.iter();
         if picker == Picker::Provider {
             (
@@ -120,7 +93,7 @@ impl Phone {
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .child(div().flex_1().min_w_0().child(input(&f.folder).w_full()))
+                .child(div().flex_1().min_w_0().child(f.folder.view(cx)))
                 .child(self.button(
                     "directories",
                     LucideIcon::FolderOpen,
@@ -274,63 +247,10 @@ impl Phone {
                 cx.listener(|s, _, w, cx| s.close_picker(w, cx)),
             )
             .child(form)
-            .when_some(f.picker, |stack, picker| {
-                stack.child(self.choose_setting(picker, f, cx))
+            .when_some(f.picker.as_ref(), |stack, picker| {
+                stack.child(picker.view(self, f, cx))
             }),
         )
-    }
-
-    fn choose_setting(&self, picker: Picker, f: &Form, cx: &mut Context<Self>) -> Div {
-        let title = picker.title();
-        let list = match picker {
-            Picker::Machine => {
-                let targets = self.catalogue.targets.clone();
-                let selected = targets.iter().position(|m| m == &f.machine);
-                let names = targets.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
-                mobile::searchable_picker(
-                    title,
-                    names,
-                    selected,
-                    cx.listener(move |s, &index: &usize, w, cx| {
-                        s.close_picker(w, cx);
-                        if selected != Some(index) {
-                            w.haptic_feedback(HapticFeedback::Selection);
-                            s.choose_machine(targets[index].clone(), cx);
-                        }
-                    }),
-                )
-            }
-            Picker::Provider | Picker::Proxy => {
-                let (current, choices) = f.profiles(picker);
-                let mut names = vec!["None".to_owned()];
-                let mut ids = vec![None];
-                for (id, name) in choices {
-                    names.push(name.clone());
-                    ids.push(Some(id.clone()));
-                }
-                let selected = ids.iter().position(|id| id == current);
-                mobile::searchable_picker(
-                    title,
-                    names,
-                    selected,
-                    cx.listener(move |s, &index: &usize, w, cx| {
-                        s.close_picker(w, cx);
-                        if let Some(form) = &mut s.creation
-                            && selected != Some(index)
-                        {
-                            w.haptic_feedback(HapticFeedback::Selection);
-                            if picker == Picker::Provider {
-                                form.launch.provider = ids[index].clone();
-                            } else {
-                                form.launch.proxy = ids[index].clone();
-                            }
-                        }
-                    }),
-                )
-            }
-        };
-        self.panel(title, cx)
-            .child(div().flex_1().min_h_0().child(list))
     }
 
     fn launch_fields(mut view: Fields, f: &Form, cx: &mut Context<Self>) -> Fields {

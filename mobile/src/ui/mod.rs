@@ -3,8 +3,10 @@
 mod alert_settings;
 mod alerts;
 mod chrome;
-mod composer;
-pub use composer::{Composer, Draft};
+mod editor;
+pub use editor::{EditorKind, Layout, NativeEditor, Snapshot};
+mod field;
+use field::Field;
 mod connection;
 mod controls;
 mod create;
@@ -36,7 +38,7 @@ mod tools;
 mod ui_tests;
 use tools::Tool;
 #[cfg(all(feature = "ui-tests", any(target_os = "macos", target_os = "linux")))]
-pub use ui_tests::exercise_alerts;
+pub use ui_tests::{exercise_alerts, exercise_editor};
 
 use crate::{
     account::{Account, Catalogue, SignIn},
@@ -157,8 +159,8 @@ pub struct Phone {
     remember: bool,
     storing: bool,
     page: Page,
-    address: Entity<TextBoxState>,
-    filter: Entity<InputState>,
+    address: Field<TextBoxState>,
+    filter: Field<InputState>,
     session_actions: mobile::SwipeGroup,
     account: Option<Arc<Account>>,
     logins: login::Logins,
@@ -191,7 +193,7 @@ pub struct Phone {
     images: HashMap<String, terminal::ImageState>,
     focus: FocusHandle,
     draft: Entity<TextBoxState>,
-    editor: composer::Editor,
+    editor: editor::Editor,
     dictation: dictation::Dictation,
     drafts: HashMap<String, (String, bool)>,
     wheel: scroll::Wheel,
@@ -200,7 +202,7 @@ pub struct Phone {
     keyboard: keyboard::Keyboard,
     ime: direct::TerminalInput,
     inspection: crate::inspection::Inspection,
-    query: Entity<InputState>,
+    query: Field<InputState>,
     search_update: Option<Task<()>>,
 }
 
@@ -217,8 +219,8 @@ impl Phone {
                 if this
                     .update(cx, |s, cx| match event {
                         PlatformEvent::HostRecreated => {
-                            // The replacement Activity has no native editor. Remount it
-                            // from the current draft even if the layout is unchanged.
+                            // The new Activity needs its own native control even
+                            // when the field and its bounds have not changed.
                             s.close_editor(cx);
                             cx.notify();
                         }
@@ -280,7 +282,7 @@ impl Phone {
             TextBoxState::new(cx)
                 .rows(1)
                 .soft_wrap(false)
-                .placeholder("outpost.example.com")
+                .placeholder(field::ADDRESS_HINT)
                 .max_length(2048)
                 .size(ComponentSize::Xl)
                 .submit_on_enter(true)
@@ -292,7 +294,9 @@ impl Phone {
             match event {
                 TextBoxEvent::Submit(_) => s.connect(w, cx),
                 // The software keyboard can deliver Return as inserted text.
-                TextBoxEvent::Change(value) if value.ends_with(['\r', '\n']) => {
+                TextBoxEvent::Change(value)
+                    if s.editor.native.is_none() && value.ends_with(['\r', '\n']) =>
+                {
                     let address = value.trim().to_owned();
                     s.address
                         .update(cx, |edit, cx| edit.set_value_silent(address, cx));
@@ -302,14 +306,7 @@ impl Phone {
             }
         })
         .detach();
-        let filter = cx.new(|cx| {
-            InputState::new(cx)
-                .leading_icon(LucideIcon::Search)
-                .clearable(true)
-                .placeholder("Search sessions")
-                .size(ComponentSize::Lg)
-        });
-        cx.observe(&filter, |_, _, cx| cx.notify()).detach();
+        let filter = Field::search(field::SEARCH_HINT, cx);
         let draft = Self::new_editor(true, cx);
         Self {
             platform: None,
@@ -317,7 +314,7 @@ impl Phone {
             storing: false,
             surface_insets: None,
             page: Page::Welcome,
-            address,
+            address: Field::new(address, field::ADDRESS_HINT, EditorKind::Address, 1),
             filter,
             session_actions: Default::default(),
             account: None,
@@ -457,6 +454,9 @@ impl Render for Phone {
         let content = self.page_view(self.page, size, edges.bottom, keyboard_visible, w, cx);
         root.relative()
             .child(self.navigation(content, edges.bottom, cx))
+            .when(self.editor.native.is_some(), |d| {
+                d.child(self.finish_editor(cx))
+            })
             .when(matches!(self.page, Page::Terminal | Page::Preview), |d| {
                 d.children(self.alert_banner(edges.top, edges.left, edges.right, w, cx))
             })

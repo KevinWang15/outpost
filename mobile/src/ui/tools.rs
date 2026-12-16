@@ -1,6 +1,6 @@
 //! Explicit terminal actions. Reading, searching and composing never emit keystrokes.
 use super::*;
-use gpui::components::{InputEvent, input};
+use gpui::components::InputEvent;
 
 #[derive(PartialEq, Eq, Clone, Copy)]
 pub(super) enum Tool {
@@ -53,7 +53,9 @@ impl Phone {
         };
         if let Some(focus) = focus {
             focus.focus(w, cx);
-            if let Some(platform) = &self.platform {
+            if self.editor.native.is_some() && tool == Tool::Find {
+                w.dismiss_virtual_keyboard();
+            } else if let Some(platform) = &self.platform {
                 (platform.show_keyboard)(w);
             } else {
                 w.request_virtual_keyboard();
@@ -64,11 +66,11 @@ impl Phone {
         cx.notify();
     }
 
-    pub(super) fn search_field(w: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+    pub(super) fn search_field(w: &mut Window, cx: &mut Context<Self>) -> Field<InputState> {
         let field = cx.new(|cx| {
             InputState::new(cx)
                 .size(ComponentSize::Lg)
-                .placeholder("Find in terminal")
+                .placeholder(field::FIND_HINT)
                 .clearable(true)
         });
         cx.subscribe_in(&field, w, |s, _, event: &InputEvent, w, cx| {
@@ -90,7 +92,7 @@ impl Phone {
             cx.notify();
         })
         .detach();
-        field
+        Field::new(field, field::FIND_HINT, EditorKind::Find, 1)
     }
 
     pub(super) fn output_changed(&mut self, cx: &mut Context<Self>) {
@@ -129,7 +131,7 @@ impl Phone {
             .flex_shrink_0()
             .border_b_1()
             .border_color(rgb(BORDER))
-            .child(div().flex_1().min_w_0().child(input(&self.query).w_full()))
+            .child(div().flex_1().min_w_0().child(self.query.view(cx)))
             .when(!self.query.read(cx).value().is_empty(), |s| {
                 s.child(
                     div()

@@ -1,7 +1,6 @@
 //! New, edit and fork use one form. A mutation freezes its inputs until the
 //! server answers. Retrying an unchanged creation reuses its request id.
 use super::{controls::*, *};
-use gpui::components::input;
 use outpost_client::{
     ServiceError,
     auth::random_uuid,
@@ -33,18 +32,18 @@ pub(super) struct Form {
     mode: Mode,
     machine: Target,
     source: Option<Details>,
-    json: Option<Entity<TextBoxState>>,
+    json: Option<Field<TextBoxState>>,
     options: Option<Options>,
-    name: Entity<InputState>,
-    folder: Entity<InputState>,
-    branch: Entity<InputState>,
+    name: Field<InputState>,
+    folder: Field<InputState>,
+    branch: Field<InputState>,
     suggested: String,
     directories: Option<session::Suggestions>,
     create_directory: bool,
     selected: Option<HarnessId>,
     launch: Launch,
     advanced: bool,
-    picker: Option<Picker>,
+    picker: Option<picker::Choices>,
     pending: Option<(String, SessionInput, String)>,
     saving: bool,
 }
@@ -52,15 +51,15 @@ pub(super) struct Form {
 /// Less frequent launch settings stay collapsed. JSON fields use the exact
 /// typed maps in the protocol, so saving a rename preserves every option.
 struct Launch {
-    instructions: Entity<TextBoxState>,
-    model: Entity<InputState>,
-    mode: Entity<InputState>,
-    args: Entity<InputState>,
-    env: Entity<TextBoxState>,
-    servers: Entity<TextBoxState>,
+    instructions: Field<TextBoxState>,
+    model: Field<InputState>,
+    mode: Field<InputState>,
+    args: Field<InputState>,
+    env: Field<TextBoxState>,
+    servers: Field<TextBoxState>,
     proxy: Option<String>,
     provider: Option<String>,
-    conversation: Entity<InputState>,
+    conversation: Field<InputState>,
     delivery: DeliveryMode,
 }
 fn optional(s: &str) -> Option<String> {
@@ -478,6 +477,7 @@ impl Phone {
     }
 }
 
+mod picker;
 mod view;
 
 #[cfg(all(feature = "ui-tests", any(target_os = "macos", target_os = "linux")))]

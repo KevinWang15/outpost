@@ -7,9 +7,21 @@ export PATH="${ANDROID_HOME:-$HOME/Library/Android/sdk}/platform-tools:$PATH"
 [[ "$(adb shell getprop ro.kernel.qemu)" == 1 ]] || { echo "Use a test emulator" >&2; exit 1; }
 
 package=dev.outpost.android
-component="$package/dev.gpui.mobile.GpuiActivity"
+component="$package/.OutpostActivity"
 adb shell am start -W -n "$component"
 pid="$(adb shell pidof "$package")"
+
+# A resumed Activity may still be waiting for its surface or covered by
+# a system dialog. Let the window manager finish handing input to the app.
+wait_for_focus() {
+    for _ in {1..10}; do
+        if adb shell dumpsys window displays | grep 'mCurrentFocus=' | grep -F " $package/"; then
+            return 0
+        fi
+        sleep 0.3
+    done
+    return 1
+}
 
 for pass in 1 2 3; do
     # A hot launch only brings the current Activity forward. A cold launch
@@ -18,7 +30,8 @@ for pass in 1 2 3; do
     echo "$result"
     if ! grep -q 'LaunchState: WARM' <<<"$result" ||
        [[ "$(adb shell pidof "$package")" != "$pid" ]] ||
-       ! adb shell dumpsys activity activities | grep -E '(topResumedActivity|mResumedActivity)' | grep -F "$component"; then
+       ! adb shell dumpsys activity activities | grep -E '(topResumedActivity|mResumedActivity)' | grep -F "$component" ||
+       ! wait_for_focus; then
         echo "Activity recreation $pass failed (original PID $pid)" >&2
         exit 1
     fi

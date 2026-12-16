@@ -2,12 +2,12 @@ use ::jni::{
     Env, jni_sig, jni_str,
     objects::{JObject, JValue},
 };
-use gpui_mobile::android::jni;
+use gpui_android::jni;
 use outpost_mobile::ui::{Layout, NativeEditor, Snapshot};
 use std::ffi::c_void;
 
 #[unsafe(no_mangle)]
-extern "system" fn Java_dev_gpui_mobile_Editor_changed(_env: *mut c_void, _class: *mut c_void) {
+extern "system" fn Java_dev_outpost_android_Editor_changed(_env: *mut c_void, _class: *mut c_void) {
     NativeEditor::changed();
 }
 
@@ -17,7 +17,7 @@ fn with_editor<T>(call: impl FnOnce(&mut Env, &JObject) -> ::jni::errors::Result
         env.get_field(
             &activity,
             jni_str!("editor"),
-            jni_sig!("Ldev/gpui/mobile/Editor;"),
+            jni_sig!("Ldev/outpost/android/Editor;"),
         )
         .and_then(|v| v.l())
         .and_then(|editor| call(env, &editor))
@@ -68,7 +68,7 @@ fn read() -> Option<Snapshot> {
             .call_method(
                 editor,
                 jni_str!("read"),
-                jni_sig!("()Ldev/gpui/mobile/Editor$Snapshot;"),
+                jni_sig!("()Ldev/outpost/android/Editor$Snapshot;"),
                 &[],
             )?
             .l()?;

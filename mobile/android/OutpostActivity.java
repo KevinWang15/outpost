@@ -1,11 +1,11 @@
-package dev.gpui.mobile;
+package dev.outpost.android;
 
 import android.content.Intent;
 import android.graphics.Rect;
 import android.content.res.AssetFileDescriptor;
 import android.media.AudioAttributes;
 import android.media.MediaPlayer;
-import android.net.Uri;
+import dev.gpui.android.GpuiActivity;
 import java.io.IOException;
 import android.os.Bundle;
 import android.view.HapticFeedbackConstants;
@@ -14,11 +14,7 @@ import android.view.WindowInsets;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 
-/** Keep the Java class name expected by the platform's JNI bindings.
- * GpuiInputActivity supplies the Android IME and accessibility bridge. */
-public final class GpuiActivity extends GpuiInputActivity {
-    private static native void nativeOnDeepLink(String link);
-
+public final class OutpostActivity extends GpuiActivity {
     private static native void nativeInsets(float left, float top, float right, float bottom,
                                              boolean keyboardVisible);
     private final Rect lastInsets = new Rect(0, 0, 0, -1);
@@ -181,14 +177,5 @@ public final class GpuiActivity extends GpuiInputActivity {
     // Invoked from the GPUI background executor. Secrets never go through intents.
     public String savedLogin(String operation, String value) throws Exception {
         return AccountStore.perform(getApplicationContext(), operation, value);
-    }
-
-    @Override protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
-        Uri uri = intent.getData();
-        if (Intent.ACTION_VIEW.equals(intent.getAction()) && uri != null
-                && "outpost".equals(uri.getScheme()) && "login".equals(uri.getHost())) {
-            nativeOnDeepLink(uri.toString());
-        }
     }
 }

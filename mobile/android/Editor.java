@@ -1,4 +1,4 @@
-package dev.gpui.mobile;
+package dev.outpost.android;
 
 import android.app.Dialog;
 import android.graphics.Canvas;
@@ -24,7 +24,7 @@ import android.widget.ImageButton;
 final class Editor {
     // EditorKind in mobile/src/ui/editor.rs
     private static final int DRAFT = 0, ADDRESS = 1, SEARCH = 2, FIND = 3, SECRET = 5, MULTILINE = 6;
-    private final GpuiActivity activity;
+    private final OutpostActivity activity;
     private Dialog panel;
     private EditText field;
     private ImageButton clear;
@@ -56,7 +56,7 @@ final class Editor {
         }
     }
 
-    Editor(GpuiActivity activity) {
+    Editor(OutpostActivity activity) {
         this.activity = activity;
     }
 

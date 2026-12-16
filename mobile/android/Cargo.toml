@@ -13,8 +13,7 @@ outpost-mobile = { path = "..", features = ["ui"] }
 outpost-client.workspace = true
 async-channel.workspace = true
 gpui.workspace = true
-gpui-mobile = { git = "https://github.com/itsbalamurali/gpui-mobile", rev = "391d8b5bf9803020cf6eba09c5d0758d21fd17f5", default-features = false, features = ["url_launcher", "deeplink", "clipboard"] }
-android-activity = { version = "0.6.1", features = ["native-activity"] }
+gpui_android.workspace = true
 jni = "0.22"
 android_logger = "0.15"
 log = "0.4"

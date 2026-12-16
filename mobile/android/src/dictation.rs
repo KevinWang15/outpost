@@ -2,7 +2,7 @@ use ::jni::{
     jni_sig, jni_str,
     objects::{JObject, JValue},
 };
-use gpui_mobile::android::jni;
+use gpui_android::jni;
 use outpost_mobile::ui::{SpeechCommand, SpeechEvent};
 use std::ffi::c_void;
 
@@ -38,7 +38,7 @@ pub fn on_device(id: i64, command: SpeechCommand) {
 }
 
 #[unsafe(no_mangle)]
-extern "system" fn Java_dev_gpui_mobile_Dictation_event(
+extern "system" fn Java_dev_outpost_android_Dictation_event(
     _env: *mut c_void,
     _class: *mut c_void,
     id: i64,

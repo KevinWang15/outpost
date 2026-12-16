@@ -1,26 +1,34 @@
 //! Android lifecycle and platform services. All views and sessions live in outpost-mobile.
 #![cfg(target_os = "android")]
 
-mod activity;
 mod dictation;
 mod editor;
 mod notifications;
 
 use gpui::{App, Edges, WindowOptions, icons::LucideAssetSource, prelude::*, px};
-use gpui_mobile::{
-    android::{host, jni},
-    packages::{deeplink, url_launcher},
-};
+use gpui_android::{AndroidApp, jni};
 use outpost_mobile::ui::{self, Phone, PlatformEvent, PlatformHooks};
-use std::{ffi::c_void, sync::OnceLock};
+use std::{
+    ffi::c_void,
+    sync::{LazyLock, OnceLock},
+};
 
 static STORAGE: OnceLock<std::path::PathBuf> = OnceLock::new();
-static EVENTS: OnceLock<async_channel::Sender<PlatformEvent>> = OnceLock::new();
+
+// The first Android insets can arrive before GPUI receives its first surface.
+static EVENTS: LazyLock<(
+    async_channel::Sender<PlatformEvent>,
+    async_channel::Receiver<PlatformEvent>,
+)> = LazyLock::new(async_channel::unbounded);
+
+fn post(event: PlatformEvent) {
+    let _ = EVENTS.0.try_send(event);
+}
 
 // On Android 15+ the app draws edge to edge. A virtual keyboard covers part
 // of the surface without sending a resize event to the NativeActivity.
 #[unsafe(no_mangle)]
-extern "system" fn Java_dev_gpui_mobile_GpuiActivity_nativeInsets(
+extern "system" fn Java_dev_outpost_android_OutpostActivity_nativeInsets(
     _env: *mut c_void,
     _class: *mut c_void,
     left: f32,
@@ -29,70 +37,51 @@ extern "system" fn Java_dev_gpui_mobile_GpuiActivity_nativeInsets(
     bottom: f32,
     keyboard_visible: ::jni::sys::jboolean,
 ) {
-    if let Some(tx) = EVENTS.get() {
-        let _ = tx.try_send(PlatformEvent::Insets {
-            edges: Edges {
-                left: px(left),
-                top: px(top),
-                right: px(right),
-                bottom: px(bottom),
-            },
-            keyboard_visible,
-        });
-    }
-}
-
-fn start(app: &android_activity::AndroidApp) {
-    if let Some(events) = EVENTS.get() {
-        let _ = events.try_send(PlatformEvent::HostRecreated);
-        return;
-    }
-    jni::install_panic_hook();
-    outpost_client::api::install_tls();
-    if let Some(path) = app.internal_data_path() {
-        let _ = STORAGE.set(path);
-    }
-    // The embedded renderer has no AndroidApp from which to load APK assets.
-    // Copy the fallback font without retaining this Activity's AssetManager.
-    let emoji = app
-        .asset_manager()
-        .open(c"fonts/NotoColorEmoji.ttf")
-        .and_then(|mut asset| asset.buffer().ok().map(<[u8]>::to_vec));
-    let (tx, rx) = async_channel::unbounded();
-    EVENTS
-        .set(tx.clone())
-        .expect("initialize Android events once");
-    deeplink::set_deep_link_handler(move |url| {
-        if url.starts_with("outpost://login/") && url.len() < 128 {
-            let _ = tx.try_send(PlatformEvent::OpenUrl(url.to_owned()));
-        }
+    post(PlatformEvent::Insets {
+        edges: Edges {
+            left: px(left),
+            top: px(top),
+            right: px(right),
+            bottom: px(bottom),
+        },
+        keyboard_visible,
     });
-    host::start_with_assets(LucideAssetSource::new(), move |cx| launch(cx, rx, emoji));
 }
 
-fn launch(cx: &mut App, rx: async_channel::Receiver<PlatformEvent>, emoji: Option<Vec<u8>>) {
-    // Recent Android builds ship only variable Roboto. GPUI's Android
-    // renderer matches static faces for regular, semibold and bold.
-    let fonts = [
-        "SourceSansPro-Regular.ttf",
-        "SourceSansPro-SemiBold.ttf",
-        "SourceSansPro-Bold.ttf",
-        "NotoSansSymbols-Regular-Subsetted.ttf",
-        "NotoSansSymbols-Regular-Subsetted2.ttf",
-    ]
-    .into_iter()
-    .filter_map(|name| std::fs::read(format!("/system/fonts/{name}")).ok())
-    .chain(emoji)
-    .map(std::borrow::Cow::Owned)
-    .collect();
-    if let Err(err) = cx.text_system().add_fonts(fonts) {
-        log::warn!("Could not load additional system fonts: {err}");
-    }
+#[unsafe(no_mangle)]
+fn android_main(app: AndroidApp) {
+    android_logger::init_once(
+        android_logger::Config::default()
+            .with_tag("Outpost")
+            .with_max_level(log::LevelFilter::Warn),
+    );
+    let storage = app.internal_data_path();
+    gpui_android::run(app, move |application| {
+        std::panic::set_hook(Box::new(|info| log::error!("{info}")));
+        outpost_client::api::install_tls();
+        if let Some(path) = storage {
+            let _ = STORAGE.set(path);
+        }
+        application.on_reopen(|_| post(PlatformEvent::HostRecreated));
+        application.on_open_urls(|urls| {
+            for url in urls {
+                if url.starts_with("outpost://login/") && url.len() < 128 {
+                    post(PlatformEvent::OpenUrl(url));
+                }
+            }
+        });
+        application
+            .with_assets(LucideAssetSource::new())
+            .run_embedded(launch)
+    });
+}
+
+fn launch(cx: &mut App) {
     ui::init(cx);
     let platform = PlatformHooks {
         notifications: Some(notifications::deliver),
         login_store: Some(store),
-        open: |url, _| url_launcher::launch_url(url).unwrap_or(false),
+        open: |url, _| gpui_android::launch_url(url).unwrap_or(false),
         preview_html: Some(preview_html),
         dismiss: || {},
         settings,
@@ -111,7 +100,7 @@ fn launch(cx: &mut App, rx: async_channel::Receiver<PlatformEvent>, emoji: Optio
             });
         });
         cx.new(|cx| {
-            Phone::start(rx, platform, w, cx)
+            Phone::start(EVENTS.1.clone(), platform, w, cx)
                 .with_editor(editor::init(), w, cx)
                 .with_native_dictation(dictation::on_device, w, cx)
         })

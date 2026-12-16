@@ -9,7 +9,8 @@
     </queries>
     <application android:theme="@style/Outpost" android:label="Outpost"
                  android:icon="@drawable/outpost" android:allowBackup="false">
-        <activity android:name="dev.gpui.mobile.GpuiActivity" android:exported="true"
+        <activity android:name="dev.gpui.android.GpuiPathPicker" android:exported="false"/>
+        <activity android:name="dev.outpost.android.OutpostActivity" android:exported="true"
                   android:launchMode="singleTask" android:windowSoftInputMode="adjustResize"
                   android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|density">
             <meta-data android:name="android.app.lib_name" android:value="outpost_android"/>

@@ -81,7 +81,7 @@ Start at the repository root. Native applications inherit the workspace version 
 | [Desktop](../desktop/native) | Desktop workspace, saved accounts, local shells, SSH and server lifecycle |
 | [outpost-mobile](src) | Viewport, replay, selection and search models. `client` adds account and live session state. `ui` adds both phones' GPUI screens, input and gestures. |
 | [iOS](ios) | Rust executable, UIKit draft editor, native browser handoff, Keychain, document picker, clipboard and app bundle. Also supports a Mac preview window. |
-| [Android](android) | ARM64 Rust library, NativeActivity, EditText draft editor, IME occlusion, browser intent, system document picker, clipboard and Keystore. Two small [re-exports](android/compat) map the package names used by the pinned gpui-mobile backend to the workspace GPUI and WGPU crates. |
+| [Android](android) | Rust library, NativeActivity, EditText draft editor, IME occlusion, browser intent, system document picker, clipboard and Keystore. `gpui_android` provides the render loop, window, input and Java bridge from the same GPUI revision as iOS. |
 
 ### Terminal input and text editing
 
@@ -159,7 +159,7 @@ If **Message the agent** appears but the software keyboard stays hidden during d
 
 The `device` command builds an unprovisioned bundle for packaging. Install the product signed by Xcode. The [project template](ios/Outpost.pbxproj.in) declares the staged binary as `$(EXECUTABLE_PATH)` so Xcode signs it after staging. A Copy Files phase can overwrite a signed executable on the second build without triggering signing. When changing this project, run twice without cleaning and verify both builds on a paired phone.
 
-## Run on ARM64 Android
+## Run on Android
 
 Use a JDK 17 or later, Python 3, zip, rustup and the Android SDK. Set `ANDROID_HOME` and `JAVA_HOME` if needed. On macOS the script also checks the default Android Studio locations.
 
@@ -174,11 +174,20 @@ ANDROID_SERIAL="your-serial" mobile/android/build.sh run
 
 The script uses the NDK at `$ANDROID_NDK_HOME` or the version above. It packages the pinned platform's Java and emoji assets, strips the packaged copy of the library, signs and verifies `target/android/Outpost.apk` with a local debug key. Omit `run` to build only. Use a Vulkan-capable device or emulator. The minimum SDK is 28. To test a development server on the host's loopback port, use `adb reverse tcp:PORT tcp:PORT` on the selected emulator and enter `http://127.0.0.1:PORT`. Remove the forwarding after testing.
 
-Android creates a new native event loop for each Activity. The [Android adapter](android/src/activity.rs) forwards input and surfaces to one GPUI render thread for the lifetime of the process. Only the current Activity can detach its surface. When Android replaces it, the existing phone view mounts a new native editor from the current draft.
+ARM64 is the default. For an x86_64 emulator, install the corresponding Rust target and select its ABI. The emulator build writes `target/android/Outpost-x86_64.apk`.
+
+```sh
+rustup target add --toolchain 1.99.1 x86_64-linux-android
+ANDROID_SERIAL=emulator-5554 OUTPOST_ANDROID_ABI=x86_64 mobile/android/build.sh run
+```
+
+For software-only emulation, start with one virtual CPU and enable software Vulkan. If Android itself reports input timeouts, let first boot finish before testing. Use a physical phone to evaluate typing latency and frame rate.
+
+Android creates a new native event loop for each Activity. GPUI's `gpui_android` backend forwards input and surfaces to one GPUI render thread for the lifetime of the process. Only the current Activity can detach its surface. When Android replaces it, the existing phone view mounts a new native editor from the current draft.
 
 ## Verify
 
-On a disposable Android emulator, install the APK and run the [lifecycle test](android/test-lifecycle.sh) with `ANDROID_SERIAL=emulator-5554 mobile/android/test-lifecycle.sh` (use the serial from `adb devices`). It replaces the Activity three times and checks that Outpost resumes in the original process. To check the UI, start in **Preview terminal** with a draft in **Compose**. After the test, edit the draft, dismiss the keyboard and switch between 42 and 180 columns. The draft should survive and the layout should update immediately.
+On a disposable Android emulator, install the APK and run the [lifecycle test](android/test-lifecycle.sh) with `ANDROID_SERIAL=emulator-5554 mobile/android/test-lifecycle.sh` (use the serial from `adb devices`). It replaces the Activity three times and checks that Outpost resumes in the original process and regains input focus each time. To check the UI, start in **Preview terminal** with a draft in **Compose**. After the test, edit the draft, dismiss the keyboard and switch between 42 and 180 columns. The draft should survive and the layout should update immediately.
 
 ```sh
 cargo test --locked --lib -p outpost-client -p outpost-mobile -p outpost-terminal-view -p outpost-vt --features outpost-mobile/ui

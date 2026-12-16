@@ -1,4 +1,4 @@
-package dev.gpui.mobile;
+package dev.outpost.android;
 
 import android.app.Activity;
 import android.app.Dialog;

@@ -1,19 +1,17 @@
-use super::{EVENTS, PlatformEvent};
+use super::{PlatformEvent, post};
 use outpost_mobile::notifications::Command;
 
 #[unsafe(no_mangle)]
-extern "system" fn Java_dev_gpui_mobile_Notifications_denied(
+extern "system" fn Java_dev_outpost_android_Notifications_denied(
     _: *mut std::ffi::c_void,
     _: *mut std::ffi::c_void,
 ) {
-    if let Some(events) = EVENTS.get() {
-        let _ = events.try_send(PlatformEvent::NotificationsDenied);
-    }
+    post(PlatformEvent::NotificationsDenied);
 }
 
 pub fn deliver(command: Command) {
     use ::jni::{jni_sig, jni_str, objects::JValue};
-    use gpui_mobile::android::jni;
+    use gpui_android::jni;
     let (finished, sound) = match command {
         Command::Request => return super::activity_action(jni_str!("requestNotifications")),
         Command::Clear => return super::activity_action(jni_str!("clearNotifications")),

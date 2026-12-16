@@ -29,7 +29,7 @@ Estimates are cumulative for one experienced engineer with access to both device
 
 ### 1. Prove the renderer on both phones · 3–7 days
 
-The [pinned GPUI fork](../Cargo.toml) supplies iOS. Android uses [gpui-mobile](https://github.com/itsbalamurali/gpui-mobile/blob/391d8b5bf9803020cf6eba09c5d0758d21fd17f5/Cargo.toml) with [two package re-exports](../mobile/android/compat) so both link to the same GPUI revision. Both development apps build and run. The next checks need physical devices.
+The [pinned GPUI fork](../Cargo.toml) supplies both native backends. `gpui_ios` hosts the iOS app and `gpui_android` hosts the Android app. Both share the same GPUI components and terminal renderer. Both development apps build and run. The next checks need physical devices.
 
 Replay one recorded terminal stream on an Android phone and an iPhone. Compare both screens with Desktop for cursor position, Chinese character widths, emoji, box drawing and inline images. Open the keyboard, rotate the device and resume after locking it.
 

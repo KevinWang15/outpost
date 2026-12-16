@@ -1,4 +1,4 @@
-package dev.gpui.mobile;
+package dev.outpost.android;
 
 import android.Manifest;
 import android.content.Intent;
@@ -18,10 +18,10 @@ final class Dictation {
     private static final String UNAVAILABLE = "On-device dictation is unavailable on this phone.";
     private static native void event(long id, String event, String text);
 
-    private final GpuiActivity activity;
+    private final OutpostActivity activity;
     private Attempt current;
 
-    Dictation(GpuiActivity activity) {
+    Dictation(OutpostActivity activity) {
         this.activity = activity;
     }
 

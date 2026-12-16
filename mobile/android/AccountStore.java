@@ -1,4 +1,4 @@
-package dev.gpui.mobile;
+package dev.outpost.android;
 
 import android.content.Context;
 import android.content.SharedPreferences;

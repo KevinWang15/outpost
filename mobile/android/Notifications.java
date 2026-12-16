@@ -1,4 +1,4 @@
-package dev.gpui.mobile;
+package dev.outpost.android;
 
 import android.Manifest;
 import android.app.Notification;
@@ -15,7 +15,7 @@ final class Notifications {
 
     private static native void denied();
 
-    static void request(GpuiActivity app) {
+    static void request(OutpostActivity app) {
         if (Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) {
             app.requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQUEST);
@@ -24,11 +24,11 @@ final class Notifications {
         }
     }
 
-    static void permissionResult(GpuiActivity app) {
+    static void permissionResult(OutpostActivity app) {
         if (!app.getSystemService(NotificationManager.class).areNotificationsEnabled()) denied();
     }
 
-    static void show(GpuiActivity app, boolean finished, boolean sound) {
+    static void show(OutpostActivity app, boolean finished, boolean sound) {
         NotificationManager manager = app.getSystemService(NotificationManager.class);
         if (!manager.areNotificationsEnabled()) {
             denied();
@@ -39,7 +39,7 @@ final class Notifications {
                 sound ? "Agent activity" : "Silent agent activity",
                 sound ? NotificationManager.IMPORTANCE_DEFAULT : NotificationManager.IMPORTANCE_LOW);
         manager.createNotificationChannel(channel);
-        PendingIntent open = PendingIntent.getActivity(app, 0, new Intent(app, GpuiActivity.class),
+        PendingIntent open = PendingIntent.getActivity(app, 0, new Intent(app, OutpostActivity.class),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification alert = new Notification.Builder(app, id)
                 .setSmallIcon(app.getApplicationInfo().icon)
@@ -52,7 +52,7 @@ final class Notifications {
         manager.notify(ACTIVITY, alert);
     }
 
-    static void clear(GpuiActivity app) {
+    static void clear(OutpostActivity app) {
         app.getSystemService(NotificationManager.class).cancel(ACTIVITY);
     }
 }

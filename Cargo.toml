@@ -11,8 +11,6 @@ members = [
     "desktop",
     "mobile",
     "mobile/android",
-    "mobile/android/compat/core",
-    "mobile/android/compat/wgpu",
 ]
 exclude = ["crates/alacritty_terminal"]
 
@@ -23,12 +21,12 @@ license = "MIT"
 
 [workspace.dependencies]
 # Native clients and the phone preview share one GPUI revision.
-gpui = { git = "https://github.com/KevinWang15/gpui", rev = "0d0dd99b5ff8a2bf0b542ada44bea36361dd0489", default-features = false }
-gpui_platform = { git = "https://github.com/KevinWang15/gpui", rev = "0d0dd99b5ff8a2bf0b542ada44bea36361dd0489", default-features = false }
-gpui_apple = { git = "https://github.com/KevinWang15/gpui", rev = "0d0dd99b5ff8a2bf0b542ada44bea36361dd0489" }
-gpui_wgpu = { git = "https://github.com/KevinWang15/gpui", rev = "0d0dd99b5ff8a2bf0b542ada44bea36361dd0489", default-features = false }
-gpui_web = { git = "https://github.com/KevinWang15/gpui", rev = "0d0dd99b5ff8a2bf0b542ada44bea36361dd0489", default-features = false }
-gpui_ios = { git = "https://github.com/KevinWang15/gpui", rev = "0d0dd99b5ff8a2bf0b542ada44bea36361dd0489" }
+gpui = { git = "https://github.com/KevinWang15/gpui", rev = "fca5e6f52e0d17eba6e2bdf0067a9afabad32d5b", default-features = false }
+gpui_platform = { git = "https://github.com/KevinWang15/gpui", rev = "fca5e6f52e0d17eba6e2bdf0067a9afabad32d5b", default-features = false }
+gpui_android = { git = "https://github.com/KevinWang15/gpui", rev = "fca5e6f52e0d17eba6e2bdf0067a9afabad32d5b" }
+gpui_apple = { git = "https://github.com/KevinWang15/gpui", rev = "fca5e6f52e0d17eba6e2bdf0067a9afabad32d5b" }
+gpui_web = { git = "https://github.com/KevinWang15/gpui", rev = "fca5e6f52e0d17eba6e2bdf0067a9afabad32d5b", default-features = false }
+gpui_ios = { git = "https://github.com/KevinWang15/gpui", rev = "fca5e6f52e0d17eba6e2bdf0067a9afabad32d5b" }
 
 outpost-native-ui = { path = "crates/outpost-native-ui" }
 outpost-client = { path = "crates/outpost-client" }
@@ -100,10 +98,6 @@ vte = { version = "0.15", default-features = false }
 x509-cert = { version = "0.2", default-features = false }
 
 [patch.crates-io]
-# The upstream Android platform imports GPUI by its registry package
-# names. Forward both to the exact same git revision used by our shells.
-gpui-pre = { path = "mobile/android/compat/core" }
-gpui-pre-wgpu = { path = "mobile/android/compat/wgpu" }
 alacritty_terminal = { path = "crates/alacritty_terminal" }
 
 [profile.release]

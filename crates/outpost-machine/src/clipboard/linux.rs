@@ -1,4 +1,4 @@
-//! 100% pure-Rust Linux X11 clipboard over a private `Xvfb -nolisten tcp` using `x11rb`.
+//! Linux clipboard using `x11rb` with a private Xvfb display or the shared WSLg display.
 //!
 //! Eliminates `python3`, `python3-gi`, `gir1.2-gtk-3.0`, `xvfb-run`, `xauth`, and `libX11`.
 //! Supports full ICCCM selection ownership (`TARGETS`, `TIMESTAMP`, `MULTIPLE`, `image/png`,
@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 use x11rb::connection::Connection;
+use x11rb::errors::ConnectionError;
 use x11rb::protocol::xfixes::{ConnectionExt as _, SelectionEventMask};
 use x11rb::protocol::xproto::{
     Atom, AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, CreateWindowAux, EventMask,
@@ -109,16 +110,22 @@ fn write_xauth_file(path: &PathBuf, display_num: Option<&str>, cookie: &[u8; 16]
     f.sync_all()
 }
 
+fn read_only_x11_socket_dir() -> bool {
+    std::path::Path::new("/tmp/.X11-unix").exists()
+        && unsafe { libc::access(c"/tmp/.X11-unix".as_ptr(), libc::W_OK) } != 0
+}
+
 fn spawn_xvfb(
     state: &StateDir,
     path_env: Option<&str>,
 ) -> Option<(X11DisplayEnv, Option<[u8; 16]>, Option<XvfbCleanup>)> {
     // On WSL2 with WSLg, `/tmp/.X11-unix` is a read-only tmpfs bind-mount so Xvfb cannot create
     // a new Unix display socket. Connect directly to WSLg's `:0` X11 server when present.
-    if std::path::Path::new("/tmp/.X11-unix").exists()
-        && unsafe { libc::access(c"/tmp/.X11-unix".as_ptr(), libc::W_OK) } != 0
-    {
-        if std::path::Path::new("/tmp/.X11-unix/X0").exists() {
+    if read_only_x11_socket_dir() {
+        // The socket can disappear briefly while WSLg restarts.
+        if std::path::Path::new("/tmp/.X11-unix/X0").exists()
+            || std::path::Path::new("/mnt/wslg/.X11-unix").is_dir()
+        {
             return Some((
                 X11DisplayEnv { display: ":0".into(), authority: String::new() },
                 None,
@@ -293,51 +300,33 @@ struct IncrRecv {
     started_at: Instant,
 }
 
-fn run_x11_worker(
-    display: String,
-    cookie: Option<[u8; 16]>,
-    cmd_rx: std_mpsc::Receiver<WorkerCmd>,
-    ready_tx: oneshot::Sender<bool>,
-    on_copy: Option<Arc<dyn Fn(Vec<u8>) + Send + Sync>>,
-) {
-    let Ok(parsed_dpy) = x11rb::reexports::x11rb_protocol::parse_display::parse_display(Some(&display)) else {
-        let _ = ready_tx.send(false);
-        return;
-    };
-    let screen_num = parsed_dpy.screen as usize;
-    let Some((stream, _)) = parsed_dpy
-        .connect_instruction()
-        .find_map(|addr| DefaultStream::connect(&addr).ok())
-    else {
-        let _ = ready_tx.send(false);
-        return;
-    };
+struct X11Clipboard {
+    conn: RustConnection,
+    atoms: Atoms,
+    win: Window,
+}
 
-    let (auth_name, auth_data) = match cookie {
-        Some(c) => (b"MIT-MAGIC-COOKIE-1".to_vec(), c.to_vec()),
-        None => (Vec::new(), Vec::new()),
-    };
-    let Ok(conn) =
-        RustConnection::connect_to_stream_with_auth_info(stream, screen_num, auth_name, auth_data)
-    else {
-        let _ = ready_tx.send(false);
-        return;
-    };
-
-    let Some(atoms) = Atoms::intern_all(&conn) else {
-        let _ = ready_tx.send(false);
-        return;
-    };
-    let screen = &conn.setup().roots[screen_num];
-    let Ok(win) = conn.generate_id() else {
-        let _ = ready_tx.send(false);
-        return;
-    };
-    if conn
-        .create_window(
+impl X11Clipboard {
+    fn connect(display: &str, cookie: Option<[u8; 16]>) -> Option<Self> {
+        let parsed =
+            x11rb::reexports::x11rb_protocol::parse_display::parse_display(Some(display)).ok()?;
+        let screen = parsed.screen as usize;
+        let (stream, _) = parsed
+            .connect_instruction()
+            .find_map(|addr| DefaultStream::connect(&addr).ok())?;
+        let (auth_name, auth_data) = match cookie {
+            Some(c) => (b"MIT-MAGIC-COOKIE-1".to_vec(), c.to_vec()),
+            None => (Vec::new(), Vec::new()),
+        };
+        let conn =
+            RustConnection::connect_to_stream_with_auth_info(stream, screen, auth_name, auth_data)
+                .ok()?;
+        let atoms = Atoms::intern_all(&conn)?;
+        let win = conn.generate_id().ok()?;
+        conn.create_window(
             x11rb::COPY_DEPTH_FROM_PARENT,
             win,
-            screen.root,
+            conn.setup().roots.get(screen)?.root,
             0,
             0,
             1,
@@ -347,28 +336,84 @@ fn run_x11_worker(
             0,
             &CreateWindowAux::new().event_mask(EventMask::PROPERTY_CHANGE),
         )
-        .is_err()
-    {
-        let _ = ready_tx.send(false);
-        return;
+        .ok()?
+        .check()
+        .ok()?;
+        Some(Self { conn, atoms, win })
     }
 
-    // Enable XFixes to watch external CLIPBOARD owner changes (e.g. Codex copying text).
-    let xfixes_ok = conn
-        .xfixes_query_version(5, 0)
-        .ok()
-        .and_then(|c| c.reply().ok())
-        .is_some()
-        && conn
-            .xfixes_select_selection_input(
-                win,
-                atoms.clipboard,
+    // Copy forwarding is optional. Image pastes also work without XFixes.
+    fn watch_copies(&self) {
+        if self
+            .conn
+            .xfixes_query_version(5, 0)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .is_some()
+        {
+            let _ = self.conn.xfixes_select_selection_input(
+                self.win,
+                self.atoms.clipboard,
                 SelectionEventMask::SET_SELECTION_OWNER,
-            )
-            .is_ok();
-    let _ = conn.flush();
-    let _ = ready_tx.send(true);
+            );
+            let _ = self.conn.flush();
+        }
+    }
+}
 
+fn run_x11_worker(
+    display: String,
+    cookie: Option<[u8; 16]>,
+    cmd_rx: std_mpsc::Receiver<WorkerCmd>,
+    ready_tx: oneshot::Sender<()>,
+    on_copy: Option<Arc<dyn Fn(Vec<u8>) + Send + Sync>>,
+) {
+    if cookie.is_some() {
+        // The private display also forwards copies, so listen from session startup.
+        let Some(x11) = X11Clipboard::connect(&display, cookie) else {
+            return;
+        };
+        if on_copy.is_some() {
+            x11.watch_copies();
+        }
+        let _ = ready_tx.send(());
+        let _ = serve_clipboard(x11, &cmd_rx, None, on_copy.as_deref());
+    } else {
+        // WSLg can restart independently of the terminal. Never monitor the host
+        // clipboard. Wait for a paste to connect, including after a disconnect.
+        let _ = ready_tx.send(());
+        run_shared_clipboard(&cmd_rx, || X11Clipboard::connect(&display, None));
+    }
+}
+
+fn run_shared_clipboard(
+    cmd_rx: &std_mpsc::Receiver<WorkerCmd>,
+    connect: impl Fn() -> Option<X11Clipboard>,
+) {
+    while let Ok(cmd) = cmd_rx.recv() {
+        match cmd {
+            WorkerCmd::Shutdown => return,
+            WorkerCmd::Clear { .. } => continue,
+            offer @ WorkerCmd::Offer { .. } => {
+                // Dropping an unserved offer signals the normal file-path fallback.
+                if let Some(x11) = connect()
+                    && serve_clipboard(x11, cmd_rx, Some(offer), None).is_ok()
+                {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// Returns normally on shutdown. Connection errors drop all outstanding
+/// requests and the shared worker waits for the next paste before retrying.
+fn serve_clipboard(
+    X11Clipboard { conn, atoms, win }: X11Clipboard,
+    cmd_rx: &std_mpsc::Receiver<WorkerCmd>,
+    mut first: Option<WorkerCmd>,
+    on_copy: Option<&(dyn Fn(Vec<u8>) + Send + Sync)>,
+) -> Result<(), ConnectionError> {
     let mut current: Option<ActiveOffer> = None;
     let mut incr_sends: HashMap<(Window, Atom), IncrSend> = HashMap::new();
     let mut incr_recv: Option<IncrRecv> = None;
@@ -378,8 +423,8 @@ fn run_x11_worker(
     loop {
         // 1. Drain commands from async callers.
         loop {
-            match cmd_rx.try_recv() {
-                Ok(WorkerCmd::Shutdown) | Err(std_mpsc::TryRecvError::Disconnected) => return,
+            match first.take().map(Ok).unwrap_or_else(|| cmd_rx.try_recv()) {
+                Ok(WorkerCmd::Shutdown) | Err(std_mpsc::TryRecvError::Disconnected) => return Ok(()),
                 Ok(WorkerCmd::Clear { id }) => {
                     if current.as_ref().is_some_and(|c| c.id == id) {
                         if let Some(mut old) = current.take()
@@ -453,12 +498,21 @@ fn run_x11_worker(
 
         // 2. Poll X11 fd briefly (15 ms) so commands and X11 events stay super responsive.
         let mut pfd = libc::pollfd { fd: raw_fd, events: libc::POLLIN, revents: 0 };
-        unsafe {
-            libc::poll(&mut pfd, 1, 15);
+        if unsafe { libc::poll(&mut pfd, 1, 15) } < 0 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(error.into());
+        }
+        // A hung-up socket stays readable forever. Drop this connection and
+        // its pending transfers instead of spinning on a permanently ready fd.
+        if pfd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
+            return Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe).into());
         }
 
         // 3. Process all queued X11 events.
-        while let Ok(Some(event)) = conn.poll_for_event() {
+        while let Some(event) = conn.poll_for_event()? {
             match event {
                 Event::SelectionClear(ev) if ev.selection == atoms.clipboard => {
                     if let Some(mut old) = current.take()
@@ -524,8 +578,7 @@ fn run_x11_worker(
                     }
                 }
                 Event::XfixesSelectionNotify(ev)
-                    if xfixes_ok
-                        && ev.selection == atoms.clipboard
+                    if ev.selection == atoms.clipboard
                         && ev.owner != win
                         && ev.owner != x11rb::NONE =>
                 {
@@ -727,27 +780,20 @@ impl LinuxClipboard {
                 .await
                 .ok()??;
 
-        let is_shared = cleanup.is_none();
-        // Never watch XFixes on a shared display (WSLg :0) so host clipboard text is not leaked.
-        let copy_cb = if is_shared { None } else { on_copy };
+        let is_shared = cookie.is_none();
 
         let (cmd_tx, cmd_rx) = std_mpsc::channel();
         let (ready_tx, ready_rx) = oneshot::channel();
         let display = x11.display.clone();
         std::thread::Builder::new()
             .name("outpost-x11-clipboard".into())
-            .spawn(move || run_x11_worker(display, cookie, cmd_rx, ready_tx, copy_cb))
+            .spawn(move || run_x11_worker(display, cookie, cmd_rx, ready_tx, on_copy))
             .ok()?;
 
-        let started = tokio::time::timeout(Duration::from_secs(4), ready_rx)
+        tokio::time::timeout(Duration::from_secs(4), ready_rx)
             .await
-            .ok()
-            .and_then(Result::ok)
-            .unwrap_or(false);
-        if !started {
-            drop(cleanup);
-            return None;
-        }
+            .ok()?
+            .ok()?;
 
         Some(Self {
             x11,
@@ -856,5 +902,66 @@ impl LinuxClipboard {
 impl Drop for LinuxClipboard {
     fn drop(&mut self) {
         self.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::time::timeout;
+
+    #[tokio::test]
+    async fn shared_clipboard_recovers_after_display_restart() {
+        // Exercise the shared-display lifecycle on disposable servers only.
+        // Never claim the desktop clipboard, even when running under WSLg.
+        if which("Xvfb", None).is_none() || read_only_x11_socket_dir() {
+            eprintln!("skipping clipboard restart test: requires a private Xvfb display");
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let state = StateDir::from_path(temp.path().join(".outpost"));
+        state.ensure_private().unwrap();
+        let (display_tx, display_rx) = std_mpsc::channel();
+        let start_display = || {
+            let (env, cookie, cleanup) = spawn_xvfb(&state, None).unwrap();
+            let cookie = cookie.expect("test requires a private display");
+            let x11 = X11Clipboard::connect(&env.display, Some(cookie)).unwrap();
+            display_tx.send(x11).unwrap();
+            cleanup.unwrap()
+        };
+        let (tx, rx) = std_mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            run_shared_clipboard(&rx, || display_rx.try_recv().ok());
+        });
+        let offer = || {
+            let (offered_tx, offered) = oneshot::channel();
+            let (read_tx, read) = oneshot::channel();
+            tx.send(WorkerCmd::Offer {
+                id: Uuid::new_v4().to_string(),
+                png: vec![1],
+                orig_mime: "image/png".into(),
+                orig_bytes: vec![1],
+                offered_tx,
+                read_tx,
+            })
+            .unwrap();
+            (offered, read)
+        };
+
+        let limit = Duration::from_secs(2);
+        let display = start_display();
+        let (offered, read) = offer();
+        assert!(timeout(limit, offered).await.unwrap().unwrap());
+        drop(display);
+        // A lost display must promptly release the in-flight paste.
+        assert!(timeout(limit, read).await.unwrap().is_err());
+        let (offline, _) = offer();
+        assert!(timeout(limit, offline).await.unwrap().is_err());
+
+        let _replacement = start_display();
+        let (recovered, _) = offer();
+        assert!(timeout(limit, recovered).await.unwrap().unwrap());
+        tx.send(WorkerCmd::Shutdown).unwrap();
+        worker.join().unwrap();
     }
 }

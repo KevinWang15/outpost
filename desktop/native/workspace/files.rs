@@ -2,7 +2,7 @@ use super::*;
 use crate::service::panes::{PreviewKind, preview_kind_of, preview_limit_of};
 use bytes::Bytes;
 use gpui::components::{Button, SelectableTextState, markdown, selectable_text};
-use std::io::Cursor;
+use std::{io::Cursor, path::Path};
 
 #[derive(Default)]
 pub(crate) struct FilePreviews {
@@ -108,6 +108,14 @@ fn action(id: &'static str, glyph: LucideIcon, hint: &'static str) -> Button {
 }
 
 impl Workspace {
+    pub(super) fn file_saved(&mut self, pane: Option<Id>, path: &Path, cx: &mut Context<Self>) {
+        if matches!(self.prefs.notifications, NotificationLevel::Quiet | NotificationLevel::Off)
+            || !AlertManager::file_saved(path, cx)
+        {
+            self.show_toast(pane, format!("Saved {}", path.display()), false, cx);
+        }
+    }
+
     pub(super) fn open_files(&mut self, id: Id, w: &mut Window, cx: &mut Context<Self>) {
         self.select(id, w, cx);
         self.overlay = Some(OverlayMenu::Files(id));
@@ -1052,10 +1060,7 @@ impl Workspace {
                                         if let Ok(Ok(Some(path))) = pick.await {
                                             let saved = std::fs::write(&path, image.bytes());
                                             let _ = s.update_in(cx, |s, w, cx| match saved {
-                                                Ok(()) => {
-                                                    let message = format!("Saved {}", path.display());
-                                                    s.show_toast(None, message, false, cx)
-                                                }
+                                                Ok(()) => s.file_saved(None, &path, cx),
                                                 Err(error) => s.show_error(
                                                     "Could not save the image",
                                                     error.to_string(),

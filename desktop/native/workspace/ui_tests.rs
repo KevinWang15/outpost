@@ -574,6 +574,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
                 "build.txt",
                 files::DocumentContent::Text("compiling outpost\nfinished in 3.2s\n".into()),
             ),
+            #[cfg(web_view)]
             (
                 "page",
                 "report.html",
@@ -581,6 +582,11 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
                     page_view::PageKind::Html,
                     Arc::new(b"<h1>Report</h1>".to_vec()),
                 ),
+            ),
+            (
+                "pdf",
+                "report.pdf",
+                files::DocumentContent::Page(page_view::PageKind::Pdf, Arc::new(b"%PDF-1.7".to_vec())),
             ),
         ];
         for (id, name, content) in documents {
@@ -616,7 +622,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
                     ("log", Some(files::Document::Text(state))) => {
                         assert_eq!(state.read(cx).text().as_ref(), "compiling outpost\nfinished in 3.2s\n")
                     }
-                    ("page", Some(files::Document::Page(page))) => {
+                    ("page" | "pdf", Some(files::Document::Page(page))) => {
                         assert!(page.failure().is_some(), "the test window has no web view")
                     }
                     _ => panic!("{name} is not shown as a document"),
@@ -1508,6 +1514,35 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
                 );
             });
         })?;
+        test.run_until_parked();
+        test.update(|cx| {
+            assert_eq!(AlertManager::active_count(cx), 1);
+            assert!(AlertManager::has_key(&p1_key, cx));
+        });
+
+        // A file saved from the same pane gets a separate, short-lived card.
+        // Even with persistent agent alerts it expires without clearing the alert.
+        test.update_window(remote_window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                let path = home_dir().join("Downloads").join("Quarterly report (最终版).pdf");
+                s.event(json!({"event":"fileSaved", "pane":1, "path":path}), w, cx);
+            });
+        })?;
+        test.run_until_parked();
+        let saved = test.update(|cx| {
+            assert_eq!(AlertManager::active_count(cx), 2);
+            cx.windows()
+                .into_iter()
+                .find(|w| w.downcast::<ToastWindowView>().is_some())
+                .expect("floating save confirmation")
+        });
+        test.update_window(saved, |_, w, cx| w.draw(cx).clear(cx))?;
+        if let Some(dir) = std::env::var_os("OUTPOST_TEST_SCREENSHOTS") {
+            test.advance_clock(ANIM_NORMAL);
+            test.update_window(saved, |_, w, cx| w.draw(cx).clear(cx))?;
+            test.capture_screenshot(saved)?.save(PathBuf::from(dir).join("file-saved.png"))?;
+        }
+        test.advance_clock(Duration::from_secs(8));
         test.run_until_parked();
         test.update(|cx| {
             assert_eq!(AlertManager::active_count(cx), 1);

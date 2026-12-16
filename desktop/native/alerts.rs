@@ -1,4 +1,4 @@
-//! Persistent always-on-top floating toast notifications ("agent needs you").
+//! Floating desktop notifications for agent attention and completed file saves.
 //!
 //! Each alert opens in its own non-activating, always-on-top OS popup window via GPUI's
 //! [`NativeToastManager`], stacked upwards from the primary display's bottom-right visible
@@ -11,7 +11,7 @@ use crate::{
 };
 use gpui::{
     components::{
-        ANIM_NORMAL, ActivityState, NativeToastManager, NativeToastOptions, ToastPosition,
+        ANIM_NORMAL, ActivityState, NativeToastManager, NativeToastOptions, ToastItem, ToastPosition,
         activity_badge,
     },
     icons::{Icon, IconSize, LucideIcon},
@@ -20,6 +20,7 @@ use gpui::{
 };
 use std::{
     collections::HashMap,
+    path::Path,
     time::Duration,
 };
 
@@ -65,7 +66,7 @@ struct TrackedAlert {
     signature: String,
 }
 
-/// App-wide coordinator for floating "agent needs you" toast windows.
+/// All floating toasts share one stack. Only agent alerts are tracked by session.
 pub struct AlertManager {
     manager: NativeToastManager,
     by_key: HashMap<String, TrackedAlert>,
@@ -87,7 +88,7 @@ impl AlertManager {
         manager
             .position(ToastPosition::BottomRight)
             .max_visible(MAX_VISIBLE_ALERTS)
-            .auto_dismiss(None)
+            .auto_dismiss(Some(TRANSIENT_DURATION))
             .margin(px(18.))
             .gap(px(4.));
         manager.on_dismiss(|toast_id, cx| {
@@ -110,6 +111,31 @@ impl AlertManager {
             last_sig: HashMap::new(),
             next_id: 1,
         });
+    }
+
+    fn next_toast(cx: &mut App) -> (NativeToastManager, u64) {
+        let this = cx.global_mut::<Self>();
+        let id = this.next_id;
+        this.next_id = id.wrapping_add(1).max(1);
+        (this.manager.clone(), id)
+    }
+
+    /// A save confirmation is temporary, silent, and independent of any pending agent alert.
+    pub fn file_saved(path: &Path, cx: &mut App) -> bool {
+        Self::init(cx);
+        let (manager, id) = Self::next_toast(cx);
+        let dismiss = manager.clone();
+        let path = path.to_owned();
+        let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
+        let toast = ToastItem::new(id, "File saved")
+            .success()
+            .description(name)
+            .action("Show file", move |window, cx| {
+                dismiss.detach(id, cx);
+                window.remove_window();
+                cx.reveal_path(&path);
+            });
+        manager.push(toast, None, cx).is_ok()
     }
 
     /// Surface an "agent needs you" alert according to the user's configured notification level.
@@ -197,12 +223,7 @@ impl AlertManager {
             }
         }
 
-        let (manager, toast_id) = {
-            let this = cx.global_mut::<Self>();
-            let id = this.next_id;
-            this.next_id = this.next_id.wrapping_add(1).max(1);
-            (this.manager.clone(), id)
-        };
+        let (manager, toast_id) = Self::next_toast(cx);
 
         let options = NativeToastOptions::new(size(px(ALERT_WIDTH), px(ALERT_HEIGHT)))
             .auto_dismiss(auto_dismiss);

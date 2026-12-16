@@ -194,8 +194,9 @@ impl Workspace {
                 }
             }
             "fileSaved" => {
-                let pane = self.remote.get(&n).copied();
-                self.show_toast(pane, format!("Saved {}", strval(&e, "path")), false, cx);
+                if let Some(path) = e["path"].as_str() {
+                    self.file_saved(self.remote.get(&n).copied(), path.as_ref(), cx);
+                }
             }
             "notice" => {
                 let pane_id = self.remote.get(&n).copied();

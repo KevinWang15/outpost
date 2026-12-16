@@ -68,6 +68,7 @@ impl Phone {
         if machine(&self.servers.scope) != machine(&scope) {
             self.history.clear_results();
         }
+        self.catalogue_list.scroll_to_top();
         self.servers.scope = scope;
     }
 
@@ -79,6 +80,63 @@ impl Phone {
                     .is_none_or(|m| m.id == choice.session.target_id)
         })
     }
+    pub(super) fn choose_scope(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_keyboard(w, cx);
+        self.page = Page::Scope;
+        cx.notify();
+    }
+
+    pub(super) fn scope_bar(&self, scope: &Scope, cx: &mut Context<Self>) -> Div {
+        let label = scope.target.as_ref().map_or_else(
+            || scope.account.name().to_owned(),
+            |m| format!("{} · {}", m.name, scope.account.name()),
+        );
+        div()
+            .flex()
+            .items_center()
+            .mx(px(18.))
+            .flex_shrink_0()
+            .child(
+                div()
+                    .id("change-scope")
+                    .role(Role::Button)
+                    .aria_label(format!("Change filter, {label}"))
+                    .h(px(44.))
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .rounded(px(10.))
+                    .px(px(8.))
+                    .active(|d| d.bg(rgb(BORDER)))
+                    .child(
+                        lucide_icon(LucideIcon::ListFilter)
+                            .size(px(17.))
+                            .flex_shrink_0(),
+                    )
+                    .child(div().min_w_0().truncate().text_size(px(14.)).child(label))
+                    .child(
+                        lucide_icon(LucideIcon::ChevronDown)
+                            .size(px(15.))
+                            .flex_shrink_0()
+                            .color(rgb(MUTED)),
+                    )
+                    .on_click(cx.listener(|s, _, w, cx| s.choose_scope(w, cx))),
+            )
+            .child(self.button(
+                "clear-scope",
+                LucideIcon::X,
+                "Clear server or machine filter",
+                |s, w, cx| {
+                    w.haptic_feedback(HapticFeedback::Selection);
+                    s.set_scope(None);
+                    cx.notify();
+                },
+                cx,
+            ))
+    }
+
     pub(super) fn scope_view(&self, cx: &mut Context<Self>) -> Div {
         let mut body = div().child(controls::standalone_row(
             controls::check(

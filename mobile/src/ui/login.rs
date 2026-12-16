@@ -72,7 +72,8 @@ impl Phone {
         self.servers = self.logins.servers().collect();
         self.chat = Default::default();
         self.history = Default::default();
-        self.filter.update(cx, |field, cx| field.clear(cx));
+        self.catalogue_list.reset(cx);
+        self.switcher.reset(cx);
         self.account = self.logins.0.first().map(|(a, _)| a.clone());
         self.remember = self.logins.0.first().is_some_and(|(_, keep)| *keep);
         self.page = if let Some(account) = &self.account {

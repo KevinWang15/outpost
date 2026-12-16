@@ -241,6 +241,12 @@ impl Phone {
             ));
         }
 
+        let status = super::sessions::activity_label(alert.status);
+        let detail = if alert.machine.is_empty() {
+            status
+        } else {
+            format!("{status}  ·  {}", alert.machine)
+        };
         // Absolute placement keeps the PTY dimensions stable when an alert comes and goes.
         Some(
             div()
@@ -248,8 +254,8 @@ impl Phone {
                 .absolute()
                 .occlude()
                 .top(top + px(3.))
-                .left(left + px(10.))
-                .right(right + px(10.))
+                .left(left + px(6.))
+                .right(right + px(6.))
                 .h(px(58.))
                 .rounded(px(14.))
                 .border_1()
@@ -257,43 +263,59 @@ impl Phone {
                 .bg(rgb(0x232323))
                 .flex()
                 .items_center()
-                .pl(px(14.))
                 .pr(px(4.))
-                .gap(px(10.))
-                .child(
-                    lucide_icon(LucideIcon::BellRing)
-                        .size(px(18.))
-                        .color(rgb(WHITE)),
-                )
                 .child(
                     div()
                         .id("open-alert")
+                        .role(Role::Button)
+                        .aria_label(format!("Open {}, {detail}", alert.title))
                         .h_full()
                         .min_w_0()
                         .flex_1()
                         .flex()
-                        .flex_col()
-                        .justify_center()
-                        .gap(px(3.))
+                        .items_center()
+                        .pl(px(12.))
+                        .gap(px(10.))
+                        .rounded(px(13.))
                         .cursor_pointer()
+                        .active(|d| d.bg(rgb(STROKE)))
                         .on_click(cx.listener(|s, _, w, cx| s.open_alert(w, cx)))
                         .child(
                             div()
-                                .text_size(px(16.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .truncate()
-                                .child(alert.title.clone()),
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .flex_shrink_0()
+                                .size(px(34.))
+                                .rounded_full()
+                                .bg(rgb(TEXT))
+                                .child(
+                                    lucide_icon(super::sessions::marker(alert.status))
+                                        .size(px(20.))
+                                        .color(rgb(BLACK)),
+                                ),
                         )
                         .child(
                             div()
-                                .text_size(px(13.))
-                                .text_color(rgb(0xc6c6c6))
-                                .truncate()
-                                .child(format!(
-                                    "{}  ·  {}",
-                                    super::sessions::activity_label(alert.status),
-                                    alert.machine
-                                )),
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .child(
+                                    div()
+                                        .text_size(px(16.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .truncate()
+                                        .child(alert.title.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(13.))
+                                        .text_color(rgb(0xc6c6c6))
+                                        .truncate()
+                                        .child(detail),
+                                ),
                         ),
                 )
                 .child(self.button(

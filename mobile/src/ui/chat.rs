@@ -303,10 +303,12 @@ impl Phone {
     fn choose_chat(&mut self, thread: Thread, title: String, cx: &mut Context<Self>) {
         self.notice = None;
         let saved = self.chat.drafts.remove(&thread).unwrap_or_default();
+        let draft = multiline("Write a message", &saved, CHAT_MAX_TEXT, 2, cx);
+        cx.observe(&draft, |_, _, cx| cx.notify()).detach();
         self.chat.active = Some(Conversation {
             thread,
             title,
-            draft: multiline("Write a message", &saved, CHAT_MAX_TEXT, 2, cx),
+            draft,
             scroll: ScrollHandle::new(),
             journal: ChatJournal::default(),
             link: LinkState::Starting,

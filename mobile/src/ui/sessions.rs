@@ -8,6 +8,45 @@ use web_time::{SystemTime, UNIX_EPOCH};
 
 const REFRESH_TURN: Duration = Duration::from_millis(650);
 
+// The switcher searches every server. Its query and scroll position must
+// never change the filtered catalogue that Back will return to.
+pub(super) struct List {
+    pub filter: Field<InputState>,
+    scroll: UniformListScrollHandle,
+}
+
+impl List {
+    pub fn new(w: &mut Window, cx: &mut Context<Phone>) -> Self {
+        let filter = Field::search(field::SEARCH_HINT, cx);
+        let scroll = UniformListScrollHandle::new();
+        let handle = scroll.clone();
+        cx.subscribe_in(
+            &filter,
+            w,
+            move |s, _, event: &InputEvent, w, cx| match event {
+                InputEvent::CommittedChange(_) => handle.scroll_to_item(0, ScrollStrategy::Top),
+                InputEvent::Submit(_) => s.dismiss_keyboard(w, cx),
+                _ => {}
+            },
+        )
+        .detach();
+        Self { filter, scroll }
+    }
+
+    fn query(&self, cx: &App) -> String {
+        self.filter.read(cx).value().trim().to_lowercase()
+    }
+
+    pub fn scroll_to_top(&self) {
+        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+    }
+
+    pub fn reset(&self, cx: &mut Context<Phone>) {
+        self.filter.update(cx, |f, cx| f.clear(cx));
+        self.scroll_to_top();
+    }
+}
+
 pub(super) fn activity_label(status: TurnStatus) -> String {
     match (status.state, status.blocked_kind) {
         (ActivityState::Finished, _) => "Turn finished".into(),
@@ -16,7 +55,7 @@ pub(super) fn activity_label(status: TurnStatus) -> String {
     }
 }
 
-fn marker(status: TurnStatus) -> LucideIcon {
+pub(super) fn marker(status: TurnStatus) -> LucideIcon {
     match status.state {
         ActivityState::Finished => LucideIcon::CircleCheck,
         ActivityState::Error => LucideIcon::CircleX,
@@ -166,6 +205,7 @@ impl Phone {
             .child(
                 div()
                     .id("new")
+                    .role(Role::Button)
                     .aria_label("New session")
                     .ml(px(4.))
                     .size(px(44.))
@@ -185,16 +225,12 @@ impl Phone {
             )
     }
 
-    fn session_filters(&self, cx: &mut Context<Self>) -> Div {
+    fn session_filters(&self, total: usize, count: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         let activity = &self.alerts.activity;
-        let sessions: Vec<_> = self
-            .catalogue
-            .sessions
-            .iter()
-            .filter(|v| self.in_scope(v))
-            .collect();
-        let count = sessions.iter().filter(|v| activity.needs(&v.id)).count();
         div()
+            .id("session-filters")
+            .role(Role::TabList)
+            .aria_label("Session activity")
             .flex()
             .items_center()
             .mx(px(18.))
@@ -205,40 +241,29 @@ impl Phone {
             .p(px(4.))
             .flex_shrink_0()
             .children(
-                [
-                    (false, "All sessions", sessions.len()),
-                    (true, "Needs you", count),
-                ]
-                .into_iter()
-                .map(|(needs, name, total)| {
-                    let selected = activity.needs_only == needs;
-                    div()
-                        .id(("activity-filter", needs as usize))
-                        .aria_selected(selected)
-                        .aria_label(format!("{name}, {total}"))
-                        .h(px(44.))
-                        .flex_1()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .gap(px(7.))
-                        .rounded(px(11.))
-                        .text_size(px(14.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(if selected { WHITE } else { MUTED }))
-                        .when(selected, |d| d.bg(rgb(STROKE)))
-                        .active(|d| d.bg(rgb(BORDER)))
-                        .child(name)
-                        .child(count_badge(total, needs && total > 0))
-                        .on_click(cx.listener(move |s, _, w, cx| {
-                            s.dismiss_keyboard(w, cx);
-                            if s.alerts.activity.needs_only != needs {
-                                w.haptic_feedback(HapticFeedback::Selection);
-                                s.alerts.activity.needs_only = needs;
-                            }
-                            cx.notify();
-                        }))
-                }),
+                [(false, "All sessions", total), (true, "Needs you", count)]
+                    .into_iter()
+                    .map(|(needs, name, total)| {
+                        let selected = activity.needs_only == needs;
+                        controls::segment(("activity-filter", needs as usize), selected)
+                            .role(Role::Tab)
+                            .aria_selected(selected)
+                            .aria_label(format!("{name}, {total}"))
+                            .gap(px(7.))
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(name)
+                            .child(count_badge(total, needs && total > 0))
+                            .on_click(cx.listener(move |s, _, w, cx| {
+                                s.dismiss_keyboard(w, cx);
+                                s.catalogue_list.scroll_to_top();
+                                if s.alerts.activity.needs_only != needs {
+                                    w.haptic_feedback(HapticFeedback::Selection);
+                                    s.alerts.activity.needs_only = needs;
+                                }
+                                cx.notify();
+                            }))
+                    }),
             )
     }
 
@@ -251,8 +276,13 @@ impl Phone {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let account = self.account.as_ref().expect("account for list");
-        let query = self.filter.read(cx).value().trim().to_lowercase();
-        let (empty, list) = self.session_list(&query, false, cx);
+        let query = self.catalogue_list.query(cx);
+        let (mut rows, needs) = self.matching_sessions(&query, false);
+        let total = rows.len();
+        if self.alerts.activity.needs_only {
+            rows.retain(|&i| self.alerts.activity.needs(&self.catalogue.sessions[i].id));
+        }
+        let empty = rows.is_empty();
         let compact = height < px(400.);
         // Keep the field under the finger when a long press opens the keyboard.
         let collapse_header = typing && compact;
@@ -271,27 +301,25 @@ impl Phone {
                     .mx(px(18.))
                     .flex_shrink_0()
                     .when(collapse_header, |d| d.my(px(8.)))
-                    .child(div().min_w_0().flex_1().child(self.filter.view(cx)))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .child(self.catalogue_list.filter.view(cx)),
+                    )
                     .when(
                         !typing
-                            && (self.servers.scope.is_some()
-                                || self.servers.machines.len() > 1
+                            && self.servers.scope.is_none()
+                            && (self.servers.machines.len() > 1
                                 || self.catalogue.targets.len() > 1),
                         |d| {
-                            d.child(
-                                self.button(
-                                    "scope",
-                                    LucideIcon::ListFilter,
-                                    "Filter by server or machine",
-                                    |s, w, cx| {
-                                        s.dismiss_keyboard(w, cx);
-                                        s.page = Page::Scope;
-                                        cx.notify()
-                                    },
-                                    cx,
-                                )
-                                .when(self.servers.scope.is_some(), |d| d.bg(rgb(STROKE))),
-                            )
+                            d.child(self.button(
+                                "scope",
+                                LucideIcon::ListFilter,
+                                "Filter by server or machine",
+                                Self::choose_scope,
+                                cx,
+                            ))
                         },
                     )
                     .when(typing, |d| {
@@ -304,10 +332,14 @@ impl Phone {
                         ))
                     }),
             )
-            .when(
-                !typing || height >= px(400.) || (split && height >= px(132.)),
-                |d| d.child(self.session_filters(cx)),
-            );
+            .when(!collapse_header || (split && height >= px(132.)), |d| {
+                d.child(self.session_filters(total, needs, cx))
+            })
+            .when(!collapse_header || (split && height >= px(176.)), |d| {
+                d.when_some(self.servers.scope.as_ref(), |d, scope| {
+                    d.child(self.scope_bar(scope, cx))
+                })
+            });
         let results = div()
             .flex()
             .flex_col()
@@ -349,9 +381,11 @@ impl Phone {
                 )
                 .flex_1()
                 .min_h_0()
-                .when(!empty, |s| s.child(list))
+                .when(!empty, |s| {
+                    s.child(self.session_list(rows, &self.catalogue_list.scroll, cx))
+                })
                 .when(empty, |s| {
-                    s.child(self.empty_sessions(!query.is_empty(), compact, cx))
+                    s.child(self.empty_sessions(!query.is_empty(), total, compact, cx))
                 }),
             );
         let root = div().size_full().flex();
@@ -362,61 +396,66 @@ impl Phone {
                     .border_r_1()
                     .border_color(rgb(BORDER))
                     .child(div().flex_1())
-                    .when(!typing, |s| s.child(self.account_bar(account, bottom, cx))),
+                    .when(!typing, |s| {
+                        s.child(self.account_bar(account, px(320.), bottom, cx))
+                    }),
             )
             .child(results.pb(bottom))
         } else {
             root.flex_col()
                 .child(navigation)
                 .child(results)
-                .when(!typing, |s| s.child(self.account_bar(account, bottom, cx)))
+                .when(!typing, |s| {
+                    s.child(self.account_bar(account, width, bottom, cx))
+                })
         }
     }
 
     fn account_bar(
         &self,
         account: &Account,
+        width: Pixels,
         bottom: Pixels,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        div()
+        let settings = |s: &mut Self, w: &mut Window, cx: &mut Context<Self>| {
+            s.dismiss_keyboard(w, cx);
+            s.page = Page::Accounts;
+            cx.notify();
+        };
+        let subtitle = account.subtitle();
+        let detail = subtitle.strip_prefix("https://").unwrap_or(&subtitle);
+        let identity = div()
             .id("accounts")
-            .aria_label("Accounts and settings")
-            .on_click(cx.listener(|s, _, w, cx| {
-                s.dismiss_keyboard(w, cx);
-                s.page = Page::Accounts;
-                cx.notify();
-            }))
+            .role(Role::Button)
+            .aria_label(format!("Accounts, {}, {subtitle}", account.name()))
+            .on_click(cx.listener(move |s, _, w, cx| settings(s, w, cx)))
             .flex()
             .items_center()
-            .border_t_1()
-            .border_color(rgb(BORDER))
-            .px(px(18.))
-            .gap(px(12.))
-            .min_h(px(74.))
-            .pt(px(14.))
-            .pb(bottom.max(px(14.)))
-            .flex_shrink_0()
-            .bg(rgb(PANEL))
-            .active(|s| s.bg(rgb(SURFACE)))
+            .gap(px(10.))
+            .h(px(56.))
+            .flex_1()
+            .min_w_0()
+            .rounded(px(12.))
+            .px(px(8.))
+            .active(|d| d.bg(rgb(BORDER)))
+            .when(width >= px(380.), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(36.))
+                        .flex_shrink_0()
+                        .rounded_full()
+                        .bg(rgb(BORDER))
+                        .child(lucide_icon(LucideIcon::Server).size(px(18.))),
+                )
+            })
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(40.))
-                    .rounded_full()
-                    .bg(rgb(BORDER))
-                    .child(
-                        lucide_icon(LucideIcon::Server)
-                            .size(px(19.))
-                            .color(rgb(TEXT)),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_1()
                     .min_w_0()
+                    .flex_1()
                     .flex()
                     .flex_col()
                     .gap(px(2.))
@@ -432,43 +471,76 @@ impl Phone {
                             .text_color(rgb(MUTED))
                             .text_size(px(13.))
                             .truncate()
-                            .child(account.subtitle()),
+                            .child(detail.to_owned()),
                     ),
-            )
-            .child(self.button(
+            );
+        let shortcut = |id,
+                        icon,
+                        label: &'static str,
+                        action: fn(&mut Self, &mut Window, &mut Context<Self>),
+                        cx: &mut Context<Self>| {
+            self.button(id, icon, label, action, cx)
+                .w(px(56.))
+                .h(px(56.))
+                .flex_col()
+                .gap(px(4.))
+                .text_size(px(12.))
+                .text_color(rgb(TEXT))
+                .child(label)
+        };
+        div()
+            .flex()
+            .items_center()
+            .border_t_1()
+            .border_color(rgb(BORDER))
+            .px(px(10.))
+            .pt(px(8.))
+            .pb(bottom.max(px(9.)))
+            .flex_shrink_0()
+            .bg(rgb(PANEL))
+            .child(identity)
+            .child(shortcut(
                 "chat",
                 LucideIcon::MessagesSquare,
                 "Chat",
-                |s, w, cx| {
-                    cx.stop_propagation();
-                    s.open_chat(w, cx)
-                },
-                cx,
-            ))
-            .child(self.button(
-                "history",
-                LucideIcon::BookSearch,
-                "History Search",
-                |s, w, cx| {
-                    cx.stop_propagation();
-                    s.open_history(w, cx)
-                },
+                Self::open_chat,
                 cx,
             ))
             .child(
-                lucide_icon(LucideIcon::Settings)
-                    .size(px(21.))
-                    .color(rgb(TEXT)),
+                shortcut(
+                    "history",
+                    LucideIcon::BookSearch,
+                    "History",
+                    Self::open_history,
+                    cx,
+                )
+                .aria_label("History Search"),
             )
+            .child(shortcut(
+                "settings",
+                LucideIcon::Settings,
+                "Settings",
+                settings,
+                cx,
+            ))
     }
 
-    fn empty_sessions(&self, searching: bool, compact: bool, cx: &mut Context<Self>) -> Div {
+    fn empty_sessions(
+        &self,
+        searching: bool,
+        matches: usize,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let needs = self.alerts.activity.needs_only;
+        let no_matches = searching && matches == 0;
         let loading = self.servers.loading.is_some();
         let (icon, title) = if loading {
             (LucideIcon::LoaderCircle, "Loading sessions…")
-        } else if searching {
+        } else if no_matches {
             (LucideIcon::Search, "No matching sessions")
+        } else if searching {
+            (LucideIcon::CircleCheck, "No matches need attention")
         } else if needs {
             (LucideIcon::CircleCheck, "You’re all caught up")
         } else {
@@ -512,8 +584,10 @@ impl Phone {
             .when(
                 !loading && !compact && (searching || needs || can_create),
                 |s| {
-                    let label = if searching {
+                    let label = if no_matches {
                         "Clear search"
+                    } else if searching {
+                        "Show all matches"
                     } else if needs {
                         "Show all sessions"
                     } else {
@@ -525,10 +599,11 @@ impl Phone {
                             .px(px(20.))
                             .text_size(px(15.))
                             .on_click(cx.listener(move |s, _, w, cx| {
-                                if searching {
-                                    s.filter.update(cx, |f, cx| f.clear(cx));
+                                if no_matches {
+                                    s.catalogue_list.reset(cx);
                                 } else if needs {
                                     s.alerts.activity.needs_only = false;
+                                    s.catalogue_list.scroll_to_top();
                                 } else {
                                     s.begin_creation(w, cx);
                                 }
@@ -539,40 +614,26 @@ impl Phone {
             )
     }
 
-    fn session_list(
-        &self,
-        query: &str,
-        switching: bool,
-        cx: &mut Context<Self>,
-    ) -> (bool, AnyElement) {
+    fn matching_sessions(&self, query: &str, switching: bool) -> (Vec<usize>, usize) {
         let activity = &self.alerts.activity;
-        let mut rows: Vec<_> = self
-            .catalogue
-            .sessions
-            .iter()
-            .enumerate()
-            .filter(|(_, v)| {
-                (!switching && (!activity.needs_only || activity.needs(&v.id)))
-                    || (switching && self.selected.as_ref().is_none_or(|s| s.id != v.id))
-            })
-            .filter(|(_, v)| switching || self.in_scope(v))
-            .filter(|(_, v)| {
-                query.is_empty()
-                    || v.session.server.to_lowercase().contains(query)
-                    || self
-                        .owner(v)
-                        .is_some_and(|a| a.name().to_lowercase().contains(query))
-                    || [
-                        &v.title,
-                        &v.detail,
-                        &v.tool,
-                        v.machine.as_ref().unwrap_or(&v.title),
-                    ]
-                    .iter()
-                    .any(|text| text.to_lowercase().contains(query))
-            })
-            .map(|(index, _)| index)
-            .collect();
+        let mut rows = Vec::new();
+        let mut needs = 0;
+        for (index, v) in self.catalogue.sessions.iter().enumerate() {
+            if switching {
+                if self.selected.as_ref().is_some_and(|s| s.id == v.id) {
+                    continue;
+                }
+            } else if !self.in_scope(v) {
+                continue;
+            }
+            if !query.is_empty() && !self.matches_session(v, query) {
+                continue;
+            }
+            rows.push(index);
+            if !switching && activity.needs(&v.id) {
+                needs += 1;
+            }
+        }
         if switching || (query.is_empty() && !activity.needs_only) {
             rows.sort_by_key(|i| {
                 self.recent
@@ -582,8 +643,26 @@ impl Phone {
                     .unwrap_or(usize::MAX)
             });
         }
-        let empty = rows.is_empty();
-        let list = uniform_list(
+        (rows, needs)
+    }
+
+    fn matches_session(&self, v: &SessionChoice, query: &str) -> bool {
+        let matches = |text: &str| text.to_lowercase().contains(query);
+        matches(&v.title)
+            || matches(&v.detail)
+            || matches(&v.tool)
+            || v.machine.as_deref().is_some_and(matches)
+            || matches(&v.session.server)
+            || self.owner(v).is_some_and(|a| matches(a.name()))
+    }
+
+    fn session_list(
+        &self,
+        rows: Vec<usize>,
+        scroll: &UniformListScrollHandle,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        uniform_list(
             "sessions-list",
             rows.len(),
             cx.processor(move |s, range: std::ops::Range<usize>, _, cx| {
@@ -597,12 +676,11 @@ impl Phone {
                     .collect()
             }),
         )
+        .track_scroll(scroll)
         .flex_1()
         .min_h_0()
-        .into_any_element();
-
-        (empty, list)
     }
+
     pub(super) fn switch_session(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.parent.is_some() {
             return;
@@ -612,23 +690,27 @@ impl Phone {
         }
         self.open_menu(w, cx);
         self.page = Page::Switch;
-        self.filter.update(cx, |f, cx| f.clear(cx));
+        self.switcher.reset(cx);
         self.refresh(cx);
         cx.notify();
     }
-    pub(super) fn switch_view(&self, cx: &mut Context<Self>) -> Div {
-        let query = self.filter.read(cx).value().trim().to_lowercase();
-        let (empty, list) = self.session_list(&query, true, cx);
-        self.panel(
+    pub(super) fn switch_view(&self, keyboard_visible: bool, cx: &mut Context<Self>) -> Div {
+        let query = self.switcher.query(cx);
+        let (rows, _) = self.matching_sessions(&query, true);
+        let empty = rows.is_empty();
+        self.input_panel(
             if self.page == Page::Split {
                 "Open alongside"
             } else {
                 "Switch session"
             },
+            keyboard_visible,
             cx,
         )
-        .child(div().p(px(16.)).child(self.filter.view(cx)))
-        .when(!empty, |d| d.child(list))
+        .child(div().p(px(16.)).child(self.switcher.filter.view(cx)))
+        .when(!empty, |d| {
+            d.child(self.session_list(rows, &self.switcher.scroll, cx))
+        })
         .when(empty, |d| {
             d.child(div().px(px(20.)).child(super::controls::hint(
                 if self.servers.loading.is_some() {
@@ -747,6 +829,7 @@ impl Phone {
         let compose = v.clone();
         let row = div()
             .id("session")
+            .role(Role::Button)
             .bg(rgb(BLACK))
             .aria_label(format!("{title}, {label}, {machine}"))
             .w_full()

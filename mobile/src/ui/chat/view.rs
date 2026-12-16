@@ -3,10 +3,14 @@ use super::{transcript::transcript, *};
 use crate::ui::controls::*;
 
 impl Phone {
-    pub(in crate::ui) fn chat_view(&self, cx: &mut Context<Self>) -> Div {
+    pub(in crate::ui) fn chat_view(&self, keyboard_visible: bool, cx: &mut Context<Self>) -> Div {
         let chat = &self.chat;
         let active = chat.active.as_ref();
-        let panel = self.panel(active.map_or("Chat", |c| &c.title).to_owned(), cx);
+        let panel = self.input_panel(
+            active.map_or("Chat", |c| &c.title).to_owned(),
+            keyboard_visible,
+            cx,
+        );
         if !chat.connected {
             return panel.child(if chat.socket.is_some() || self.job.is_some() {
                 div().text_center().child(hint("Connecting…"))
@@ -31,11 +35,11 @@ impl Phone {
                 let title = format!("# {}", item.channel.name);
                 let thread = Thread::Channel(item.channel.id.clone());
                 body = body.child(
-                    row(("channel", i), LucideIcon::MessagesSquare, title.clone()).on_click(
-                        cx.listener(move |s, _, _, cx| {
+                    row(("channel", i), LucideIcon::MessagesSquare, title.clone())
+                        .child(chevron())
+                        .on_click(cx.listener(move |s, _, _, cx| {
                             s.choose_chat(thread.clone(), title.clone(), cx)
-                        }),
-                    ),
+                        })),
                 );
             }
             body = body.child(section("Sessions"));
@@ -44,19 +48,21 @@ impl Phone {
             }
             for (i, item) in chat.sessions.iter().enumerate() {
                 let title = item.session.name.clone();
+                let detail = format!("{} · {}", item.target, item.session.tool.label());
                 let thread = Thread::Direct(item.target_id.clone(), item.session.id.clone());
                 body = body.child(
                     div()
                         .id(("chat", i))
+                        .role(Role::Button)
+                        .aria_label(format!("{title}, {detail}"))
                         .py(px(7.))
+                        .rounded(px(12.))
+                        .active(|d| d.bg(rgb(SURFACE)))
                         .child(
                             mobile::grouped_row(title.clone())
                                 .icon(LucideIcon::MessageSquare)
-                                .description(format!(
-                                    "{} · {}",
-                                    item.target,
-                                    item.session.tool.label()
-                                )),
+                                .description(detail)
+                                .accessory(chevron()),
                         )
                         .on_click(cx.listener(move |s, _, _, cx| {
                             s.choose_chat(thread.clone(), title.clone(), cx)
@@ -71,13 +77,21 @@ impl Phone {
         let mut composer = div()
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(px(8.))
+            .border_t_1()
+            .border_color(rgb(BORDER))
             .p(px(10.))
             .child(div().flex_1().min_w_0().child(c.draft.view(cx)))
-            .when(!sending, |d| {
-                d.child(self.button("send-chat", LucideIcon::Send, "Send", Self::send_chat, cx))
-            })
-            .when(sending, |d| d.child(hint("Sending…")));
+            .child(
+                submit_icon(
+                    "send-chat",
+                    if sending { "Sending" } else { "Send" },
+                    LucideIcon::ArrowUp,
+                    !c.draft.read(cx).value().trim().is_empty(),
+                    sending,
+                )
+                .on_click(cx.listener(|s, _, w, cx| s.send_chat(w, cx))),
+            );
         match &c.thread {
             Thread::Channel(_) => {
                 if c.more
@@ -223,16 +237,25 @@ impl Phone {
 }
 
 fn bubble(author: &str, text: String) -> Div {
-    div()
-        .rounded(px(14.))
-        .p(px(12.))
-        .bg(rgb(if author == "You" { STROKE } else { SURFACE }))
-        .child(
-            div()
-                .text_color(rgb(MUTED))
-                .text_size(px(13.))
-                .mb(px(5.))
-                .child(author.to_owned()),
-        )
-        .child(div().text_size(px(15.)).line_height(px(22.)).child(text))
+    let own = author == "You";
+    div().flex().when(own, |d| d.justify_end()).child(
+        div()
+            .min_w_0()
+            .max_w(relative(0.92))
+            .rounded(px(16.))
+            .when(own, |d| d.rounded_br(px(5.)))
+            .when(!own, |d| d.rounded_bl(px(5.)))
+            .px(px(14.))
+            .py(px(10.))
+            .bg(rgb(if own { STROKE } else { SURFACE }))
+            .child(
+                div()
+                    .text_color(rgb(if own { TEXT } else { MUTED }))
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .mb(px(4.))
+                    .child(author.to_owned()),
+            )
+            .child(div().text_size(px(15.)).line_height(px(22.)).child(text)),
+    )
 }

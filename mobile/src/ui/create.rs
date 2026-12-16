@@ -240,8 +240,19 @@ impl Form {
 
 impl Phone {
     pub(super) fn begin_creation(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(machine) = self.catalogue.targets.first().cloned() else {
-            self.notice = Some("Connect a machine to this server first.".into());
+        let filter = self.servers.scope.as_ref().and_then(|s| s.target.as_ref());
+        let Some(machine) = self
+            .catalogue
+            .targets
+            .iter()
+            .find(|m| filter.is_none_or(|target| m.id == target.id))
+            .cloned()
+        else {
+            self.notice = Some(if filter.is_some() {
+                "This machine is unavailable. Refresh Sessions or change the filter.".into()
+            } else {
+                "Connect a machine to this server first.".into()
+            });
             cx.notify();
             return;
         };
@@ -479,6 +490,38 @@ impl Phone {
 
 mod picker;
 mod view;
+
+#[cfg(all(test, feature = "ui-tests"))]
+mod tests {
+    use crate::ui::{self, demo, servers::Scope};
+    use gpui::TestAppContext;
+
+    #[test]
+    fn new_session_uses_the_filtered_machine_or_reports_it_missing() {
+        outpost_client::api::install_tls();
+        let mut app = TestAppContext::single();
+        app.update(ui::init);
+        app.add_window(demo::catalogue)
+            .update(&mut app, |s, w, cx| {
+                let target = s.catalogue.targets[1].clone();
+                // Keep the form offline while testing its initial selection.
+                let account = s.account.take().unwrap();
+                s.set_scope(Some(Scope {
+                    account: account.clone(),
+                    target: Some(target.clone()),
+                }));
+                s.begin_creation(w, cx);
+                assert_eq!(s.creation.as_ref().unwrap().machine, target);
+                s.account = Some(account);
+                s.cancel_creation(w, cx);
+                s.catalogue.targets.remove(1);
+                s.begin_creation(w, cx);
+                assert!(s.creation.is_none());
+                assert!(s.notice.is_some());
+            })
+            .unwrap();
+    }
+}
 
 #[cfg(all(feature = "ui-tests", any(target_os = "macos", target_os = "linux")))]
 pub(super) fn example(cx: &mut Context<Phone>) -> Form {

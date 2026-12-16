@@ -178,7 +178,8 @@ pub struct Phone {
     storing: bool,
     page: Page,
     address: Field<InputState>,
-    filter: Field<InputState>,
+    catalogue_list: sessions::List,
+    switcher: sessions::List,
     session_actions: mobile::SwipeGroup,
     account: Option<Arc<Account>>,
     logins: login::Logins,
@@ -339,7 +340,6 @@ impl Phone {
             }
         })
         .detach();
-        let filter = Field::search(field::SEARCH_HINT, cx);
         let draft = Self::new_editor(true, cx);
         Self {
             second: None,
@@ -350,7 +350,8 @@ impl Phone {
             surface_insets: None,
             page: Page::Welcome,
             address: Field::new(address, field::ADDRESS_HINT, EditorKind::Address, 1),
-            filter,
+            catalogue_list: sessions::List::new(window, cx),
+            switcher: sessions::List::new(window, cx),
             session_actions: Default::default(),
             account: None,
             logins: Default::default(),
@@ -574,20 +575,25 @@ impl Phone {
         match page {
             Page::Welcome => root.child(self.welcome(height, cx)),
             Page::Sessions => {
-                let searching =
-                    keyboard_visible && self.filter.read(cx).focus_handle(cx).is_focused(w);
+                let searching = keyboard_visible
+                    && self
+                        .catalogue_list
+                        .filter
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(w);
                 root.child(self.sessions(width, height, searching, bar_inset, cx))
             }
             Page::Alerts { .. } => root.child(self.alert_settings(cx)),
-            Page::Chat => root.child(self.chat_view(cx)),
-            Page::History => root.child(self.history_view(cx)),
+            Page::Chat => root.child(self.chat_view(keyboard_visible, cx)),
+            Page::History => root.child(self.history_view(height, keyboard_visible, cx)),
             Page::Scope => root.child(self.scope_view(cx)),
             Page::Accounts => root.child(self.accounts_view(cx)),
             Page::Health => root.child(self.health_view(cx)),
             Page::Profiles => root.child(self.profiles_view(keyboard_visible, cx)),
             Page::Preferences => root.child(self.terminal_preferences(width, cx)),
             Page::New => root.child(self.new_session(keyboard_visible, cx)),
-            Page::Switch | Page::Split => root.child(self.switch_view(cx)),
+            Page::Switch | Page::Split => root.child(self.switch_view(keyboard_visible, cx)),
             Page::Image => root.child(self.photo_view(cx)),
             Page::Files => root.child(self.file_view(cx)),
             Page::Menu => root.child(self.session_menu(width, cx)),

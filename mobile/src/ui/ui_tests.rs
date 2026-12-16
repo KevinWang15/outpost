@@ -223,7 +223,12 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
             // The focused search field should still surround the touch point.
             let filter = test
                 .update_window(window.into(), |root, _, cx| {
-                    root.downcast::<Phone>().unwrap().read(cx).filter.clone()
+                    root.downcast::<Phone>()
+                        .unwrap()
+                        .read(cx)
+                        .catalogue_list
+                        .filter
+                        .clone()
                 })
                 .unwrap();
             test.update(|cx| filter.update(cx, |f, cx| f.set_value("yes", cx)));
@@ -290,6 +295,7 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
             let phone = root.downcast::<Phone>().unwrap();
             phone
                 .read(cx)
+                .catalogue_list
                 .filter
                 .clone()
                 .update(cx, |f, cx| f.set_value("No matches", cx));
@@ -303,6 +309,7 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
                 root.downcast::<Phone>()
                     .unwrap()
                     .read(cx)
+                    .catalogue_list
                     .filter
                     .read(cx)
                     .value()
@@ -398,8 +405,20 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
         .unwrap();
         tap(test, width - 126., 38.);
         draw(test, "alerts");
+        tap(test, 108., 136.);
+        draw(test, "alerts-muted");
+        tap(test, 108., 293.);
+        test.update_window(window.into(), |root, _, cx| {
+            let phone = root.downcast::<Phone>().unwrap();
+            let prefs = phone.read(cx).alerts.activity.preferences;
+            assert!(prefs.muted && !prefs.completions);
+        })
+        .unwrap();
+        tap(test, width - 54., 136.);
+        draw(test, "alerts-enabled");
         test.update_window(window.into(), |root, w, cx| {
             root.downcast::<Phone>().unwrap().update(cx, |s, cx| {
+                assert!(!s.alerts.activity.preferences.muted);
                 assert!(matches!(
                     s.page,
                     Page::Alerts {
@@ -409,6 +428,9 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
                 s.preview(w, cx);
                 s.page = Page::Terminal;
                 s.selected = Some(s.catalogue.sessions[0].clone());
+                s.catalogue_list
+                    .filter
+                    .update(cx, |f, cx| f.set_value("Studio", cx));
                 s.draft
                     .update(cx, |editor, cx| editor.set_value("Keep this draft", cx));
                 // Disable networking in this fixture. Tapping still follows normal navigation.
@@ -460,6 +482,20 @@ pub fn exercise_alerts(test: &mut HeadlessAppContext) {
         tap(test, 76., 27.);
         draw(test, "switch");
         assert_page(test, Page::Switch);
+        test.update_window(window.into(), |root, _, cx| {
+            let phone = root.downcast::<Phone>().unwrap();
+            let s = phone.read(cx);
+            assert!(s.switcher.filter.read(cx).value().is_empty());
+            s.switcher
+                .filter
+                .clone()
+                .update(cx, |f, cx| f.set_value("Linux", cx));
+            assert_eq!(
+                phone.read(cx).catalogue_list.filter.read(cx).value(),
+                "Studio"
+            );
+        })
+        .unwrap();
         // iOS delivers a system edge gesture instead of ordinary touch events.
         test.update_window(window.into(), |_, w, cx| {
             for (phase, progress) in [
@@ -694,7 +730,12 @@ pub fn exercise_editor(test: &mut HeadlessAppContext) {
     });
     let filter = test
         .update_window(window.into(), |root, _, cx| {
-            root.downcast::<Phone>().unwrap().read(cx).filter.clone()
+            root.downcast::<Phone>()
+                .unwrap()
+                .read(cx)
+                .catalogue_list
+                .filter
+                .clone()
         })
         .unwrap();
     edit("zhong", true, false);

@@ -88,8 +88,9 @@ impl Phone {
                     s.child(
                         div()
                             .id("remember")
+                            .role(Role::Switch)
                             .aria_label("Stay signed in")
-                            .aria_selected(self.remember)
+                            .aria_toggled(self.remember.into())
                             .flex()
                             .items_center()
                             .justify_between()
@@ -205,6 +206,7 @@ impl Phone {
             .child(
                 div()
                     .id("preview")
+                    .role(Role::Button)
                     .when(self.storing, |s| s.invisible())
                     .h(px(46.))
                     .px(px(18.))

@@ -26,16 +26,18 @@ Terminal drafts survive rotation, backgrounding, reconnects and switching sessio
 
 ## Remote servers
 
-**Sessions** combines all signed-in servers, including available servers paired through a Gateway. Each server’s sessions appear as soon as it responds. Use the filter next to search to narrow the list to a server or machine. Opening a session selects its server for new sessions, Chat and History Search. Refresh **Sessions** after pairing or removing a server. Signing out of that Gateway on this phone removes access to all of its servers.
+**Sessions** combines all signed-in servers, including available servers paired through a Gateway. Each server’s sessions appear as soon as it responds. Refresh **Sessions** after pairing or removing a server. Signing out of that Gateway on this phone removes access to all of its servers.
+
+Use the filter beside search to choose a server or machine. Tap the filter name to change it or **×** to clear it. **New session** defaults to the filtered machine. The switcher inside a terminal searches across servers without changing your search or scroll position in **Sessions**.
 
 Tap the account at the bottom of **Sessions** to add or switch accounts, check **Server status**, manage a remote machine’s **Providers and proxies**, or change device settings. **Terminal preferences** controls text size, scrollback, dictation language and clipboard image quality.
 
 Tap the terminal title to switch sessions or swipe horizontally on the bottom toolbar to revisit recent sessions. Switching preserves the reading position during this app run and leaves the remote process running. On wide screens, choose **… → Open in split view** and select another session. Each side has its own connection, keyboard controls and draft. Tap **×** on the second pane to close it. Narrowing the window also closes that viewer.
 
-The icons beside the account open **Chat** and **History Search** on the selected server. Choose another account or paired server to change where they connect.
+Tap **Chat** or **History** beside the account to use the selected server. Opening a session selects its server for new sessions, Chat and History Search. You can also choose another account or paired server.
 
 - In **Chat**, open a session to read the conversation, send a prompt or respond to an approval request. Review the command, path or URL supplied by the agent before approving. A stopped agent requires **Start session**. Open an existing channel to read or post messages. Returning to Sessions closes the Chat connection. Unsent chat text stays in memory while you use the same server. If a send was interrupted, Outpost checks the conversation for a receipt when you return. It never resends automatically.
-- In **History Search**, choose a search mode and role. A machine filter from Sessions also applies here. Changing machines clears the results and keeps your search text. Open a hit to see nearby messages, page earlier or later, read long messages in parts or return to a matching terminal. Search runs against the server’s existing index.
+- In **History Search**, choose a search mode and role. A machine filter from Sessions also applies here. Changing machines clears the results and keeps your search text. Search uses the server’s existing index and highlights literal matches. Tap a result to jump to the matching message, read nearby messages or open its terminal. **Back** restores your place in the results.
 
 | Task | On the phone |
 | --- | --- |
@@ -60,9 +62,9 @@ The apps are remote clients. Shells, coding tools and Outpost services run on th
 
 ## Agent activity
 
-Open **Sessions** to see who is working, waiting for an answer, approval or sign-in, finished or in error. **Needs you** filters the list to waits, errors and unread completions. The count follows your server and machine filters. Alerts cover all signed-in servers. Search narrows the selected list. Progress percentages appear when the agent reports them.
+Open **Sessions** to see who is working, waiting for an answer, approval or sign-in, finished or in error. **Needs you** filters the list to waits, errors and unread completions. Both counts reflect your search and server or machine filter. Alerts cover all signed-in servers. Progress percentages appear when the agent reports them.
 
-While a terminal is open, another session needing input or reporting an error gets a six-second banner over the header. Tap its title to switch sessions with your draft preserved. Dismissing the banner leaves the request pending. Tap the bell in **Sessions** to mute alerts or enable finished-turn alerts and sound. The latter two start off. Settings stay on this device.
+While a terminal is open, another session needing input or reporting an error gets a six-second banner over the header. Tap the banner to switch sessions with your draft preserved. Tap **×** to dismiss it and leave the request pending. The bell in **Sessions** opens **Notifications**. You can mute alerts or enable **Turn finished** and **Play sound**. Both options start off. Turning on sound previews the chime. Settings stay on this device.
 
 By default, monitoring pauses when you leave the app. Enable **Device notifications** to keep listening for activity while the app can run in the background. The system receives only a generic attention or completion message. Returning to the app clears the notification and refreshes the session list. Alerts stop when the OS suspends or closes the app. The [local notification module](src/notifications.rs) uses the existing activity feed and device APIs. Push delivery remains a [proposal](../docs/MOBILE-NOTIFICATIONS.md).
 

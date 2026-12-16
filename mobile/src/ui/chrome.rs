@@ -25,6 +25,7 @@ impl Phone {
     ) -> Stateful<Div> {
         div()
             .id(id)
+            .role(Role::Button)
             .aria_label(label)
             .flex()
             .items_center()
@@ -97,7 +98,8 @@ impl Phone {
                 div()
                     .id("terminal-title")
                     .when(!preview && self.parent.is_none(), |d| {
-                        d.aria_label("Switch session")
+                        d.role(Role::Button)
+                            .aria_label(format!("Switch session, {title}, {subtitle}"))
                             .on_click(cx.listener(|s, _, w, cx| s.switch_session(w, cx)))
                     })
                     .flex()
@@ -363,6 +365,7 @@ impl Phone {
         let preview = self.page == Page::Preview;
         let viewer = &self.screen.viewer;
         let dims = format!("{}×{}", viewer.columns(), viewer.rows());
+        let reading_history = !self.viewport.at_live_end();
         div()
             .flex()
             .items_center()
@@ -384,19 +387,24 @@ impl Phone {
                 ))
             })
             .when(!preview, |s| {
-                s.child(self.button(
-                    "bottom",
-                    LucideIcon::ArrowDownToLine,
-                    "Jump to latest output",
-                    |s, _, cx| {
-                        s.viewport = Viewport::default();
-                        if let Some(live) = &s.live {
-                            live.observe();
-                        }
-                        cx.notify();
-                    },
-                    cx,
-                ))
+                s.child(
+                    self.button(
+                        "bottom",
+                        LucideIcon::ArrowDownToLine,
+                        "Jump to latest output",
+                        |s, _, cx| {
+                            s.viewport = Viewport::default();
+                            if let Some(live) = &s.live {
+                                live.observe();
+                            }
+                            cx.notify();
+                        },
+                        cx,
+                    )
+                    .rounded_full()
+                    .when(reading_history, |d| d.bg(rgb(0x414141)))
+                    .when(!reading_history, |d| d.opacity(0.55)),
+                )
             })
             .child(
                 div()
@@ -404,19 +412,23 @@ impl Phone {
                     .items_center()
                     .rounded(px(14.))
                     .bg(rgb(SURFACE))
-                    .child(self.button(
-                        "minus",
-                        LucideIcon::Minus,
-                        "Zoom out",
-                        |s, _, cx| {
-                            s.zoom.adjust(-1.);
-                            cx.notify()
-                        },
-                        cx,
-                    ))
+                    .child(
+                        self.button(
+                            "minus",
+                            LucideIcon::Minus,
+                            "Zoom out",
+                            |s, _, cx| {
+                                s.zoom.adjust(-1.);
+                                cx.notify()
+                            },
+                            cx,
+                        )
+                        .when(!self.zoom.is_zoomed(), |d| d.opacity(0.5)),
+                    )
                     .child(
                         div()
                             .id("fit")
+                            .role(Role::Button)
                             .aria_label(format!("{dims}, fit entire terminal"))
                             .cursor_pointer()
                             .flex()

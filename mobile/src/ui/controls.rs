@@ -50,8 +50,27 @@ pub(super) fn toggle_row(
     enabled: bool,
 ) -> Stateful<Div> {
     row(id, icon, label)
-        .aria_selected(enabled)
+        .role(Role::Switch)
+        .aria_toggled(enabled.into())
         .child(toggle(enabled))
+}
+
+/// Touch-sized segment shared by the Sessions and History filters.
+pub(super) fn segment(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(px(44.))
+        .rounded(px(10.))
+        .text_color(rgb(if selected { WHITE } else { MUTED }))
+        .when(selected, |d| {
+            d.bg(rgb(STROKE)).font_weight(FontWeight::SEMIBOLD)
+        })
+        .active(|d| d.bg(rgb(BORDER)))
 }
 
 pub(super) fn count_badge(count: usize, highlighted: bool) -> Div {
@@ -101,6 +120,7 @@ pub(super) fn row(
     let title = title.into();
     div()
         .id(id)
+        .role(Role::Button)
         .aria_label(title.clone())
         .flex()
         .items_center()
@@ -123,6 +143,7 @@ pub(super) fn row_with_icon(
     let label = title.into();
     div()
         .id(id)
+        .role(Role::Button)
         .aria_label(label.clone())
         .flex()
         .items_center()
@@ -139,9 +160,40 @@ pub(super) fn chevron() -> impl IntoElement {
         .size(px(17.))
         .color(rgb(MUTED))
 }
+
+/// Keep the field and its native editor in place during a request.
+pub(super) fn submit_icon(
+    id: &'static str,
+    label: &'static str,
+    icon: LucideIcon,
+    ready: bool,
+    busy: bool,
+) -> Stateful<Div> {
+    let active = ready && !busy;
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label)
+        .size(px(44.))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(rgb(if active { WHITE } else { BORDER }))
+        .when(active, |s| s.active(|d| d.bg(rgb(0xc4c4c4))))
+        .child(
+            lucide_icon(if busy { LucideIcon::LoaderCircle } else { icon })
+                .size(px(20.))
+                .color(rgb(if active { BLACK } else { MUTED }))
+                .when(busy, |i| i.spin()),
+        )
+}
+
 pub(super) fn action(id: &'static str, label: &'static str, enabled: bool) -> Stateful<Div> {
     div()
         .id(id)
+        .role(Role::Button)
         .aria_label(label)
         .h(px(50.))
         .flex_shrink_0()
@@ -190,7 +242,7 @@ pub(super) fn multiline(
     editor.update(cx, |state, cx| state.set_value_silent(value.to_owned(), cx));
     Field::new(editor, hint, EditorKind::Multiline, rows)
 }
-pub(super) fn scroll(id: &'static str, body: impl IntoElement) -> Stateful<Div> {
+pub(super) fn scroll(id: impl Into<ElementId>, body: impl IntoElement) -> Stateful<Div> {
     div()
         .id(id)
         .flex_1()
@@ -200,6 +252,15 @@ pub(super) fn scroll(id: &'static str, body: impl IntoElement) -> Stateful<Div> 
 }
 impl Phone {
     pub(super) fn panel(&self, title: impl Into<SharedString>, cx: &mut Context<Self>) -> Div {
+        self.input_panel(title, false, cx)
+    }
+
+    pub(super) fn input_panel(
+        &self,
+        title: impl Into<SharedString>,
+        keyboard_visible: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         div()
             .size_full()
             .flex()
@@ -231,7 +292,7 @@ impl Phone {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(title.into()),
                     )
-                    .when(matches!(self.page, Page::Switch | Page::Split), |d| {
+                    .when(keyboard_visible, |d| {
                         d.child(self.button(
                             "dismiss-input",
                             LucideIcon::KeyboardOff,

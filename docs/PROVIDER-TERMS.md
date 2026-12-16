@@ -23,10 +23,11 @@ providers' terms. It was last checked against the terms in December 2026.
   instructions and MCP server capabilities onto `agy acp`'s own `_meta`
   fields. Pi has no ACP mode, so Outpost's own bridge drives Pi through
   `pi --mode rpc`.
-- **Other tool commands.** Outpost runs `codex app-server` to list the hooks
-  Codex would run, so Codex trusts exactly Outpost's own hook and no others. It
-  asks the ACP modes of Kimi Code and DeepSeek Harness to create a new session's
-  conversation ID.
+- **Other tool commands.** Outpost uses `codex app-server` to list hooks and
+  grants trust only to its own session-start and stop commands. The stop hook
+  checks the last reply locally for visualization files to add to Session files.
+  Outpost asks the ACP modes of Kimi Code and DeepSeek Harness to create a new
+  session's conversation ID.
 - **Your own sign-in, untouched.** Each tool signs in with its own flow and keeps
   its own credentials. Outpost never reads, copies, stores or forwards them, and
   never calls a provider's API itself.

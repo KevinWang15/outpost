@@ -149,6 +149,8 @@ pub struct PlatformHooks {
     pub notifications: Option<fn(crate::notifications::Command)>,
     pub login_store: Option<fn(LoginOperation, &mut App) -> LoginTask>,
     pub open: fn(&str, &mut App) -> bool,
+    /// Present a sandboxed, in-memory document without the login browser's credentials.
+    pub preview_html: Option<fn(&str) -> bool>,
     pub dismiss: fn(),
     pub settings: fn(Option<u16>) -> u16,
     pub chime: fn(),

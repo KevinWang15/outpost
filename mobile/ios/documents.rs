@@ -5,12 +5,18 @@ use std::ffi::{CStr, CString, c_char, c_void};
 
 type Sender = async_channel::Sender<Result<Option<String>, String>>;
 unsafe extern "C" {
+    fn outpost_preview_html(html: *const c_char) -> bool;
     fn outpost_document(
         operation: i32,
         path: *const c_char,
         context: *mut c_void,
         reply: extern "C" fn(*mut c_void, *const c_char, *const c_char),
     );
+}
+
+pub fn preview_html(html: &str) -> bool {
+    // UIKit copies the document synchronously on the main thread.
+    CString::new(html).is_ok_and(|html| unsafe { outpost_preview_html(html.as_ptr()) })
 }
 extern "C" fn complete(context: *mut c_void, name: *const c_char, error: *const c_char) {
     // The bridge passes nullable UTF8String pointers valid for this call.

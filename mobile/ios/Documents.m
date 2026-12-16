@@ -2,6 +2,7 @@
 // UIKit to this bridge. The Rust caller owns the staging directory.
 #import <UIKit/UIKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <WebKit/WebKit.h>
 #import <objc/runtime.h>
 
 typedef void (*Reply)(void *, const char *, const char *);
@@ -39,6 +40,39 @@ typedef void (*Reply)(void *, const char *, const char *);
 }
 @end
 
+static UIViewController *presenter(void) {
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if ([scene isKindOfClass:UIWindowScene.class] && scene.activationState == UISceneActivationStateForegroundActive) {
+            UIViewController *root = ((UIWindowScene *)scene).keyWindow.rootViewController;
+            if (root && !root.presentedViewController) return root;
+        }
+    }
+    return nil;
+}
+
+@interface OutpostPreview : UIViewController
+@end
+@implementation OutpostPreview
+- (void)done { [self dismissViewControllerAnimated:YES completion:nil]; }
+@end
+
+bool outpost_preview_html(const char *html) {
+    UIViewController *root = presenter();
+    if (!root) return false;
+    OutpostPreview *preview = [OutpostPreview new];
+    preview.title = @"Visualization";
+    preview.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+        initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:preview action:@selector(done)];
+    WKWebViewConfiguration *config = [WKWebViewConfiguration new];
+    config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
+    WKWebView *view = [[WKWebView alloc] initWithFrame:CGRectZero configuration:config];
+    preview.view = view;
+    [view loadHTMLString:[NSString stringWithUTF8String:html] baseURL:nil];
+    [root presentViewController:[[UINavigationController alloc] initWithRootViewController:preview]
+                       animated:YES completion:nil];
+    return true;
+}
+
 void outpost_document(int operation,const char *path,void *context,Reply reply) {
     OutpostDocuments *bridge = [OutpostDocuments new];
     bridge.path = [NSString stringWithUTF8String:path];
@@ -64,14 +98,8 @@ void outpost_document(int operation,const char *path,void *context,Reply reply) 
         });
         return;
     }
-    UIViewController *root = nil;
-    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-        if ([scene isKindOfClass:UIWindowScene.class] && scene.activationState == UISceneActivationStateForegroundActive) {
-            root = ((UIWindowScene *)scene).keyWindow.rootViewController;
-            if (root) break;
-        }
-    }
-    if (!root || root.presentedViewController) {
+    UIViewController *root = presenter();
+    if (!root) {
         [bridge finish:nil error:@"Close the open sheet and try again."];
         return;
     }

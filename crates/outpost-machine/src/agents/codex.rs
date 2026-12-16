@@ -1248,16 +1248,21 @@ async fn handle_server_notification(
                         .lock()
                         .await
                         .get_mut(thread_id)
-                        .is_some_and(|st| st.seen_agent_deltas.remove(item_id));
-                    if !streamed
-                        && let Some(text) = item.get("text").and_then(Value::as_str)
-                        && !text.is_empty()
-                    {
+                        .map(|st| st.seen_agent_deltas.remove(item_id));
+                    let Some(text) = item.get("text").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+                        return;
+                    };
+                    if !streamed.unwrap_or(false) {
                         emit(json!({
                             "sessionUpdate": "agent_message_chunk",
                             "messageId": item_id,
                             "content": { "type": "text", "text": text },
                         }));
+                    }
+                    if streamed.is_some() && item["phase"] != "commentary"
+                        && let Ok(Some(binding)) = crate::state::read_session_binding()
+                    {
+                        crate::harnesses::codex::visualization::publish(&binding, thread_id, text).await;
                     }
                 }
                 "reasoning" => {

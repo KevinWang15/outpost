@@ -92,6 +92,18 @@ Running `claude`, `codex`, `kimi`, `agy`, `pi`, `omp`, or `opencode` inside that
 | Reload / reconnect terminal | `Cmd+R` | `Ctrl+Shift+R` |
 | Close focused pane / tab | `Cmd+W` / `Cmd+Option+W` | `Ctrl+Shift+W` / `Ctrl+Alt+W` |
 
+## Codex visualizations
+
+When Codex includes an interactive chart in a new reply, open **Session files**
+and select the file ending in `.viz.html`. On mobile, tap **Open visualization**.
+The CLI can still display “Visualization unavailable on this device” in the
+terminal. The saved chart works independently of that message.
+
+Outpost saves a snapshot of each referenced HTML fragment up to 2 MiB from
+the current Codex thread’s visualization folder or the project’s `work/` folder.
+It stays with the other session files on the machine. The preview runs in a
+sandboxed frame. Charts that use external libraries may need internet access.
+
 ## Web terminal
 
 The Web terminal runs in desktop and mobile browsers (including as a standalone PWA):

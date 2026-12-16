@@ -2,6 +2,8 @@
 //! `codex app-server` `hooks/list` trusted-hash handshake, `-c mcp_servers` / `model_providers.outpost`,
 //! `TERM_PROGRAM=Outpost`/`KITTY_WINDOW_ID=0`, and native `agent codex` ACP bridge.
 
+pub(crate) mod visualization;
+
 use crate::db::StoredSession;
 use crate::error::{MachineError, MachineResult};
 use crate::harnesses::{
@@ -437,6 +439,8 @@ impl Harness for CodexHarness {
             let options = vec![
                 "-c".into(),
                 format!("hooks.SessionStart={}", toml_inline(&hooks_val)?),
+                "-c".into(),
+                format!("hooks.Stop={}", toml_inline(&hooks_val)?),
             ];
             let mut cmd = vec![
                 launch.executable.to_string_lossy().into_owned(),
@@ -466,6 +470,7 @@ impl Harness for CodexHarness {
             .await?;
 
             let mut trusted = Map::new();
+            let mut has_start = false;
             if let Some(entries) = listed.get("data").and_then(Value::as_array) {
                 for entry in entries {
                     let Some(hooks) = entry.get("hooks").and_then(Value::as_array) else {
@@ -475,9 +480,12 @@ impl Harness for CodexHarness {
                         let Some(obj) = h.as_object() else {
                             continue;
                         };
-                        if obj.get("source").and_then(Value::as_str) == Some("sessionFlags")
+                        let event = obj.get("eventName").and_then(Value::as_str);
+                        if matches!(event, Some("sessionStart" | "stop"))
+                            && obj.get("source").and_then(Value::as_str) == Some("sessionFlags")
                             && obj.get("command").and_then(Value::as_str) == Some(command.as_str())
                         {
+                            has_start |= event == Some("sessionStart");
                             let key = obj.get("key").and_then(Value::as_str).ok_or_else(|| {
                                 MachineError::conflict("Codex returned invalid hook metadata")
                             })?;
@@ -496,7 +504,7 @@ impl Harness for CodexHarness {
                     }
                 }
             }
-            if trusted.len() != 1 {
+            if !has_start {
                 return Err(MachineError::conflict(
                     "This Codex version does not expose the SessionStart hook",
                 ));

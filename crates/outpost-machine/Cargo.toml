@@ -25,6 +25,7 @@ jiff.workspace = true
 outpost-protocol.workspace = true
 outpost-vt = { workspace = true, features = ["pty"] }
 portable-pty.workspace = true
+pulldown-cmark = { version = "0.13", default-features = false }
 rayon.workspace = true
 regex.workspace = true
 reqwest.workspace = true

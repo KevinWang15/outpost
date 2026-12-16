@@ -205,6 +205,26 @@ pub fn preview_kind(name: &str, media_type: StoredMediaType) -> Option<PreviewKi
     previews_data().extensions.get(&ext).copied()
 }
 
+/// A naming convention for displaying interactive session files. This is
+/// never a trust decision. Any user or agent can publish a file with this name.
+pub const VISUALIZATION_SUFFIX: &str = ".viz.html";
+
+/// A standalone viewer for untrusted HTML. Use an opaque-origin child even
+/// when the host is a local file or a web view with no HTTP response headers.
+pub fn sandboxed_html(title: &str, html: &str) -> String {
+    fn escape(s: &str) -> String {
+        s.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+    }
+    let title = escape(title);
+    let content = escape(html);
+    format!(
+        r#"<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>{title}</title><style>html,body,iframe{{display:block;margin:0;border:0;width:100%;height:100%}}</style></head><body><iframe sandbox="allow-scripts" referrerpolicy="no-referrer" title="{title}" srcdoc="{content}"></iframe></body></html>"#
+    )
+}
+
 pub fn preview_limit(kind: PreviewKind) -> u64 {
     let data = previews_data();
     match kind {

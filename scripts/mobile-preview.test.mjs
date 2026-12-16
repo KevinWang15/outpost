@@ -14,6 +14,24 @@ async function paste(page, text) {
   await page.keyboard.press('Control+v')
 }
 
+test('interactive files run in an isolated frame that is cleared on close', async t => {
+  const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
+  t.after(() => browser.close())
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+  await page.goto('http://127.0.0.1:5180/phone.html?screen=sessions')
+  await expect(page.locator('#loading')).toHaveCount(0)
+  await page.evaluate(() =>
+    globalThis.outpostPhone.preview(`<button onclick="this.textContent = self.origin">Show origin</button>`),
+  )
+  const viewer = page.getByRole('dialog', { name: 'Visualization' })
+  const button = viewer.frameLocator('iframe').getByRole('button')
+  await button.click()
+  await expect(button).toHaveText('null')
+  await viewer.getByRole('button', { name: 'Done' }).click()
+  await expect(viewer).toBeHidden()
+  await expect(page.locator('#visualization iframe')).not.toHaveAttribute('srcdoc')
+})
+
 test('Working spins, Idle stays still and only a tap or a full pull refreshes Sessions', async t => {
   const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
   t.after(() => browser.close())

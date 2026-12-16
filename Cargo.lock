@@ -5634,6 +5634,7 @@ dependencies = [
  "outpost-protocol",
  "outpost-vt",
  "portable-pty",
+ "pulldown-cmark",
  "rayon",
  "regex",
  "reqwest",

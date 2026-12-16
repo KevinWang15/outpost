@@ -60,6 +60,19 @@ public final class GpuiActivity extends GpuiInputActivity {
         return documents.perform(op, path);
     }
 
+    public void previewHtml(String html) {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            try {
+                documents.preview(html);
+            } catch (RuntimeException e) {
+                // WebView can be unavailable while its system provider is being updated.
+                android.widget.Toast.makeText(this, "Couldn’t open the visualization.",
+                        android.widget.Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
     @Override protected void onActivityResult(int request, int result, Intent data) {
         if (request == Documents.REQUEST) {
             documents.finish(result == RESULT_OK && data != null ? data.getData() : null);

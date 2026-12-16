@@ -20,6 +20,8 @@ pub(crate) enum DocumentContent {
     Markdown(SharedString),
     Text(SharedString),
     Page(page_view::PageKind, Arc<Vec<u8>>),
+    #[cfg(not(web_view))]
+    Browser(Arc<tempfile::TempPath>),
 }
 
 /// The document the viewer shows.
@@ -27,6 +29,8 @@ pub(super) enum Document {
     Markdown(SharedString),
     Text(Entity<SelectableTextState>),
     Page(page_view::PageView),
+    #[cfg(not(web_view))]
+    Browser(Arc<tempfile::TempPath>),
 }
 enum PreviewState {
     Loading(u64),
@@ -151,6 +155,8 @@ impl Workspace {
     /// Show a document the viewer's file read.
     pub(super) fn show_document(&mut self, content: DocumentContent, cx: &mut Context<Self>) {
         self.files.document = Some(match content {
+            #[cfg(not(web_view))]
+            DocumentContent::Browser(path) => Document::Browser(path),
             DocumentContent::Markdown(text) => Document::Markdown(text),
             DocumentContent::Text(text) => Document::Text(cx.new(|cx| {
                 SelectableTextState::new(cx).default_value(text)
@@ -212,7 +218,17 @@ impl Workspace {
                     PreviewKind::Markdown => DocumentContent::Markdown(text()),
                     PreviewKind::Text => DocumentContent::Text(text()),
                     PreviewKind::Pdf => DocumentContent::Page(page_view::PageKind::Pdf, Arc::new(bytes)),
+                    #[cfg(web_view)]
                     PreviewKind::Html => DocumentContent::Page(page_view::PageKind::Html, Arc::new(bytes)),
+                    #[cfg(not(web_view))]
+                    PreviewKind::Html => {
+                        use std::io::Write;
+                        // Keep the sandboxed copy private and remove it with the cached preview.
+                        let mut page = tempfile::Builder::new().suffix(".html").tempfile()?;
+                        let html = outpost_protocol::files::sandboxed_html("Outpost preview", &String::from_utf8_lossy(&bytes));
+                        page.write_all(html.as_bytes())?;
+                        DocumentContent::Browser(Arc::new(page.into_temp_path()))
+                    }
                     PreviewKind::Image => unreachable!(),
                 })
             });
@@ -573,6 +589,7 @@ impl Workspace {
                     .into_any_element(),
                 _ => lucide_icon(match kind(file) {
                     Some(PreviewKind::Image) => LucideIcon::Image,
+                    Some(PreviewKind::Html) if strval(file, "name").ends_with(outpost_protocol::files::VISUALIZATION_SUFFIX) => LucideIcon::ChartColumn,
                     Some(_) => LucideIcon::FileText,
                     None => LucideIcon::File,
                 })
@@ -1211,7 +1228,6 @@ impl Workspace {
     }
 }
 
-/// The viewer key prefix for an image the terminal shows inline, not a session file.
 /// A document on the viewer's stage: it fills the stage and scrolls itself.
 fn document_stage(key: &str, document: &Document) -> AnyElement {
     let sheet = || {
@@ -1240,6 +1256,17 @@ fn document_stage(key: &str, document: &Document) -> AnyElement {
             .text_size(px(13.))
             .child(selectable_text(state).size_full())
             .into_any_element(),
+        #[cfg(not(web_view))]
+        Document::Browser(path) => {
+            let path = path.clone();
+            empty_state(LucideIcon::Globe, "Interactive preview")
+                .action(Button::new("open-preview").label("Open in browser").on_click(move |_, _, cx| {
+                    if let Ok(url) = reqwest::Url::from_file_path(path.as_ref()) {
+                        cx.open_url(url.as_str());
+                    }
+                }))
+                .into_any_element()
+        }
         Document::Page(page) => match page.failure() {
             Some(reason) => empty_state(LucideIcon::File, "Could not show this page")
                 .description(format!("{reason} Save this file to open it locally."))

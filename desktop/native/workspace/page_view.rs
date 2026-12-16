@@ -17,6 +17,7 @@ use std::{cell::RefCell, panic::Location, rc::Rc, sync::Arc};
 /// What a page preview shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PageKind {
+    #[cfg(web_view)]
     Html,
     Pdf,
 }
@@ -33,14 +34,9 @@ struct State {
 }
 
 enum View {
-    /// To be created after the frame that lays it out.
+    /// The first layout hands the source to the foreground task.
     #[cfg(web_view)]
-    Wanted(web::Source),
-    /// Created after this frame.
-    #[cfg(web_view)]
-    Queued(web::Source),
-    #[cfg(web_view)]
-    Building,
+    Pending(Option<web::Source>),
     #[cfg(web_view)]
     Shown(wry::WebView),
     Failed(String),
@@ -52,13 +48,13 @@ impl PageView {
         #[cfg(web_view)]
         let state = State {
             bounds: None,
-            view: View::Wanted(web::Source { kind, bytes, open }),
+            view: View::Pending(Some(web::Source { kind, bytes, open })),
         };
         #[cfg(not(web_view))]
         let state = {
             let _ = (kind, bytes, open);
             State {
-                view: View::Failed("HTML and PDF previews need Outpost Desktop on macOS or Windows.".into()),
+                view: View::Failed("PDF previews need Outpost Desktop on macOS or Windows.".into()),
             }
         };
         Self {
@@ -194,54 +190,54 @@ mod web {
     pub(super) fn place(state: &Rc<RefCell<State>>, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         let mut current = state.borrow_mut();
         let moved = current.bounds.replace(bounds) != Some(bounds);
-        match std::mem::replace(&mut current.view, View::Building) {
-            // Building a web view can run the platform's message loop, so it never
-            // happens while a frame is drawn.
-            View::Wanted(source) => {
-                current.view = View::Queued(source);
-                // A preview closed before then never builds its view.
-                let state = Rc::downgrade(state);
-                window.defer(cx, move |window, _| {
-                    if let Some(state) = state.upgrade() {
-                        create(&state, window);
-                        window.refresh();
-                    }
-                });
+        let source = match &mut current.view {
+            View::Pending(source) => source.take(),
+            View::Shown(view) if moved => {
+                let _ = view.set_bounds(rect(bounds));
+                None
             }
-            View::Shown(view) => {
-                if moved {
-                    let _ = view.set_bounds(rect(bounds));
-                }
-                current.view = View::Shown(view);
-            }
-            other => current.view = other,
-        }
-    }
+            _ => None,
+        };
+        let Some(source) = source else { return };
+        let state = Rc::downgrade(state);
+        window.spawn(cx, async move |cx| {
+            // A preview closed before its first frame never builds a web view.
+            let Some(state) = state.upgrade() else { return };
+            let Some(bounds) = state.borrow().bounds else { return };
 
-    fn create(state: &Rc<RefCell<State>>, window: &mut Window) {
-        let (source, bounds) = {
-            let mut state = state.borrow_mut();
-            let Some(bounds) = state.bounds else { return };
-            match std::mem::replace(&mut state.view, View::Building) {
-                View::Queued(source) => (source, bounds),
-                other => {
-                    state.view = other;
-                    return;
-                }
+            #[cfg(target_os = "windows")]
+            let result = {
+                use wry::raw_window_handle::{HasWindowHandle, WindowHandle};
+
+                // WebView2 pumps Windows messages during construction. Even window.defer
+                // holds the App mutably and a nested GPUI task can abort the process.
+                // Borrow GPUI only long enough to get the parent HWND.
+                let Ok(parent) = cx.update(|window, _| {
+                    HasWindowHandle::window_handle(window).map(|handle| handle.as_raw())
+                }) else { return };
+                parent.map_err(wry::Error::from).and_then(|raw| {
+                    // SAFETY: The HWND comes from this live window on its UI thread.
+                    // No yield before wry reads it to create the native child.
+                    let parent = unsafe { WindowHandle::borrow_raw(raw) };
+                    build(source, bounds, &parent)
+                })
+            };
+            #[cfg(target_os = "macos")]
+            let Ok(result) = cx.update(|window, _| build(source, bounds, window)) else { return };
+
+            let view = match result {
+                Ok(view) => View::Shown(view),
+                Err(error) => View::Failed(format!("The page could not be shown: {error}")),
+            };
+            // The window may have resized while WebView2 was starting.
+            if let (View::Shown(view), Some(latest)) = (&view, state.borrow().bounds)
+                && latest != bounds
+            {
+                let _ = view.set_bounds(rect(latest));
             }
-        };
-        // The state stays unborrowed while the view is built: building can draw a frame.
-        let view = match build(source, bounds, window) {
-            Ok(view) => View::Shown(view),
-            Err(error) => View::Failed(format!("The page could not be shown: {error}")),
-        };
-        let mut state = state.borrow_mut();
-        if let (View::Shown(view), Some(latest)) = (&view, state.bounds)
-            && latest != bounds
-        {
-            let _ = view.set_bounds(rect(latest));
-        }
-        state.view = view;
+            state.borrow_mut().view = view;
+            let _ = cx.update(|window, _| window.refresh());
+        }).detach();
     }
 
     fn rect(bounds: Bounds<Pixels>) -> wry::Rect {
@@ -261,7 +257,11 @@ mod web {
         )
     }
 
-    fn build(source: Source, bounds: Bounds<Pixels>, window: &Window) -> Result<wry::WebView, wry::Error> {
+    fn build(
+        source: Source,
+        bounds: Bounds<Pixels>,
+        window: &impl wry::raw_window_handle::HasWindowHandle,
+    ) -> Result<wry::WebView, wry::Error> {
         use std::{borrow::Cow, cell::Cell, time::Instant};
         use wry::{
             NewWindowResponse, PermissionResponse, WebContext, WebViewBuilder,

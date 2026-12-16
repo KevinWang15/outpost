@@ -21,6 +21,12 @@ in `node_modules`.
 
 ## Rust Runtime & Desktop Dependencies
 
+The Codex visualization styles and browser runtime in
+[`crates/outpost-machine/assets/codex`](crates/outpost-machine/assets/codex)
+come from [OpenAI Codex](https://github.com/openai/codex/tree/a288a05db820a4e4fa414141f69f8c1a3902d6b4/codex-rs/tui/assets/inline_visualization).
+Copyright 2025 OpenAI. See the accompanying [Apache 2.0 license](crates/outpost-machine/assets/codex/LICENSE)
+and [notice](crates/outpost-machine/assets/codex/NOTICE).
+
 Outpost's server (`outpost-server`), machine service (`outpost-terminal`), VT
 engine (`outpost-vt`), protocol crate (`outpost-protocol`), and native desktop
 application (`outpost-desktop` / `outpost-all-in-one`) are written in Rust:

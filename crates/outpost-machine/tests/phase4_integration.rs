@@ -1219,3 +1219,58 @@ async fn terminal_chat_cross_interface_view_tails_live_terminal_and_transcript()
     let _ = ipc::request(&state, &sock_rel, &json!({ "type": "stop" }), Duration::from_secs(3)).await;
     let _ = tokio::time::timeout(Duration::from_secs(5), term_task).await;
 }
+
+#[tokio::test]
+async fn codex_stop_publishes_a_sandboxed_snapshot_only_for_the_current_thread() {
+    use outpost_machine::files::{content_path, list_files};
+    use outpost_protocol::files::SessionFileSource;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let state = StateDir::from_path(root.join(".outpost"));
+    let id = Uuid::new_v4().to_string();
+    let thread = "018cc251-f400-7000-8000-000000000001";
+    let mut session = sample_session(&id, HarnessId::Codex, root, BTreeMap::new());
+    session.conversation = Some(thread.to_owned());
+    MachineDb::open(&state).unwrap().insert_session(&session, None).unwrap();
+    fs::create_dir(root.join("work")).unwrap();
+    let path = root.join("work/plot.html");
+    fs::write(&path, r#"<script>window.example = "</iframe>"</script>"#).unwrap();
+    let data = json!({ "path": path, "title": "Test</title><script>attack()</script>", "mode": "wide" });
+    let reference = format!("\u{e200}visualize\u{e202}{data}\u{e201}");
+    for current in ["018cc251-f400-7000-8000-000000000002", thread] {
+        let input = json!({
+            "session_id":current, "hook_event_name":"Stop",
+            "last_assistant_message":format!("Result\n\n{reference}\n{reference}"),
+        });
+        let mut child = Command::new(bin_path())
+            .arg("hook")
+            .env("OUTPOST_DRIVER", "terminal")
+            .env("OUTPOST_SESSION_ID", &id)
+            .env("OUTPOST_STATE_DIRECTORY", state.root())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn().unwrap();
+        child.stdin.take().unwrap().write_all(input.to_string().as_bytes()).await.unwrap();
+        let result = child.wait_with_output().await.unwrap();
+        assert!(result.status.success());
+        if current != thread {
+            assert!(result.stdout.is_empty() && list_files(&state, &id).is_empty());
+        } else {
+            let message: Value = serde_json::from_slice(&result.stdout).unwrap();
+            assert!(message["systemMessage"].as_str().unwrap().contains("Session files"));
+        }
+    }
+    fs::remove_file(path).unwrap();
+    let files = list_files(&state, &id);
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].name, "plot.viz.html");
+    assert_eq!(files[0].source, SessionFileSource::Published);
+    let html = fs::read_to_string(content_path(&state, &id, &files[0])).unwrap();
+    assert!(html.contains("window.example") && html.contains("--viz-series-1"));
+    assert!(html.contains("max-width:none") && html.contains("default-src 'none'"));
+    assert!(html.contains(r#"<iframe sandbox="allow-scripts""#));
+    assert_eq!(html.matches("</iframe>").count(), 1);
+    assert!(!html.contains("<script>"));
+    assert!(!html.contains("__INLINE_VISUALIZATION_FRAGMENT__"));
+}

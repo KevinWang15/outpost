@@ -15,9 +15,10 @@ use std::time::Duration;
 const MAX_HOOK_INPUT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_SIGNAL_BYTES: usize = 32 * 1024;
 
-/// `outpost-terminal hook`: relay only conversation-identity keys + process session ID
-/// to the running terminal daemon (never blocks or vetoes the coding tool).
-pub async fn run_hook(state: &StateDir, session_id: &str) -> MachineResult<()> {
+/// Handle Codex visualizations locally. Only conversation identity and runner
+/// metadata travel to the terminal daemon, never the message body.
+pub async fn run_hook(binding: &Binding) -> MachineResult<()> {
+    let Binding::Session { session_id, state_dir: state, .. } = binding else { return Ok(()) };
     let mut raw = Vec::new();
     let mut stdin = std::io::stdin().lock().take((MAX_HOOK_INPUT_BYTES + 1) as u64);
     if stdin.read_to_end(&mut raw).is_err() || raw.len() > MAX_HOOK_INPUT_BYTES {
@@ -26,6 +27,15 @@ pub async fn run_hook(state: &StateDir, session_id: &str) -> MachineResult<()> {
     let Ok(Value::Object(payload)) = serde_json::from_slice::<Value>(&raw) else {
         return Ok(());
     };
+    if payload.get("hook_event_name").and_then(Value::as_str) == Some("Stop") {
+        if let Some(thread) = payload.get("session_id").and_then(Value::as_str)
+            && let Some(text) = payload.get("last_assistant_message").and_then(Value::as_str)
+            && let Some(note) = crate::harnesses::codex::visualization::publish(binding, thread, text).await
+        {
+            println!("{}", json!({ "systemMessage": note }));
+        }
+        return Ok(());
+    }
     const KEPT_KEYS: &[&str] = &[
         "session_id",
         "hook_event_name",

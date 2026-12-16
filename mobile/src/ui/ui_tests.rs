@@ -9,6 +9,7 @@ fn test_platform() -> PlatformHooks {
         notifications: None,
         login_store: Some(|_, _| Task::ready(Ok(None))),
         open: |_, _| false,
+        preview_html: None,
         dismiss: || {},
         settings: |_| 0,
         chime: || {},

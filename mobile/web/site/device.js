@@ -22,6 +22,10 @@ async function choose(clipboard) {
 }
 
 export function install(callback) {
+  const viewer = document.getElementById('visualization')
+  const chart = viewer.querySelector('iframe')
+  viewer.querySelector('button').onclick = () => viewer.close()
+  viewer.onclose = () => chart.removeAttribute('srcdoc')
   browser.querySelector('button').onclick = () => browser.close()
   browser.querySelector('strong').textContent = new URL(server).host
   browser.onclose = () => frame.removeAttribute('src')
@@ -54,6 +58,12 @@ export function install(callback) {
       activity = undefined
     },
     server: () => server,
+    preview(html) {
+      chart.srcdoc = html
+      viewer.showModal()
+      chart.focus()
+      return true
+    },
     open(value) {
       const url = new URL(value)
       if (url.origin === server && url.pathname === '/desktop/authorize') {

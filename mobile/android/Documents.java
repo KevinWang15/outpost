@@ -1,10 +1,16 @@
 package dev.gpui.mobile;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.net.Uri;
 import android.provider.OpenableColumns;
+import android.view.ViewGroup.LayoutParams;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.LinearLayout;
 import java.io.*;
 import java.util.concurrent.CompletableFuture;
 
@@ -15,6 +21,37 @@ final class Documents {
     private CompletableFuture<Uri> pending;
 
     Documents(Activity activity) { this.activity = activity; }
+
+    // Outpost supplies a sandboxed srcdoc. Give it neither a file URL nor
+    // a JavaScript bridge to the activity or its authenticated connections.
+    void preview(String html) {
+        Dialog dialog = new Dialog(activity, android.R.style.Theme_DeviceDefault_NoActionBar);
+        LinearLayout layout = new LinearLayout(activity);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setFitsSystemWindows(true);
+        Button done = new Button(activity);
+        done.setText("Done");
+        done.setOnClickListener(v -> dialog.dismiss());
+        layout.addView(done, LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        WebView view = new WebView(activity);
+        view.setWebViewClient(new WebViewClient() {
+            @Override public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                dialog.dismiss();
+                return true;
+            }
+        });
+        view.getSettings().setAllowFileAccess(false);
+        view.getSettings().setAllowContentAccess(false);
+        view.getSettings().setJavaScriptEnabled(true);
+        layout.addView(view, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1));
+        dialog.setContentView(layout);
+        dialog.setOnDismissListener(d -> {
+            layout.removeView(view);
+            view.destroy();
+        });
+        dialog.show();
+        view.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
+    }
 
     void finish(Uri uri) {
         if (pending != null) pending.complete(uri);

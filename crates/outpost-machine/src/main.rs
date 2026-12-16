@@ -196,8 +196,8 @@ async fn dispatch(role: &str, args: &[String], initial_cwd: &std::path::Path) ->
             Ok(0)
         }
         "hook" => {
-            if let Some(outpost_machine::state::Binding::Session { ref session_id, .. }) = binding {
-                let _ = run_hook(&state, session_id).await;
+            if let Some(ref binding) = binding {
+                let _ = run_hook(binding).await;
             }
             Ok(0)
         }

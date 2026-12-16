@@ -25,7 +25,7 @@
         padding: 24px;
         font: 14px/1.5 system-ui;
       }
-      #browser {
+      dialog {
         margin: 0;
         padding: 0;
         border: 0;
@@ -37,11 +37,11 @@
         background: #f7f9fc;
         font: 14px system-ui;
       }
-      #browser[open] {
+      dialog[open] {
         display: flex;
         flex-direction: column;
       }
-      #browser header {
+      dialog header {
         display: grid;
         grid-template-columns: 64px 1fr 64px;
         align-items: center;
@@ -49,7 +49,7 @@
         border-bottom: 1px solid #dce3ec;
         background: white;
       }
-      #browser button {
+      dialog button {
         color: #2563eb;
         font: inherit;
         font-weight: 600;
@@ -58,13 +58,13 @@
         cursor: pointer;
         height: 44px;
       }
-      #browser strong {
+      dialog strong {
         text-align: center;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
       }
-      #browser iframe {
+      dialog iframe {
         border: none;
         flex: 1;
         width: 100%;
@@ -78,6 +78,10 @@
     <dialog id="browser" aria-label="System browser">
       <header><button type="button">Done</button><strong></strong></header>
       <iframe title="Outpost sign-in"></iframe>
+    </dialog>
+    <dialog id="visualization" aria-label="Visualization">
+      <header><button type="button">Done</button><strong>Visualization</strong></header>
+      <iframe title="Interactive visualization" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
     </dialog>
     <script type="module" src="./keyboard.js"></script>
     <script type="module">

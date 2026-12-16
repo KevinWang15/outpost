@@ -10,6 +10,7 @@ use wasm_bindgen::{JsCast, prelude::*};
 extern "C" {
     pub fn server() -> String;
     fn open(url: &str) -> bool;
+    fn preview(html: &str) -> bool;
     fn dismiss();
     fn chime();
     #[wasm_bindgen(catch)]
@@ -95,6 +96,7 @@ pub fn hooks(events: Sender<PlatformEvent>) -> PlatformHooks {
         }),
         login_store: Some(|op, _| Task::ready(store(op).map_err(|_| ()))),
         open: |url, _| open(url),
+        preview_html: Some(|html| preview(html)),
         dismiss: || dismiss(),
         settings,
         chime: || chime(),

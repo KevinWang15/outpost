@@ -93,6 +93,7 @@ fn launch(cx: &mut App, rx: async_channel::Receiver<PlatformEvent>, emoji: Optio
         notifications: Some(notifications::deliver),
         login_store: Some(store),
         open: |url, _| url_launcher::launch_url(url).unwrap_or(false),
+        preview_html: Some(preview_html),
         dismiss: || {},
         settings,
         chime: || activity_action(::jni::jni_str!("playChime")),
@@ -151,6 +152,26 @@ fn activity_action(method: &::jni::strings::JNIStr) {
                 error.to_string()
             })
     });
+}
+
+fn preview_html(html: &str) -> bool {
+    use ::jni::{jni_sig, jni_str, objects::JValue};
+    jni::with_env(|env| {
+        let activity = jni::activity(env)?;
+        let content = env.new_string(html).map_err(|e| e.to_string())?;
+        env.call_method(
+            &activity,
+            jni_str!("previewHtml"),
+            jni_sig!("(Ljava/lang/String;)V"),
+            &[JValue::Object(&content)],
+        )
+        .map(|_| ())
+        .map_err(|error| {
+            env.exception_clear();
+            error.to_string()
+        })
+    })
+    .is_ok()
 }
 
 fn document(op: ui::Document, path: String, cx: &mut gpui::App) -> ui::DocumentTask {

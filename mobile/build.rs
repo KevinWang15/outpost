@@ -5,6 +5,7 @@ fn main() {
         println!("cargo:rerun-if-changed=ios/Dictation.m");
         println!("cargo:rerun-if-changed=ios/Notifications.m");
         println!("cargo:rustc-link-lib=framework=UserNotifications");
+        println!("cargo:rustc-link-lib=framework=WebKit");
         cc::Build::new()
             .file("ios/Notifications.m")
             .file("ios/Documents.m")

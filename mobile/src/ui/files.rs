@@ -1,4 +1,4 @@
-//! Session files from the current pane. HTML is displayed as inert text.
+//! Session files from the current pane. Visualizations open only on request.
 //! Limit text layout independently from the protocol's download limits.
 use super::{controls::*, *};
 use mobile::{
@@ -6,7 +6,8 @@ use mobile::{
     zoomable_view,
 };
 use outpost_protocol::files::{
-    PreviewKind, SessionFile, SessionFileSource, preview_kind, preview_limit,
+    PreviewKind, SessionFile, SessionFileSource, VISUALIZATION_SUFFIX, preview_kind, preview_limit,
+    sandboxed_html,
 };
 use serde_json::Value;
 use std::collections::HashSet;
@@ -26,6 +27,7 @@ pub(super) struct Browser {
 }
 enum Preview {
     Image(Bitmap),
+    Visualization(String),
     Text(String),
     Info(String),
 }
@@ -103,6 +105,9 @@ fn size_label(n: u64) -> String {
     }
 }
 fn source(file: &SessionFile) -> &'static str {
+    if file.name.ends_with(VISUALIZATION_SUFFIX) {
+        return "Visualization";
+    }
     match file.source {
         SessionFileSource::Published => "Published",
         SessionFileSource::Received => "Received",
@@ -181,6 +186,9 @@ impl Phone {
         }
         let key = self.selected.as_ref().map(|s| s.id.clone());
         let generation = self.files.generation;
+        let chart = self.files.current.as_ref().is_some_and(|file| {
+            kind == PreviewKind::Html && file.name.ends_with(VISUALIZATION_SUFFIX)
+        }) && self.platform.is_some_and(|p| p.preview_html.is_some());
         cx.spawn(async move |this, cx| {
             let preview = cx
                 .background_executor()
@@ -194,6 +202,9 @@ impl Phone {
                             })
                     } else {
                         match std::str::from_utf8(bytes) {
+                            Ok(s) if chart && !s.contains('\0') => {
+                                Preview::Visualization(sandboxed_html("Visualization", s))
+                            }
                             Ok(s) if !s.contains('\0') => {
                                 let text = if s.len() > 65536 {
                                     format!(
@@ -392,6 +403,32 @@ impl Phone {
             let preview = match &files.preview {
                 None => preview.child(hint("Loading preview…")),
                 Some(Preview::Info(t)) => preview.child(hint(t.clone())),
+                Some(Preview::Visualization(_)) => preview
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .gap(px(18.))
+                    .px(px(28.))
+                    .child(
+                        div().flex().justify_center().child(
+                            lucide_icon(LucideIcon::ChartColumn)
+                                .size(px(48.))
+                                .color(rgb(MUTED)),
+                        ),
+                    )
+                    .child(
+                        action("open-visualization", "Open visualization", true).on_click(
+                            cx.listener(|s, _, _, cx| {
+                                if let Some(Preview::Visualization(html)) = &s.files.preview
+                                    && let Some(open) = s.platform.and_then(|p| p.preview_html)
+                                    && !open(html)
+                                {
+                                    s.notice = Some("Couldn’t open the visualization.".into());
+                                    cx.notify();
+                                }
+                            }),
+                        ),
+                    ),
                 Some(Preview::Text(t))
                     if preview_kind(&file.name, file.media_type) == Some(PreviewKind::Markdown) =>
                 {
@@ -540,6 +577,8 @@ impl Phone {
                     let row = grouped_row(file.name.clone())
                         .icon(if file.media_type.is_image() {
                             LucideIcon::Image
+                        } else if file.name.ends_with(VISUALIZATION_SUFFIX) {
+                            LucideIcon::ChartColumn
                         } else {
                             LucideIcon::File
                         })

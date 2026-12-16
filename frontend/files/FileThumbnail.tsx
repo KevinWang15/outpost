@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { File, FileText, Image } from 'lucide-react'
+import { ChartColumn, File, FileText, Image } from 'lucide-react'
 import { previewImage, previewKind, type SessionFile } from '../../shared/sessionFiles'
 import type { SessionFiles } from './sessionFiles'
 import { useFileImage } from './useFileImage'
@@ -31,6 +31,8 @@ export function FileThumbnail({
         <img src={url} alt="" />
       ) : previewImage(file) ? (
         <Image size={23} />
+      ) : file.name.endsWith('.viz.html') ? (
+        <ChartColumn size={23} aria-label="Visualization" />
       ) : previewKind(file) ? (
         <FileText size={23} />
       ) : (

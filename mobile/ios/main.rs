@@ -80,6 +80,10 @@ fn main() {
                                 cx.open_url(url);
                                 true
                             },
+                            #[cfg(target_os = "ios")]
+                            preview_html: Some(documents::preview_html),
+                            #[cfg(target_os = "macos")]
+                            preview_html: None,
                             dismiss: dismiss_browser,
                             settings: alerts::settings,
                             chime: alerts::chime,

@@ -3,6 +3,7 @@ pub mod activity;
 pub mod api;
 pub mod auth;
 pub mod catalogue;
+pub mod chat;
 pub mod creation;
 pub mod error;
 pub mod health;
@@ -13,6 +14,7 @@ pub mod browser;
 pub mod profiles;
 pub mod session;
 pub mod types;
+mod wire;
 pub mod workspace;
 
 use bytes::Bytes;

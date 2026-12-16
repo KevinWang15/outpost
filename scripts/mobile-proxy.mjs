@@ -43,13 +43,14 @@ export function mobileProxy(address) {
         cors: false,
         headers: { 'X-Frame-Options': 'SAMEORIGIN' },
         proxy: {
-          '^/api/(desktop|auth|gateway/servers)/': {
+          '^/api/(desktop|auth|gateway/servers|history)/': {
             target: server.origin,
             changeOrigin: true,
             bypass(req) {
               const { pathname } = new URL(req.url, preview)
               const browser = browserRoute.test(pathname)
-              if (!allowed(req) || !(browser || pathname.startsWith('/api/desktop/'))) return false
+              const history = /^\/api\/history\/(search|context|message)$/.test(pathname)
+              if (!allowed(req) || !(browser || history || pathname.startsWith('/api/desktop/'))) return false
               const session = browser && signIns.get(browserSession(req))
               relay(req)
               if (session) req.headers.cookie = session
@@ -73,7 +74,7 @@ export function mobileProxy(address) {
               })
             },
           },
-          '^/api/terminal\\?': {
+          '^/api/(terminal|chat)\\?': {
             target: server.origin,
             changeOrigin: true,
             ws: true,
@@ -81,6 +82,7 @@ export function mobileProxy(address) {
               if (res || !allowed(req, true)) return false
               const url = new URL(req.url, preview)
               const key = url.searchParams.get('_upgrade')
+              if (url.pathname === '/api/chat' && !key) return false
               if (key !== null) {
                 const headers = upgrades.get(key)
                 if (!headers) return false
@@ -103,13 +105,16 @@ export function mobileProxy(address) {
         next()
       })
       vite.middlewares.use('/__outpost/upgrade', (req, res) => {
-        if (req.method !== 'POST' || !allowed(req) || !routing.every(name => req.headers[name])) {
+        if (req.method !== 'POST' || !allowed(req) || !req.headers.authorization) {
           res.writeHead(403).end()
           return
         }
         // A single-use reference keeps bearer credentials out of URLs.
         const key = randomUUID()
-        upgrades.set(key, Object.fromEntries(routing.map(name => [name, req.headers[name]])))
+        upgrades.set(
+          key,
+          Object.fromEntries(routing.filter(name => req.headers[name]).map(name => [name, req.headers[name]])),
+        )
         setTimeout(() => upgrades.delete(key), 10000).unref()
         res.writeHead(200, { 'Cache-Control': 'no-store' }).end(key)
       })

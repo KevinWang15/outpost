@@ -13,7 +13,7 @@ use crate::{
     ServiceError,
     types::{DesktopLaunch, Scrollback},
 };
-use bytes::Bytes;
+
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -25,14 +25,8 @@ use std::{
 };
 use crate::runtime::{self, AbortHandle, Instant};
 use tokio::sync::{mpsc, oneshot};
-#[cfg(not(target_family = "wasm"))]
-mod native;
-#[cfg(not(target_family = "wasm"))]
-use native::{Message, run_wire};
-#[cfg(target_family = "wasm")]
-mod browser;
-#[cfg(target_family = "wasm")]
-use browser::{Message, run_wire};
+pub(super) use crate::wire::WireEvent;
+use crate::wire::{Message, run_wire};
 
 // Leading-edge coalescing keeps the worst-case frame rate (input <= 100/s, resize
 // <= 40/s, ack <= 100/s) under the server's 300 messages a second, without
@@ -46,18 +40,6 @@ const ACK_BATCH: usize = 64 * 1024;
 const MAX_PASTE: usize = 1024 * 1024;
 
 const NOT_CONNECTED: &str = "The terminal is not connected. Your draft is kept.";
-
-/// What a WebSocket attempt reports to its pane.
-#[derive(Debug)]
-pub enum WireEvent {
-    Opened,
-    Text(String),
-    Binary(Bytes),
-    #[cfg(not(target_family = "wasm"))]
-    Rejected(CloseReason, &'static str),
-    /// The close code (1006 when the connection failed) and reason.
-    Closed(u16, String),
-}
 
 /// One WebSocket attempt and what is tied to it.
 struct Wire {
@@ -244,12 +226,15 @@ impl Pane {
         let id = self.next_serial();
         let (frames, outgoing) = mpsc::unbounded_channel();
         let buffered = Arc::new(AtomicUsize::new(0));
+        let inbox = self.inbox.clone();
         let task = runtime::spawn_abortable(run_wire(
             url,
             self.socket.origin.clone(),
             self.launch.gateway.as_ref().map(|route| route.headers.clone()),
-            id,
-            self.inbox.clone(),
+            MAX_MESSAGE,
+            move |event| {
+                let _ = inbox.send(Input::Wire(id, event));
+            },
             outgoing,
             buffered.clone(),
         ));

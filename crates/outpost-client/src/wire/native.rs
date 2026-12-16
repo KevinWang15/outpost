@@ -1,6 +1,6 @@
 use super::*;
 use futures_util::{SinkExt, StreamExt};
-pub(super) use tokio_tungstenite::tungstenite::Message;
+pub(crate) use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::{
     client::IntoClientRequest,
     http::{HeaderValue, header::ORIGIN},
@@ -10,33 +10,35 @@ use tokio_tungstenite::tungstenite::{
 const CLOSE_GRACE: Duration = Duration::from_secs(5);
 
 /// One WebSocket attempt: connect, then carry frames both ways until either side ends.
-pub(super) async fn run_wire(
+pub(crate) async fn run_wire(
     url: String,
     origin: String,
-    gateway: Option<reqwest::header::HeaderMap>,
-    attempt: u64,
-    inbox: mpsc::UnboundedSender<Input>,
+    headers: Option<reqwest::header::HeaderMap>,
+    max_message: usize,
+    report: impl Fn(WireEvent) + Clone + Send + 'static,
     mut frames: mpsc::UnboundedReceiver<Message>,
     buffered: Arc<AtomicUsize>,
 ) {
-    let report = |event| {
-        let _ = inbox.send(Input::Wire(attempt, event));
-    };
     let Ok(mut request) = url.into_client_request() else {
         return report(WireEvent::Closed(1006, String::new()));
     };
-    let routed = gateway.is_some();
-    if let Some(headers) = gateway {
+    let routed = headers
+        .as_ref()
+        .is_some_and(|h| h.contains_key(outpost_protocol::auth::SERVER_HEADER));
+    if let Some(headers) = headers {
         request.headers_mut().extend(headers);
     }
     if let Ok(origin) = HeaderValue::from_str(&origin) {
         request.headers_mut().insert(ORIGIN, origin);
     }
-    let config =
-        WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE));
+    let config = WebSocketConfig::default()
+        .max_message_size(Some(max_message))
+        .max_frame_size(Some(max_message));
     // A redirect is a failed upgrade: it is never followed. Disable Nagle so
     // interactive keystrokes do not stall on Windows's 200ms delayed ACK.
-    let socket = match tokio_tungstenite::connect_async_with_config(request, Some(config), true).await {
+    let socket = match tokio_tungstenite::connect_async_with_config(request, Some(config), true)
+        .await
+    {
         Ok((socket, _)) => socket,
         // A retry with the same login and policy revision cannot fix an
         // admission rejection. Keep retrying transient failures, including 503.
@@ -47,7 +49,10 @@ pub(super) async fn run_wire(
                     CloseReason::Unavailable,
                     "Refresh your server list and review Gateway access.",
                 ),
-                426 => WireEvent::Rejected(CloseReason::Outdated, "Update Outpost before reconnecting."),
+                426 => WireEvent::Rejected(
+                    CloseReason::Outdated,
+                    "Update Outpost before reconnecting.",
+                ),
                 _ => WireEvent::Closed(1006, String::new()),
             };
             return report(event);
@@ -74,7 +79,9 @@ pub(super) async fn run_wire(
             match message {
                 Message::Text(text) => report(WireEvent::Text(text.as_str().to_owned())),
                 Message::Binary(bytes) => report(WireEvent::Binary(bytes)),
-                Message::Close(Some(frame)) => closed = (frame.code.into(), frame.reason.as_str().to_owned()),
+                Message::Close(Some(frame)) => {
+                    closed = (frame.code.into(), frame.reason.as_str().to_owned())
+                }
                 Message::Close(None) => closed = (1005, String::new()),
                 Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}
             }

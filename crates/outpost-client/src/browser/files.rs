@@ -60,6 +60,13 @@ impl Source {
     }
 }
 
+/// Save an in-memory file through the same browser path as a streamed transfer.
+pub fn save_bytes(name: &str, data: &[u8]) -> Result<()> {
+    let file = Download::new();
+    file.0.push(&Uint8Array::from(data));
+    file.save(name)
+}
+
 pub(crate) struct Download(SendWrapper<Array>);
 impl Download {
     pub fn new() -> Self {

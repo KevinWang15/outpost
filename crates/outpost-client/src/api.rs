@@ -170,7 +170,28 @@ pub struct Call {
     timeout: Duration,
 }
 
+#[derive(Clone, Copy)]
+pub enum HistoryRead {
+    Search,
+    Context,
+    Message,
+}
+
 impl Call {
+    pub fn history(read: HistoryRead, body: Value) -> Self {
+        let path = match read {
+            HistoryRead::Search => "/api/history/search",
+            HistoryRead::Context => "/api/history/context",
+            HistoryRead::Message => "/api/history/message",
+        };
+        Self {
+            method: Method::POST,
+            path: path.to_owned(),
+            body: Some(body),
+            timeout: Duration::from_secs(60),
+        }
+    }
+
     #[cfg(target_family = "wasm")]
     pub fn get_path(&self) -> Option<&str> {
         (self.method == Method::GET).then_some(&self.path)

@@ -176,7 +176,3 @@ NSString *outpost_editor_read(bool *marked, size_t *lines, bool *focused, bool *
 void outpost_editor_insert(NSString *text) {
     if (editor.draft && !editor.area.markedTextRange) [editor.area insertText:text];
 }
-
-void outpost_editor_paste(void) {
-    if (editor.draft) [editor.area paste:nil];
-}

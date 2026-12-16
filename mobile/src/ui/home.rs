@@ -76,57 +76,10 @@ impl Phone {
             .flex_col()
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .h(px(44.))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(15.))
-                            .child("Server or Gateway"),
-                    )
-                    .child(
-                        div()
-                            .id("paste-address")
-                            .aria_label("Paste server address")
-                            .h_full()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .text_size(px(14.))
-                            .text_color(rgb(MUTED))
-                            .active(|d| d.text_color(rgb(WHITE)))
-                            .child(
-                                lucide_icon(LucideIcon::ClipboardPaste)
-                                    .size(px(16.))
-                                    .color(rgb(MUTED)),
-                            )
-                            .child("Paste")
-                            .when(!busy, |s| {
-                                s.on_click(cx.listener(|s, _, _, cx| {
-                                    // Pasting an address never submits the form or opens the browser.
-                                    let text = cx
-                                        .read_from_clipboard()
-                                        .and_then(|item| item.text())
-                                        .unwrap_or_default();
-                                    let address = text.trim();
-                                    if address.is_empty()
-                                        || address.contains(['\r', '\n'])
-                                        || address.len() > 2048
-                                    {
-                                        s.notice =
-                                            Some("Copy a single server address first.".into());
-                                    } else {
-                                        s.address.update(cx, |field, cx| {
-                                            field.set_value_silent(address.to_owned(), cx)
-                                        });
-                                        s.notice = None;
-                                    }
-                                    cx.notify();
-                                }))
-                            }),
-                    ),
+                    .mb(px(10.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(15.))
+                    .child("Server or Gateway"),
             )
             .child(self.address.view(cx))
             .when(

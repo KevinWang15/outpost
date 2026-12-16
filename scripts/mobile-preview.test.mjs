@@ -9,6 +9,11 @@ async function pullSessions(page, distance, { x, y } = { x: 0, y: 0 }) {
   await page.mouse.move(x + 160, y + 230 + distance, { steps: 12 })
 }
 
+async function paste(page, text) {
+  await page.evaluate(value => navigator.clipboard.writeText(value), text)
+  await page.keyboard.press('Control+v')
+}
+
 test('Working spins, Idle stays still and only a tap or a full pull refreshes Sessions', async t => {
   const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
   t.after(() => browser.close())
@@ -46,10 +51,10 @@ test('Working spins, Idle stays still and only a tap or a full pull refreshes Se
   await expect.poll(atRest).toBe(true)
 })
 
-test('mouse drags scroll the phone terminal and a tap still opens the keyboard', async t => {
+test('mouse drags scroll the terminal and a tap opens direct input with paste review', async t => {
   const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
   t.after(() => browser.close())
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, permissions: ['clipboard-write'] })
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   await page.goto('http://127.0.0.1:5180/phone.html?screen=terminal')
@@ -79,6 +84,15 @@ test('mouse drags scroll the phone terminal and a tap still opens the keyboard',
   await expect(keyboard).toBeHidden()
   await page.mouse.click(180, 400)
   await expect(keyboard).toBeVisible()
+  // Even a lone pasted newline opens Compose on an unbracketed terminal.
+  const input = page.locator('textarea[inputmode="text"]')
+  await paste(page, '\n')
+  await expect(input).toHaveValue('\n')
+  await page.keyboard.press('Control+a')
+  await paste(page, '你好\nsecond line')
+  await expect(input).toHaveValue('你好\nsecond line')
+  await keyboard.getByRole('button', { name: 'a', exact: true }).click()
+  await expect(input).toHaveValue('你好\nsecond linea')
   expect(errors).toEqual([])
 })
 
@@ -189,7 +203,7 @@ test(
   async t => {
     const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
     t.after(() => browser.close())
-    const page = await browser.newPage({ viewport: { width: 1200, height: 1040 } })
+    const page = await browser.newPage({ viewport: { width: 1200, height: 1040 }, permissions: ['clipboard-write'] })
     page.setDefaultTimeout(15000)
     const errors = []
     page.on('pageerror', e => errors.push(e.message))
@@ -244,7 +258,16 @@ test(
     await waitForButton(64, 592)
     const tap = (x, y) => page.mouse.click(x + origin.x, y + origin.y)
     await tap(338, 525) // Stay signed in
-    await tap(180, 592)
+    await tap(120, 469)
+    const address = phone.locator('textarea[inputmode="text"]')
+    await expect(address).toHaveValue(upstream)
+    await page.keyboard.press('Control+a')
+    await page.keyboard.press('Backspace')
+    await expect(address).toHaveValue('')
+    await paste(page, upstream + '\n')
+    await expect(address).toHaveValue(upstream)
+    await expect(phone.getByRole('dialog', { name: 'System browser' })).toHaveCount(0)
+    await phone.getByRole('button', { name: 'Return' }).click()
     const web = phone.frameLocator('iframe[title="Outpost sign-in"]')
     await expect(web.getByRole('heading', { name: 'Connect the Outpost app?' })).toBeVisible()
     await expect(web.getByText(upstream, { exact: true })).toBeVisible()

@@ -96,12 +96,36 @@ impl Phone {
     }
 
     pub(super) fn paste_terminal(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.ime.marked.is_empty()
-            && self.can_type()
-            && let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
-        {
-            self.apply_edit(paste(&text, self.screen.viewer.bracketed_paste()), w, cx);
+        if !self.can_type() || !self.ime.marked.is_empty() {
+            return;
         }
+        let Some(session) = self.selected.as_ref().map(|s| s.id.clone()) else {
+            return;
+        };
+        let tool = self.tool;
+        let clipboard = cx.read_from_clipboard_async();
+        cx.spawn_in(w, async move |this, cx| {
+            let result = clipboard.await;
+            let _ = this.update_in(cx, |s, w, cx| {
+                // A clipboard permission prompt can outlive the active session.
+                if s.tool != tool
+                    || s.selected.as_ref().map(|v| &v.id) != Some(&session)
+                    || !s.can_type()
+                {
+                    return;
+                }
+                match result {
+                    Ok(Some(item)) => s.paste(item, w, cx),
+                    Ok(None) => {}
+                    Err(_) => {
+                        s.notice =
+                            Some("Could not read the clipboard. Try pasting into Compose.".into());
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     fn apply_edit(&mut self, edit: Edit, w: &mut Window, cx: &mut Context<Self>) {
@@ -127,6 +151,15 @@ impl Phone {
 }
 
 impl EntityInputHandler for Phone {
+    fn paste(&mut self, item: ClipboardItem, w: &mut Window, cx: &mut Context<Self>) {
+        if self.can_type()
+            && self.ime.marked.is_empty()
+            && let Some(text) = item.text()
+        {
+            self.apply_edit(paste(&text, self.screen.viewer.bracketed_paste()), w, cx);
+        }
+    }
+
     fn text_for_range(
         &mut self,
         r: Range<usize>,

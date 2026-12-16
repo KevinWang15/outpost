@@ -119,11 +119,5 @@ pub fn init() -> NativeEditor {
                 .v()
             });
         },
-        paste: || {
-            with_editor(|env, editor| {
-                env.call_method(editor, jni_str!("paste"), jni_sig!("()V"), &[])?
-                    .v()
-            });
-        },
     }
 }

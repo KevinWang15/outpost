@@ -663,7 +663,6 @@ pub fn exercise_editor(test: &mut HeadlessAppContext) {
             })
         },
         read: || HOST.with_borrow_mut(|host| host.snapshot.take()),
-        paste: || unreachable!(),
         insert: |_| unreachable!(),
     };
     let window = test

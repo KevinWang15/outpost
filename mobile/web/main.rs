@@ -10,7 +10,7 @@ fn main() {
 
 #[cfg(target_family = "wasm")]
 fn main() {
-    use gpui::{WindowOptions, icons::LucideAssetSource, prelude::*};
+    use gpui::{KeyBinding, NoAction, WindowOptions, icons::LucideAssetSource, prelude::*};
     use outpost_mobile::ui::{self, Phone};
 
     gpui_web::init_logging();
@@ -37,6 +37,12 @@ fn main() {
                 .add_bundled_fonts()
                 .expect("load preview fonts");
             ui::init(cx);
+            // GPUI Web receives clipboard text in the browser's paste event.
+            // Its desktop paste bindings would cancel that event on keydown.
+            cx.bind_keys(
+                ["ctrl-v", "cmd-v"]
+                    .map(|key| KeyBinding::new(key, NoAction, Some("GpuiInput || GpuiTextBox"))),
+            );
             cx.open_window(WindowOptions::default(), |w, cx| {
                 cx.new(|cx| {
                     if scene == "live" {

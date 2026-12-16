@@ -24,7 +24,6 @@ unsafe extern "C" {
         submitted: &mut bool,
     ) -> *const NSString;
     fn outpost_editor_hide();
-    fn outpost_editor_paste();
     fn outpost_editor_insert(text: &NSString);
 }
 
@@ -74,7 +73,6 @@ pub fn init() -> NativeEditor {
         layout,
         read,
         hide: || unsafe { outpost_editor_hide() },
-        paste: || unsafe { outpost_editor_paste() },
         insert: |text| unsafe { outpost_editor_insert(&NSString::from_str(text)) },
     }
 }

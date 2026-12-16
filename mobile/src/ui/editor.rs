@@ -39,7 +39,6 @@ pub struct Snapshot {
 pub struct NativeEditor {
     pub layout: fn(Layout),
     pub read: fn() -> Option<Snapshot>,
-    pub paste: fn(),
     pub insert: fn(&str),
     pub hide: fn(),
 }
@@ -99,7 +98,7 @@ struct Mounted {
     geometry: Geometry,
     focused: bool,
     // Last value sent to or received from this control. A change from Rust
-    // (clear, a directory suggestion, Paste server address) must win a race
+    // (clear or a directory suggestion) must win a race
     // with a queued native notification.
     value: String,
 }

@@ -55,8 +55,8 @@ use crate::{
 };
 use gpui::{
     components::{
-        ActiveTheme, ComponentSize, InputState, TextBoxEvent, TextBoxState, Theme, init_components,
-        mobile,
+        ActiveTheme, ComponentSize, InputEvent, InputState, TextBoxEvent, TextBoxState, Theme,
+        init_components, mobile,
     },
     icons::{LucideIcon, lucide_icon},
     prelude::*,
@@ -177,7 +177,7 @@ pub struct Phone {
     remember: bool,
     storing: bool,
     page: Page,
-    address: Field<TextBoxState>,
+    address: Field<InputState>,
     filter: Field<InputState>,
     session_actions: mobile::SwipeGroup,
     account: Option<Arc<Account>>,
@@ -328,30 +328,14 @@ impl Phone {
         })
         .detach();
         let address = cx.new(|cx| {
-            TextBoxState::new(cx)
-                .rows(1)
-                .soft_wrap(false)
+            InputState::new(cx)
                 .placeholder(field::ADDRESS_HINT)
                 .max_length(2048)
                 .size(ComponentSize::Xl)
-                .submit_on_enter(true)
         });
-        cx.subscribe_in(&address, window, |s, _, event: &TextBoxEvent, w, cx| {
-            if s.page != Page::Welcome {
-                return;
-            }
-            match event {
-                TextBoxEvent::Submit(_) => s.connect(w, cx),
-                // The software keyboard can deliver Return as inserted text.
-                TextBoxEvent::Change(value)
-                    if s.editor.native.is_none() && value.ends_with(['\r', '\n']) =>
-                {
-                    let address = value.trim().to_owned();
-                    s.address
-                        .update(cx, |edit, cx| edit.set_value_silent(address, cx));
-                    s.connect(w, cx);
-                }
-                _ => {}
+        cx.subscribe_in(&address, window, |s, _, event: &InputEvent, w, cx| {
+            if s.page == Page::Welcome && matches!(event, InputEvent::Submit(_)) {
+                s.connect(w, cx);
             }
         })
         .detach();
@@ -506,17 +490,28 @@ impl Render for Phone {
             .pr(edges.right)
             .text_color(rgb(TEXT))
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
-                if s.shortcut(&e.keystroke, w, cx) {
+                let key = &e.keystroke;
+                // With direct input focused, the browser delivers the actual
+                // clipboard contents to Phone::paste after keydown.
+                #[cfg(target_family = "wasm")]
+                if s.tool == Tool::Direct
+                    && !key.modifiers.alt
+                    && ((key.key == "v" && (key.modifiers.control || key.modifiers.platform))
+                        || (key.key == "insert" && key.modifiers.shift))
+                {
+                    return;
+                }
+                if s.shortcut(key, w, cx) {
                     cx.stop_propagation();
                 } else if matches!(s.tool, Tool::Direct | Tool::Keys | Tool::None)
-                    && e.keystroke.key != "escape"
+                    && key.key != "escape"
                     && !e.prefer_character_input
                     && s.can_type()
                 {
                     w.prevent_default();
-                    s.send_key(&e.keystroke, cx);
+                    s.send_key(key, cx);
                     cx.stop_propagation();
-                } else if e.keystroke.key == "escape" {
+                } else if key.key == "escape" {
                     s.navigate_back(w, cx);
                     cx.stop_propagation();
                 }
@@ -700,8 +695,7 @@ impl Phone {
                     ))
                     .when(direct, |s| s.child(self.direct_bar(cx)))
                     .when(composing, |s| {
-                        s.children(self.speech_preview(cx))
-                            .child(self.editor(width, cx))
+                        s.children(self.speech_preview(cx)).child(self.editor(cx))
                     })
                     .when(self.tool == Tool::Select, |s| {
                         s.child(self.selection_bar(cx))

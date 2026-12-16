@@ -262,14 +262,6 @@ final class Editor {
         return active;
     }
 
-    void paste() {
-        int session = requested;
-        activity.runOnUiThread(() -> {
-            if (field != null && session == mounted && session == requested)
-                field.onTextContextMenuItem(android.R.id.pasteAsPlainText);
-        });
-    }
-
     synchronized void insert(String text) {
         int session = requested;
         // Until the UI thread commits this edit, Send must not see the old draft.

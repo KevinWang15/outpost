@@ -144,7 +144,7 @@ impl Phone {
             })
     }
 
-    pub(super) fn editor(&self, width: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn editor(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let preview = self.page == Page::Preview;
         let voice = self.dictation.backend.is_some();
         let active = !self.dictation.busy()
@@ -167,26 +167,6 @@ impl Phone {
                     LucideIcon::KeyboardOff,
                     "Dismiss keyboard",
                     |s, w, cx| s.set_tool(Tool::None, w, cx),
-                    cx,
-                ))
-            })
-            // On compact phones the native edit menu still provides Paste.
-            .when(!voice || width >= px(375.), |s| {
-                s.child(self.button(
-                    "paste",
-                    LucideIcon::ClipboardPaste,
-                    "Paste into draft",
-                    |s, w, cx| {
-                        if let Some(native) = &s.editor.native {
-                            (native.paste)();
-                        } else if let Some(text) =
-                            cx.read_from_clipboard().and_then(|item| item.text())
-                        {
-                            s.draft.update(cx, |edit, cx| {
-                                edit.replace_text_in_range(None, &text, w, cx)
-                            });
-                        }
-                    },
                     cx,
                 ))
             })

@@ -2,7 +2,7 @@
 //!
 //! Each alert opens in its own non-activating, always-on-top OS popup window via GPUI's
 //! [`NativeToastManager`], stacked upwards from the primary display's bottom-right visible
-//! work area. Dismissing any alert automatically reflows the remaining stack.
+//! work area. Dragging a card frees its slot while keeping the alert live.
 use crate::{
     layout::Id,
     prefs::{NotificationLevel, Preferences},
@@ -128,6 +128,7 @@ impl AlertManager {
         let path = path.to_owned();
         let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
         let toast = ToastItem::new(id, "File saved")
+            .draggable(true)
             .success()
             .description(name)
             .action("Show file", move |window, cx| {
@@ -226,6 +227,7 @@ impl AlertManager {
         let (manager, toast_id) = Self::next_toast(cx);
 
         let options = NativeToastOptions::new(size(px(ALERT_WIDTH), px(ALERT_HEIGHT)))
+            .draggable(true)
             .auto_dismiss(auto_dismiss);
         let key = payload.key.clone();
         let manager_for_view = manager.clone();
@@ -307,19 +309,6 @@ impl AlertManager {
     pub fn active_count(cx: &App) -> usize {
         cx.try_global::<Self>()
             .map_or(0, |this| this.manager.active_count())
-    }
-
-    /// Returns the active toast window bounds in order (bottom-most first) for UI tests.
-    #[cfg(feature = "ui-tests")]
-    pub fn active_toast_ids(cx: &App) -> Vec<u64> {
-        cx.try_global::<Self>()
-            .map_or_else(Vec::new, |this| this.manager.active_ids())
-    }
-
-    /// Triggers the click action of `target` directly (for headless UI tests).
-    #[cfg(feature = "ui-tests")]
-    pub fn activate_target_for_test(target: AlertTarget, cx: &mut App) {
-        Self::activate_target(target, cx);
     }
 
     fn activate_target(target: AlertTarget, cx: &mut App) {
@@ -407,7 +396,7 @@ fn alert_accent(state: ActivityState) -> Rgba {
     }
 }
 
-struct AgentAlertView {
+pub(crate) struct AgentAlertView {
     toast_id: u64,
     title: SharedString,
     subtitle: SharedString,
@@ -464,6 +453,7 @@ impl Render for AgentAlertView {
                     .child(
                         div()
                             .size(px(30.))
+                            .cursor(CursorStyle::OpenHand)
                             .flex_none()
                             .flex()
                             .items_center()

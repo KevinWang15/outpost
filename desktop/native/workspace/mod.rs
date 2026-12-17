@@ -2127,17 +2127,20 @@ impl Render for Workspace {
                         .absolute()
                         .bottom(px(14.))
                         .right(px(14.))
-                        .occlude()
-                        .px(px(10.))
-                        .py(px(5.))
-                        .rounded(px(6.))
-                        .bg(rgb(0x1f1f1f))
-                        .border_1()
-                        .border_color(rgb(0x363636))
-                        .shadow_md()
-                        .text_size(px(12.))
-                        .text_color(rgb(TEXT))
-                        .child(toast.message.clone()),
+                        .child(draggable_toast(
+                            ("notice", toast.token as usize),
+                            div()
+                                .px(px(10.))
+                                .py(px(5.))
+                                .rounded(px(6.))
+                                .bg(rgb(0x1f1f1f))
+                                .border_1()
+                                .border_color(rgb(0x363636))
+                                .shadow_md()
+                                .text_size(px(12.))
+                                .text_color(rgb(TEXT))
+                                .child(toast.message.clone()),
+                        )),
                 )
             })
             .when(self.page == Page::Compose, |e| {

@@ -99,6 +99,45 @@ fn check_tab_drag(ws: &Entity<Workspace>, w: &mut Window, cx: &mut App) -> anyho
     Ok(())
 }
 
+fn press_path(
+    test: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    path: &[Point<Pixels>],
+) -> anyhow::Result<()> {
+    test.update_window(window, |_, w, cx| {
+        w.dispatch_event(
+            PlatformInput::MouseDown(MouseDownEvent {
+                position: path[0],
+                button: MouseButton::Left,
+                modifiers: Default::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+        for &position in &path[1..] {
+            w.dispatch_event(
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position,
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers: Default::default(),
+                }),
+                cx,
+            );
+        }
+        w.dispatch_event(
+            PlatformInput::MouseUp(MouseUpEvent {
+                position: *path.last().unwrap(),
+                button: MouseButton::Left,
+                modifiers: Default::default(),
+                click_count: 1,
+            }),
+            cx,
+        );
+    })?;
+    Ok(())
+}
+
 pub fn exercise_workspace() -> anyhow::Result<()> {
     let mut test = HeadlessAppContext::with_platform(
         gpui_platform::current_platform(true).text_system(),
@@ -149,29 +188,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
     };
     draw(&mut test);
     let click = |test: &mut HeadlessAppContext, x: f32, y: f32| -> anyhow::Result<()> {
-        let position = point(px(x), px(y));
-        test.update_window(window.into(), |_, w, cx| {
-            w.dispatch_event(
-                PlatformInput::MouseDown(MouseDownEvent {
-                    position,
-                    button: MouseButton::Left,
-                    modifiers: Default::default(),
-                    click_count: 1,
-                    first_mouse: false,
-                }),
-                cx,
-            );
-            w.dispatch_event(
-                PlatformInput::MouseUp(MouseUpEvent {
-                    position,
-                    button: MouseButton::Left,
-                    modifiers: Default::default(),
-                    click_count: 1,
-                }),
-                cx,
-            );
-        })?;
-        Ok(())
+        press_path(test, window.into(), &[point(px(x), px(y))])
     };
     if let Some(dir) = std::env::var_os("OUTPOST_TEST_SCREENSHOTS") {
         test.capture_screenshot(window.into())?
@@ -1542,6 +1559,11 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             test.update_window(saved, |_, w, cx| w.draw(cx).clear(cx))?;
             test.capture_screenshot(saved)?.save(PathBuf::from(dir).join("file-saved.png"))?;
         }
+        let grab = point(px(170.), px(40.));
+        let delta = point(px(-80.), px(-16.));
+        let saved_origin = test.update_window(saved, |_, w, _| w.bounds().origin)?;
+        press_path(&mut test, saved, &[grab, grab + delta])?;
+        assert_eq!(test.update_window(saved, |_, w, _| w.bounds().origin)?, saved_origin + delta);
         test.advance_clock(Duration::from_secs(8));
         test.run_until_parked();
         test.update(|cx| {
@@ -1565,7 +1587,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
                     title: "Unopened agent needs you".into(),
                     subtitle: "dev-box · Finished turn".into(),
                     state: ActivityState::Attention,
-                    target: unopened_target.clone(),
+                    target: unopened_target,
                     signature: "sse:finished:1".into(),
                 },
                 &Preferences::default(),
@@ -1575,7 +1597,6 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         test.run_until_parked();
         test.update(|cx| {
             assert_eq!(AlertManager::active_count(cx), 2);
-            assert_eq!(AlertManager::active_toast_ids(cx).len(), 2);
             assert!(AlertManager::has_key(unopened_key, cx));
         });
 
@@ -1592,12 +1613,26 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             assert!(AlertManager::has_key(unopened_key, cx));
         });
 
-        // Clicking an unopened session toast sends `openSession` to open it.
+        // Drag the actual clickable card, then click it at its new location.
         let _ = std::iter::from_fn(|| commands.try_recv().ok()).count();
-        test.update(|cx| {
-            AlertManager::clear_key(unopened_key, cx);
-            AlertManager::activate_target_for_test(unopened_target.clone(), cx);
+        let alert = test.update(|cx| {
+            cx.windows().into_iter()
+                .find(|w| w.downcast::<crate::alerts::AgentAlertView>().is_some())
+                .expect("floating agent alert")
         });
+        let origin = test.update_window(alert, |_, w, cx| {
+            w.draw(cx).clear(cx);
+            w.bounds().origin
+        })?;
+        press_path(&mut test, alert, &[grab, grab + delta])?;
+        test.run_until_parked();
+        test.update(|cx| assert!(AlertManager::has_key(unopened_key, cx)));
+        test.update_window(alert, |_, w, cx| {
+            assert_eq!(w.bounds().origin, origin + delta);
+            w.draw(cx).clear(cx);
+        })?;
+        assert!(!std::iter::from_fn(|| commands.try_recv().ok()).any(|c| c["op"] == "openSession"));
+        press_path(&mut test, alert, &[grab])?;
         test.run_until_parked();
         let opened_cmd = std::iter::from_fn(|| commands.try_recv().ok())
             .find(|c| c["op"] == "openSession")
@@ -2145,37 +2180,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         (p.file_previews.badge.bounds().expect("the button is drawn"), p.grid_bounds())
     })?;
     let press = |test: &mut HeadlessAppContext, path: &[Point<Pixels>]| -> anyhow::Result<()> {
-        test.update_window(remote_window.into(), |_, w, cx| {
-            w.dispatch_event(
-                PlatformInput::MouseDown(MouseDownEvent {
-                    position: path[0],
-                    button: MouseButton::Left,
-                    modifiers: Default::default(),
-                    click_count: 1,
-                    first_mouse: false,
-                }),
-                cx,
-            );
-            for &position in &path[1..] {
-                w.dispatch_event(
-                    PlatformInput::MouseMove(MouseMoveEvent {
-                        position,
-                        pressed_button: Some(MouseButton::Left),
-                        modifiers: Default::default(),
-                    }),
-                    cx,
-                );
-            }
-            w.dispatch_event(
-                PlatformInput::MouseUp(MouseUpEvent {
-                    position: *path.last().unwrap(),
-                    button: MouseButton::Left,
-                    modifiers: Default::default(),
-                    click_count: 1,
-                }),
-                cx,
-            );
-        })?;
+        press_path(test, remote_window.into(), path)?;
         test.run_until_parked();
         test.update_window(remote_window.into(), |_, w, cx| w.draw(cx).clear(cx))?;
         Ok(())

@@ -174,12 +174,13 @@ sessions deleted outside the server. An unavailable machine keeps its members.
 `start_session`, `post_to_channel`, `fetch_file`, the schedule tools and the
 history tools to every session, in Chat or in a terminal. The MCP process reads the
 machine's current enrollment and sends the caller's session ID and
-request through its node to the server's Chat hub. The
-recipient works in its own chat, or in its terminal, where the message is typed
-in when the agent is idle and the user has no draft. Manual delivery waits for
-**Deliver now**. The final message returns to the sender as a new turn. A thread allows 6
-messages. `start_session` creates the recipient first: it starts in chat with the
-message, and the activity log records which session started it.
+request through its node to the server's Chat hub. The recipient works in its
+own terminal (or chat for chat-only tools, or if already running in chat); in a
+terminal, the message is typed in when the agent is idle and the user has no
+draft. Manual delivery waits for **Deliver now**. The final message returns to
+the sender as a new turn. A thread allows 6 messages. `start_session` creates
+the recipient first: it starts in its own terminal (or chat for chat-only tools)
+with the message, and the activity log records which session started it.
 
 **Under failures.** The server uses the delivery ID to correlate acknowledgements,
 journal events and terminal receipts. A late event cannot reopen a completed or

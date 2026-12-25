@@ -105,6 +105,90 @@ fn read_session_meta(path: &Path) -> Option<Map<String, Value>> {
     found
 }
 
+async fn probe_codex_hooks(
+    launch: &LaunchContext,
+    command: &str,
+    hooks_toml: &str,
+    events: &[(&str, &str)],
+) -> MachineResult<Vec<String>> {
+    let mut options = Vec::with_capacity(events.len() * 2);
+    for (config_name, _) in events {
+        options.push("-c".into());
+        options.push(format!("hooks.{config_name}={hooks_toml}"));
+    }
+    let mut cmd = vec![
+        launch.executable.to_string_lossy().into_owned(),
+        "app-server".into(),
+    ];
+    cmd.extend(options.iter().cloned());
+
+    let root_dir = launch.session.root_dir.clone();
+    let root_for_call = root_dir.clone();
+    let listed = with_rpc(
+        &cmd,
+        &launch.environment,
+        Path::new(&root_dir),
+        |rpc| async move {
+            rpc.call(
+                "initialize",
+                json!({
+                    "clientInfo": { "name": "outpost", "version": env!("CARGO_PKG_VERSION") },
+                    "capabilities": { "experimentalApi": true },
+                }),
+            )
+            .await?;
+            rpc.notify("initialized", json!({}));
+            rpc.call("hooks/list", json!({ "cwds": [root_for_call] })).await
+        },
+    )
+    .await?;
+
+    let mut trusted = Map::new();
+    let mut has_start = false;
+    if let Some(entries) = listed.get("data").and_then(Value::as_array) {
+        for entry in entries {
+            let Some(hooks) = entry.get("hooks").and_then(Value::as_array) else {
+                continue;
+            };
+            for h in hooks {
+                let Some(obj) = h.as_object() else {
+                    continue;
+                };
+                let event = obj.get("eventName").and_then(Value::as_str);
+                if event.is_some_and(|ev| events.iter().any(|(_, listed_ev)| *listed_ev == ev))
+                    && obj.get("source").and_then(Value::as_str) == Some("sessionFlags")
+                    && obj.get("command").and_then(Value::as_str) == Some(command)
+                {
+                    has_start |= event == Some("sessionStart");
+                    let key = obj.get("key").and_then(Value::as_str).ok_or_else(|| {
+                        MachineError::conflict("Codex returned invalid hook metadata")
+                    })?;
+                    let hash = obj
+                        .get("currentHash")
+                        .and_then(Value::as_str)
+                        .filter(|s| s.starts_with("sha256:"))
+                        .ok_or_else(|| {
+                            MachineError::conflict("Codex returned invalid hook metadata")
+                        })?;
+                    trusted.insert(
+                        key.to_owned(),
+                        json!({ "enabled": true, "trusted_hash": hash }),
+                    );
+                }
+            }
+        }
+    }
+    if !has_start {
+        return Err(MachineError::conflict(
+            "This Codex version does not expose the SessionStart hook",
+        ));
+    }
+    let mut out = options;
+    out.push("-c".into());
+    out.push(format!("hooks.state={}", toml_inline(&Value::Object(trusted))?));
+    Ok(out)
+}
+
 impl Harness for CodexHarness {
     fn id(&self) -> HarnessId {
         HarnessId::Codex
@@ -436,83 +520,31 @@ impl Harness for CodexHarness {
         Box::pin(async move {
             let command = hook_command(&launch.hook);
             let hooks_val = json!([{ "hooks": [{ "type": "command", "command": command, "timeout": 2 }] }]);
-            let options = vec![
-                "-c".into(),
-                format!("hooks.SessionStart={}", toml_inline(&hooks_val)?),
-                "-c".into(),
-                format!("hooks.Stop={}", toml_inline(&hooks_val)?),
-            ];
-            let mut cmd = vec![
-                launch.executable.to_string_lossy().into_owned(),
-                "app-server".into(),
-            ];
-            cmd.extend(options.iter().cloned());
-
-            let root_dir = launch.session.root_dir.clone();
-            let root_for_call = root_dir.clone();
-            let listed = with_rpc(
-                &cmd,
-                &launch.environment,
-                Path::new(&root_dir),
-                |rpc| async move {
-                    rpc.call(
-                        "initialize",
-                        json!({
-                            "clientInfo": { "name": "outpost", "version": env!("CARGO_PKG_VERSION") },
-                            "capabilities": { "experimentalApi": true },
-                        }),
-                    )
-                    .await?;
-                    rpc.notify("initialized", json!({}));
-                    rpc.call("hooks/list", json!({ "cwds": [root_for_call] })).await
-                },
+            let hooks_toml = toml_inline(&hooks_val)?;
+            match probe_codex_hooks(
+                launch,
+                &command,
+                &hooks_toml,
+                &[
+                    ("SessionStart", "sessionStart"),
+                    ("UserPromptSubmit", "userPromptSubmit"),
+                    ("Stop", "stop"),
+                ],
             )
-            .await?;
-
-            let mut trusted = Map::new();
-            let mut has_start = false;
-            if let Some(entries) = listed.get("data").and_then(Value::as_array) {
-                for entry in entries {
-                    let Some(hooks) = entry.get("hooks").and_then(Value::as_array) else {
-                        continue;
-                    };
-                    for h in hooks {
-                        let Some(obj) = h.as_object() else {
-                            continue;
-                        };
-                        let event = obj.get("eventName").and_then(Value::as_str);
-                        if matches!(event, Some("sessionStart" | "stop"))
-                            && obj.get("source").and_then(Value::as_str) == Some("sessionFlags")
-                            && obj.get("command").and_then(Value::as_str) == Some(command.as_str())
-                        {
-                            has_start |= event == Some("sessionStart");
-                            let key = obj.get("key").and_then(Value::as_str).ok_or_else(|| {
-                                MachineError::conflict("Codex returned invalid hook metadata")
-                            })?;
-                            let hash = obj
-                                .get("currentHash")
-                                .and_then(Value::as_str)
-                                .filter(|s| s.starts_with("sha256:"))
-                                .ok_or_else(|| {
-                                    MachineError::conflict("Codex returned invalid hook metadata")
-                                })?;
-                            trusted.insert(
-                                key.to_owned(),
-                                json!({ "enabled": true, "trusted_hash": hash }),
-                            );
-                        }
-                    }
+            .await
+            {
+                Ok(out) => Ok(out),
+                // Older Codex versions reject unknown `hooks.UserPromptSubmit` flags.
+                Err(_) => {
+                    probe_codex_hooks(
+                        launch,
+                        &command,
+                        &hooks_toml,
+                        &[("SessionStart", "sessionStart"), ("Stop", "stop")],
+                    )
+                    .await
                 }
             }
-            if !has_start {
-                return Err(MachineError::conflict(
-                    "This Codex version does not expose the SessionStart hook",
-                ));
-            }
-            let mut out = options;
-            out.push("-c".into());
-            out.push(format!("hooks.state={}", toml_inline(&Value::Object(trusted))?));
-            Ok(out)
         })
     }
 
@@ -540,5 +572,99 @@ impl Harness for CodexHarness {
             ],
             env,
         })
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use outpost_protocol::session::{DeliveryMode, SessionConfig};
+    use std::os::unix::fs::PermissionsExt;
+
+    fn write_fake_codex(dir: &Path, reject_user_prompt_submit: bool) -> PathBuf {
+        let path = dir.join("codex");
+        let reject_flag = if reject_user_prompt_submit { "True" } else { "False" };
+        let script = format!(
+            r#"#!/usr/bin/env python3
+import json, sys
+if {reject_flag} and any("hooks.UserPromptSubmit=" in a for a in sys.argv):
+    sys.stderr.write("Error: unknown configuration field `hooks.UserPromptSubmit`\n")
+    sys.exit(2)
+hooks = []
+cmd = "'/usr/bin/outpost-terminal' 'hook'"
+for arg in sys.argv:
+    if arg.startswith("hooks.SessionStart="):
+        hooks.append({{"key": "/<session-flags>/config.toml:session_start:0:0", "eventName": "sessionStart", "source": "sessionFlags", "command": cmd, "currentHash": "sha256:1111"}})
+    elif arg.startswith("hooks.UserPromptSubmit="):
+        hooks.append({{"key": "/<session-flags>/config.toml:user_prompt_submit:0:0", "eventName": "userPromptSubmit", "source": "sessionFlags", "command": cmd, "currentHash": "sha256:2222"}})
+    elif arg.startswith("hooks.Stop="):
+        hooks.append({{"key": "/<session-flags>/config.toml:stop:0:0", "eventName": "stop", "source": "sessionFlags", "command": cmd, "currentHash": "sha256:3333"}})
+for line in sys.stdin:
+    req = json.loads(line)
+    if "id" not in req:
+        continue
+    if req["method"] == "initialize":
+        res = {{"userAgent": "codex-fixture"}}
+    elif req["method"] == "hooks/list":
+        res = {{"data": [{{"hooks": hooks}}]}}
+    else:
+        res = {{}}
+    print(json.dumps({{"jsonrpc": "2.0", "id": req["id"], "result": res}}), flush=True)
+"#
+        );
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    fn make_launch(tmp: &Path, executable: PathBuf) -> LaunchContext {
+        LaunchContext {
+            state: StateDir::from_path(tmp),
+            session: StoredSession {
+                id: "sess-codex".into(),
+                name: "codex".into(),
+                tool: HarnessId::Codex,
+                root_dir: tmp.to_string_lossy().into_owned(),
+                created_at: "2026-12-25T00:00:00Z".into(),
+                last_connected_at: None,
+                storage: BTreeMap::new(),
+                delivery: DeliveryMode::Auto,
+                config: SessionConfig { revision: 1, launch: Default::default() },
+                conversation: None,
+                conversations: Vec::new(),
+            },
+            conversation: String::new(),
+            executable,
+            environment: std::env::vars().collect(),
+            outpost: StdioLaunchServer {
+                name: "outpost".into(),
+                command: "/usr/bin/outpost-terminal".into(),
+                args: vec!["mcp".into()],
+                env: BTreeMap::new(),
+            },
+            servers: Vec::new(),
+            hook: vec!["/usr/bin/outpost-terminal".into(), "hook".into()],
+            provider: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn hooks_register_user_prompt_submit_and_fall_back_on_older_codex() {
+        let tmp = tempfile::tempdir().unwrap();
+        let modern = write_fake_codex(tmp.path(), false);
+        let args = CodexHarness.hooks(&make_launch(tmp.path(), modern)).await.unwrap();
+        let joined = args.join(" ");
+        assert!(joined.contains("hooks.SessionStart="), "{joined}");
+        assert!(joined.contains("hooks.UserPromptSubmit="), "{joined}");
+        assert!(joined.contains("hooks.Stop="), "{joined}");
+        assert!(joined.contains("sha256:1111") && joined.contains("sha256:2222") && joined.contains("sha256:3333"), "{joined}");
+
+        let older = write_fake_codex(tmp.path(), true);
+        let fallback = CodexHarness.hooks(&make_launch(tmp.path(), older)).await.unwrap();
+        let joined_fb = fallback.join(" ");
+        assert!(joined_fb.contains("hooks.SessionStart="), "{joined_fb}");
+        assert!(!joined_fb.contains("hooks.UserPromptSubmit="), "{joined_fb}");
+        assert!(joined_fb.contains("hooks.Stop="), "{joined_fb}");
+        assert!(joined_fb.contains("sha256:1111") && joined_fb.contains("sha256:3333"), "{joined_fb}");
     }
 }

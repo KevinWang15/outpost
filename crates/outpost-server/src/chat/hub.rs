@@ -1790,15 +1790,32 @@ impl ChatHub {
             return;
         };
         let r = delivery_ref(&delivery);
-        let use_terminal = delivery.via == Some(DeliveryVia::Terminal)
+        let cached_session = acct.find_session(&r);
+        let prefer_terminal = delivery.via == Some(DeliveryVia::Terminal)
             || (delivery.via.is_none()
-                && acct
-                    .find_session(&r)
-                    .and_then(|s| s.session.driver)
-                    == Some(DriverKind::Terminal));
-        if use_terminal {
-            self.send_terminal_delivery(acct, delivery, prompt).await;
-            return;
+                && cached_session.as_ref().is_none_or(|s| {
+                    s.session.driver == Some(DriverKind::Terminal)
+                        || (s.session.driver.is_none() && s.session.tool.supports_terminal())
+                }));
+        if prefer_terminal {
+            let allow_chat_fallback = delivery.via.is_none();
+            let allow_start = delivery.via.is_none()
+                && cached_session
+                    .as_ref()
+                    .is_none_or(|s| s.session.tool.supports_terminal());
+            match self
+                .send_terminal_delivery(
+                    acct,
+                    delivery,
+                    prompt.clone(),
+                    allow_start,
+                    allow_chat_fallback,
+                )
+                .await
+            {
+                Some(fallback) => delivery = fallback,
+                None => return,
+            }
         }
 
         let owner = acct.owner();
@@ -1826,7 +1843,9 @@ impl ChatHub {
             && link.info().is_some_and(|info| info.native_terminal.is_some())
         {
             link.release(&delivery.id);
-            self.send_terminal_delivery(acct, delivery, prompt).await;
+            let _ = self
+                .send_terminal_delivery(acct, delivery, prompt, false, false)
+                .await;
             return;
         }
         // Persist the host before writing. Only this instance can deduplicate a retry.
@@ -1883,12 +1902,18 @@ impl ChatHub {
         }
     }
 
+    /// Send `delivery` through the session's terminal driver (auto-starting it when `allow_start`
+    /// is set). Returns `Some(delivery)` reset to `Pending` when the machine declined delivery
+    /// before queueing and the caller should fall back to Chat (e.g. session already running in
+    /// Chat, chat-only tool, or an older machine without terminal auto-start).
     async fn send_terminal_delivery(
         self: &Arc<Self>,
         acct: &Arc<AccountState>,
         delivery: Delivery,
         prompt: String,
-    ) {
+        allow_start: bool,
+        allow_chat_fallback: bool,
+    ) -> Option<Delivery> {
         let owner = acct.owner();
         let ctx = match resolve_target(
             &self.deployment,
@@ -1902,7 +1927,7 @@ impl ChatHub {
             Ok(c) => c,
             Err(e) => {
                 self.fail_delivery(acct, delivery, &e.message).await;
-                return;
+                return None;
             }
         };
         let Some(delivery) = self.update_delivery(acct, &delivery.id, None, |d| {
@@ -1910,11 +1935,35 @@ impl ChatHub {
                 d.state = DeliveryState::Sent;
                 d.via = Some(DeliveryVia::Terminal);
             }
-        }).await else { return };
+        }).await else { return None };
         match self.sessions_client.deliver(
-            &ctx, &delivery.session_id, &prompt_key(&delivery), &prompt, &delivery.files,
+            &ctx,
+            &delivery.session_id,
+            &prompt_key(&delivery),
+            &prompt,
+            &delivery.files,
+            allow_start,
         ).await {
             Ok(progress) => self.apply_terminal_progress(acct, delivery, progress).await,
+            Err(e)
+                if allow_chat_fallback
+                    && e.status == axum::http::StatusCode::CONFLICT
+                    && matches!(
+                        e.message.as_str(),
+                        "The session is running in chat."
+                            | "The session does not support a terminal."
+                            | "The session is no longer running in a terminal."
+                    ) =>
+            {
+                return self
+                    .update_delivery(acct, &delivery.id, None, |d| {
+                        if d.state == DeliveryState::Sent && d.via == Some(DeliveryVia::Terminal) {
+                            d.state = DeliveryState::Pending;
+                            d.via = None;
+                        }
+                    })
+                    .await;
+            }
             Err(e) if e.status.is_client_error() && e.status.as_u16() != 408 => {
                 self.fail_delivery(acct, delivery, &e.message).await;
             }
@@ -1923,6 +1972,7 @@ impl ChatHub {
             Err(_) => {}
         }
         self.terminal_work.notify_one();
+        None
     }
 
     /// A notification during the last scan stays pending for the next wait.
@@ -3085,9 +3135,10 @@ impl ChatHub {
                 )
                 .await
                 .map_err(|e| e.message)?;
-                let note = if recipient.session.driver == Some(DriverKind::Terminal)
-                    && recipient.session.delivery == DeliveryMode::Manual
-                {
+                let via_terminal = recipient.session.driver == Some(DriverKind::Terminal)
+                    || (recipient.session.driver.is_none()
+                        && recipient.session.tool.supports_terminal());
+                let note = if via_terminal && recipient.session.delivery == DeliveryMode::Manual {
                     "That session takes messages when its user delivers them. The reply arrives here as a new message."
                 } else {
                     "The reply arrives here later as a new message."
@@ -3275,6 +3326,11 @@ impl ChatHub {
                 )
                 .await
                 .map_err(|e| e.message)?;
+                let note = if created.tool.supports_terminal() {
+                    "It works on the message in its own terminal, and its reply arrives here later as a new message. Follow it with read_session; the user sees it with their other sessions."
+                } else {
+                    "It works on the message in its own chat, and its reply arrives here later as a new message. Follow it with read_session; the user sees it with their other sessions."
+                };
                 Ok(json!({
                     "started": true,
                     "session": created_view.as_ref().map(|s| format!("@{}", s.handle)).unwrap_or_else(|| created.name.clone()),
@@ -3283,7 +3339,7 @@ impl ChatHub {
                     "tool": created.tool,
                     "machine": acct.machine_name(&target_id),
                     "directory": created.root_dir,
-                    "note": "It works on the message in its own chat, and its reply arrives here later as a new message. Follow it with read_session; the user sees it with their other sessions.",
+                    "note": note,
                 }))
             }
             "post_to_channel" => {

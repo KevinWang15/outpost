@@ -239,12 +239,13 @@ impl SessionClient {
         key: &str,
         text: &str,
         files: &[String],
+        start: bool,
     ) -> ServerResult<TerminalDelivery> {
         ctx.machine
             .call(
                 "sessions.deliver",
-                json!({ "id": id, "key": key, "text": text, "files": files }),
-                Duration::from_secs(30),
+                json!({ "id": id, "key": key, "text": text, "files": files, "start": start }),
+                Duration::from_secs(if start { 90 } else { 30 }),
                 None,
             )
             .await

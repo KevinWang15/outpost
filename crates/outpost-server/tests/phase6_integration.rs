@@ -889,12 +889,19 @@ async fn verify_session_messaging(
     let sessions = &state.chat.sessions_client;
     let link = state.chat.link(&owner, caller_ref).await.unwrap();
     link.ensure(true);
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum PeerStart {
+        Stopped,
+        Terminal,
+        Chat,
+    }
     let cases = [
-        (DeliveryVia::Chat, "ping-chat"),
-        (DeliveryVia::Terminal, "ping-terminal"),
-        (DeliveryVia::Chat, "crash"),
+        (PeerStart::Stopped, DeliveryVia::Terminal, "ping-auto-terminal"),
+        (PeerStart::Terminal, DeliveryVia::Terminal, "ping-terminal"),
+        (PeerStart::Chat, DeliveryVia::Chat, "ping-chat"),
+        (PeerStart::Chat, DeliveryVia::Chat, "crash"),
     ];
-    for (i, (via, message)) in cases.into_iter().enumerate() {
+    for (i, (start_mode, via, message)) in cases.into_iter().enumerate() {
         let name = format!("peer-{i}");
         let input = serde_json::from_value(json!({
             "name": name, "rootDir": work_dir, "tool": HarnessId::Claude,
@@ -902,24 +909,28 @@ async fn verify_session_messaging(
         })).unwrap();
         let peer = sessions.create(&ctx, &input, None).await.unwrap();
         state.chat.refresh_for(&owner).await.unwrap();
-        // Deliberately start after refresh to exercise a stale driver in inventory.
-        let terminal = if via == DeliveryVia::Terminal {
-            let args = outpost_protocol::machine::TerminalStreamArgs {
-                window: None,
-                session: peer.id.clone(),
-                attachment: outpost_protocol::terminal::TerminalAttachment::Control { cols: 80, rows: 24 },
-                start: true,
-                scrollback: None,
-            };
-            let stream = sessions.attach(&ctx, &args, None).await.unwrap();
-            tokio::time::timeout(Duration::from_secs(5), async {
-                while !work_dir.join("heartbeat.json").exists() {
-                    tokio::time::sleep(Duration::from_millis(25)).await;
-                }
-            }).await.unwrap();
-            Some(stream)
-        } else {
-            None
+        // Deliberately start after refresh to exercise a stale driver in inventory
+        // (including Terminal->Chat fallback when a peer is already running in Chat).
+        let stream = match start_mode {
+            PeerStart::Stopped => None,
+            PeerStart::Terminal => {
+                let _ = std::fs::remove_file(work_dir.join("heartbeat.json"));
+                let args = outpost_protocol::machine::TerminalStreamArgs {
+                    window: None,
+                    session: peer.id.clone(),
+                    attachment: outpost_protocol::terminal::TerminalAttachment::Control { cols: 80, rows: 24 },
+                    start: true,
+                    scrollback: None,
+                };
+                let stream = sessions.attach(&ctx, &args, None).await.unwrap();
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    while !work_dir.join("heartbeat.json").exists() {
+                        tokio::time::sleep(Duration::from_millis(25)).await;
+                    }
+                }).await.unwrap();
+                Some(stream)
+            }
+            PeerStart::Chat => Some(sessions.chat_attach(&ctx, &peer.id, true).await.unwrap()),
         };
         if message == "crash" {
             // Only the recipient should see the fixture's exit command.
@@ -951,7 +962,7 @@ async fn verify_session_messaging(
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        if let Some(stream) = terminal {
+        if let Some(stream) = stream {
             stream.end(None);
         }
         sessions.terminate(&ctx, &peer.id).await.unwrap();
@@ -985,6 +996,52 @@ async fn verify_session_messaging(
             assert_eq!(receipts[0].reply, Some(format!("Fixture reply to: {message}")));
         }
     }
+
+    // `start_session` for a terminal-capable tool also starts it in Terminal.
+    let started = state
+        .chat
+        .call_agent_tool(
+            &owner,
+            Some(caller_ref),
+            "start_session",
+            json!({
+                "name": "peer-started",
+                "tool": "claude",
+                "directory": work_dir.to_string_lossy(),
+                "message": "ping-start-session"
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(started["started"], true);
+    assert!(
+        started["note"].as_str().unwrap().contains("in its own terminal"),
+        "{started:?}"
+    );
+    let started_id = started["id"].as_str().unwrap().to_owned();
+    let expected_total = 2 * (cases.len() + 1);
+    let mut rows = vec![];
+    for _ in 0..200 {
+        rows = state.chat.store.list_deliveries(&owner.user_id).await.unwrap();
+        if rows.len() >= expected_total
+            && rows.iter().all(|d| matches!(d.state, DeliveryState::Done | DeliveryState::Failed))
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    sessions.terminate(&ctx, &started_id).await.unwrap();
+    assert_eq!(rows.len(), expected_total, "{rows:?}");
+    let pair = &rows[expected_total - 2..];
+    assert_eq!(pair[0].via, Some(DeliveryVia::Terminal), "{pair:?}");
+    assert_eq!(pair[0].state, DeliveryState::Done, "{pair:?}");
+    assert_eq!(pair[1].via, Some(DeliveryVia::Chat), "{pair:?}");
+    assert_eq!(pair[1].state, DeliveryState::Done, "{pair:?}");
+    let Some(ChatOrigin::Reply { summary, .. }) = &pair[1].origin else {
+        panic!("No reply origin in {pair:?}");
+    };
+    assert!(summary.contains("Fixture reply to: ping-start-session"), "{pair:?}");
+
     sessions.terminate(&ctx, &caller_ref.session_id).await.unwrap();
 }
 

@@ -15,27 +15,7 @@ use std::time::Duration;
 const MAX_HOOK_INPUT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_SIGNAL_BYTES: usize = 32 * 1024;
 
-/// Handle Codex visualizations locally. Only conversation identity and runner
-/// metadata travel to the terminal daemon, never the message body.
-pub async fn run_hook(binding: &Binding) -> MachineResult<()> {
-    let Binding::Session { session_id, state_dir: state, .. } = binding else { return Ok(()) };
-    let mut raw = Vec::new();
-    let mut stdin = std::io::stdin().lock().take((MAX_HOOK_INPUT_BYTES + 1) as u64);
-    if stdin.read_to_end(&mut raw).is_err() || raw.len() > MAX_HOOK_INPUT_BYTES {
-        return Ok(());
-    }
-    let Ok(Value::Object(payload)) = serde_json::from_slice::<Value>(&raw) else {
-        return Ok(());
-    };
-    if payload.get("hook_event_name").and_then(Value::as_str) == Some("Stop") {
-        if let Some(thread) = payload.get("session_id").and_then(Value::as_str)
-            && let Some(text) = payload.get("last_assistant_message").and_then(Value::as_str)
-            && let Some(note) = crate::harnesses::codex::visualization::publish(binding, thread, text).await
-        {
-            println!("{}", json!({ "systemMessage": note }));
-        }
-        return Ok(());
-    }
+fn filter_hook_payload(payload: &Map<String, Value>) -> Map<String, Value> {
     const KEPT_KEYS: &[&str] = &[
         "session_id",
         "hook_event_name",
@@ -55,6 +35,29 @@ pub async fn run_hook(binding: &Binding) -> MachineResult<()> {
         let has = last.as_str().is_some_and(|s| !s.is_empty());
         kept.insert("hasUserInput".into(), Value::Bool(has));
     }
+    kept
+}
+
+/// Handle Codex visualizations locally. Only conversation identity and runner
+/// metadata travel to the terminal daemon, never the message body.
+pub async fn run_hook(binding: &Binding) -> MachineResult<()> {
+    let Binding::Session { session_id, state_dir: state, .. } = binding else { return Ok(()) };
+    let mut raw = Vec::new();
+    let mut stdin = std::io::stdin().lock().take((MAX_HOOK_INPUT_BYTES + 1) as u64);
+    if stdin.read_to_end(&mut raw).is_err() || raw.len() > MAX_HOOK_INPUT_BYTES {
+        return Ok(());
+    }
+    let Ok(Value::Object(payload)) = serde_json::from_slice::<Value>(&raw) else {
+        return Ok(());
+    };
+    if payload.get("hook_event_name").and_then(Value::as_str) == Some("Stop")
+        && let Some(thread) = payload.get("session_id").and_then(Value::as_str)
+        && let Some(text) = payload.get("last_assistant_message").and_then(Value::as_str)
+        && let Some(note) = crate::harnesses::codex::visualization::publish(binding, thread, text).await
+    {
+        println!("{}", json!({ "systemMessage": note }));
+    }
+    let kept = filter_hook_payload(&payload);
     let sock = StateDir::terminal_socket_rel(session_id);
     let _ = ipc::request(
         state,
@@ -156,5 +159,28 @@ pub async fn run_session_command(
             Ok(())
         }
         _ => Err(MachineError::bad_request("Unknown session command.")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filter_hook_payload_keeps_codex_stop_identity_and_strips_message_body() {
+        let raw = json!({
+            "hook_event_name": "Stop",
+            "session_id": "01a281af-ae82-73b2-9379-3d281238333a",
+            "last_assistant_message": "secret assistant response",
+            "cwd": "/tmp/project",
+        });
+        let kept = filter_hook_payload(raw.as_object().unwrap());
+        assert_eq!(kept.get("hook_event_name"), Some(&json!("Stop")));
+        assert_eq!(
+            kept.get("session_id"),
+            Some(&json!("01a281af-ae82-73b2-9379-3d281238333a"))
+        );
+        assert!(!kept.contains_key("last_assistant_message"));
+        assert!(!kept.contains_key("cwd"));
     }
 }

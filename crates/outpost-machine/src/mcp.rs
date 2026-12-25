@@ -234,7 +234,7 @@ fn tool_definitions(managed: bool) -> Vec<Value> {
         }),
         json!({
             "name": "start_session",
-            "description": "Start a new Outpost coding session and send it a first message, for work that should run on its own: in parallel, with another coding tool, or on another machine. It works in its own chat, keeps running after this turn and appears with the user’s other sessions. Its reply arrives here later as a new message; follow it with read_session and message_session. Prefer an existing session from list_sessions when one fits. A session can start 5 an hour.",
+            "description": "Start a new Outpost coding session and send it a first message, for work that should run on its own: in parallel, with another coding tool, or on another machine. It works in its own terminal (or chat for chat-only tools), keeps running after this turn and appears with the user’s other sessions. Its reply arrives here later as a new message; follow it with read_session and message_session. Prefer an existing session from list_sessions when one fits. A session can start 5 an hour.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

@@ -102,6 +102,7 @@ test('Outpost Chat: talk to a session, approve a step, and work with sessions in
   await viewer.getByRole('button', { name: 'Close viewer' }).click()
 
   await newSession(page, 'Writer', '~/chat-writer')
+  await expect(page.getByText('Ask it anything about this project.')).toBeVisible()
   await page.getByRole('button', { name: 'New channel' }).click()
   const channel = page.getByRole('dialog', { name: 'New channel' })
   await channel.getByLabel('Name').fill('Release Team')

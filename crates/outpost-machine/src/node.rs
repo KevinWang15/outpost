@@ -18,13 +18,14 @@ use crate::installation::{
     authorize_node, read_installation, spawn_installation_watcher, valid_node_socket,
 };
 use crate::ipc::{self, FrameCodec, IpcListener};
+use crate::launch::start_terminal;
 use crate::providers::{list_providers, remove_provider, save_provider};
 use crate::proxies::{list_proxies, remove_proxy, save_proxy, test_proxy};
 use crate::search::list_directories;
 use crate::session_view::{open_chat_view, open_terminal_view};
 use crate::sessions::{
     acknowledge_session, create_session, delete_session, get_session, list_sessions,
-    new_session_conversation, switch_session, terminate_session, update_session,
+    new_session_conversation, switch_session, terminate_session, touch_session, update_session,
 };
 use crate::software::{inspect_software, install_tool};
 #[cfg(unix)]
@@ -57,6 +58,8 @@ use uuid::Uuid;
 
 const MAX_PENDING_AGENT_CALLS: usize = 32;
 const OUTBOUND_QUEUE_CAP: usize = 512;
+const DEFAULT_DELIVERY_COLS: u16 = 120;
+const DEFAULT_DELIVERY_ROWS: u16 = 36;
 
 /// Credit-paced outbound byte sender for one multiplexed stream (`'D'` frames).
 struct CreditPacer {
@@ -769,6 +772,62 @@ async fn terminal_driver_request(
         .ok_or_else(|| MachineError::conflict(stopped))
 }
 
+async fn deliver_to_terminal(
+    state: &StateDir,
+    session_id: &str,
+    message: Value,
+    start: bool,
+) -> MachineResult<Value> {
+    if !start {
+        return terminal_driver_request(state, session_id, message).await;
+    }
+    let _sess_lock = state
+        .lock(&format!("session-{session_id}"), Duration::from_secs(60))
+        .await?;
+    let record = MachineDb::open(state)?.require_session(session_id)?;
+    let status = driver_status(state, &record.id).await?;
+    let mut started_here = false;
+    match (status.terminal.as_ref(), status.chat.as_ref()) {
+        (Some(term), _) => {
+            if term.protocol != TERMINAL_PROTOCOL_VERSION {
+                return Err(MachineError::conflict(
+                    "The running terminal uses an incompatible machine service. Stop it and start it again.",
+                ));
+            }
+        }
+        (None, Some(_)) => {
+            return Err(MachineError::conflict("The session is running in chat."));
+        }
+        (None, None) => {
+            if !record.tool.supports_terminal() {
+                return Err(MachineError::conflict(
+                    "The session does not support a terminal.",
+                ));
+            }
+            start_terminal(
+                state,
+                &record,
+                DEFAULT_DELIVERY_COLS,
+                DEFAULT_DELIVERY_ROWS,
+                None,
+            )
+            .await?;
+            touch_session(state, &record.id).await?;
+            started_here = true;
+        }
+    }
+    let sock = StateDir::terminal_socket_rel(&record.id);
+    ipc::request(state, &sock, &message, Duration::from_secs(10))
+        .await?
+        .ok_or_else(|| {
+            MachineError::conflict(if started_here {
+                "The terminal stopped before accepting the message."
+            } else {
+                "The session is no longer running in a terminal."
+            })
+        })
+}
+
 async fn execute_rpc(state: &StateDir, op: &str, args: Value) -> MachineResult<Value> {
     match op {
         "proxies.list" => Ok(json!({ "proxies": list_proxies(state)? })),
@@ -838,7 +897,8 @@ async fn execute_rpc(state: &StateDir, op: &str, args: Value) -> MachineResult<V
         }
         "sessions.deliver" => {
             let id = args.get("id").and_then(Value::as_str).unwrap_or("");
-            let reply = terminal_driver_request(
+            let start = args.get("start").and_then(Value::as_bool).unwrap_or(false);
+            let reply = deliver_to_terminal(
                 state,
                 id,
                 json!({
@@ -847,6 +907,7 @@ async fn execute_rpc(state: &StateDir, op: &str, args: Value) -> MachineResult<V
                     "text": args.get("text"),
                     "files": args.get("files"),
                 }),
+                start,
             )
             .await?;
             Ok(reply.get("delivery").cloned().unwrap_or(Value::Null))

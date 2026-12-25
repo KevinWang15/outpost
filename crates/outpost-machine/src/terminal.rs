@@ -49,9 +49,61 @@ use uuid::Uuid;
 
 const OUTPUT_QUIET_MS: u64 = 50;
 const OUTPUT_DRAIN_MS: u64 = 1_000;
+const INPUT_READY_SETTLE: Duration = Duration::from_millis(300);
 const VIEWER_MAX_PENDING_BYTES: usize = 8 * 1024 * 1024;
 const SIGNAL_TIMEOUT_SECS: u64 = 12;
 const MAX_CONCURRENT_FILE_READS: usize = 4;
+
+/// Tracks when a freshly spawned coding tool's TUI is ready to accept pasted deliveries.
+#[derive(Debug, Default)]
+struct TerminalInputReadiness {
+    bracketed_since: Option<Instant>,
+    saw_osc_ready: bool,
+    saw_user_input: bool,
+}
+
+impl TerminalInputReadiness {
+    fn observe_mode(&mut self, bracketed_paste: bool, now: Instant) {
+        if bracketed_paste {
+            self.bracketed_since.get_or_insert(now);
+        } else {
+            self.bracketed_since = None;
+        }
+    }
+
+    fn observe_status(&mut self, state: outpost_vt::osc7501::ProgramStatusState) {
+        use outpost_vt::osc7501::ProgramStatusState;
+        if matches!(state, ProgramStatusState::Idle | ProgramStatusState::Done) {
+            self.saw_osc_ready = true;
+        }
+    }
+
+    fn observe_user_input(&mut self) {
+        self.saw_user_input = true;
+    }
+
+    fn is_ready(
+        &self,
+        tool: HarnessId,
+        mode: outpost_vt::alacritty_terminal::term::TermMode,
+        now: Instant,
+    ) -> bool {
+        use outpost_vt::alacritty_terminal::term::TermMode;
+        if tool == HarnessId::Opencode {
+            // OpenTUI enables bracketed paste during terminal probing, but only
+            // shows its cursor once the prompt accepts input. An earlier paste is lost.
+            return mode.contains(TermMode::BRACKETED_PASTE) && mode.contains(TermMode::SHOW_CURSOR);
+        }
+        if self.saw_user_input {
+            return true;
+        }
+        mode.contains(TermMode::BRACKETED_PASTE)
+            && (self.saw_osc_ready
+                || self
+                    .bracketed_since
+                    .is_some_and(|at| now.saturating_duration_since(at) >= INPUT_READY_SETTLE))
+    }
+}
 
 /// RAII permit tracking an in-flight checkpoint restore; always decrements on drop
 /// even if the connection fails or closes before `FinishRestore` is flushed.
@@ -487,6 +539,7 @@ pub async fn serve_terminal_with_config(
     let mut pending_signals: HashMap<String, PendingSignal> = HashMap::new();
 
     let mut held_input: Option<Vec<Vec<u8>>> = None;
+    let mut input_readiness = TerminalInputReadiness::default();
     let mut next_image_paste = Instant::now();
     let mut child_exited = false;
     let mut drain_deadline: Option<Instant> = None;
@@ -558,6 +611,7 @@ pub async fn serve_terminal_with_config(
     };
 
     let run_delivery_tick = |deliveries: &mut Deliveries,
+                                 input_readiness: &mut TerminalInputReadiness,
                                  activity: &TerminalActivity,
                                  term: &HeadlessTerm,
                                  child_exited: bool,
@@ -569,12 +623,9 @@ pub async fn serve_terminal_with_config(
         if child_exited || held_input.is_some() {
             return;
         }
-        // OpenTUI enables bracketed paste during terminal probing, but only
-        // shows its cursor once the prompt accepts input. An earlier paste is lost.
-        if record.tool == HarnessId::Opencode {
-            use outpost_vt::alacritty_terminal::term::TermMode;
-            deliveries.input_ready = term.bracketed_paste() && term.mode().contains(TermMode::SHOW_CURSOR);
-        }
+        let now = Instant::now();
+        input_readiness.observe_mode(term.bracketed_paste(), now);
+        deliveries.input_ready = input_readiness.is_ready(record.tool, term.mode(), now);
         let mode = current_delivery_mode();
         let outcome = deliveries.tick(
             now_ms(),
@@ -632,6 +683,7 @@ pub async fn serve_terminal_with_config(
                 }
                 run_delivery_tick(
                     &mut deliveries,
+                    &mut input_readiness,
                     &activity,
                     &term,
                     child_exited,
@@ -712,16 +764,21 @@ pub async fn serve_terminal_with_config(
                             || term.referenced_inline_image_ids(),
                         );
                         let out = term.process_framed(rewritten.as_bytes());
+                        input_readiness.observe_mode(term.bracketed_paste(), Instant::now());
                         for reply in out.pty_replies {
                             if !child_exited {
                                 let _ = pty_write_tx.try_send(reply);
                             }
                         }
                         for report in &out.status_reports {
+                            if report.id.is_none() {
+                                input_readiness.observe_status(report.state);
+                            }
                             if let Some(act) = activity.report_status(report) {
                                 broadcast_control(&json!({ "type": "activity", "activity": act }), &conns, &viewers);
                                 run_delivery_tick(
                                     &mut deliveries,
+                                    &mut input_readiness,
                                     &activity,
                                     &term,
                                     child_exited,
@@ -963,6 +1020,7 @@ pub async fn serve_terminal_with_config(
                             }
                             write_pty(frame.payload.to_vec(), &mut held_input, child_exited, &pty_write_tx);
                             if is_user_input(&frame.payload) {
+                                input_readiness.observe_user_input();
                                 if let Some(act) = activity.on_user_input() {
                                     broadcast_control(&json!({ "type": "activity", "activity": act }), &conns, &viewers);
                                 }
@@ -1036,7 +1094,7 @@ pub async fn serve_terminal_with_config(
                                             if event == "UserPromptSubmit" {
                                                 deliveries.on_prompt_submitted();
                                             }
-                                            if matches!(event, "SessionStart" | "UserPromptSubmit")
+                                            if matches!(event, "SessionStart" | "UserPromptSubmit" | "Stop")
                                                 && mapped.get("agent_id").is_none_or(|v| v.is_null() || v.as_str() == Some("main"))
                                                 && !mapped.get("isSidechain").and_then(Value::as_bool).unwrap_or(false)
                                                 && let Some(conv_id) = mapped.get("session_id").and_then(Value::as_str)
@@ -1057,6 +1115,20 @@ pub async fn serve_terminal_with_config(
                                                     )
                                                     .await;
                                                 });
+                                                if matches!(event, "SessionStart" | "Stop") {
+                                                    run_delivery_tick(
+                                                        &mut deliveries,
+                                                        &mut input_readiness,
+                                                        &activity,
+                                                        &term,
+                                                        child_exited,
+                                                        &mut held_input,
+                                                        &pty_write_tx,
+                                                        &conns,
+                                                        &viewers,
+                                                        &loop_tx,
+                                                    );
+                                                }
                                             }
                                         }
                                     }
@@ -1104,6 +1176,7 @@ pub async fn serve_terminal_with_config(
                                             }
                                             run_delivery_tick(
                                                 &mut deliveries,
+                                                &mut input_readiness,
                                                 &activity,
                                                 &term,
                                                 child_exited,
@@ -1323,6 +1396,7 @@ pub async fn serve_terminal_with_config(
                                     deliveries.set_draft(conn_id, active);
                                     run_delivery_tick(
                                         &mut deliveries,
+                                        &mut input_readiness,
                                         &activity,
                                         &term,
                                         child_exited,
@@ -1335,9 +1409,11 @@ pub async fn serve_terminal_with_config(
                                 }
                             }
                             "deliver-now" => {
+                                input_readiness.observe_user_input();
                                 deliveries.deliver_now();
                                 run_delivery_tick(
                                     &mut deliveries,
+                                    &mut input_readiness,
                                     &activity,
                                     &term,
                                     child_exited,
@@ -1441,6 +1517,7 @@ pub async fn serve_terminal_with_config(
                                         data.as_bytes().to_vec()
                                     };
                                     write_pty(payload, &mut held_input, child_exited, &pty_write_tx);
+                                    input_readiness.observe_user_input();
                                     if let Some(act) = activity.on_user_input() {
                                         broadcast_control(&json!({ "type": "activity", "activity": act }), &conns, &viewers);
                                     }
@@ -2039,5 +2116,43 @@ mod tests {
         let finished = read_transcript_answer(adapter, &record, conv, None, second_prompt);
         assert!(finished.ended);
         assert_eq!(finished.reply.as_deref(), Some("Fresh third turn answer"));
+    }
+
+    #[test]
+    fn terminal_input_readiness_gates_cold_start_until_tui_enables_bracketed_paste() {
+        use outpost_vt::alacritty_terminal::term::TermMode;
+        use outpost_vt::osc7501::ProgramStatusState;
+
+        let t0 = Instant::now();
+        let mut r = TerminalInputReadiness::default();
+        assert!(!r.is_ready(HarnessId::Codex, TermMode::SHOW_CURSOR, t0));
+        assert!(!r.is_ready(HarnessId::Claude, TermMode::SHOW_CURSOR, t0));
+        assert!(!r.is_ready(HarnessId::Opencode, TermMode::BRACKETED_PASTE, t0));
+
+        // OpenCode requires both bracketed paste and visible cursor.
+        assert!(r.is_ready(
+            HarnessId::Opencode,
+            TermMode::BRACKETED_PASTE | TermMode::SHOW_CURSOR,
+            t0
+        ));
+
+        // Codex/Claude wait briefly after bracketed paste turns on so startup probes settle.
+        r.observe_mode(true, t0);
+        assert!(!r.is_ready(HarnessId::Codex, TermMode::BRACKETED_PASTE, t0 + Duration::from_millis(100)));
+        assert!(r.is_ready(HarnessId::Codex, TermMode::BRACKETED_PASTE, t0 + INPUT_READY_SETTLE));
+
+        // An OSC 7501 idle/done report with bracketed paste unlocks immediately.
+        let mut osc = TerminalInputReadiness::default();
+        osc.observe_mode(true, t0);
+        osc.observe_status(ProgramStatusState::Idle);
+        assert!(osc.is_ready(HarnessId::Claude, TermMode::BRACKETED_PASTE, t0));
+
+        // Disabling bracketed paste clears readiness until re-enabled.
+        osc.observe_mode(false, t0);
+        assert!(!osc.is_ready(HarnessId::Claude, TermMode::NONE, t0));
+
+        // Human input or Deliver now unlocks even without bracketed paste.
+        osc.observe_user_input();
+        assert!(osc.is_ready(HarnessId::Claude, TermMode::NONE, t0));
     }
 }

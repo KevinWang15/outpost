@@ -13,6 +13,7 @@ const errorFields = [
   'branch',
   'instructions',
   'model',
+  'contextWindow',
   'mode',
   'mcpServers',
   'args',

@@ -3,4 +3,4 @@ import type { DeliveryMode } from "./DeliveryMode";
 import type { HarnessId } from "./HarnessId";
 import type { McpServer } from "./McpServer";
 
-export type SessionSettings = { name: string, tool: HarnessId, rootDir: string, conversation: string | null, delivery: DeliveryMode, instructions: string | null, model: string | null, mode: string | null, mcpServers: { [key in string]: McpServer }, args: string, env: { [key in string]: string }, proxy: string | null, provider: string | null, };
+export type SessionSettings = { name: string, tool: HarnessId, rootDir: string, conversation: string | null, delivery: DeliveryMode, instructions: string | null, model: string | null, contextWindow: number | null, mode: string | null, mcpServers: { [key in string]: McpServer }, args: string, env: { [key in string]: string }, proxy: string | null, provider: string | null, };

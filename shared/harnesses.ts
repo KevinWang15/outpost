@@ -61,6 +61,7 @@ export const harnesses = [
     preview: {
       instructions: (value: string) => ['-c', `developer_instructions=${JSON.stringify(value)}`],
       model: (value: string) => ['-c', `model=${JSON.stringify(value)}`],
+      contextWindow: (value: number) => ['-c', `model_context_window=${value}`],
       resume: (id: string) => ['resume', id],
       fresh: () => [] as string[],
     },
@@ -241,7 +242,7 @@ export function argsSelectSession(id: HarnessId, args: string): boolean {
 /** Human-readable preview of the command Outpost runs when this session starts. */
 export function previewStartCommand(
   tool: HarnessId,
-  settings: { instructions: string | null; model: string | null; args: string },
+  settings: { instructions: string | null; model: string | null; contextWindow?: number | null; args: string },
   conversation: string | null,
 ): { command: string; note: string } {
   const def = harnessDefinition(tool)
@@ -259,6 +260,13 @@ export function previewStartCommand(
   const model = settings.model?.trim()
   if (instructions && def.preview.instructions) parts.push(...def.preview.instructions(instructions))
   if (model && def.preview.model) parts.push(...def.preview.model(model))
+  if (
+    typeof settings.contextWindow === 'number' &&
+    'contextWindow' in def.preview &&
+    typeof def.preview.contextWindow === 'function'
+  ) {
+    parts.push(...def.preview.contextWindow(settings.contextWindow))
+  }
 
   const customSelection = !conversation && argsSelectSession(tool, extra)
   if (conversation) parts.push(...def.preview.resume(conversation))

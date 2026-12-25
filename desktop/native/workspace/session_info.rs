@@ -2,7 +2,7 @@ use super::*;
 use gpui::icons::{Icon, IconSize};
 use outpost_protocol::{
     harness::DriverKind,
-    session::{DeliveryMode, McpServer, Session, SessionStatus},
+    session::{DeliveryMode, McpServer, Session, SessionStatus, format_context_window},
 };
 use serde::Deserialize;
 
@@ -1198,6 +1198,20 @@ impl Workspace {
             .child(kv_row("Provider", provider_cell, None))
             .child(info_divider())
             .child(kv_row("Model", model_cell, None));
+
+        if let Some(tokens) = launch.context_window {
+            let short = format_context_window(tokens);
+            let formatted = format_thousands(tokens as usize);
+            let ctx_cell = row()
+                .flex_wrap()
+                .gap(px(6.))
+                .child(mono_value(short, TEXT))
+                .child(text(format!("({formatted} tokens)"), 11.5, MUTED))
+                .into_any_element();
+            runtime_card = runtime_card
+                .child(info_divider())
+                .child(kv_row("Max context", ctx_cell, None));
+        }
 
         if let Some(mode) = launch.mode.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             runtime_card = runtime_card

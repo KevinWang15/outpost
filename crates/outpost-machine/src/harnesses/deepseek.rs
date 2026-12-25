@@ -15,7 +15,7 @@ use crate::stores::{
     timestamp_from_system_time, timestamp_from_value, visit_lines, Scan, ScanCache,
 };
 use futures_util::future::BoxFuture;
-use outpost_protocol::harness::HarnessId;
+use outpost_protocol::harness::{DriverKind, HarnessId};
 use outpost_protocol::provider::{Provider, ProviderApi};
 use regex::Regex;
 use ruzstd::decoding::{BlockDecodingStrategy, FrameDecoder};
@@ -36,29 +36,43 @@ fn generation_regex() -> &'static Regex {
 }
 
 /// Build a Cordis `--patch` YAML overlay routing DeepSeek Harness to a 3rd-party provider.
-pub fn deepseek_provider_patch(provider: &Provider, model: Option<&str>) -> String {
+pub fn deepseek_provider_patch(
+    provider: &Provider,
+    model: Option<&str>,
+    context_window: Option<u64>,
+) -> String {
     let q = |v: &str| serde_json::to_string(v).unwrap_or_else(|_| "\"\"".into());
     if provider.api == ProviderApi::Gemini {
         let resolved = model.unwrap_or("gemini-2.5-pro");
-        return [
-            "- id: llm-pi-ai",
-            "  config:",
-            "    providers:",
-            "      google:",
-            &format!("        displayName: {}", q(&provider.name)),
-            "        apiKeyEnv: OUTPOST_PROVIDER_API_KEY",
-            &format!("        baseURL: {}", q(&provider.base_url)),
-            "- id: agent-default-model",
-            "  config:",
-            "    provider: google",
-            &format!("    model: {}", q(resolved)),
-            "- id: acp",
-            "  config:",
-            "    provider: google",
-            &format!("    model: {}", q(resolved)),
-            "",
-        ]
-        .join("\n");
+        let mut lines = vec![
+            "- id: llm-pi-ai".to_owned(),
+            "  config:".to_owned(),
+            "    providers:".to_owned(),
+            "      google:".to_owned(),
+            format!("        displayName: {}", q(&provider.name)),
+            "        apiKeyEnv: OUTPOST_PROVIDER_API_KEY".to_owned(),
+            format!("        baseURL: {}", q(&provider.base_url)),
+        ];
+        if let Some(tokens) = context_window {
+            lines.extend([
+                "        models:".to_owned(),
+                format!("          - id: {}", q(resolved)),
+                format!("            name: {}", q(resolved)),
+                format!("            contextWindow: {tokens}"),
+            ]);
+        }
+        lines.extend([
+            "- id: agent-default-model".to_owned(),
+            "  config:".to_owned(),
+            "    provider: google".to_owned(),
+            format!("    model: {}", q(resolved)),
+            "- id: acp".to_owned(),
+            "  config:".to_owned(),
+            "    provider: google".to_owned(),
+            format!("    model: {}", q(resolved)),
+            String::new(),
+        ]);
+        return lines.join("\n");
     }
     let api = match provider.api {
         ProviderApi::Anthropic => "anthropic-messages",
@@ -66,29 +80,58 @@ pub fn deepseek_provider_patch(provider: &Provider, model: Option<&str>) -> Stri
         _ => "openai-completions",
     };
     let resolved = model.unwrap_or("deepseek-v4-flash");
-    [
-        "- id: llm-pi-ai",
-        "  config:",
-        "    providers:",
-        "      outpost:",
-        &format!("        displayName: {}", q(&provider.name)),
-        "        apiKeyEnv: OUTPOST_PROVIDER_API_KEY",
-        &format!("        api: {}", q(api)),
-        &format!("        baseURL: {}", q(&provider.base_url)),
-        "        models:",
-        &format!("          - id: {}", q(resolved)),
-        &format!("            name: {}", q(resolved)),
-        "- id: agent-default-model",
-        "  config:",
-        "    provider: outpost",
-        &format!("    model: {}", q(resolved)),
-        "- id: acp",
-        "  config:",
-        "    provider: outpost",
-        &format!("    model: {}", q(resolved)),
-        "",
-    ]
-    .join("\n")
+    let mut lines = vec![
+        "- id: llm-pi-ai".to_owned(),
+        "  config:".to_owned(),
+        "    providers:".to_owned(),
+        "      outpost:".to_owned(),
+        format!("        displayName: {}", q(&provider.name)),
+        "        apiKeyEnv: OUTPOST_PROVIDER_API_KEY".to_owned(),
+        format!("        api: {}", q(api)),
+        format!("        baseURL: {}", q(&provider.base_url)),
+        "        models:".to_owned(),
+        format!("          - id: {}", q(resolved)),
+        format!("            name: {}", q(resolved)),
+    ];
+    if let Some(tokens) = context_window {
+        lines.push(format!("            contextWindow: {tokens}"));
+    }
+    lines.extend([
+        "- id: agent-default-model".to_owned(),
+        "  config:".to_owned(),
+        "    provider: outpost".to_owned(),
+        format!("    model: {}", q(resolved)),
+        "- id: acp".to_owned(),
+        "  config:".to_owned(),
+        "    provider: outpost".to_owned(),
+        format!("    model: {}", q(resolved)),
+        String::new(),
+    ]);
+    lines.join("\n")
+}
+
+/// Build a Cordis `--patch` YAML overlay overriding context window on DeepSeek's default providers.
+pub fn deepseek_context_window_patch(model: Option<&str>, context_window: u64) -> String {
+    let q = |v: &str| serde_json::to_string(v).unwrap_or_else(|_| "\"\"".into());
+    let mut model_ids: Vec<&str> = vec!["deepseek-flash", "deepseek-v4-pro"];
+    if let Some(m) = model.map(str::trim).filter(|s| !s.is_empty())
+        && !model_ids.contains(&m)
+    {
+        model_ids.push(m);
+    }
+    let mut lines = Vec::new();
+    for plugin_id in ["llm-deepseek", "llm-deepseek-account"] {
+        lines.push(format!("- id: {plugin_id}"));
+        lines.push("  config:".to_owned());
+        lines.push(format!("    defaultContextWindow: {context_window}"));
+        lines.push("    models:".to_owned());
+        for mid in &model_ids {
+            lines.push(format!("      - id: {}", q(mid)));
+            lines.push(format!("        contextWindow: {context_window}"));
+        }
+    }
+    lines.push(String::new());
+    lines.join("\n")
 }
 
 /// Decode complete multi-frame Zstandard data using pure-Rust `ruzstd::decoding::FrameDecoder`.
@@ -422,6 +465,42 @@ impl Harness for DeepSeekHarness {
         )]
     }
 
+    fn configure_launch(
+        &self,
+        launch: &mut LaunchContext,
+        _driver: DriverKind,
+    ) -> MachineResult<()> {
+        // Provider launches already embed `contextWindow` inside their Cordis patch.
+        if launch.provider.is_none() {
+            if let Some(tokens) = launch.session.config.launch.context_window {
+                let yaml = deepseek_context_window_patch(
+                    launch.session.config.launch.model.as_deref(),
+                    tokens,
+                );
+                let patch_path = write_hashed_provider_file(
+                    &launch.state,
+                    "deepseek",
+                    "context",
+                    "yml",
+                    &yaml,
+                )?;
+                launch.environment.insert(
+                    "OUTPOST_DSH_PATCH".into(),
+                    patch_path.to_string_lossy().into_owned(),
+                );
+            } else if !launch
+                .session
+                .config
+                .launch
+                .env
+                .contains_key("OUTPOST_DSH_PATCH")
+            {
+                launch.environment.remove("OUTPOST_DSH_PATCH");
+            }
+        }
+        Ok(())
+    }
+
     fn provider<'a>(
         &'a self,
         launch: &'a LaunchContext,
@@ -443,7 +522,11 @@ impl Harness for DeepSeekHarness {
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                 });
-            let yaml = deepseek_provider_patch(provider, model);
+            let yaml = deepseek_provider_patch(
+                provider,
+                model,
+                launch.session.config.launch.context_window,
+            );
             let patch_path =
                 write_hashed_provider_file(&launch.state, "deepseek", "patch", "yml", &yaml)?;
             let mut env = BTreeMap::new();

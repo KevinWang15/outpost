@@ -7,10 +7,80 @@ import type { LaunchSettings, Session, SessionInput, SessionSettings, SessionUpd
 import { sessionSettings } from './schemas'
 import { errorField, FieldError } from './errors'
 
+export const MIN_CONTEXT_WINDOW = 1_000
+export const MAX_CONTEXT_WINDOW = 100_000_000
+
+/** Parse a human-friendly context window override such as "200k", "500K", "1m", "1M",
+ * "1.5M", or "200000" into an exact integer token count. */
+export function parseContextWindow(raw: string): number {
+  const invalid = () => new FieldError('Enter a token count such as 200k, 500K, 1M, or 200000.', 'contextWindow')
+  const outOfRange = () =>
+    new FieldError('Max context window must be between 1k (1,000) and 100M (100,000,000) tokens.', 'contextWindow')
+  const s = raw.trim()
+  if (!s || s.length > 32) throw invalid()
+  const last = s[s.length - 1]
+  let mult = 1n
+  let numPart = s
+  if (last === 'k' || last === 'K') {
+    mult = 1_000n
+    numPart = s.slice(0, -1).trimEnd()
+  } else if (last === 'm' || last === 'M') {
+    mult = 1_000_000n
+    numPart = s.slice(0, -1).trimEnd()
+  }
+  if (!numPart) throw invalid()
+  const pieces = numPart.split('.')
+  if (pieces.length > 2) throw invalid()
+  const [wholeRaw, fracRaw] = pieces as [string, string | undefined]
+  let wholeDigits = ''
+  let prevSep = true
+  for (const ch of wholeRaw) {
+    if (ch >= '0' && ch <= '9') {
+      wholeDigits += ch
+      prevSep = false
+    } else if ((ch === ',' || ch === '_') && !prevSep) {
+      prevSep = true
+    } else {
+      throw invalid()
+    }
+  }
+  if (prevSep && wholeRaw.length > 0) throw invalid()
+  let fracDigits = ''
+  if (fracRaw !== undefined) {
+    if (!fracRaw || !/^[0-9]+$/.test(fracRaw)) throw invalid()
+    fracDigits = fracRaw.replace(/0+$/, '')
+  }
+  if (!wholeDigits && fracRaw === undefined) throw invalid()
+  const wholeVal = wholeDigits ? BigInt(wholeDigits) : 0n
+  let fracVal = 0n
+  if (fracDigits) {
+    const scale = 10n ** BigInt(fracDigits.length)
+    if (mult % scale !== 0n) throw invalid()
+    fracVal = BigInt(fracDigits) * (mult / scale)
+  }
+  const total = wholeVal * mult + fracVal
+  if (total < BigInt(MIN_CONTEXT_WINDOW) || total > BigInt(MAX_CONTEXT_WINDOW)) throw outOfRange()
+  return Number(total)
+}
+
+export function parseOptContextWindow(raw: string): number | null {
+  return raw.trim() ? parseContextWindow(raw) : null
+}
+
+/** Format a token count in clean shorthand ("200k", "500k", "1M", "1.5M", or exact integer). */
+export function formatContextWindow(tokens: number): string {
+  if (tokens >= 1_000_000 && tokens % 1_000_000 === 0) return `${tokens / 1_000_000}M`
+  if (tokens >= 1_000_000 && tokens % 100_000 === 0)
+    return `${Math.floor(tokens / 1_000_000)}.${(tokens % 1_000_000) / 100_000}M`
+  if (tokens >= 1_000 && tokens % 1_000 === 0) return `${tokens / 1_000}k`
+  return String(tokens)
+}
+
 /** A form's copy of launch settings: text as typed, environment as rows. */
 export interface LaunchDraft {
   instructions: string
   model: string
+  contextWindow: string
   mode: string
   /** The mcpServers JSON object, or empty for none. */
   servers: string
@@ -36,6 +106,7 @@ export const envRow = (name = '', value = ''): EnvRow => ({ id: nextRow++, name,
 export const launchDraft = (settings?: LaunchSettings): LaunchDraft => ({
   instructions: settings?.instructions ?? '',
   model: settings?.model ?? '',
+  contextWindow: settings?.contextWindow != null ? formatContextWindow(settings.contextWindow) : '',
   mode: settings?.mode ?? '',
   servers: settings && Object.keys(settings.mcpServers).length ? JSON.stringify(settings.mcpServers, null, 2) : '',
   args: settings?.args ?? '',
@@ -58,6 +129,7 @@ export function readDraft(draft: LaunchDraftValues): LaunchSettings {
   return {
     instructions: draft.instructions.trim() || null,
     model: draft.model.trim() || null,
+    contextWindow: parseOptContextWindow(draft.contextWindow),
     mode: draft.mode.trim() || null,
     mcpServers,
     args: draft.args,
@@ -75,6 +147,8 @@ const hints: Record<string, string> = {
   delivery: 'delivery is "auto" or "manual"',
   instructions: 'instructions is text up to 32,000 characters, or null',
   model: 'model is the coding tool’s name for a model, or null',
+  contextWindow:
+    'contextWindow is an integer token count from 1,000 to 100,000,000 (or shorthand like "200k", "1M"), or null',
   mode: 'mode is the coding tool’s name for a mode, or null',
   args: 'args is one string of Bash arguments',
   env: 'env maps variable names (letters, digits and _) to string values',
@@ -139,6 +213,14 @@ export function parseSource(text: string): SessionSettings {
   } catch (error) {
     throw new Error(`This is not valid JSON: ${(error as Error).message}`, { cause: error })
   }
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const obj = value as Record<string, unknown>
+    if (typeof obj.contextWindow === 'string') {
+      obj.contextWindow = parseContextWindow(obj.contextWindow)
+    } else if (!('contextWindow' in obj)) {
+      obj.contextWindow = null
+    }
+  }
   const problem = settingsProblem(value)
   if (problem) throw problem
   return value as SessionSettings
@@ -172,6 +254,7 @@ const restartKeys = new Set<keyof SessionSettings>([
   'conversation',
   'instructions',
   'model',
+  'contextWindow',
   'mode',
   'mcpServers',
   'args',

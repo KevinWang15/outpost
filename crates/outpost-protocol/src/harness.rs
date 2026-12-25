@@ -208,6 +208,7 @@ pub fn preview_start_command(
     tool: HarnessId,
     instructions: Option<&str>,
     model: Option<&str>,
+    context_window: Option<u64>,
     args: &str,
     conversation: Option<&str>,
 ) -> StartCommandPreview {
@@ -258,6 +259,12 @@ pub fn preview_start_command(
             }
             _ => {}
         }
+    }
+    if let Some(tokens) = context_window
+        && tool == HarnessId::Codex
+    {
+        parts.push("-c".into());
+        parts.push(format!("model_context_window={tokens}"));
     }
 
     let custom_selection = conversation.is_none() && args_select_session(tool, extra);

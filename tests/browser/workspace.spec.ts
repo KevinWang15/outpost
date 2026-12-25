@@ -249,6 +249,7 @@ test('Machines detects installed coding tools, offers auto-setup for unavailable
       revision: 1,
       instructions: null,
       model: null,
+      contextWindow: null,
       mode: null,
       mcpServers: {},
       args: '',

@@ -239,6 +239,13 @@ fn parse_startup_config() -> CodexStartup {
         args.push("-c".into());
         args.push(format!("model={t}"));
     }
+    if let Some(tokens) = config_json
+        .get("model_context_window")
+        .and_then(Value::as_u64)
+    {
+        args.push("-c".into());
+        args.push(format!("model_context_window={tokens}"));
+    }
 
     CodexStartup { args, config_json, model_provider }
 }

@@ -52,6 +52,7 @@ Options:
       --copy-from <SESSION>  Copy settings from an existing session (name or ID)
   -i, --instructions <TEXT>  Session instructions
   -m, --model <MODEL>        Model name override
+      --context-window <N>   Max context window override (e.g. 200k, 500K, 1M)
       --mode <MODE>          Agent mode for Outpost Chat
   -a, --args <ARGS>          Extra CLI arguments (Bash syntax)
   -e, --env <KEY=VALUE>      Environment variable (repeatable)
@@ -104,6 +105,7 @@ pub struct ParsedNewArgs {
     pub copy_from: Option<String>,
     pub instructions: Option<String>,
     pub model: Option<String>,
+    pub context_window: Option<String>,
     pub mode: Option<String>,
     pub args: Option<String>,
     pub env: BTreeMap<String, String>,
@@ -296,6 +298,7 @@ pub fn parse_new_args(argv: &[String]) -> MachineResult<ParsedNewArgs> {
             "--copy-from" => parsed.copy_from = Some(take(&mut i, arg)?),
             "-i" | "--instructions" => parsed.instructions = Some(take(&mut i, arg)?),
             "-m" | "--model" => parsed.model = Some(take(&mut i, arg)?),
+            "--context-window" => parsed.context_window = Some(take(&mut i, arg)?),
             "--mode" => parsed.mode = Some(take(&mut i, arg)?),
             "-a" | "--args" => parsed.args = Some(take(&mut i, arg)?),
             "-e" | "--env" => {
@@ -680,6 +683,16 @@ pub async fn run_new_command(
             .clone()
             .or_else(|| copied.as_ref().and_then(|c| c.config.launch.model.clone()))
             .unwrap_or_default(),
+        context_window: parsed
+            .context_window
+            .clone()
+            .or_else(|| {
+                copied
+                    .as_ref()
+                    .and_then(|c| c.config.launch.context_window)
+                    .map(outpost_protocol::session::format_context_window)
+            })
+            .unwrap_or_default(),
         mode: parsed
             .mode
             .clone()
@@ -738,6 +751,9 @@ pub async fn run_new_command(
         if draft.model.trim().chars().count() > 200 {
             return Some((Some(FieldId::Model), "Model name must fit within 200 characters.".into()));
         }
+        if let Err(err) = outpost_protocol::session::parse_opt_context_window(&draft.context_window) {
+            return Some((Some(FieldId::ContextWindow), err.message));
+        }
         if draft.mode.trim().chars().count() > 200 {
             return Some((Some(FieldId::Mode), "Agent mode must fit within 200 characters.".into()));
         }
@@ -786,6 +802,9 @@ pub async fn run_new_command(
         .into_owned();
     let env = parse_env_text(&final_draft.env_text)?;
     let mcp_servers = parse_mcp_text(&final_draft.mcp_text, initial_cwd)?;
+    let context_window =
+        outpost_protocol::session::parse_opt_context_window(&final_draft.context_window)
+            .map_err(|e| MachineError::bad_request(e.message))?;
     let input = SessionInput {
         name: final_draft.name.trim().to_owned(),
         root_dir,
@@ -795,6 +814,7 @@ pub async fn run_new_command(
             .then(|| final_draft.instructions.trim().to_owned()),
         model: (!final_draft.model.trim().is_empty())
             .then(|| final_draft.model.trim().to_owned()),
+        context_window,
         mode: (!final_draft.mode.trim().is_empty())
             .then(|| final_draft.mode.trim().to_owned()),
         args: Some(final_draft.args),
@@ -1073,13 +1093,14 @@ mod tests {
 
     #[test]
     fn parse_new_args_accepts_dot_shorthand_with_flags() {
-        let argv: Vec<String> = [".", "-t", "claude", "-y", "--no-open"]
+        let argv: Vec<String> = [".", "-t", "claude", "--context-window", "500K", "-y", "--no-open"]
             .into_iter()
             .map(String::from)
             .collect();
         let parsed = parse_new_args(&argv).unwrap();
         assert_eq!(parsed.dir.as_deref(), Some("."));
         assert_eq!(parsed.tool, Some(HarnessId::Claude));
+        assert_eq!(parsed.context_window.as_deref(), Some("500K"));
         assert!(parsed.yes);
         assert!(!parsed.open);
 

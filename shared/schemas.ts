@@ -97,6 +97,8 @@ const env = Type.Record(Type.String(), Type.String({ maxLength: 4096, pattern: '
 const instructions = Type.Union([Type.String({ maxLength: 32_000 }), Type.Null()])
 /** The tool's own name for a model or mode, e.g. "opus" or "plan". */
 const choice = Type.Union([text(200), Type.Null()])
+/** Max context window override in tokens (1,000..100,000,000), or null for tool default. */
+const contextWindow = Type.Union([Type.Integer({ minimum: 1_000, maximum: 100_000_000 }), Type.Null()])
 const headers = Type.Record(Type.String(), Type.String({ maxLength: 4096, pattern: '^[^\\u0000\\r\\n]*$' }), {
   maxProperties: 16,
   propertyNames: { maxLength: 100, pattern: "^[!#$%&'*+.^_`|~0-9A-Za-z-]+(?![\\s\\S])" },
@@ -131,7 +133,7 @@ const proxy = Type.Union([proxyId, Type.Null()])
 /** One of the machine's 3rd-party providers, or null for the tool's own default. */
 const provider = Type.Union([providerId, Type.Null()])
 /** What a session's coding tool starts with. */
-const launch = { instructions, model: choice, mode: choice, mcpServers, args, env, proxy, provider }
+const launch = { instructions, model: choice, contextWindow, mode: choice, mcpServers, args, env, proxy, provider }
 /** Native store location, e.g. { CLAUDE_CONFIG_DIR: '/home/me/.claude' }. */
 const storage = Type.Record(Type.String(), absolutePath, { minProperties: 1, maxProperties: 1 })
 // Each harness pins its own storage variable.

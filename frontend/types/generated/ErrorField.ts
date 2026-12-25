@@ -3,4 +3,4 @@
 /**
  * Form fields an error can target so clients highlight the exact field to fix.
  */
-export type ErrorField = "name" | "tool" | "rootDir" | "conversation" | "branch" | "instructions" | "model" | "mode" | "mcpServers" | "args" | "env" | "proxy" | "provider";
+export type ErrorField = "name" | "tool" | "rootDir" | "conversation" | "branch" | "instructions" | "model" | "contextWindow" | "mode" | "mcpServers" | "args" | "env" | "proxy" | "provider";

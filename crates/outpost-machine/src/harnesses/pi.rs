@@ -10,7 +10,7 @@ use crate::harnesses::{
 use crate::state::{ensure_private_dir, write_file_atomic, write_if_changed, StateDir};
 use crate::stores::{glob_confined, newest_path, timestamp_from_value, visit_lines, Scan, ScanCache};
 use futures_util::future::BoxFuture;
-use outpost_protocol::harness::HarnessId;
+use outpost_protocol::harness::{DriverKind, HarnessId};
 use outpost_protocol::provider::{Provider, ProviderApi};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -32,11 +32,13 @@ export default function outpost(pi) {
   const servers = parse('OUTPOST_PI_MCP')
   if (servers && typeof pi.registerMcpServer === 'function')
     for (const [name, config] of Object.entries(servers)) pi.registerMcpServer(name, config)
-  // Pi and omp: optional 3rd-party provider selected for this session.
+  // Pi and omp: optional 3rd-party provider and max context window override.
+  const contextWindow = Number(process.env.OUTPOST_PI_CONTEXT_WINDOW) || 0
   const provider = parse('OUTPOST_PI_PROVIDER')
   if (provider && typeof pi.registerProvider === 'function') {
     const apiKey = process.env.OUTPOST_PROVIDER_API_KEY || ''
     if (provider.model) {
+      const cw = provider.contextWindow || contextWindow || 200000
       pi.registerProvider('outpost', {
         baseUrl: provider.baseUrl,
         apiKey,
@@ -48,13 +50,18 @@ export default function outpost(pi) {
             reasoning: true,
             input: ['text', 'image'],
             cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-            contextWindow: 200000,
-            maxTokens: 16384,
+            contextWindow: cw,
+            maxTokens: Math.min(16384, cw),
           },
         ],
       })
     }
     if (provider.builtin) pi.registerProvider(provider.builtin, { baseUrl: provider.baseUrl, apiKey })
+  }
+  const applyContextWindow = ctx => {
+    if (contextWindow > 0 && ctx && ctx.model && typeof ctx.model === 'object') {
+      ctx.model.contextWindow = contextWindow
+    }
   }
   // A terminal: tell Outpost which conversation the tool is in.
   const hook = parse('OUTPOST_PI_HOOK')
@@ -67,8 +74,17 @@ export default function outpost(pi) {
       timeout: 3000,
     })
   }
-  pi.on('session_start', (event, ctx) => report(ctx, (event && event.reason) || 'startup'))
-  pi.on('session_switch', (event, ctx) => report(ctx, (event && event.reason) || 'switch'))
+  pi.on('session_start', (event, ctx) => {
+    applyContextWindow(ctx)
+    report(ctx, (event && event.reason) || 'startup')
+  })
+  pi.on('session_switch', (event, ctx) => {
+    applyContextWindow(ctx)
+    report(ctx, (event && event.reason) || 'switch')
+  })
+  if (contextWindow > 0) {
+    pi.on('model_select', (_event, ctx) => applyContextWindow(ctx))
+  }
 }
 "#;
 
@@ -329,6 +345,11 @@ fn pi_family_provider(
     {
         obj.insert("model".into(), json!(m));
     }
+    if let Some(tokens) = launch.session.config.launch.context_window
+        && let Some(obj) = spec.as_object_mut()
+    {
+        obj.insert("contextWindow".into(), json!(tokens));
+    }
     let mut env = BTreeMap::new();
     env.insert("OUTPOST_PROVIDER_API_KEY".into(), provider.api_key.clone());
     env.insert("OUTPOST_PI_PROVIDER".into(), serde_json::to_string(&spec)?);
@@ -401,6 +422,27 @@ impl Harness for PiHarness {
             serde_json::to_string(&launch.hook).unwrap_or_default(),
         );
         env
+    }
+
+    fn configure_launch(
+        &self,
+        launch: &mut LaunchContext,
+        _driver: DriverKind,
+    ) -> MachineResult<()> {
+        if let Some(tokens) = launch.session.config.launch.context_window {
+            launch
+                .environment
+                .insert("OUTPOST_PI_CONTEXT_WINDOW".into(), tokens.to_string());
+        } else if !launch
+            .session
+            .config
+            .launch
+            .env
+            .contains_key("OUTPOST_PI_CONTEXT_WINDOW")
+        {
+            launch.environment.remove("OUTPOST_PI_CONTEXT_WINDOW");
+        }
+        Ok(())
     }
 
     fn settings(&self, launch: &LaunchContext) -> Vec<String> {
@@ -560,6 +602,27 @@ impl Harness for OmpHarness {
         env
     }
 
+    fn configure_launch(
+        &self,
+        launch: &mut LaunchContext,
+        _driver: DriverKind,
+    ) -> MachineResult<()> {
+        if let Some(tokens) = launch.session.config.launch.context_window {
+            launch
+                .environment
+                .insert("OUTPOST_PI_CONTEXT_WINDOW".into(), tokens.to_string());
+        } else if !launch
+            .session
+            .config
+            .launch
+            .env
+            .contains_key("OUTPOST_PI_CONTEXT_WINDOW")
+        {
+            launch.environment.remove("OUTPOST_PI_CONTEXT_WINDOW");
+        }
+        Ok(())
+    }
+
     fn settings(&self, launch: &LaunchContext) -> Vec<String> {
         let mut out = pi_family_settings(launch);
         out.push("--allow-home".into());
@@ -593,7 +656,9 @@ impl Harness for OmpHarness {
         launch: Option<&LaunchContext>,
     ) -> MachineResult<ChatLaunch> {
         let exe = executable.to_string_lossy().into_owned();
-        let command = if launch.and_then(|l| l.provider.as_ref()).is_some() {
+        let command = if launch.is_some_and(|l| {
+            l.provider.is_some() || l.session.config.launch.context_window.is_some()
+        }) {
             let ext = pi_extension_path(state)?;
             vec![
                 exe,

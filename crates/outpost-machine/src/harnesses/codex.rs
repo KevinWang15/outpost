@@ -17,7 +17,7 @@ use crate::stores::{
     visit_lines, Scan, ScanCache,
 };
 use futures_util::future::BoxFuture;
-use outpost_protocol::harness::HarnessId;
+use outpost_protocol::harness::{DriverKind, HarnessId};
 use outpost_protocol::provider::Provider;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::{json, Map, Value};
@@ -480,6 +480,30 @@ impl Harness for CodexHarness {
         })
     }
 
+    fn configure_launch(
+        &self,
+        launch: &mut LaunchContext,
+        driver: DriverKind,
+    ) -> MachineResult<()> {
+        // Provider launches already carry `model_context_window` inside `provider_config.chat_env["CODEX_CONFIG"]`.
+        if driver == DriverKind::Chat
+            && launch.provider.is_none()
+            && let Some(tokens) = launch.session.config.launch.context_window
+        {
+            let mut obj = launch
+                .environment
+                .get("CODEX_CONFIG")
+                .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                .and_then(|v| v.as_object().cloned())
+                .unwrap_or_default();
+            obj.insert("model_context_window".into(), json!(tokens));
+            launch
+                .environment
+                .insert("CODEX_CONFIG".into(), serde_json::to_string(&Value::Object(obj))?);
+        }
+        Ok(())
+    }
+
     fn settings(&self, launch: &LaunchContext) -> Vec<String> {
         let mut out = Vec::new();
         if let Some(ref instr) = launch.session.config.launch.instructions
@@ -493,6 +517,10 @@ impl Harness for CodexHarness {
         {
             out.push("-c".into());
             out.push(format!("model={val}"));
+        }
+        if let Some(tokens) = launch.session.config.launch.context_window {
+            out.push("-c".into());
+            out.push(format!("model_context_window={tokens}"));
         }
         out
     }
@@ -536,6 +564,11 @@ impl Harness for CodexHarness {
                 && let Some(obj) = codex_cfg.as_object_mut()
             {
                 obj.insert("model".into(), json!(m));
+            }
+            if let Some(tokens) = launch.session.config.launch.context_window
+                && let Some(obj) = codex_cfg.as_object_mut()
+            {
+                obj.insert("model_context_window".into(), json!(tokens));
             }
             let mut chat_env = BTreeMap::new();
             chat_env.insert("MODEL_PROVIDER".into(), "outpost".into());

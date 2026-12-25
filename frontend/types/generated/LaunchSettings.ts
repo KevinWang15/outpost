@@ -4,4 +4,4 @@ import type { McpServer } from "./McpServer";
 /**
  * Launch settings shared by `SessionConfig` and `SessionSettings`.
  */
-export type LaunchSettings = { instructions: string | null, model: string | null, mode: string | null, mcpServers: { [key in string]: McpServer }, args: string, env: { [key in string]: string }, proxy: string | null, provider: string | null, };
+export type LaunchSettings = { instructions: string | null, model: string | null, contextWindow: number | null, mode: string | null, mcpServers: { [key in string]: McpServer }, args: string, env: { [key in string]: string }, proxy: string | null, provider: string | null, };

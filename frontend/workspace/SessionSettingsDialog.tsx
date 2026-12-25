@@ -11,7 +11,14 @@ import { useFormErrors } from '../ui/useFormErrors'
 import { ToolIcon } from '../ui/ToolIcon'
 import DirectoryInput, { type DirectorySource } from './DirectoryInput'
 import LaunchFields from './LaunchFields'
-import { formSettings, launchDraft, parseSource, readDraft, settingsChange } from '../../shared/sessionSettings'
+import {
+  formSettings,
+  launchDraft,
+  parseOptContextWindow,
+  parseSource,
+  readDraft,
+  settingsChange,
+} from '../../shared/sessionSettings'
 
 const latestRemembered = (session: Session, tool: HarnessId) => {
   for (let i = session.conversations.length - 1; i >= 0; i--) {
@@ -78,11 +85,19 @@ export default function SessionSettingsDialog({
   })
   const fromForm = (): SessionSettings => ({ ...fields(), ...readDraft(launch) })
 
+  let previewContextWindow: number | null
+  try {
+    previewContextWindow = parseOptContextWindow(launch.contextWindow)
+  } catch {
+    previewContextWindow = null
+  }
+
   const preview = previewStartCommand(
     tool,
     {
       instructions: launch.instructions.trim() || null,
       model: launch.model.trim() || null,
+      contextWindow: previewContextWindow,
       args: launch.args,
     },
     conversation.trim() || null,

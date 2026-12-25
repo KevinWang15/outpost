@@ -15,7 +15,7 @@ use crate::stores::{
 };
 use futures_util::future::BoxFuture;
 use outpost_protocol::error::ErrorField;
-use outpost_protocol::harness::HarnessId;
+use outpost_protocol::harness::{DriverKind, HarnessId};
 use outpost_protocol::provider::{
     effective_provider_model, provider_model_warning, Provider, ProviderApi,
 };
@@ -334,6 +334,19 @@ impl Harness for KimiHarness {
         })
     }
 
+    fn configure_launch(
+        &self,
+        launch: &mut LaunchContext,
+        _driver: DriverKind,
+    ) -> MachineResult<()> {
+        if let Some(tokens) = launch.session.config.launch.context_window {
+            launch
+                .environment
+                .insert("KIMI_MODEL_MAX_CONTEXT_SIZE".into(), tokens.to_string());
+        }
+        Ok(())
+    }
+
     fn settings(&self, launch: &LaunchContext) -> Vec<String> {
         if launch.provider.is_none()
             && let Some(ref model) = launch.session.config.launch.model
@@ -379,6 +392,9 @@ impl Harness for KimiHarness {
                 "KIMI_MODEL_DISPLAY_NAME".into(),
                 format!("{} / {model}", provider.name),
             );
+            if let Some(tokens) = launch.session.config.launch.context_window {
+                env.insert("KIMI_MODEL_MAX_CONTEXT_SIZE".into(), tokens.to_string());
+            }
             Ok(ProviderLaunch {
                 env,
                 chat_model: Some(None),

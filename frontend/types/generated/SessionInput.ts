@@ -3,4 +3,4 @@ import type { ForkInput } from "./ForkInput";
 import type { HarnessId } from "./HarnessId";
 import type { McpServer } from "./McpServer";
 
-export type SessionInput = { name: string, rootDir: string, createDirectory?: boolean | null, tool: HarnessId, instructions?: string | null, model?: string | null, mode?: string | null, mcpServers?: { [key in string]: McpServer } | null, args?: string | null, env?: { [key in string]: string } | null, proxy?: string | null, provider?: string | null, fork?: ForkInput | null, };
+export type SessionInput = { name: string, rootDir: string, createDirectory?: boolean | null, tool: HarnessId, instructions?: string | null, model?: string | null, contextWindow?: number | null, mode?: string | null, mcpServers?: { [key in string]: McpServer } | null, args?: string | null, env?: { [key in string]: string } | null, proxy?: string | null, provider?: string | null, fork?: ForkInput | null, };

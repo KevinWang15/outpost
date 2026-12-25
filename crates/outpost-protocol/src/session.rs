@@ -10,7 +10,7 @@ use crate::validate::{
     is_plain_text, is_uuid_lower, is_valid_env_name, is_valid_header_name, is_valid_header_value,
     is_valid_http_url, is_valid_name, is_valid_root_dir, Patch,
 };
-use serde::{Deserialize, Serialize};
+use serde::{de, Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 
 pub const MAX_LAUNCH_BYTES: usize = 16 * 1024;
@@ -21,6 +21,179 @@ pub const MAX_MCP_SERVERS: usize = 16;
 pub const MAX_MCP_ARGS: usize = 64;
 pub const MAX_MCP_HEADERS: usize = 16;
 pub const MAX_CONVERSATIONS: usize = 200;
+pub const MIN_CONTEXT_WINDOW: u64 = 1_000;
+pub const MAX_CONTEXT_WINDOW: u64 = 100_000_000;
+
+/// Validate a numeric max context window token count.
+pub fn validate_context_window(tokens: u64) -> Result<u64, ValidationError> {
+    if !(MIN_CONTEXT_WINDOW..=MAX_CONTEXT_WINDOW).contains(&tokens) {
+        return Err(ValidationError::field(
+            ErrorField::ContextWindow,
+            "Max context window must be between 1k (1,000) and 100M (100,000,000) tokens.",
+        ));
+    }
+    Ok(tokens)
+}
+
+/// Parse a human-friendly context window override such as `"200k"`, `"500K"`, `"1m"`, `"1M"`,
+/// `"1.5M"`, `"128000"`, or `"1,000,000"` into an exact token count.
+pub fn parse_context_window(raw: &str) -> Result<u64, ValidationError> {
+    let invalid = || {
+        ValidationError::field(
+            ErrorField::ContextWindow,
+            "Enter a token count such as 200k, 500K, 1M, or 200000.",
+        )
+    };
+    let s = raw.trim();
+    if s.is_empty() || s.len() > 32 {
+        return Err(invalid());
+    }
+    let (num_part, mult): (&str, u128) = match s.as_bytes().last() {
+        Some(b'k' | b'K') => (s[..s.len() - 1].trim_end(), 1_000),
+        Some(b'm' | b'M') => (s[..s.len() - 1].trim_end(), 1_000_000),
+        _ => (s, 1),
+    };
+    if num_part.is_empty() {
+        return Err(invalid());
+    }
+    let mut parts = num_part.split('.');
+    let whole_raw = parts.next().unwrap_or("");
+    let frac_raw = parts.next();
+    if parts.next().is_some() {
+        return Err(invalid());
+    }
+    // Allow commas/underscores as digit separators in the whole part only, never leading/trailing.
+    let mut whole_digits = String::with_capacity(whole_raw.len());
+    let mut prev_sep = true;
+    for b in whole_raw.bytes() {
+        if b.is_ascii_digit() {
+            whole_digits.push(b as char);
+            prev_sep = false;
+        } else if (b == b',' || b == b'_') && !prev_sep {
+            prev_sep = true;
+        } else {
+            return Err(invalid());
+        }
+    }
+    if prev_sep && !whole_raw.is_empty() {
+        return Err(invalid());
+    }
+    let frac_digits = match frac_raw {
+        Some(f) => {
+            if f.is_empty() || !f.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(invalid());
+            }
+            f.trim_end_matches('0')
+        }
+        None => "",
+    };
+    if whole_digits.is_empty() && frac_raw.is_none() {
+        return Err(invalid());
+    }
+    let whole_val: u128 = if whole_digits.is_empty() {
+        0
+    } else {
+        whole_digits.parse().map_err(|_| invalid())?
+    };
+    let frac_val: u128 = if frac_digits.is_empty() {
+        0
+    } else {
+        let scale = 10u128.checked_pow(frac_digits.len() as u32).ok_or_else(invalid)?;
+        if mult % scale != 0 {
+            return Err(invalid());
+        }
+        let frac_num: u128 = frac_digits.parse().map_err(|_| invalid())?;
+        frac_num
+            .checked_mul(mult / scale)
+            .ok_or_else(invalid)?
+    };
+    let total = whole_val
+        .checked_mul(mult)
+        .and_then(|v| v.checked_add(frac_val))
+        .ok_or_else(|| {
+            ValidationError::field(
+                ErrorField::ContextWindow,
+                "Max context window must be between 1k (1,000) and 100M (100,000,000) tokens.",
+            )
+        })?;
+    let tokens = u64::try_from(total).map_err(|_| {
+        ValidationError::field(
+            ErrorField::ContextWindow,
+            "Max context window must be between 1k (1,000) and 100M (100,000,000) tokens.",
+        )
+    })?;
+    validate_context_window(tokens)
+}
+
+/// Parse an optional form input string for max context window (blank -> `Ok(None)`).
+pub fn parse_opt_context_window(raw: &str) -> Result<Option<u64>, ValidationError> {
+    if raw.trim().is_empty() {
+        Ok(None)
+    } else {
+        parse_context_window(raw).map(Some)
+    }
+}
+
+/// Format a token count in clean shorthand (`200k`, `500k`, `1M`, `1.5M`, or exact integer).
+pub fn format_context_window(tokens: u64) -> String {
+    if tokens >= 1_000_000 && tokens.is_multiple_of(1_000_000) {
+        format!("{}M", tokens / 1_000_000)
+    } else if tokens >= 1_000_000 && tokens.is_multiple_of(100_000) {
+        format!("{}.{}M", tokens / 1_000_000, (tokens % 1_000_000) / 100_000)
+    } else if tokens >= 1_000 && tokens.is_multiple_of(1_000) {
+        format!("{}k", tokens / 1_000)
+    } else {
+        tokens.to_string()
+    }
+}
+
+fn deserialize_opt_context_window<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct ContextWindowVisitor;
+
+    impl<'de> de::Visitor<'de> for ContextWindowVisitor {
+        type Value = Option<u64>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a positive token count (e.g. 200000, \"200k\", \"1M\") or null")
+        }
+
+        fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
+            Ok(Some(v))
+        }
+
+        fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
+            u64::try_from(v)
+                .map(Some)
+                .map_err(|_| E::custom("Max context window must be a positive token count."))
+        }
+
+        fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+            parse_context_window(v).map(Some).map_err(E::custom)
+        }
+    }
+
+    deserializer.deserialize_any(ContextWindowVisitor)
+}
+
+fn deserialize_patch_context_window<'de, D>(
+    deserializer: D,
+) -> Result<Patch<Option<u64>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    deserialize_opt_context_window(deserializer).map(Patch::Set)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -183,6 +356,9 @@ fn validate_mcp_servers(servers: &BTreeMap<String, McpServer>) -> Result<(), Val
 pub struct LaunchSettings {
     pub instructions: Option<String>,
     pub model: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_context_window")]
+    #[cfg_attr(feature = "ts-export", ts(type = "number | null"))]
+    pub context_window: Option<u64>,
     pub mode: Option<String>,
     pub mcp_servers: BTreeMap<String, McpServer>,
     pub args: String,
@@ -208,6 +384,9 @@ impl LaunchSettings {
                 ErrorField::Model,
                 "Model must be up to 200 characters without control characters.",
             ));
+        }
+        if let Some(tokens) = self.context_window {
+            validate_context_window(tokens)?;
         }
         if let Some(ref mode) = self.mode
             && !is_plain_text(mode, 200)
@@ -281,6 +460,13 @@ pub struct SessionInput {
     pub instructions: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_opt_context_window"
+    )]
+    #[cfg_attr(feature = "ts-export", ts(type = "number | null"))]
+    pub context_window: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -302,6 +488,7 @@ impl SessionInput {
         LaunchSettings {
             instructions: self.instructions.clone(),
             model: self.model.clone(),
+            context_window: self.context_window,
             mode: self.mode.clone(),
             mcp_servers: self.mcp_servers.clone().unwrap_or_default(),
             args: self.args.clone().unwrap_or_default(),
@@ -419,6 +606,9 @@ impl SessionSettings {
         if self.launch.model != next.launch.model {
             update.model = Patch::Set(next.launch.model.clone());
         }
+        if self.launch.context_window != next.launch.context_window {
+            update.context_window = Patch::Set(next.launch.context_window);
+        }
         if self.launch.mode != next.launch.mode {
             update.mode = Patch::Set(next.launch.mode.clone());
         }
@@ -463,6 +653,13 @@ pub struct SessionUpdate {
     pub instructions: Patch<Option<String>>,
     #[serde(default, skip_serializing_if = "Patch::is_unchanged")]
     pub model: Patch<Option<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Patch::is_unchanged",
+        deserialize_with = "deserialize_patch_context_window"
+    )]
+    #[cfg_attr(feature = "ts-export", ts(type = "number | null"))]
+    pub context_window: Patch<Option<u64>>,
     #[serde(default, skip_serializing_if = "Patch::is_unchanged")]
     pub mode: Patch<Option<String>>,
     #[serde(default, skip_serializing_if = "Patch::is_unchanged")]
@@ -486,6 +683,7 @@ impl SessionUpdate {
             || self.delivery.is_set()
             || self.instructions.is_set()
             || self.model.is_set()
+            || self.context_window.is_set()
             || self.mode.is_set()
             || self.mcp_servers.is_set()
             || self.args.is_set()
@@ -537,6 +735,9 @@ impl SessionUpdate {
             && !is_plain_text(model, 200)
         {
             return Err(ValidationError::field(ErrorField::Model, "Invalid model."));
+        }
+        if let Patch::Set(Some(tokens)) = self.context_window {
+            validate_context_window(tokens)?;
         }
         if let Patch::Set(Some(ref mode)) = self.mode
             && !is_plain_text(mode, 200)
@@ -902,5 +1103,64 @@ mod todo_tests {
         session.last_connected_at = None;
         assert_eq!(session.last_activity_at(), None);
         assert_eq!(session.last_used_at(), "2026-12-01T00:00:00Z");
+    }
+
+    #[test]
+    fn context_window_parsing_formatting_and_serde_round_trip() {
+        assert_eq!(parse_context_window("200k").unwrap(), 200_000);
+        assert_eq!(parse_context_window("500K").unwrap(), 500_000);
+        assert_eq!(parse_context_window("1m").unwrap(), 1_000_000);
+        assert_eq!(parse_context_window("1M").unwrap(), 1_000_000);
+        assert_eq!(parse_context_window("1.5M").unwrap(), 1_500_000);
+        assert_eq!(parse_context_window("1.25m").unwrap(), 1_250_000);
+        assert_eq!(parse_context_window("200 k").unwrap(), 200_000);
+        assert_eq!(parse_context_window("128000").unwrap(), 128_000);
+        assert_eq!(parse_context_window("1,000,000").unwrap(), 1_000_000);
+        assert_eq!(parse_context_window("262_144").unwrap(), 262_144);
+        assert_eq!(parse_opt_context_window("   ").unwrap(), None);
+        assert_eq!(parse_opt_context_window("500K").unwrap(), Some(500_000));
+
+        for bad in ["", "abc", "200kb", "200.5", "1.", ".", ",1000", "1000,", "1,,000", "-200k", "500", "0k", "101M"] {
+            let err = parse_context_window(bad).unwrap_err();
+            assert_eq!(err.details.field, Some(ErrorField::ContextWindow), "expected ContextWindow field for {bad:?}");
+        }
+
+        assert_eq!(format_context_window(200_000), "200k");
+        assert_eq!(format_context_window(500_000), "500k");
+        assert_eq!(format_context_window(1_000_000), "1M");
+        assert_eq!(format_context_window(1_500_000), "1.5M");
+        assert_eq!(format_context_window(262_144), "262144");
+        for &tokens in &[1_000, 128_000, 200_000, 262_144, 500_000, 1_000_000, 1_500_000, 2_000_000] {
+            assert_eq!(parse_context_window(&format_context_window(tokens)).unwrap(), tokens);
+        }
+
+        // Legacy SessionConfig without contextWindow deserializes cleanly via #[serde(default)].
+        let legacy: SessionConfig = serde_json::from_str(
+            r#"{"revision":1,"instructions":null,"model":"sonnet","mode":null,"mcpServers":{},"args":"","env":{},"proxy":null,"provider":null}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.launch.context_window, None);
+
+        // Flattened SessionSettings accepts both integer and shorthand strings ("500K", "1M").
+        let with_shorthand: SessionSettings = serde_json::from_str(
+            r#"{"name":"dev","tool":"codex","rootDir":"/work","conversation":null,"delivery":"auto","instructions":null,"model":null,"contextWindow":"500K","mode":null,"mcpServers":{},"args":"","env":{},"proxy":null,"provider":null}"#,
+        )
+        .unwrap();
+        assert_eq!(with_shorthand.launch.context_window, Some(500_000));
+        let serialized = serde_json::to_value(&with_shorthand).unwrap();
+        assert_eq!(serialized["contextWindow"], 500_000);
+
+        // SessionUpdate distinguishes omitted vs null vs shorthand vs integer.
+        let omitted: SessionUpdate = serde_json::from_str(r#"{"revision":1,"model":"o3"}"#).unwrap();
+        assert_eq!(omitted.context_window, Patch::Unchanged);
+        let cleared: SessionUpdate = serde_json::from_str(r#"{"revision":1,"contextWindow":null}"#).unwrap();
+        assert_eq!(cleared.context_window, Patch::Set(None));
+        assert!(cleared.has_changes());
+        assert!(cleared.validate().is_ok());
+        let set_shorthand: SessionUpdate = serde_json::from_str(r#"{"revision":1,"contextWindow":"1M"}"#).unwrap();
+        assert_eq!(set_shorthand.context_window, Patch::Set(Some(1_000_000)));
+        assert!(set_shorthand.validate().is_ok());
+        let out_of_range: SessionUpdate = serde_json::from_str(r#"{"revision":1,"contextWindow":500}"#).unwrap();
+        assert_eq!(out_of_range.validate().unwrap_err().details.field, Some(ErrorField::ContextWindow));
     }
 }

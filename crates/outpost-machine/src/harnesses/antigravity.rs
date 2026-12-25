@@ -21,7 +21,7 @@ use crate::stores::{
     timestamp_from_value, visit_lines, Scan, ScanCache,
 };
 use futures_util::future::BoxFuture;
-use outpost_protocol::harness::HarnessId;
+use outpost_protocol::harness::{DriverKind, HarnessId};
 use outpost_protocol::provider::{Provider, ProviderApi};
 use regex::Regex;
 use rusqlite::{Connection, OpenFlags};
@@ -531,6 +531,19 @@ impl Harness for AntigravityHarness {
             install_antigravity_plugin(state, &home, outpost, hook).await?;
             Ok(user_args.to_vec())
         })
+    }
+
+    fn configure_launch(
+        &self,
+        launch: &mut LaunchContext,
+        _driver: DriverKind,
+    ) -> MachineResult<()> {
+        if let Some(tokens) = launch.session.config.launch.context_window {
+            launch
+                .environment
+                .insert("AGY_CLI_AUTO_COMPACT_OVERRIDE".into(), tokens.to_string());
+        }
+        Ok(())
     }
 
     fn settings(&self, launch: &LaunchContext) -> Vec<String> {

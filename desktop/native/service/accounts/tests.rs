@@ -1177,7 +1177,7 @@ async fn edit_session_validates_forms_locally_and_patches_session_update() {
     let conv_c1 = "550e8400-e29b-41d4-a716-446655440001";
     let conv_x9 = "550e8400-e29b-41d4-a716-446655440009";
     let draft = json!({
-        "instructions": "", "model": "opus", "mode": "", "servers": "", "args": "",
+        "instructions": "", "model": "opus", "contextWindow": "", "mode": "", "servers": "", "args": "",
         "env": [{ "name": "MODE", "value": "fast" }], "proxy": "", "provider": "",
     });
     let form = json!({

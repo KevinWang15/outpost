@@ -68,7 +68,7 @@ mod tests {
         assert!(HarnessId::Opencode.valid_native_id("ses_d9319cf5cffefrf7W8pDe4fxGR"));
         assert!(!HarnessId::Opencode.valid_native_id("ses_../escape"));
         assert!(args_select_session(HarnessId::Opencode, "-s ses_test"));
-        assert_eq!(preview_start_command(HarnessId::Opencode, None, None, "", Some("ses_test")).command, "opencode --session ses_test");
+        assert_eq!(preview_start_command(HarnessId::Opencode, None, None, None, "", Some("ses_test")).command, "opencode --session ses_test");
         assert!(HarnessId::Claude.valid_native_id("550e8400-e29b-41d4-a716-446655440000"));
         assert!(!HarnessId::Claude.valid_native_id("not-a-uuid"));
         assert!(HarnessId::Kimi.valid_native_id("session_abc-123"));
@@ -80,10 +80,12 @@ mod tests {
             HarnessId::Codex,
             Some("be concise"),
             Some("o3"),
+            Some(500_000),
             "--sandbox read-only",
             None,
         );
         assert!(prev.command.contains("codex -c"));
+        assert!(prev.command.contains("model_context_window=500000"));
         assert!(prev.command.contains("--sandbox read-only"));
 
         assert_eq!(fork_name("api", &["api (2)".into()]), "api (3)");
@@ -165,6 +167,7 @@ mod tests {
             tool: HarnessId::Claude,
             instructions: None,
             model: None,
+            context_window: Some(500_000),
             mode: None,
             mcp_servers: None,
             args: None,

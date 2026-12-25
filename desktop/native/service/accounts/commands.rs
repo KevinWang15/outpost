@@ -176,9 +176,12 @@ struct OpenSession {
 
 /// The launch settings a start command depends on.
 #[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct StartDraft {
     instructions: String,
     model: String,
+    #[serde(default)]
+    context_window: String,
     args: String,
 }
 
@@ -400,11 +403,16 @@ impl Accounts {
                     return Ok(());
                 };
                 let _ = self.panes().session(pane)?;
+                let context_window =
+                    outpost_protocol::session::parse_opt_context_window(&draft.context_window)
+                        .ok()
+                        .flatten();
                 let start = local_start_command(
                     harness,
                     &conversation,
                     &draft.instructions,
                     &draft.model,
+                    context_window,
                     &draft.args,
                 );
                 let event = json!({ "pane": pane, "seq": seq, "command": start.command, "note": start.note });
@@ -824,6 +832,7 @@ impl Accounts {
                 session.conversation.as_deref().unwrap_or(""),
                 session.config.launch.instructions.as_deref().unwrap_or(""),
                 session.config.launch.model.as_deref().unwrap_or(""),
+                session.config.launch.context_window,
                 &session.config.launch.args,
             );
 

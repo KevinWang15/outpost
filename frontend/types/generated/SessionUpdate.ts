@@ -6,4 +6,4 @@ import type { McpServer } from "./McpServer";
 /**
  * Optimistic-concurrency session patch (`Patch<T>` distinguishes omitted vs explicit `null`).
  */
-export type SessionUpdate = { revision: number, name?: string, tool?: HarnessId, rootDir?: string, conversation?: string | null, delivery?: DeliveryMode, instructions?: string | null, model?: string | null, mode?: string | null, mcpServers?: { [key in string]: McpServer }, args?: string, env?: { [key in string]: string }, proxy?: string | null, provider?: string | null, };
+export type SessionUpdate = { revision: number, name?: string, tool?: HarnessId, rootDir?: string, conversation?: string | null, delivery?: DeliveryMode, instructions?: string | null, model?: string | null, contextWindow?: number | null, mode?: string | null, mcpServers?: { [key in string]: McpServer }, args?: string, env?: { [key in string]: string }, proxy?: string | null, provider?: string | null, };

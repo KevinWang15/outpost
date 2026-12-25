@@ -516,3 +516,188 @@ pub fn normalize_lexical(path: &Path) -> PathBuf {
     }
     out
 }
+
+#[cfg(test)]
+mod context_window_tests {
+    use super::*;
+    use outpost_protocol::provider::ProviderApi;
+    use outpost_protocol::session::{DeliveryMode, LaunchSettings, SessionConfig};
+
+    fn make_ctx(
+        tmp: &Path,
+        tool: HarnessId,
+        model: Option<&str>,
+        context_window: Option<u64>,
+        provider: Option<Provider>,
+    ) -> LaunchContext {
+        let mut storage = BTreeMap::new();
+        storage.insert(
+            tool.storage_key().to_owned(),
+            tmp.join("store").to_string_lossy().into_owned(),
+        );
+        LaunchContext {
+            state: StateDir::from_path(tmp.join("state")),
+            session: StoredSession {
+                id: "sess-ctx".into(),
+                name: "ctx-test".into(),
+                tool,
+                root_dir: tmp.to_string_lossy().into_owned(),
+                created_at: "2026-12-25T00:00:00Z".into(),
+                last_connected_at: None,
+                storage,
+                delivery: DeliveryMode::Auto,
+                config: SessionConfig {
+                    revision: 1,
+                    launch: LaunchSettings {
+                        model: model.map(str::to_owned),
+                        context_window,
+                        ..Default::default()
+                    },
+                },
+                conversation: None,
+                conversations: Vec::new(),
+            },
+            conversation: String::new(),
+            executable: PathBuf::from(format!("/usr/bin/{}", tool.definition().command)),
+            environment: BTreeMap::new(),
+            outpost: StdioLaunchServer {
+                name: "outpost".into(),
+                command: "/usr/bin/outpost-terminal".into(),
+                args: vec!["mcp".into()],
+                env: BTreeMap::new(),
+            },
+            servers: Vec::new(),
+            hook: vec!["/usr/bin/outpost-terminal".into(), "hook".into()],
+            provider,
+        }
+    }
+
+    fn sample_provider(api: ProviderApi, model: Option<&str>) -> Provider {
+        Provider {
+            id: "11111111111111111111111111111111".into(),
+            name: "Gateway".into(),
+            api,
+            base_url: "https://gw.example.com/v1".into(),
+            model: model.map(str::to_owned),
+            skip_tls_verify: false,
+            api_key: "sk-test-key-1234567890".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn all_eight_harnesses_wire_context_window_override() {
+        let tmp = tempfile::tempdir().unwrap();
+
+        // 1. Claude: sets CLAUDE_CODE_MAX_CONTEXT_TOKENS always, plus CLAUDE_CODE_AUTO_COMPACT_WINDOW in 100k..=1M.
+        let claude = get_harness(HarnessId::Claude);
+        let mut ctx = make_ctx(tmp.path(), HarnessId::Claude, Some("custom-model"), Some(500_000), None);
+        claude.configure_launch(&mut ctx, DriverKind::Terminal).unwrap();
+        assert_eq!(ctx.environment.get("CLAUDE_CODE_MAX_CONTEXT_TOKENS").map(String::as_str), Some("500000"));
+        assert_eq!(ctx.environment.get("CLAUDE_CODE_AUTO_COMPACT_WINDOW").map(String::as_str), Some("500000"));
+
+        let mut ctx_large = make_ctx(tmp.path(), HarnessId::Claude, None, Some(2_000_000), None);
+        claude.configure_launch(&mut ctx_large, DriverKind::Chat).unwrap();
+        assert_eq!(ctx_large.environment.get("CLAUDE_CODE_MAX_CONTEXT_TOKENS").map(String::as_str), Some("2000000"));
+        assert!(!ctx_large.environment.contains_key("CLAUDE_CODE_AUTO_COMPACT_WINDOW"));
+
+        // 2. Codex: Terminal -c model_context_window, Chat CODEX_CONFIG (with and without provider).
+        let codex = get_harness(HarnessId::Codex);
+        let mut ctx = make_ctx(tmp.path(), HarnessId::Codex, Some("o3"), Some(500_000), None);
+        let args = codex.settings(&ctx);
+        assert!(args.windows(2).any(|w| w == ["-c", "model_context_window=500000"]), "{args:?}");
+        codex.configure_launch(&mut ctx, DriverKind::Chat).unwrap();
+        let cfg: Value = serde_json::from_str(&ctx.environment["CODEX_CONFIG"]).unwrap();
+        assert_eq!(cfg["model_context_window"], 500_000);
+
+        let prov = sample_provider(ProviderApi::OpenAiResponses, Some("gpt-5"));
+        let ctx_prov = make_ctx(tmp.path(), HarnessId::Codex, None, Some(1_000_000), Some(prov.clone()));
+        let prov_launch = codex.provider(&ctx_prov, &prov).await.unwrap();
+        let prov_cfg: Value = serde_json::from_str(&prov_launch.chat_env["CODEX_CONFIG"]).unwrap();
+        assert_eq!(prov_cfg["model_context_window"], 1_000_000);
+
+        // 3. Kimi: sets KIMI_MODEL_MAX_CONTEXT_SIZE in provider() and configure_launch().
+        let kimi = get_harness(HarnessId::Kimi);
+        let kimi_prov = sample_provider(ProviderApi::OpenAiCompletions, Some("kimi-k3"));
+        let mut ctx = make_ctx(tmp.path(), HarnessId::Kimi, None, Some(500_000), Some(kimi_prov.clone()));
+        let prov_launch = kimi.provider(&ctx, &kimi_prov).await.unwrap();
+        assert_eq!(prov_launch.env.get("KIMI_MODEL_MAX_CONTEXT_SIZE").map(String::as_str), Some("500000"));
+        kimi.configure_launch(&mut ctx, DriverKind::Terminal).unwrap();
+        assert_eq!(ctx.environment.get("KIMI_MODEL_MAX_CONTEXT_SIZE").map(String::as_str), Some("500000"));
+
+        // 4. DeepSeek: embeds contextWindow in provider patch AND generates default-provider patch when provider is None.
+        let dsh = get_harness(HarnessId::Deepseek);
+        let mut ctx_default = make_ctx(tmp.path(), HarnessId::Deepseek, Some("deepseek-chat"), Some(500_000), None);
+        dsh.configure_launch(&mut ctx_default, DriverKind::Chat).unwrap();
+        let default_patch = std::fs::read_to_string(&ctx_default.environment["OUTPOST_DSH_PATCH"]).unwrap();
+        assert!(default_patch.contains("defaultContextWindow: 500000"), "{default_patch}");
+        assert!(default_patch.contains("deepseek-flash") && default_patch.contains("deepseek-v4-pro"), "{default_patch}");
+        assert!(default_patch.contains("deepseek-chat"), "{default_patch}");
+
+        let dsh_prov = sample_provider(ProviderApi::OpenAiCompletions, Some("my-model"));
+        let ctx_prov = make_ctx(tmp.path(), HarnessId::Deepseek, None, Some(1_000_000), Some(dsh_prov.clone()));
+        let prov_launch = dsh.provider(&ctx_prov, &dsh_prov).await.unwrap();
+        let prov_patch = std::fs::read_to_string(&prov_launch.chat_env["OUTPOST_DSH_PATCH"]).unwrap();
+        assert!(prov_patch.contains("contextWindow: 1000000"), "{prov_patch}");
+
+        let gem_prov = sample_provider(ProviderApi::Gemini, Some("gemini-2.5-pro"));
+        let gem_patch = deepseek::deepseek_provider_patch(&gem_prov, Some("gemini-2.5-pro"), Some(200_000));
+        assert!(gem_patch.contains("contextWindow: 200000"), "{gem_patch}");
+
+        // 5. Antigravity: sets AGY_CLI_AUTO_COMPACT_OVERRIDE.
+        let agy = get_harness(HarnessId::Antigravity);
+        let mut ctx = make_ctx(tmp.path(), HarnessId::Antigravity, None, Some(500_000), None);
+        agy.configure_launch(&mut ctx, DriverKind::Terminal).unwrap();
+        assert_eq!(ctx.environment.get("AGY_CLI_AUTO_COMPACT_OVERRIDE").map(String::as_str), Some("500000"));
+
+        // 6. Pi: sets OUTPOST_PI_CONTEXT_WINDOW and contextWindow in OUTPOST_PI_PROVIDER.
+        let pi_h = get_harness(HarnessId::Pi);
+        let pi_prov = sample_provider(ProviderApi::Anthropic, Some("my-claude"));
+        let mut ctx = make_ctx(tmp.path(), HarnessId::Pi, None, Some(500_000), Some(pi_prov.clone()));
+        let prov_launch = pi_h.provider(&ctx, &pi_prov).await.unwrap();
+        let spec: Value = serde_json::from_str(&prov_launch.env["OUTPOST_PI_PROVIDER"]).unwrap();
+        assert_eq!(spec["contextWindow"], 500_000);
+        pi_h.configure_launch(&mut ctx, DriverKind::Terminal).unwrap();
+        assert_eq!(ctx.environment.get("OUTPOST_PI_CONTEXT_WINDOW").map(String::as_str), Some("500000"));
+
+        // 7. omp: sets OUTPOST_PI_CONTEXT_WINDOW AND loads -e outpost.js in Chat even without a provider!
+        let omp = get_harness(HarnessId::Omp);
+        let mut ctx = make_ctx(tmp.path(), HarnessId::Omp, None, Some(1_000_000), None);
+        omp.configure_launch(&mut ctx, DriverKind::Chat).unwrap();
+        assert_eq!(ctx.environment.get("OUTPOST_PI_CONTEXT_WINDOW").map(String::as_str), Some("1000000"));
+        let chat = omp.chat(&ctx.state, &ctx.executable, Some(&ctx)).unwrap();
+        assert!(chat.command.contains(&"--mode".to_owned()) && chat.command.contains(&"-e".to_owned()), "{:?}", chat.command);
+
+        // 8. OpenCode: sets limit.{context,input,output} for both 3rd-party provider and built-in provider/model.
+        let oc = get_harness(HarnessId::Opencode);
+        let oc_prov = sample_provider(ProviderApi::Anthropic, Some("my-model"));
+        let ctx_prov = make_ctx(tmp.path(), HarnessId::Opencode, None, Some(500_000), Some(oc_prov.clone()));
+        let prov_launch = oc.provider(&ctx_prov, &oc_prov).await.unwrap();
+        let cfg: Value = serde_json::from_str(&prov_launch.env["OPENCODE_CONFIG_CONTENT"]).unwrap();
+        assert_eq!(cfg["provider"]["outpost"]["models"]["my-model"]["limit"]["context"], 500_000);
+        assert_eq!(cfg["provider"]["outpost"]["models"]["my-model"]["limit"]["output"], 65_536);
+
+        let mut ctx_builtin = make_ctx(
+            tmp.path(),
+            HarnessId::Opencode,
+            Some("anthropic/claude-sonnet-4-5"),
+            Some(200_000),
+            None,
+        );
+        oc.configure_launch(&mut ctx_builtin, DriverKind::Terminal).unwrap();
+        let cfg_b: Value = serde_json::from_str(&ctx_builtin.environment["OPENCODE_CONFIG_CONTENT"]).unwrap();
+        assert_eq!(cfg_b["provider"]["anthropic"]["models"]["claude-sonnet-4-5"]["limit"]["context"], 200_000);
+        assert_eq!(cfg_b["provider"]["anthropic"]["models"]["claude-sonnet-4-5"]["limit"]["output"], 50_000);
+        assert!(cfg_b["provider"]["anthropic"]["models"]["claude-sonnet-4-5"]["limit"].get("input").is_none());
+
+        // Outpost-private plumbing vars must not leak into sessions without a context window override.
+        let mut pi_clean = make_ctx(tmp.path(), HarnessId::Pi, None, None, None);
+        pi_clean.environment.insert("OUTPOST_PI_CONTEXT_WINDOW".into(), "999999".into());
+        pi_h.configure_launch(&mut pi_clean, DriverKind::Terminal).unwrap();
+        assert!(!pi_clean.environment.contains_key("OUTPOST_PI_CONTEXT_WINDOW"));
+
+        let mut dsh_clean = make_ctx(tmp.path(), HarnessId::Deepseek, None, None, None);
+        dsh_clean.environment.insert("OUTPOST_DSH_PATCH".into(), "/tmp/stale.yml".into());
+        dsh.configure_launch(&mut dsh_clean, DriverKind::Chat).unwrap();
+        assert!(!dsh_clean.environment.contains_key("OUTPOST_DSH_PATCH"));
+    }
+}

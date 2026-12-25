@@ -186,8 +186,8 @@ export default function SessionDialog({
                     ))}
                   </select>
                   <small>
-                    Its instructions, model, mode, MCP servers, arguments and environment, and its coding tool if this
-                    machine has it.
+                    Its instructions, model, max context window, mode, MCP servers, arguments and environment, and its
+                    coding tool if this machine has it.
                   </small>
                 </div>
               )}

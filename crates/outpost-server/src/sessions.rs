@@ -705,6 +705,7 @@ pub fn describe_session_changes(u: &SessionUpdate) -> Vec<&'static str> {
     if u.conversation.is_set() { out.push("conversation"); }
     if u.instructions.is_set() { out.push("instructions"); }
     if u.model.is_set() { out.push("model"); }
+    if u.context_window.is_set() { out.push("max context window"); }
     if u.mode.is_set() { out.push("mode"); }
     if u.mcp_servers.is_set() { out.push("MCP servers"); }
     if u.args.is_set() { out.push("arguments"); }

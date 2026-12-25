@@ -18,7 +18,7 @@ use outpost_protocol::{
     harness::{HarnessId, StartCommandPreview, preview_start_command},
     session::{
         DeliveryMode, ForkInput, LaunchSettings, McpServer, SessionInput, SessionSettings,
-        SessionTodo, SessionTodoInput,
+        SessionTodo, SessionTodoInput, format_context_window, parse_opt_context_window,
     },
 };
 use outpost_client::creation;
@@ -35,9 +35,12 @@ use tokio_util::sync::CancellationToken;
 
 /// A form's launch settings as typed (`LaunchDraftValues`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Draft {
     instructions: String,
     model: String,
+    #[serde(default)]
+    context_window: String,
     mode: String,
     /// The mcpServers JSON object, or empty for none.
     servers: String,
@@ -66,6 +69,10 @@ impl Draft {
         Self {
             instructions: launch.instructions.clone().unwrap_or_default(),
             model: launch.model.clone().unwrap_or_default(),
+            context_window: launch
+                .context_window
+                .map(format_context_window)
+                .unwrap_or_default(),
             mode: launch.mode.clone().unwrap_or_default(),
             servers,
             args: launch.args.clone(),
@@ -106,9 +113,11 @@ impl Draft {
             let trimmed = s.trim();
             (!trimmed.is_empty()).then(|| trimmed.to_owned())
         };
+        let context_window = parse_opt_context_window(&self.context_window)?;
         Ok(LaunchSettings {
             instructions: opt(&self.instructions),
             model: opt(&self.model),
+            context_window,
             mode: opt(&self.mode),
             mcp_servers,
             args: self.args.clone(),
@@ -230,6 +239,7 @@ pub(super) fn local_start_command(
     conversation: &str,
     instructions: &str,
     model: &str,
+    context_window: Option<u64>,
     args: &str,
 ) -> StartCommandPreview {
     fn non_empty(s: &str) -> Option<&str> {
@@ -240,6 +250,7 @@ pub(super) fn local_start_command(
         tool,
         non_empty(instructions),
         non_empty(model),
+        context_window,
         args,
         non_empty(conversation),
     )
@@ -358,6 +369,7 @@ impl<'a> SessionServer<'a> {
                 next.tool,
                 next.launch.instructions.as_deref(),
                 next.launch.model.as_deref(),
+                next.launch.context_window,
                 &next.launch.args,
                 next.conversation.as_deref(),
             );
@@ -436,5 +448,35 @@ mod tests {
             form.to_input(Some((src_uuid.clone(), "b".into()))).unwrap().fork,
             Some(ForkInput { session: src_uuid, branch: Some("b".into()) })
         );
+    }
+
+    #[test]
+    fn draft_parses_formats_and_validates_context_window() {
+        let form: NewForm = serde_json::from_value(json!({
+            "name": "ctx", "tool": "codex", "rootDir": "~/a",
+            "draft": {
+                "instructions": "", "model": "o3", "contextWindow": "500K", "mode": "",
+                "servers": "", "args": "", "env": [], "proxy": "", "provider": "",
+            },
+            "fork": null,
+        }))
+        .unwrap();
+        let input = form.to_input(None).unwrap();
+        assert_eq!(input.context_window, Some(500_000));
+
+        let round_tripped = Draft::from_launch(&input.to_launch());
+        assert_eq!(round_tripped.context_window, "500k");
+
+        let invalid: NewForm = serde_json::from_value(json!({
+            "name": "ctx", "tool": "codex", "rootDir": "~/a",
+            "draft": {
+                "instructions": "", "model": "", "contextWindow": "500", "mode": "",
+                "servers": "", "args": "", "env": [], "proxy": "", "provider": "",
+            },
+            "fork": null,
+        }))
+        .unwrap();
+        let err = invalid.to_input(None).unwrap_err();
+        assert_eq!(err.field.as_deref(), Some("contextWindow"));
     }
 }

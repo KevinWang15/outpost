@@ -315,15 +315,22 @@ impl Phone {
         view = view
             .multiline("Instructions", &launch.instructions, cx)
             .input("Model", &launch.model, cx)
+            .input("Max context window", &launch.context_window, cx)
             .input("Mode", &launch.mode, cx)
             .input("Arguments", &launch.args, cx)
             .multiline("Environment variables · JSON", &launch.env, cx)
             .multiline("MCP servers · JSON", &launch.servers, cx);
         if let Some(tool) = f.selected {
+            let ctx = outpost_protocol::session::parse_opt_context_window(
+                launch.context_window.read(cx).value(),
+            )
+            .ok()
+            .flatten();
             let p = preview_start_command(
                 tool,
                 optional(launch.instructions.read(cx).value()).as_deref(),
                 optional(launch.model.read(cx).value()).as_deref(),
+                ctx,
                 launch.args.read(cx).value(),
                 optional(launch.conversation.read(cx).value()).as_deref(),
             );

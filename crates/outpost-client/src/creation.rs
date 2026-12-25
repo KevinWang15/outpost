@@ -122,6 +122,7 @@ pub fn session_input(
         create_directory: Some(create_directory),
         instructions: launch.instructions,
         model: launch.model,
+        context_window: launch.context_window,
         mode: launch.mode,
         mcp_servers: (!launch.mcp_servers.is_empty()).then_some(launch.mcp_servers),
         args: (!launch.args.is_empty()).then_some(launch.args),

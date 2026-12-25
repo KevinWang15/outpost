@@ -14,7 +14,7 @@ use crate::stores::{
     visit_lines, Scan, ScanCache,
 };
 use futures_util::future::BoxFuture;
-use outpost_protocol::harness::HarnessId;
+use outpost_protocol::harness::{DriverKind, HarnessId};
 use outpost_protocol::provider::Provider;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -372,6 +372,26 @@ impl Harness for ClaudeHarness {
             }
             Ok(out)
         })
+    }
+
+    fn configure_launch(
+        &self,
+        launch: &mut LaunchContext,
+        _driver: DriverKind,
+    ) -> MachineResult<()> {
+        if let Some(tokens) = launch.session.config.launch.context_window {
+            let value = tokens.to_string();
+            launch
+                .environment
+                .insert("CLAUDE_CODE_MAX_CONTEXT_TOKENS".into(), value.clone());
+            // Claude Code enforces 100k..=1M for CLAUDE_CODE_AUTO_COMPACT_WINDOW and warns outside it.
+            if (100_000..=1_000_000).contains(&tokens) {
+                launch
+                    .environment
+                    .insert("CLAUDE_CODE_AUTO_COMPACT_WINDOW".into(), value);
+            }
+        }
+        Ok(())
     }
 
     fn settings(&self, launch: &LaunchContext) -> Vec<String> {

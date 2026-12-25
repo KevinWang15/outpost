@@ -2141,7 +2141,7 @@ async fn load_session_info_for_open_pane() {
                             "rootDir": "/srv/billing",
                             "createdAt": "2026-12-01T10:00:00Z",
                             "lastConnectedAt": "2026-12-10T11:00:00Z",
-                            "storage": { "codexHome": "/root/.codex" },
+                            "storage": { "CODEX_HOME": "/root/.codex" },
                             "delivery": "auto",
                             "config": {
                                 "revision": 3,

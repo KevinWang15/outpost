@@ -111,27 +111,6 @@ pub(super) fn is_sensitive_env_key(key: &str) -> bool {
     .any(|needle| upper.contains(needle))
 }
 
-fn format_storage_key(key: &str) -> String {
-    let mut out = String::with_capacity(key.len() + 4);
-    for (i, ch) in key.chars().enumerate() {
-        if i == 0 {
-            for up in ch.to_uppercase() {
-                out.push(up);
-            }
-        } else if ch.is_uppercase() {
-            out.push(' ');
-            for low in ch.to_lowercase() {
-                out.push(low);
-            }
-        } else if ch == '_' || ch == '-' {
-            out.push(' ');
-        } else {
-            out.push(ch);
-        }
-    }
-    out
-}
-
 fn format_timestamp_parts<Tz: chrono::TimeZone>(
     timestamp: &str,
     now: chrono::DateTime<chrono::Utc>,
@@ -1617,13 +1596,21 @@ impl Workspace {
                                 .flex_1()
                                 .min_w_0()
                                 .gap(px(2.))
-                                .child(text(format_storage_key(k), 11.5, MUTED))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .font_family(crate::terminal::FAMILY)
+                                        .text_size(px(11.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(MUTED))
+                                        .child(k.clone()),
+                                )
                                 .child(mono_value(path.clone(), 0xd4d4d8)),
                         )
                         .child(copy_icon_button(
                             ("info-copy-storage", idx),
                             "Copy storage path",
-                            format_storage_key(k),
+                            k.clone(),
                             path.clone(),
                             cx,
                         )),
@@ -1671,7 +1658,7 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_storage_key, format_timestamp_parts, is_sensitive_env_key};
+    use super::{format_timestamp_parts, is_sensitive_env_key};
 
     #[test]
     fn sensitive_env_detection_flags_credentials_and_keeps_normal_vars() {
@@ -1683,13 +1670,6 @@ mod tests {
         assert!(!is_sensitive_env_key("RUST_LOG"));
         assert!(!is_sensitive_env_key("NODE_ENV"));
         assert!(!is_sensitive_env_key("HTTP_PROXY"));
-    }
-
-    #[test]
-    fn storage_key_formats_camel_case_cleanly() {
-        assert_eq!(format_storage_key("codexHome"), "Codex home");
-        assert_eq!(format_storage_key("antigravityHome"), "Antigravity home");
-        assert_eq!(format_storage_key("claude_home"), "Claude home");
     }
 
     #[test]
@@ -1865,7 +1845,7 @@ mod ui_test {
                     "rootDir": "/root/dev/billing-api",
                     "createdAt": "2026-12-20T08:30:00Z",
                     "lastConnectedAt": "2026-12-25T09:10:00Z",
-                    "storage": { "codexHome": "/root/.codex" },
+                    "storage": { "CODEX_HOME": "/root/.codex" },
                     "delivery": "auto",
                     "config": {
                         "revision": 4,

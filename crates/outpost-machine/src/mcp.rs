@@ -272,7 +272,7 @@ fn tool_definitions(managed: bool) -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "name": { "type": "string", "maxLength": 80, "description": "A short name the user sees, e.g. Check CI." },
-                    "message": { "type": "string", "description": "What this session should do then. Write it to make sense on its own, later." },
+                    "message": { "type": "string", "description": "What this session should do then. Write it to make sense on its own, later, and ask for a brief one-line status update even when everything is normal rather than staying silent." },
                     "delay_minutes": { "type": "integer", "minimum": 1, "description": "Run once, this many minutes from now." },
                     "at": { "type": "string", "description": "Run once at this ISO 8601 date and time with its offset, e.g. 2026-12-01T09:00:00+01:00." },
                     "cron": { "type": "string", "description": "Repeat at the minutes this five-field cron matches (minute hour day month weekday), e.g. 0 9 * * 1-5." },

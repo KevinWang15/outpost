@@ -139,7 +139,7 @@ pub fn schedule_prompt(schedule: &Schedule) -> String {
         format!("This is the scheduled task \"{}\".", schedule.name)
     };
     format!(
-        "{}{}\n\n{note}",
+        "{}{}\n\n{note} Always end with a brief one-line status update, even when everything is normal or nothing needs attention.",
         prompt_header(&format!("Scheduled · {}", schedule.name)),
         schedule.prompt
     )
@@ -666,5 +666,34 @@ mod tests {
             ),
         ];
         assert_eq!(reply_text(&keyed, "t2", 1000), "Second bubble");
+    }
+
+    #[test]
+    fn schedule_prompt_requests_one_line_status_update() {
+        use outpost_protocol::chat::ScheduleWhen;
+        let base = |created_by| Schedule {
+            id: "sched-1".into(),
+            name: "Check CI".into(),
+            target_id: "t1".into(),
+            session_id: "s1".into(),
+            prompt: "Inspect build status.".into(),
+            when: ScheduleWhen::Once { at: "2026-12-25T12:00:00Z".into() },
+            enabled: true,
+            created_at: "2026-12-25T10:00:00Z".into(),
+            created_by,
+            last_run: None,
+        };
+
+        let session_msg = schedule_prompt(&base(ScheduleCreator::Session));
+        assert_eq!(
+            session_msg,
+            "[Outpost: Scheduled · Check CI]\nInspect build status.\n\nThis is the scheduled task \"Check CI\", which you set up with schedule_task. Always end with a brief one-line status update, even when everything is normal or nothing needs attention."
+        );
+
+        let user_msg = schedule_prompt(&base(ScheduleCreator::User));
+        assert_eq!(
+            user_msg,
+            "[Outpost: Scheduled · Check CI]\nInspect build status.\n\nThis is the scheduled task \"Check CI\". Always end with a brief one-line status update, even when everything is normal or nothing needs attention."
+        );
     }
 }

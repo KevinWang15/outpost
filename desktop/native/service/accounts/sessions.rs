@@ -274,6 +274,15 @@ impl<'a> SessionServer<'a> {
         Self { accounts, login }
     }
 
+    pub(super) fn login(&self) -> &Workspace {
+        &self.login
+    }
+
+    pub(super) async fn details(&self, target_id: &str, session_id: &str) -> Result<session::Details> {
+        let remote = RemoteSession::new(target_id, session_id)?;
+        session::details(self.call(remote.get(), None).await?)
+    }
+
     async fn call(&self, call: Call, signal: Option<&CancellationToken>) -> Result<Option<Value>> {
         self.accounts.request(&self.login, call, signal).await
     }

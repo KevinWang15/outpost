@@ -242,6 +242,11 @@ impl Workspace {
         if self.todo.open && self.todo.pane != Some(id) {
             self.flush_session_todo(cx);
         }
+        if self.info.open {
+            self.info.open = false;
+            self.info.pane = None;
+            self.info.reveal_secrets = false;
+        }
         self.select(id, w, cx);
         let Some(pane) = self.panes.get(&id).cloned() else {
             return;

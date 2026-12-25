@@ -116,6 +116,10 @@ enum Command {
         seq: u64,
         input: outpost_protocol::session::SessionTodoInput,
     },
+    SessionInfo {
+        pane: u64,
+        seq: u64,
+    },
     /// Answered as `startCommand` with the same `seq`, so a slower answer never
     /// replaces a newer one.
     #[serde(rename = "startCommand")]
@@ -387,6 +391,9 @@ impl Accounts {
                         );
                     }
                 }
+            }
+            Command::SessionInfo { pane, seq } => {
+                self.session_info(pane, seq).await;
             }
             Command::PreviewStart { pane, seq, tool, conversation, draft } => {
                 let Some(harness) = HarnessId::from_str_id(&tool) else {
@@ -732,6 +739,136 @@ impl Accounts {
         self.open(&created.session, Some(window), None).await?;
         self.state().creations.remove(&window);
         Ok(())
+    }
+
+    /// Fetch rich read-only session details for the Session Info drawer.
+    async fn session_info(&self, pane: u64, seq: u64) {
+        let result = async {
+            let session_ref = self.panes().session(pane)?;
+            let server = self.session_server(&session_ref.server, &session_ref.account_id)?;
+            let details = server
+                .details(&session_ref.target_id, &session_ref.session_id)
+                .await?;
+            let session = details.session;
+            let provider_id = session.config.launch.provider.clone();
+            let proxy_id = session.config.launch.proxy.clone();
+            let (provider, proxy) = futures_util::future::join(
+                async {
+                    let id = provider_id.as_deref()?;
+                    let listed = server.profiles().providers(&session_ref.target_id).await.ok()?;
+                    listed.into_iter().find(|p| p.view.id == id)
+                },
+                async {
+                    let id = proxy_id.as_deref()?;
+                    let (listed, _) = server.profiles().proxies(&session_ref.target_id).await.ok()?;
+                    listed.into_iter().find(|p| p.view.id == id)
+                },
+            )
+            .await;
+
+            let machine = {
+                let state = self.state();
+                let here: Vec<&SessionChoice> = state
+                    .catalogue
+                    .iter()
+                    .filter(|choice| {
+                        let listed = &choice.session;
+                        listed.server == session_ref.server
+                            && listed.account_id == session_ref.account_id
+                            && listed.target_id == session_ref.target_id
+                    })
+                    .collect();
+                here.iter()
+                    .find_map(|choice| choice.machine.as_deref().filter(|m| !m.is_empty()))
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| {
+                        let prefix = format!("{} · ", session.name);
+                        here.iter()
+                            .find(|choice| choice.session.session_id == session_ref.session_id)
+                            .and_then(|choice| choice.title.strip_prefix(&prefix))
+                            .or_else(|| {
+                                here.iter().find_map(|choice| {
+                                    choice.title.split_once(" · ").map(|(_, m)| m)
+                                })
+                            })
+                            .unwrap_or("")
+                            .to_owned()
+                    })
+            };
+
+            let login = server.login();
+            let is_local = super::is_local_server_origin(&session_ref.server);
+            let server_name = login
+                .server
+                .as_ref()
+                .map(|s| s.name.trim())
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    if is_local {
+                        "Local Outpost".to_owned()
+                    } else {
+                        session_ref.server.clone()
+                    }
+                });
+            let account_name = login.credential.account.name.clone();
+            let account_email = login.credential.account.email.clone();
+            let start = local_start_command(
+                session.tool,
+                session.conversation.as_deref().unwrap_or(""),
+                session.config.launch.instructions.as_deref().unwrap_or(""),
+                session.config.launch.model.as_deref().unwrap_or(""),
+                &session.config.launch.args,
+            );
+
+            self.update_session_todo_count(&session_ref.key(), session.pending_prompts);
+
+            Ok::<_, ServiceError>(json!({
+                "pane": pane,
+                "seq": seq,
+                "origin": session_ref.server,
+                "serverName": server_name,
+                "isLocalServer": is_local,
+                "accountName": account_name,
+                "accountEmail": account_email,
+                "targetId": session_ref.target_id,
+                "machine": machine,
+                "session": session,
+                "startCommand": start.command,
+                "startCommandNote": start.note,
+                "provider": provider.map(|p| json!({
+                    "id": p.view.id,
+                    "name": p.view.name,
+                    "api": p.view.api,
+                    "baseUrl": p.view.base_url,
+                    "model": p.view.model,
+                    "summary": p.summary,
+                })),
+                "proxy": proxy.map(|p| json!({
+                    "id": p.view.id,
+                    "name": p.view.name,
+                    "type": p.view.kind,
+                    "host": p.view.host,
+                    "port": p.view.port,
+                    "tls": p.view.tls,
+                    "summary": p.summary,
+                })),
+            }))
+        }
+        .await;
+        match result {
+            Ok(event) => self.outbox.emit("sessionInfo", event),
+            Err(error) => {
+                self.outbox.emit(
+                    "sessionInfoError",
+                    json!({
+                        "pane": pane,
+                        "seq": seq,
+                        "message": error.message,
+                    }),
+                );
+            }
+        }
     }
 
     /// Edit session: the pane's session settings for the form, with the names taken

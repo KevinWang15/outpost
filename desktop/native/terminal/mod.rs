@@ -1449,6 +1449,11 @@ impl Pane {
     pub(crate) fn grid_bounds(&self) -> Bounds<Pixels> {
         self.bounds
     }
+
+    /// Current terminal grid dimensions `(cols, rows)`, once measured.
+    pub(crate) fn grid_size(&self) -> Option<(u16, u16)> {
+        self.desired
+    }
 }
 
 #[cfg(feature = "ui-tests")]

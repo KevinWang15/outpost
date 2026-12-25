@@ -548,6 +548,7 @@ impl Workspace {
         ]);
         if self.is_managed(id, cx) {
             entries.push(self.session_todo_menu_entry(id, cx));
+            entries.push(self.session_info_menu_entry(id, cx));
             entries.push(item(
                 "Edit session…",
                 LucideIcon::Settings2,
@@ -794,6 +795,7 @@ impl Workspace {
                 ))
                 .when(self.is_managed(pane_id, cx), |menu| {
                     menu.entry(self.session_todo_menu_entry(pane_id, cx))
+                        .entry(self.session_info_menu_entry(pane_id, cx))
                         .entry(MenuEntry::item_with_icon(
                             "Edit session…",
                             LucideIcon::Settings2,
@@ -1019,7 +1021,9 @@ impl Workspace {
                     .with_shortcut(if mac { "⌘↵" } else { "Ctrl+Shift+Enter" }),
                 );
             if managed {
-                menu = menu.entry(self.session_todo_menu_entry(id, cx));
+                menu = menu
+                    .entry(self.session_todo_menu_entry(id, cx))
+                    .entry(self.session_info_menu_entry(id, cx));
             }
             menu = menu
                 .entry(

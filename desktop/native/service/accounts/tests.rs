@@ -2097,3 +2097,159 @@ async fn manage_session_todo_for_open_pane() {
     assert_eq!(err["seq"], 4);
     h.quit().await;
 }
+
+#[tokio::test]
+async fn load_session_info_for_open_pane() {
+    let dir = tempfile::tempdir().unwrap();
+    let credential = token('t');
+    let session_id = "22222222-2222-4222-8222-222222222222";
+    let server = Server::answering({
+        let credential = credential.clone();
+        move |origin, seen| {
+            if seen.authorization != bearer(&credential) {
+                return Reply::Empty(401);
+            }
+            let session_path = format!("/api/desktop/targets/machine-1/sessions/{session_id}");
+            let connect_path = format!("{session_path}/connect");
+            match (seen.method.as_str(), seen.path.as_str()) {
+                ("GET", "/api/desktop/account") => Reply::Json(200, login("account")),
+                ("GET", "/api/desktop/targets") => {
+                    Reply::Json(200, json!([{ "id": "machine-1", "name": "Devbox" }]))
+                }
+                ("GET", "/api/desktop/targets/machine-1/sessions") => Reply::Json(
+                    200,
+                    json!([listed("machine-1", session_id, "Billing · Devbox", "codex")]),
+                ),
+                ("POST", p) if p == connect_path => Reply::Json(
+                    200,
+                    launch(
+                        origin,
+                        "account",
+                        "machine-1",
+                        session_id,
+                        "Billing · Devbox",
+                        "fixture.grant",
+                    ),
+                ),
+                ("GET", p) if p == session_path => Reply::Json(
+                    200,
+                    json!({
+                        "session": {
+                            "id": session_id,
+                            "name": "Billing",
+                            "tool": "codex",
+                            "rootDir": "/srv/billing",
+                            "createdAt": "2026-12-01T10:00:00Z",
+                            "lastConnectedAt": "2026-12-10T11:00:00Z",
+                            "storage": { "codexHome": "/root/.codex" },
+                            "delivery": "auto",
+                            "config": {
+                                "revision": 3,
+                                "instructions": "Always run tests",
+                                "model": "gpt-5.4",
+                                "mode": "workspace-write",
+                                "mcpServers": {},
+                                "args": "--search",
+                                "env": { "RUST_LOG": "info", "API_TOKEN": "secret-123" },
+                                "proxy": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                                "provider": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                            },
+                            "conversation": "thread-abc",
+                            "conversations": [{
+                                "id": "thread-abc",
+                                "tool": "codex",
+                                "startedAt": "2026-12-01T10:05:00Z",
+                                "movedTo": null
+                            }],
+                            "status": "attached",
+                            "driver": "terminal",
+                            "runningRevision": 2,
+                            "activity": {
+                                "state": "idle",
+                                "blockedKind": null,
+                                "progress": null,
+                                "updatedAt": "2026-12-10T11:30:00Z",
+                                "completionId": null,
+                                "detail": null,
+                                "observation": "current",
+                                "observedAt": null
+                            },
+                            "pendingPrompts": 2
+                        },
+                        "conversations": { "codex": "thread-abc" },
+                        "remembered": { "codex": ["thread-abc"] }
+                    }),
+                ),
+                ("GET", "/api/desktop/targets/machine-1/providers") => Reply::Json(
+                    200,
+                    json!({
+                        "providers": [{
+                            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                            "name": "Internal Gateway",
+                            "api": "openai-responses",
+                            "baseUrl": "https://gw.example.com/v1",
+                            "model": "gpt-5.4",
+                            "skipTlsVerify": false,
+                            "hasApiKey": true,
+                            "summary": "OpenAI Responses · https://gw.example.com/v1"
+                        }]
+                    }),
+                ),
+                ("GET", "/api/desktop/targets/machine-1/proxies") => Reply::Json(
+                    200,
+                    json!({
+                        "proxies": [{
+                            "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                            "name": "Corp Proxy",
+                            "type": "http",
+                            "host": "proxy.example.com",
+                            "port": 8080,
+                            "username": null,
+                            "tls": false,
+                            "skipTlsVerify": false,
+                            "noProxy": [],
+                            "hasPassword": false,
+                            "summary": "http://proxy.example.com:8080"
+                        }],
+                        "defaults": { "noProxy": [], "ports": { "http": 8080, "socks5": 1080 } }
+                    }),
+                ),
+                _ => Reply::Empty(404),
+            }
+        }
+    })
+    .await;
+    let origin = server.origin.clone();
+    seed(dir.path(), &[(&origin, &credential, "account")]);
+    let mut h = Harness::start(dir.path()).await;
+    h.accounts.clone().begin();
+    h.wait(|e| e["event"] == "accounts" && count(&e["sessions"]) == 1).await;
+    h.send(json!({
+        "op": "openSession",
+        "window": 1,
+        "sessionId": session_id,
+        "origin": origin,
+        "targetId": "machine-1"
+    }));
+    let pane = h.wait(|e| e["event"] == "opened").await["pane"].as_u64().unwrap();
+
+    h.send(json!({ "op": "sessionInfo", "pane": pane, "seq": 1 }));
+    let info = h.wait(|e| e["event"] == "sessionInfo").await;
+    assert_eq!(info["pane"], pane);
+    assert_eq!(info["seq"], 1);
+    assert_eq!(info["machine"], "Devbox");
+    assert_eq!(info["targetId"], "machine-1");
+    assert_eq!(info["session"]["name"], "Billing");
+    assert_eq!(info["session"]["rootDir"], "/srv/billing");
+    assert_eq!(info["session"]["runningRevision"], 2);
+    assert_eq!(info["session"]["config"]["revision"], 3);
+    assert_eq!(info["provider"]["name"], "Internal Gateway");
+    assert_eq!(info["proxy"]["name"], "Corp Proxy");
+    assert!(info["startCommand"].as_str().unwrap().contains("codex"));
+
+    // Unknown pane reports sessionInfoError cleanly.
+    h.send(json!({ "op": "sessionInfo", "pane": 999, "seq": 2 }));
+    let err = h.wait(|e| e["event"] == "sessionInfoError").await;
+    assert_eq!(err["seq"], 2);
+    h.quit().await;
+}

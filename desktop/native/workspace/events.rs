@@ -346,6 +346,16 @@ impl Workspace {
                     self.handle_session_todo_error(id, &e, cx);
                 }
             }
+            "sessionInfo" => {
+                if let Some(&id) = self.remote.get(&n) {
+                    self.handle_session_info(id, &e, cx);
+                }
+            }
+            "sessionInfoError" => {
+                if let Some(&id) = self.remote.get(&n) {
+                    self.handle_session_info_error(id, &e, cx);
+                }
+            }
             "submitted" => {
                 if let Some(id) = self.remote.get(&n)
                     && let Some(p) = self.panes.get(id)

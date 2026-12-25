@@ -12,6 +12,7 @@ mod picker;
 mod proxies;
 mod providers;
 mod session_form;
+mod session_info;
 mod settings;
 mod shortcuts;
 mod todo;
@@ -236,6 +237,7 @@ pub struct Workspace {
     proxies: proxies::ProxyManager,
     providers: providers::ProviderManager,
     todo: todo::SessionTodoState,
+    info: session_info::SessionInfoState,
     picker: PickerState,
     files: FilesState,
     /// How far each pane's session files button was dragged from its corner, for
@@ -410,6 +412,7 @@ impl Workspace {
         let proxies = proxies::ProxyManager::new(cx);
         let providers = providers::ProviderManager::new(cx);
         let todo = todo::SessionTodoState::new(cx);
+        let info = session_info::SessionInfoState::new(cx);
         Self {
             watches: HashMap::new(),
             drag: DragState::default(),
@@ -465,6 +468,7 @@ impl Workspace {
             proxies,
             providers,
             todo,
+            info,
             picker: PickerState {
                 index: 0,
                 scroll: ScrollHandle::new(),
@@ -533,6 +537,11 @@ impl Workspace {
             self.flush_session_todo(cx);
             self.todo.open = false;
             self.todo.pane = None;
+        }
+        if self.page != Page::Terminal && self.info.open {
+            self.info.open = false;
+            self.info.pane = None;
+            self.info.reveal_secrets = false;
         }
         self.files.preview_id = None;
         self.set_preview(None);
@@ -1461,6 +1470,11 @@ impl Workspace {
             self.todo.pane = None;
         }
         self.todo.forget_pane(id);
+        if self.info.pane == Some(id) {
+            self.info.open = false;
+            self.info.pane = None;
+            self.info.reveal_secrets = false;
+        }
         if self.toast.as_ref().is_some_and(|t| t.pane == Some(id)) {
             self.toast = None;
         }
@@ -1666,7 +1680,7 @@ impl Workspace {
     }
 
     fn any_popup_open(&self) -> bool {
-        self.overlay.is_some() || self.files.preview_id.is_some()
+        self.overlay.is_some() || self.files.preview_id.is_some() || self.info.open
     }
 
     fn restore_focus(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -2112,7 +2126,8 @@ impl Render for Workspace {
                     .bg(rgb(BG))
                     .child(body)
                     .children(self.picker_overlay(cx))
-                    .children(self.session_todo_overlay(cx)),
+                    .children(self.session_todo_overlay(cx))
+                    .children(self.session_info_overlay(cx)),
             )
             .child(self.context_menu_overlay(cx))
             .child(self.file_context_menu_overlay(cx))
@@ -2243,6 +2258,9 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|s, _: &crate::menu::ManageSessionTodo, w, cx| {
                 s.toggle_session_todo(w, cx);
+            }))
+            .on_action(cx.listener(|s, _: &crate::menu::ViewSessionInfo, w, cx| {
+                s.toggle_session_info(w, cx);
             }))
             .on_action(cx.listener(|s, _: &crate::menu::ClearScreen, _, cx| {
                 if s.page == Page::Terminal

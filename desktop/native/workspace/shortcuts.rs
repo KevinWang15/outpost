@@ -123,10 +123,38 @@ impl Workspace {
             } else {
                 m.control && m.shift && !m.alt && !m.platform
             };
+        let is_info_shortcut = key == "i"
+            && if mac {
+                m.platform && !m.shift && !m.control && !m.alt
+            } else {
+                m.control && m.shift && !m.alt && !m.platform
+            };
         if self.todo.open {
             if is_todo_shortcut {
                 if !e.is_held {
                     self.close_session_todo(w, cx);
+                }
+                w.prevent_default();
+                cx.stop_propagation();
+            } else if is_info_shortcut {
+                if !e.is_held {
+                    self.toggle_session_info(w, cx);
+                }
+                w.prevent_default();
+                cx.stop_propagation();
+            }
+            return;
+        }
+        if self.info.open {
+            if is_info_shortcut {
+                if !e.is_held {
+                    self.close_session_info(w, cx);
+                }
+                w.prevent_default();
+                cx.stop_propagation();
+            } else if is_todo_shortcut {
+                if !e.is_held {
+                    self.toggle_session_todo(w, cx);
                 }
                 w.prevent_default();
                 cx.stop_propagation();
@@ -349,6 +377,10 @@ impl Workspace {
         } else if is_todo_shortcut && on_terminal && !self.tabs.is_empty() {
             if !e.is_held {
                 self.toggle_session_todo(w, cx);
+            }
+        } else if is_info_shortcut && on_terminal && !self.tabs.is_empty() {
+            if !e.is_held {
+                self.toggle_session_info(w, cx);
             }
         } else if primary {
             match key {

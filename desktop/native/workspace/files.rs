@@ -351,15 +351,160 @@ impl Workspace {
         }
     }
     pub(super) fn close_viewer(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let was_inline = self
+            .files
+            .preview_id
+            .as_deref()
+            .is_some_and(is_inline_image);
         self.files.preview_id = None;
         self.set_preview(None);
-        self.overlay = self
-            .tabs
-            .get(self.current)
-            .map(|tab| OverlayMenu::Files(tab.active));
-        self.focus.focus(w, cx);
+        self.overlay = if was_inline {
+            None
+        } else {
+            self.tabs
+                .get(self.current)
+                .map(|tab| OverlayMenu::Files(tab.active))
+        };
+        self.restore_focus(w, cx);
         cx.notify();
     }
+
+    fn active_viewer_file(&self, cx: &Context<Self>) -> Option<(Id, Value, usize)> {
+        let key = self.files.preview_id.as_deref()?;
+        if is_inline_image(key) {
+            return None;
+        }
+        let id = self.tabs.get(self.current)?.active;
+        let pane = self.panes.get(&id)?.read(cx);
+        let files = items(&pane.files);
+        let file = files.iter().find(|f| f["id"] == key)?.clone();
+        Some((id, file, files.len()))
+    }
+
+    pub(super) fn copy_viewer_image(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(image) = self.files.preview.clone() else {
+            return false;
+        };
+        cx.write_to_clipboard(ClipboardItem::new_image(image.as_ref()));
+        self.show_toast(None, "Copied image to clipboard".into(), false, cx);
+        true
+    }
+
+    pub(super) fn copy_viewer_text(&mut self, cx: &mut Context<Self>) -> bool {
+        let text = match &self.files.document {
+            Some(Document::Markdown(text)) => text.to_string(),
+            Some(Document::Text(state)) => state.read(cx).text().to_string(),
+            _ => return false,
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.show_toast(None, "Copied text to clipboard".into(), false, cx);
+        true
+    }
+
+    pub(super) fn copy_viewer_content(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.files.preview.is_some() {
+            return self.copy_viewer_image(cx);
+        }
+        if let Some(Document::Text(state)) = &self.files.document {
+            let state = state.clone();
+            if state.update(cx, |s, cx| s.copy_selection(cx)) {
+                self.show_toast(None, "Copied to clipboard".into(), false, cx);
+                return true;
+            }
+            return self.copy_viewer_text(cx);
+        }
+        self.copy_viewer_text(cx)
+    }
+
+    pub(super) fn select_all_viewer(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Document::Text(state)) = &self.files.document {
+            state.clone().update(cx, |s, cx| {
+                s.focus_handle(cx).focus(w, cx);
+                s.select_all(cx);
+            });
+        }
+    }
+
+    pub(super) fn save_viewer_file(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .files
+            .preview_id
+            .as_deref()
+            .is_some_and(is_inline_image)
+        {
+            let Some(image) = self.files.preview.clone() else {
+                return;
+            };
+            let name = format!("terminal-image.{}", image.format().extension());
+            let pick = cx.prompt_for_new_path(&home_dir(), Some(&name));
+            cx.spawn_in(w, async move |s, cx| {
+                if let Ok(Ok(Some(path))) = pick.await {
+                    let write_path = path.clone();
+                    let saved = cx
+                        .background_spawn(async move { std::fs::write(&write_path, image.bytes()) })
+                        .await;
+                    let _ = s.update_in(cx, |s, w, cx| match saved {
+                        Ok(()) => s.file_saved(None, &path, cx),
+                        Err(error) => s.show_error(
+                            "Could not save the image",
+                            error.to_string(),
+                            w,
+                            cx,
+                        ),
+                    });
+                }
+            })
+            .detach();
+            return;
+        }
+        let Some((pane, file, _)) = self.active_viewer_file(cx) else {
+            return;
+        };
+        let Some(p) = self.panes.get(&pane).cloned() else {
+            return;
+        };
+        let pick = cx.prompt_for_new_path(&home_dir(), file["name"].as_str());
+        cx.spawn(async move |_, cx| {
+            if let Ok(Ok(Some(path))) = pick.await {
+                p.update(cx, |p, _| {
+                    p.command("saveFile", json!({"file": file, "path": path}))
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn remove_viewer_file(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some((pane, file, _)) = self.active_viewer_file(cx) else {
+            return;
+        };
+        let Some(p) = self.panes.get(&pane).cloned() else {
+            return;
+        };
+        confirm(
+            "Remove session file?",
+            &strval(&file, "name"),
+            ["Cancel", "Remove"],
+            w,
+            cx,
+            move |_, _, cx| {
+                p.read(cx).command("deleteFile", json!({"file": file}));
+            },
+        );
+    }
+
+    pub(super) fn open_file_context_menu(
+        &mut self,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.files.preview.is_none() || self.files.view.is_none() {
+            return;
+        }
+        self.overlay = Some(OverlayMenu::FileContext(position));
+        cx.notify();
+    }
+
     fn browse_file(&mut self, delta: isize, cx: &mut Context<Self>) {
         let Some(p) = self.active() else { return };
         let files = items(&p.read(cx).files);
@@ -373,33 +518,126 @@ impl Workspace {
             self.view_file(self.tabs[self.current].active, &file, cx);
         }
     }
+
     pub(super) fn file_key(
         &mut self,
         e: &KeyDownEvent,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let mac = cfg!(target_os = "macos");
+        let m = e.keystroke.modifiers;
+        let key = e.keystroke.key.as_str();
+        let no_mod = !m.control && !m.alt && !m.platform && !m.shift;
+        let shift_only = m.shift && !m.control && !m.alt && !m.platform;
+        let accel = if mac {
+            m.platform && !m.control && !m.alt && !m.shift
+        } else {
+            m.control && !m.platform && !m.alt && !m.shift
+        };
+        let accel_any_shift = if mac {
+            m.platform && !m.control && !m.alt
+        } else {
+            m.control && !m.platform && !m.alt
+        };
+
         if self.files.preview_id.is_some() {
             let center = point(0., 0.);
-            match e.keystroke.key.as_str() {
-                "escape" => self.close_viewer(w, cx),
-                "left" => self.browse_file(-1, cx),
-                "right" => self.browse_file(1, cx),
-                "=" | "+" => self.zoom_image(|v, s| v.zoom(image_view::STEP, center, s), w, cx),
-                "-" => self.zoom_image(|v, s| v.zoom(1. / image_view::STEP, center, s), w, cx),
-                "0" => self.zoom_image(|v, s| v.zoom_to(None, center, s), w, cx),
-                "1" => self.zoom_image(|v, s| v.zoom_to(Some(1.), center, s), w, cx),
-                _ => {}
+            let has_image = self.files.preview.is_some();
+            let handled = if accel && key == "c" && has_image {
+                self.copy_viewer_image(cx)
+            } else if accel
+                && key == "a"
+                && matches!(self.files.document, Some(Document::Text(_)))
+            {
+                self.select_all_viewer(w, cx);
+                true
+            } else if accel && key == "s" {
+                self.save_viewer_file(w, cx);
+                true
+            } else if no_mod && key == "left" {
+                self.browse_file(-1, cx);
+                true
+            } else if no_mod && key == "right" {
+                self.browse_file(1, cx);
+                true
+            } else if has_image && (no_mod || shift_only || accel_any_shift) && matches!(key, "=" | "+") {
+                self.zoom_image(|v, s| v.zoom(image_view::STEP, center, s), w, cx);
+                true
+            } else if has_image && (no_mod || accel) && key == "-" {
+                self.zoom_image(|v, s| v.zoom(1. / image_view::STEP, center, s), w, cx);
+                true
+            } else if has_image && (no_mod || accel) && key == "0" {
+                self.zoom_image(|v, s| v.zoom_to(None, center, s), w, cx);
+                true
+            } else if has_image && (no_mod || accel) && key == "1" {
+                self.zoom_image(|v, s| v.zoom_to(Some(1.), center, s), w, cx);
+                true
+            } else if has_image
+                && ((shift_only && key == "f10") || (no_mod && key == "contextmenu"))
+            {
+                if let Some(bounds) = self.files.stage {
+                    self.open_file_context_menu(bounds.center(), cx);
+                }
+                true
+            } else {
+                false
+            };
+            if handled {
+                w.prevent_default();
+                cx.stop_propagation();
             }
-        } else if matches!(self.overlay, Some(OverlayMenu::Files(_))) && e.keystroke.key == "escape"
-        {
-            self.show(Page::Terminal, w, cx);
-        } else {
-            return false;
+            // Return true so hidden terminal shortcuts behind the viewer never fire,
+            // while unhandled keys (e.g. Escape, text Cmd+C/Cmd+A, Quit) still reach
+            // document widgets, popup menus, bubble handlers, and OS keybindings.
+            return true;
         }
+        if matches!(self.overlay, Some(OverlayMenu::Files(_))) && no_mod && key == "escape" {
+            self.show(Page::Terminal, w, cx);
+            w.prevent_default();
+            cx.stop_propagation();
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn file_key_bubble(
+        &mut self,
+        e: &KeyDownEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let m = e.keystroke.modifiers;
+        if self.files.preview_id.is_none()
+            || e.keystroke.key != "escape"
+            || m.control
+            || m.alt
+            || m.platform
+            || m.shift
+        {
+            return;
+        }
+        if matches!(self.overlay, Some(OverlayMenu::FileContext(..))) {
+            self.overlay = None;
+            w.prevent_default();
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        // Clear any lingering text selection on the first Escape even if the
+        // text widget did not hold focus (e.g. after Edit -> Select all).
+        if let Some(Document::Text(st)) = &self.files.document {
+            let st = st.clone();
+            if st.read(cx).has_selection() {
+                st.update(cx, |s, cx| s.clear_selection(cx));
+                w.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
+        }
+        self.close_viewer(w, cx);
         w.prevent_default();
         cx.stop_propagation();
-        true
     }
     fn file_actions(&self, pane: Id, file: &Value, cx: &Context<Self>) -> Div {
         let save = file.clone();
@@ -645,6 +883,138 @@ impl Workspace {
             p.child(text("No session files.", 13., MUTED).p(px(12.)))
         })
     }
+    pub(super) fn file_context_menu_overlay(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let position = match self.overlay {
+            Some(OverlayMenu::FileContext(pos))
+                if self.files.preview.is_some() && self.files.view.is_some() =>
+            {
+                Some(pos)
+            }
+            _ => None,
+        };
+        let mut menu = popup_menu("file-viewer-context-menu", position)
+            .min_width(px(212.))
+            .on_close(cx.listener(|s, _, _, cx| {
+                if matches!(s.overlay, Some(OverlayMenu::FileContext(..))) {
+                    s.overlay = None;
+                    cx.notify();
+                }
+            }));
+
+        if let (Some(pos), Some(view)) = (position, self.files.view) {
+            let mac = cfg!(target_os = "macos");
+            let stage = self.files.stage.map(stage_size);
+            let shown = self.files.zooming.map_or(view, |(_, _, to)| to);
+            let fitted = shown.fitted();
+            let at_actual_size = stage.is_some_and(|s| (shown.scale(s) - 1.).abs() < 1e-3);
+            let can_zoom_in = stage.is_some_and(|s| {
+                shown.scale(s) < image_view::MAX_SCALE.max(shown.fit(s)) * 0.9999
+            });
+            let can_zoom_out =
+                stage.is_some_and(|s| shown.scale(s) > shown.fit(s) * 1.0001);
+            let anchor = self.stage_point(pos).map_or(point(0., 0.), |(_, a)| a);
+            let session_file = self.active_viewer_file(cx);
+
+            menu = menu
+                .entry(
+                    MenuEntry::item_with_icon(
+                        "Copy image",
+                        LucideIcon::Copy,
+                        cx.listener(|s, _, _, cx| {
+                            s.copy_viewer_image(cx);
+                        }),
+                    )
+                    .with_shortcut(if mac { "⌘C" } else { "Ctrl+C" }),
+                )
+                .entry(
+                    MenuEntry::item_with_icon(
+                        "Save as…",
+                        LucideIcon::Download,
+                        cx.listener(|s, _, w, cx| {
+                            s.save_viewer_file(w, cx);
+                        }),
+                    )
+                    .with_shortcut(if mac { "⌘S" } else { "Ctrl+S" }),
+                )
+                .entry(MenuEntry::Separator)
+                .entry(
+                    MenuEntry::item_with_icon(
+                        "Zoom in",
+                        LucideIcon::ZoomIn,
+                        cx.listener(move |s, _, w, cx| {
+                            s.zoom_image(|v, st| v.zoom(image_view::STEP, anchor, st), w, cx);
+                        }),
+                    )
+                    .with_shortcut("+")
+                    .with_disabled(!can_zoom_in),
+                )
+                .entry(
+                    MenuEntry::item_with_icon(
+                        "Zoom out",
+                        LucideIcon::ZoomOut,
+                        cx.listener(move |s, _, w, cx| {
+                            s.zoom_image(|v, st| v.zoom(1. / image_view::STEP, anchor, st), w, cx);
+                        }),
+                    )
+                    .with_shortcut("−")
+                    .with_disabled(!can_zoom_out),
+                )
+                .entry(
+                    MenuEntry::item_with_icon(
+                        "Actual size",
+                        LucideIcon::Maximize2,
+                        cx.listener(move |s, _, w, cx| {
+                            s.zoom_image(|v, st| v.zoom_to(Some(1.), anchor, st), w, cx);
+                        }),
+                    )
+                    .with_shortcut("1")
+                    .with_disabled(at_actual_size),
+                )
+                .entry(
+                    MenuEntry::item_with_icon(
+                        "Fit to window",
+                        LucideIcon::Minimize2,
+                        cx.listener(|s, _, w, cx| {
+                            s.zoom_image(|v, st| v.zoom_to(None, point(0., 0.), st), w, cx);
+                        }),
+                    )
+                    .with_shortcut("0")
+                    .with_disabled(fitted),
+                );
+
+            if let Some((_, _, total)) = session_file {
+                menu = menu.entry(MenuEntry::Separator);
+                if total > 1 {
+                    menu = menu
+                        .entry(
+                            MenuEntry::item_with_icon(
+                                "Previous file",
+                                LucideIcon::ChevronLeft,
+                                cx.listener(|s, _, _, cx| s.browse_file(-1, cx)),
+                            )
+                            .with_shortcut("←"),
+                        )
+                        .entry(
+                            MenuEntry::item_with_icon(
+                                "Next file",
+                                LucideIcon::ChevronRight,
+                                cx.listener(|s, _, _, cx| s.browse_file(1, cx)),
+                            )
+                            .with_shortcut("→"),
+                        )
+                        .entry(MenuEntry::Separator);
+                }
+                menu = menu.entry(MenuEntry::destructive_item(
+                    "Remove from session",
+                    Some(LucideIcon::Trash),
+                    cx.listener(|s, _, w, cx| s.remove_viewer_file(w, cx)),
+                ));
+            }
+        }
+
+        menu
+    }
+
     pub(super) fn file_viewer(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let key = self.files.preview_id.as_deref()?;
         if is_inline_image(key) {
@@ -706,6 +1076,42 @@ impl Workspace {
                 ))
                 .into_any_element()
         };
+        let mac = cfg!(target_os = "macos");
+        let subtitle = if let Some(view) = self.files.view.filter(|_| self.files.preview.is_some()) {
+            let (w, h) = (view.natural.width as u32, view.natural.height as u32);
+            format!("{w} × {h}  ·  {}", details(file))
+        } else {
+            details(file)
+        };
+        let copy_btn = if self.files.preview.is_some() {
+            Some(
+                action(
+                    "copy-file-image",
+                    LucideIcon::Copy,
+                    if mac {
+                        "Copy image (⌘C)"
+                    } else {
+                        "Copy image (Ctrl+C)"
+                    },
+                )
+                .on_click(cx.listener(|s, _, _, cx| {
+                    s.copy_viewer_image(cx);
+                })),
+            )
+        } else if matches!(
+            self.files.document,
+            Some(Document::Markdown(_) | Document::Text(_))
+        ) {
+            Some(
+                action("copy-file-text", LucideIcon::Copy, "Copy all text").on_click(cx.listener(
+                    |s, _, _, cx| {
+                        s.copy_viewer_text(cx);
+                    },
+                )),
+            )
+        } else {
+            None
+        };
         Some(
             col()
                 .absolute()
@@ -727,8 +1133,9 @@ impl Workspace {
                                         .truncate()
                                         .font_weight(FontWeight::SEMIBOLD),
                                 )
-                                .child(text(details(file), 12., MUTED)),
+                                .child(text(subtitle, 12., MUTED)),
                         )
+                        .children(copy_btn)
                         .child(self.file_actions(id, file, cx))
                         .child(
                             action("close-viewer", LucideIcon::X, "Close preview (Esc)")
@@ -923,6 +1330,9 @@ impl Workspace {
                 })
             })
             .on_scroll(cx.listener(|s, e: &ScrollEvent, _, cx| {
+                if matches!(s.overlay, Some(OverlayMenu::FileContext(..))) {
+                    s.overlay = None;
+                }
                 let Some((_, anchor)) = s.stage_point(e.position) else {
                     return;
                 };
@@ -947,6 +1357,9 @@ impl Workspace {
                 cx.stop_propagation();
             }))
             .on_pinch(cx.listener(|s, e: &PinchEvent, _, cx| {
+                if matches!(s.overlay, Some(OverlayMenu::FileContext(..))) {
+                    s.overlay = None;
+                }
                 let Some((_, anchor)) = s.stage_point(e.position) else {
                     return;
                 };
@@ -956,6 +1369,14 @@ impl Workspace {
                 );
                 cx.stop_propagation();
             }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|s, e: &MouseDownEvent, _, cx| {
+                    s.files.panning = None;
+                    s.open_file_context_menu(e.position, cx);
+                    cx.stop_propagation();
+                }),
+            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|s, e: &MouseDownEvent, w, cx| {
@@ -1009,18 +1430,11 @@ impl Workspace {
     }
 
     /// The viewer for an image the terminal shows inline: the same stage and zoom
-    /// as session files, with Save as writing its bytes where the user picks.
+    /// as session files, with Copy image and Save as.
     fn inline_image_viewer(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let (image, view) = (self.files.preview.clone()?, self.files.view?);
         let (width, height) = (view.natural.width as u32, view.natural.height as u32);
-        let extension = match image.format() {
-            ImageFormat::Jpeg => "jpg",
-            ImageFormat::Gif => "gif",
-            ImageFormat::Webp => "webp",
-            _ => "png",
-        };
-        let save = image.clone();
-        let name = format!("terminal-image.{extension}");
+        let mac = cfg!(target_os = "macos");
         Some(
             col()
                 .absolute()
@@ -1052,27 +1466,28 @@ impl Workspace {
                                 )),
                         )
                         .child(
-                            action("save-inline-image", LucideIcon::Download, "Save as…").on_click(
-                                cx.listener(move |_, _, w, cx| {
-                                    let pick = cx.prompt_for_new_path(&home_dir(), Some(&name));
-                                    let image = save.clone();
-                                    cx.spawn_in(w, async move |s, cx| {
-                                        if let Ok(Ok(Some(path))) = pick.await {
-                                            let saved = std::fs::write(&path, image.bytes());
-                                            let _ = s.update_in(cx, |s, w, cx| match saved {
-                                                Ok(()) => s.file_saved(None, &path, cx),
-                                                Err(error) => s.show_error(
-                                                    "Could not save the image",
-                                                    error.to_string(),
-                                                    w,
-                                                    cx,
-                                                ),
-                                            });
-                                        }
-                                    })
-                                    .detach();
-                                }),
-                            ),
+                            action(
+                                "copy-inline-image",
+                                LucideIcon::Copy,
+                                if mac {
+                                    "Copy image (⌘C)"
+                                } else {
+                                    "Copy image (Ctrl+C)"
+                                },
+                            )
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.copy_viewer_image(cx);
+                            })),
+                        )
+                        .child(
+                            action(
+                                "save-inline-image",
+                                LucideIcon::Download,
+                                if mac { "Save as… (⌘S)" } else { "Save as… (Ctrl+S)" },
+                            )
+                            .on_click(cx.listener(|s, _, w, cx| {
+                                s.save_viewer_file(w, cx);
+                            })),
                         )
                         .child(
                             action("close-viewer", LucideIcon::X, "Close preview (Esc)")

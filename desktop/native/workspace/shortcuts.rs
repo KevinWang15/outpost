@@ -153,6 +153,7 @@ impl Workspace {
                     | OverlayMenu::BarOverflow
                     | OverlayMenu::Pane(_)
                     | OverlayMenu::Context(..)
+                    | OverlayMenu::FileContext(..)
             )
         ) || self.file_key(e, w, cx)
         {

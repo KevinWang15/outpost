@@ -82,6 +82,8 @@ enum OverlayMenu {
     Dropped(Id, Point<Pixels>),
     Pane(Id),
     Context(Id, Point<Pixels>),
+    /// Context menu for the open file / image viewer.
+    FileContext(Point<Pixels>),
     Split(Id, Axis, Point<Pixels>),
     Tab(Id, Point<Pixels>),
     TabRename(Id),
@@ -2113,6 +2115,7 @@ impl Render for Workspace {
                     .children(self.session_todo_overlay(cx)),
             )
             .child(self.context_menu_overlay(cx))
+            .child(self.file_context_menu_overlay(cx))
             .child(self.tab_context_menu_overlay(cx))
             .child(self.title_bar_menu_overlay(cx))
             .child(self.dropped_menu_overlay(cx))
@@ -2203,7 +2206,9 @@ impl Render for Workspace {
                 s.close_current_window(w, cx)
             }))
             .on_action(cx.listener(|s, _: &crate::menu::CopySelection, _, cx| {
-                if s.page == Page::Terminal
+                if s.files.preview_id.is_some() {
+                    s.copy_viewer_content(cx);
+                } else if s.page == Page::Terminal
                     && let Some(id) = s.tabs.get(s.current).map(|t| t.active)
                     && let Some(p) = s.panes.get(&id).cloned()
                     && p.update(cx, |p, cx| p.copy(cx))
@@ -2212,14 +2217,17 @@ impl Render for Workspace {
                 }
             }))
             .on_action(cx.listener(|s, _: &crate::menu::PasteClipboard, _, cx| {
-                if s.page == Page::Terminal
+                if s.files.preview_id.is_none()
+                    && s.page == Page::Terminal
                     && let Some(p) = s.active()
                 {
                     p.update(cx, |p, cx| p.paste_clipboard(cx));
                 }
             }))
-            .on_action(cx.listener(|s, _: &crate::menu::SelectAll, _, cx| {
-                if s.page == Page::Terminal {
+            .on_action(cx.listener(|s, _: &crate::menu::SelectAll, w, cx| {
+                if s.files.preview_id.is_some() {
+                    s.select_all_viewer(w, cx);
+                } else if s.page == Page::Terminal {
                     s.select_all(cx);
                 }
             }))
@@ -2326,6 +2334,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|s, _: &crate::menu::SelectTab9, w, cx| {
                 s.select_tab_index(9, w, cx);
             }))
+            .on_key_down(cx.listener(|s, e, w, cx| s.file_key_bubble(e, w, cx)))
             .capture_key_down(cx.listener(|s, e, w, cx| s.shortcuts(e, w, cx)))
     }
 }

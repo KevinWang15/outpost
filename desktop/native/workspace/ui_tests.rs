@@ -389,6 +389,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             test.run_until_parked();
             test.update_window(viewer.into(), |_, w, cx| w.draw(cx).clear(cx))
                 .unwrap();
+            test.run_until_parked();
         };
         test.update_window(viewer.into(), |root, w, cx| {
             root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
@@ -562,11 +563,91 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         settle(&mut test);
         let (_, actual, _) = state(&mut test);
         assert_eq!(actual.percent(stage), 100);
+        // Right-clicking the image opens its context menu; Escape closes only the menu,
+        // while Copy image (from the menu, Cmd/Ctrl+C, or Edit -> Copy) writes the image.
+        dispatch(
+            &mut test,
+            PlatformInput::MouseDown(MouseDownEvent {
+                position: center,
+                button: MouseButton::Right,
+                click_count: 1,
+                ..Default::default()
+            }),
+        );
+        render(&mut test);
         test.update_window(viewer.into(), |root, w, cx| {
-            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
-                s.close_viewer(w, cx);
-                assert!(s.files.view.is_none() && s.files.preview.is_none());
-            });
+            let s = root.downcast::<Workspace>().unwrap().read(cx);
+            assert_eq!(s.overlay, Some(OverlayMenu::FileContext(center)));
+            assert_eq!(s.files.preview_id.as_deref(), Some("shot"));
+            w.dispatch_keystroke(Keystroke::parse("escape").unwrap(), cx);
+        })?;
+        render(&mut test);
+        test.update_window(viewer.into(), |root, _, cx| {
+            let s = root.downcast::<Workspace>().unwrap().read(cx);
+            assert!(s.overlay.is_none(), "Escape dismisses the context menu first");
+            assert_eq!(
+                s.files.preview_id.as_deref(),
+                Some("shot"),
+                "the image viewer stays open after dismissing its context menu"
+            );
+            cx.write_to_clipboard(ClipboardItem::new_string("stale".into()));
+        })?;
+        dispatch(
+            &mut test,
+            PlatformInput::MouseDown(MouseDownEvent {
+                position: center,
+                button: MouseButton::Right,
+                click_count: 1,
+                ..Default::default()
+            }),
+        );
+        render(&mut test);
+        test.update_window(viewer.into(), |_, w, cx| {
+            w.dispatch_keystroke(Keystroke::parse("down").unwrap(), cx);
+            let enter = Keystroke::parse("enter").unwrap();
+            w.dispatch_keystroke(enter.clone(), cx);
+            w.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke: enter }), cx);
+        })?;
+        render(&mut test);
+        let assert_copied_picture = |cx: &App| {
+            let clip = cx.read_from_clipboard().expect("clipboard holds the image");
+            let copied = clip
+                .entries()
+                .iter()
+                .find_map(|entry| match entry {
+                    ClipboardEntry::Image(img) => Some(img),
+                    _ => None,
+                })
+                .expect("clipboard contains an image entry");
+            assert_eq!(copied.format(), picture.format());
+            assert_eq!(copied.bytes(), picture.bytes());
+        };
+        test.update_window(viewer.into(), |root, w, cx| {
+            let ws = root.downcast::<Workspace>().unwrap();
+            assert!(ws.read(cx).overlay.is_none());
+            assert_copied_picture(cx);
+            cx.write_to_clipboard(ClipboardItem::new_string("stale".into()));
+            let copy_key = if cfg!(target_os = "macos") {
+                "cmd-c"
+            } else {
+                "ctrl-c"
+            };
+            w.dispatch_keystroke(Keystroke::parse(copy_key).unwrap(), cx);
+            assert_copied_picture(cx);
+            cx.write_to_clipboard(ClipboardItem::new_string("stale".into()));
+            w.dispatch_action(Box::new(crate::menu::CopySelection), cx);
+        })?;
+        test.run_until_parked();
+        test.update_window(viewer.into(), |_, w, cx| {
+            assert_copied_picture(cx);
+            // Escape with no context menu closes the session file viewer back to the files list.
+            w.dispatch_keystroke(Keystroke::parse("escape").unwrap(), cx);
+        })?;
+        render(&mut test);
+        test.update_window(viewer.into(), |root, w, cx| {
+            let s = root.downcast::<Workspace>().unwrap().read(cx);
+            assert!(s.files.view.is_none() && s.files.preview.is_none());
+            assert!(matches!(s.overlay, Some(OverlayMenu::Files(_))));
             w.remove_window();
         })?;
         test.run_until_parked();
@@ -630,14 +711,44 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
                 test.capture_screenshot(viewer.into())?
                     .save(PathBuf::from(&dir).join(format!("file-viewer-{id}.png")))?;
             }
-            test.update_window(viewer.into(), |root, _, cx| {
-                let s = root.downcast::<Workspace>().unwrap().read(cx);
-                match (id, &s.files.document) {
+            test.update_window(viewer.into(), |root, w, cx| {
+                let ws = root.downcast::<Workspace>().unwrap();
+                match (id, &ws.read(cx).files.document) {
                     ("notes", Some(files::Document::Markdown(text))) => {
-                        assert!(text.starts_with("# Release notes"))
+                        assert!(text.starts_with("# Release notes"));
+                        let expected = text.to_string();
+                        ws.update(cx, |s, cx| assert!(s.copy_viewer_text(cx)));
+                        assert_eq!(
+                            cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
+                            Some(expected.as_str())
+                        );
                     }
                     ("log", Some(files::Document::Text(state))) => {
-                        assert_eq!(state.read(cx).text().as_ref(), "compiling outpost\nfinished in 3.2s\n")
+                        let state = state.clone();
+                        assert_eq!(state.read(cx).text().as_ref(), "compiling outpost\nfinished in 3.2s\n");
+                        // Selecting text lets Cmd/Ctrl+C copy the selection and first Escape clear it.
+                        state.update(cx, |t, cx| {
+                            t.set_selection(0..9, cx);
+                            t.focus_handle(cx).focus(w, cx);
+                        });
+                        cx.write_to_clipboard(ClipboardItem::new_string("stale".into()));
+                        let copy_key = if cfg!(target_os = "macos") {
+                            "cmd-c"
+                        } else {
+                            "ctrl-c"
+                        };
+                        w.dispatch_keystroke(Keystroke::parse(copy_key).unwrap(), cx);
+                        assert_eq!(
+                            cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
+                            Some("compiling")
+                        );
+                        w.dispatch_keystroke(Keystroke::parse("escape").unwrap(), cx);
+                        assert!(!state.read(cx).has_selection(), "first Escape clears selection");
+                        assert_eq!(ws.read(cx).files.preview_id.as_deref(), Some("log"));
+                        // Edit -> Select all works even when Workspace holds focus; Escape clears it first.
+                        let focus = ws.read(cx).focus.clone();
+                        focus.focus(w, cx);
+                        w.dispatch_action(Box::new(crate::menu::SelectAll), cx);
                     }
                     ("page" | "pdf", Some(files::Document::Page(page))) => {
                         assert!(page.failure().is_some(), "the test window has no web view")
@@ -645,6 +756,32 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
                     _ => panic!("{name} is not shown as a document"),
                 }
             })?;
+            if id == "log" {
+                test.run_until_parked();
+                test.update_window(viewer.into(), |root, w, cx| {
+                    let ws = root.downcast::<Workspace>().unwrap();
+                    let Some(files::Document::Text(state)) = &ws.read(cx).files.document else {
+                        panic!("expected text document");
+                    };
+                    let state = state.clone();
+                    assert!(
+                        state.read(cx).has_selection(),
+                        "SelectAll failed: preview_id={:?}, ws_focused={}, st_focused={}, has_focus={}, selected={:?}",
+                        ws.read(cx).files.preview_id,
+                        ws.read(cx).focus.is_focused(w),
+                        state.read(cx).focus_handle(cx).is_focused(w),
+                        w.focused(cx).is_some(),
+                        state.read(cx).selected_range(),
+                    );
+                    w.dispatch_keystroke(Keystroke::parse("escape").unwrap(), cx);
+                    assert!(!state.read(cx).has_selection());
+                    assert_eq!(ws.read(cx).files.preview_id.as_deref(), Some("log"));
+                    // Second Escape closes the viewer.
+                    w.dispatch_keystroke(Keystroke::parse("escape").unwrap(), cx);
+                    assert!(ws.read(cx).files.preview_id.is_none());
+                    assert!(ws.read(cx).files.document.is_none());
+                })?;
+            }
         }
         test.update_window(viewer.into(), |root, w, cx| {
             root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
@@ -1221,10 +1358,70 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
     let (image, middle) = placed(&mut test)?;
     let image = image.expect("the image is drawn");
     assert!(centered(image, middle), "image at {image:?}, stage center {middle:?}");
+    // Right-click context menu on an inline terminal image copies it, and closing returns
+    // directly to the terminal without opening the Session Files dropdown.
+    let inline_center = test.update_window(remote_window.into(), |root, _, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string("stale".into()));
+        root.downcast::<Workspace>()
+            .unwrap()
+            .read(cx)
+            .files
+            .stage
+            .expect("inline stage bounds")
+            .center()
+    })?;
+    test.update_window(remote_window.into(), |_, w, cx| {
+        w.dispatch_event(
+            PlatformInput::MouseDown(MouseDownEvent {
+                position: inline_center,
+                button: MouseButton::Right,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+    })?;
+    test.run_until_parked();
     test.update_window(remote_window.into(), |root, w, cx| {
+        w.draw(cx).clear(cx);
         let ws = root.downcast::<Workspace>().unwrap();
+        assert_eq!(
+            ws.read(cx).overlay,
+            Some(OverlayMenu::FileContext(inline_center))
+        );
+    })?;
+    test.run_until_parked();
+    test.update_window(remote_window.into(), |_, w, cx| {
+        w.dispatch_keystroke(Keystroke::parse("down").unwrap(), cx);
+        let enter = Keystroke::parse("enter").unwrap();
+        w.dispatch_keystroke(enter.clone(), cx);
+        w.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke: enter }), cx);
+    })?;
+    test.run_until_parked();
+    test.update_window(remote_window.into(), |root, w, cx| {
+        w.draw(cx).clear(cx);
+        let ws = root.downcast::<Workspace>().unwrap();
+        let expected = ws.read(cx).files.preview.clone().expect("inline image open");
+        let clip = cx.read_from_clipboard().expect("clipboard has inline image");
+        let copied = clip
+            .entries()
+            .iter()
+            .find_map(|entry| match entry {
+                ClipboardEntry::Image(img) => Some(img),
+                _ => None,
+            })
+            .expect("clipboard entry is an image");
+        assert_eq!(copied.bytes(), expected.bytes());
         ws.update(cx, |s, cx| s.close_viewer(w, cx));
         assert!(ws.read(cx).files.preview_id.is_none());
+        assert!(
+            ws.read(cx).overlay.is_none(),
+            "closing an inline image should not open the session files dropdown"
+        );
+        assert!(
+            ws.read(cx).active().unwrap().read(cx).focus.is_focused(w),
+            "closing an inline image restores terminal focus"
+        );
     })?;
     test.update_window(remote_window.into(), |root, w, cx| {
         w.draw(cx).clear(cx);

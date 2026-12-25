@@ -43,7 +43,7 @@ use outpost_protocol::cron::{
 use outpost_protocol::files::SessionFile;
 use outpost_protocol::harness::{DriverKind, HarnessId};
 use outpost_protocol::logs::{LogDetailValue, LogKind, LogLevel};
-use outpost_protocol::machine::{TerminalDelivery, TerminalDeliveryState};
+use outpost_protocol::machine::{TerminalDeliverReply, TerminalDelivery, TerminalDeliveryState};
 use outpost_protocol::mentions::{assign_handles, parse_mentions, HandleSubject};
 use outpost_protocol::session::{DeliveryMode, Session, SessionInput, SessionStatus};
 use parking_lot::Mutex;
@@ -1790,19 +1790,18 @@ impl ChatHub {
             return;
         };
         let r = delivery_ref(&delivery);
-        let cached_session = acct.find_session(&r);
+        let supports_terminal = acct
+            .find_session(&r)
+            .is_none_or(|s| s.session.tool.supports_terminal());
+        let live_chat = self.links.get(&link_key(&acct.user_id, &r)).is_some_and(|link| {
+            link.state() == LinkState::Live
+                && link.info().is_some_and(|info| info.native_terminal.is_none())
+        });
         let prefer_terminal = delivery.via == Some(DeliveryVia::Terminal)
-            || (delivery.via.is_none()
-                && cached_session.as_ref().is_none_or(|s| {
-                    s.session.driver == Some(DriverKind::Terminal)
-                        || (s.session.driver.is_none() && s.session.tool.supports_terminal())
-                }));
+            || (delivery.via.is_none() && supports_terminal && !live_chat);
         if prefer_terminal {
             let allow_chat_fallback = delivery.via.is_none();
-            let allow_start = delivery.via.is_none()
-                && cached_session
-                    .as_ref()
-                    .is_none_or(|s| s.session.tool.supports_terminal());
+            let allow_start = delivery.via.is_none() && supports_terminal;
             match self
                 .send_terminal_delivery(
                     acct,
@@ -1944,16 +1943,28 @@ impl ChatHub {
             &delivery.files,
             allow_start,
         ).await {
-            Ok(progress) => self.apply_terminal_progress(acct, delivery, progress).await,
+            Ok(TerminalDeliverReply::Accepted(progress)) => {
+                self.apply_terminal_progress(acct, delivery, progress).await
+            }
+            Ok(TerminalDeliverReply::UseChat { use_chat: true }) if allow_chat_fallback => {
+                return self
+                    .update_delivery(acct, &delivery.id, None, |d| {
+                        if d.state == DeliveryState::Sent && d.via == Some(DeliveryVia::Terminal) {
+                            d.state = DeliveryState::Pending;
+                            d.via = None;
+                        }
+                    })
+                    .await;
+            }
+            Ok(TerminalDeliverReply::UseChat { .. }) => {
+                self.fail_delivery(acct, delivery, "The session is running in chat.")
+                    .await;
+            }
+            // Compatibility with pre-1.1.7 machine daemons that ignore `start: true`.
             Err(e)
                 if allow_chat_fallback
                     && e.status == axum::http::StatusCode::CONFLICT
-                    && matches!(
-                        e.message.as_str(),
-                        "The session is running in chat."
-                            | "The session does not support a terminal."
-                            | "The session is no longer running in a terminal."
-                    ) =>
+                    && e.message == "The session is no longer running in a terminal." =>
             {
                 return self
                     .update_delivery(acct, &delivery.id, None, |d| {

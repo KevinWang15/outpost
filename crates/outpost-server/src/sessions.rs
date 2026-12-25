@@ -17,8 +17,8 @@ use outpost_protocol::files::{SessionFile, MAX_SESSION_FILES, MAX_SESSION_FILE_B
 use outpost_protocol::harness::HarnessId;
 use outpost_protocol::logs::{LogDetailValue, LogKind};
 use outpost_protocol::machine::{
-    FileRange, FileReadReply, FileReceiveArgs, RemoteError, StreamKind, TerminalDelivery,
-    TerminalStreamArgs, TerminalUpload, STREAM_CHUNK_BYTES,
+    FileRange, FileReadReply, FileReceiveArgs, RemoteError, StreamKind, TerminalDeliverReply,
+    TerminalDelivery, TerminalStreamArgs, TerminalUpload, STREAM_CHUNK_BYTES,
 };
 use outpost_protocol::provider::{ProviderChoice, ProviderInput, ProviderView};
 use outpost_protocol::proxy::{ProxyChoice, ProxyInput, ProxyTestResult, ProxyView};
@@ -240,7 +240,7 @@ impl SessionClient {
         text: &str,
         files: &[String],
         start: bool,
-    ) -> ServerResult<TerminalDelivery> {
+    ) -> ServerResult<TerminalDeliverReply> {
         ctx.machine
             .call(
                 "sessions.deliver",

@@ -779,8 +779,11 @@ async fn deliver_to_terminal(
     start: bool,
 ) -> MachineResult<Value> {
     if !start {
-        return terminal_driver_request(state, session_id, message).await;
+        let reply = terminal_driver_request(state, session_id, message).await?;
+        return Ok(reply.get("delivery").cloned().unwrap_or(Value::Null));
     }
+    // Validate the session before deriving a lock filename from `session_id`.
+    let _ = MachineDb::open(state)?.require_session(session_id)?;
     let _sess_lock = state
         .lock(&format!("session-{session_id}"), Duration::from_secs(60))
         .await?;
@@ -796,13 +799,11 @@ async fn deliver_to_terminal(
             }
         }
         (None, Some(_)) => {
-            return Err(MachineError::conflict("The session is running in chat."));
+            return Ok(json!({ "useChat": true }));
         }
         (None, None) => {
             if !record.tool.supports_terminal() {
-                return Err(MachineError::conflict(
-                    "The session does not support a terminal.",
-                ));
+                return Ok(json!({ "useChat": true }));
             }
             start_terminal(
                 state,
@@ -817,7 +818,7 @@ async fn deliver_to_terminal(
         }
     }
     let sock = StateDir::terminal_socket_rel(&record.id);
-    ipc::request(state, &sock, &message, Duration::from_secs(10))
+    let reply = ipc::request(state, &sock, &message, Duration::from_secs(10))
         .await?
         .ok_or_else(|| {
             MachineError::conflict(if started_here {
@@ -825,7 +826,8 @@ async fn deliver_to_terminal(
             } else {
                 "The session is no longer running in a terminal."
             })
-        })
+        })?;
+    Ok(reply.get("delivery").cloned().unwrap_or(Value::Null))
 }
 
 async fn execute_rpc(state: &StateDir, op: &str, args: Value) -> MachineResult<Value> {
@@ -898,7 +900,7 @@ async fn execute_rpc(state: &StateDir, op: &str, args: Value) -> MachineResult<V
         "sessions.deliver" => {
             let id = args.get("id").and_then(Value::as_str).unwrap_or("");
             let start = args.get("start").and_then(Value::as_bool).unwrap_or(false);
-            let reply = deliver_to_terminal(
+            deliver_to_terminal(
                 state,
                 id,
                 json!({
@@ -909,8 +911,7 @@ async fn execute_rpc(state: &StateDir, op: &str, args: Value) -> MachineResult<V
                 }),
                 start,
             )
-            .await?;
-            Ok(reply.get("delivery").cloned().unwrap_or(Value::Null))
+            .await
         }
         "sessions.deliveries" => {
             let id = args.get("id").and_then(Value::as_str).unwrap_or("");

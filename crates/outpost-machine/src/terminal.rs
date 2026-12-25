@@ -50,6 +50,7 @@ use uuid::Uuid;
 const OUTPUT_QUIET_MS: u64 = 50;
 const OUTPUT_DRAIN_MS: u64 = 1_000;
 const INPUT_READY_SETTLE: Duration = Duration::from_millis(300);
+const INPUT_READY_QUIET_FALLBACK: Duration = Duration::from_secs(2);
 const VIEWER_MAX_PENDING_BYTES: usize = 8 * 1024 * 1024;
 const SIGNAL_TIMEOUT_SECS: u64 = 12;
 const MAX_CONCURRENT_FILE_READS: usize = 4;
@@ -58,6 +59,7 @@ const MAX_CONCURRENT_FILE_READS: usize = 4;
 #[derive(Debug, Default)]
 struct TerminalInputReadiness {
     bracketed_since: Option<Instant>,
+    last_output_at: Option<Instant>,
     saw_osc_ready: bool,
     saw_user_input: bool,
 }
@@ -69,6 +71,11 @@ impl TerminalInputReadiness {
         } else {
             self.bracketed_since = None;
         }
+    }
+
+    fn observe_output(&mut self, bracketed_paste: bool, now: Instant) {
+        self.last_output_at = Some(now);
+        self.observe_mode(bracketed_paste, now);
     }
 
     fn observe_status(&mut self, state: outpost_vt::osc7501::ProgramStatusState) {
@@ -94,14 +101,17 @@ impl TerminalInputReadiness {
             // shows its cursor once the prompt accepts input. An earlier paste is lost.
             return mode.contains(TermMode::BRACKETED_PASTE) && mode.contains(TermMode::SHOW_CURSOR);
         }
-        if self.saw_user_input {
+        if self.saw_user_input || self.saw_osc_ready {
             return true;
         }
-        mode.contains(TermMode::BRACKETED_PASTE)
-            && (self.saw_osc_ready
-                || self
-                    .bracketed_since
-                    .is_some_and(|at| now.saturating_duration_since(at) >= INPUT_READY_SETTLE))
+        if mode.contains(TermMode::BRACKETED_PASTE) {
+            return self
+                .bracketed_since
+                .is_some_and(|at| now.saturating_duration_since(at) >= INPUT_READY_SETTLE);
+        }
+        // Fallback for non-bracketed-paste tools and Windows ConPTY (which does not forward ?2004h).
+        self.last_output_at
+            .is_some_and(|at| now.saturating_duration_since(at) >= INPUT_READY_QUIET_FALLBACK)
     }
 }
 
@@ -764,7 +774,7 @@ pub async fn serve_terminal_with_config(
                             || term.referenced_inline_image_ids(),
                         );
                         let out = term.process_framed(rewritten.as_bytes());
-                        input_readiness.observe_mode(term.bracketed_paste(), Instant::now());
+                        input_readiness.observe_output(term.bracketed_paste(), last_output_at);
                         for reply in out.pty_replies {
                             if !child_exited {
                                 let _ = pty_write_tx.try_send(reply);
@@ -2141,18 +2151,29 @@ mod tests {
         assert!(!r.is_ready(HarnessId::Codex, TermMode::BRACKETED_PASTE, t0 + Duration::from_millis(100)));
         assert!(r.is_ready(HarnessId::Codex, TermMode::BRACKETED_PASTE, t0 + INPUT_READY_SETTLE));
 
-        // An OSC 7501 idle/done report with bracketed paste unlocks immediately.
+        // An OSC 7501 idle/done report unlocks immediately, even without bracketed paste.
         let mut osc = TerminalInputReadiness::default();
-        osc.observe_mode(true, t0);
         osc.observe_status(ProgramStatusState::Idle);
-        assert!(osc.is_ready(HarnessId::Claude, TermMode::BRACKETED_PASTE, t0));
-
-        // Disabling bracketed paste clears readiness until re-enabled.
-        osc.observe_mode(false, t0);
-        assert!(!osc.is_ready(HarnessId::Claude, TermMode::NONE, t0));
-
-        // Human input or Deliver now unlocks even without bracketed paste.
-        osc.observe_user_input();
         assert!(osc.is_ready(HarnessId::Claude, TermMode::NONE, t0));
+
+        // Tools or PTYs without bracketed paste (e.g. ConPTY) unlock after output settles.
+        let mut plain = TerminalInputReadiness::default();
+        assert!(!plain.is_ready(HarnessId::Claude, TermMode::NONE, t0));
+        plain.observe_output(false, t0);
+        assert!(!plain.is_ready(
+            HarnessId::Claude,
+            TermMode::NONE,
+            t0 + Duration::from_millis(500)
+        ));
+        assert!(plain.is_ready(
+            HarnessId::Claude,
+            TermMode::NONE,
+            t0 + INPUT_READY_QUIET_FALLBACK
+        ));
+
+        // Human input or Deliver now unlocks immediately.
+        let mut manual = TerminalInputReadiness::default();
+        manual.observe_user_input();
+        assert!(manual.is_ready(HarnessId::Claude, TermMode::NONE, t0));
     }
 }

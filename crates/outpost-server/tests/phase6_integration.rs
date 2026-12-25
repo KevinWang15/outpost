@@ -892,11 +892,13 @@ async fn verify_session_messaging(
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum PeerStart {
         Stopped,
+        StoppedAfterChat,
         Terminal,
         Chat,
     }
     let cases = [
         (PeerStart::Stopped, DeliveryVia::Terminal, "ping-auto-terminal"),
+        (PeerStart::StoppedAfterChat, DeliveryVia::Terminal, "ping-stale-chat"),
         (PeerStart::Terminal, DeliveryVia::Terminal, "ping-terminal"),
         (PeerStart::Chat, DeliveryVia::Chat, "ping-chat"),
         (PeerStart::Chat, DeliveryVia::Chat, "crash"),
@@ -908,11 +910,19 @@ async fn verify_session_messaging(
             "env": { "PATH": test_path }
         })).unwrap();
         let peer = sessions.create(&ctx, &input, None).await.unwrap();
-        state.chat.refresh_for(&owner).await.unwrap();
+        if start_mode == PeerStart::StoppedAfterChat {
+            // Cache `driver = Some(Chat)`, then stop the peer without refreshing inventory.
+            let chat = sessions.chat_attach(&ctx, &peer.id, true).await.unwrap();
+            state.chat.refresh_for(&owner).await.unwrap();
+            chat.end(None);
+            sessions.terminate(&ctx, &peer.id).await.unwrap();
+        } else {
+            state.chat.refresh_for(&owner).await.unwrap();
+        }
         // Deliberately start after refresh to exercise a stale driver in inventory
         // (including Terminal->Chat fallback when a peer is already running in Chat).
         let stream = match start_mode {
-            PeerStart::Stopped => None,
+            PeerStart::Stopped | PeerStart::StoppedAfterChat => None,
             PeerStart::Terminal => {
                 let _ = std::fs::remove_file(work_dir.join("heartbeat.json"));
                 let args = outpost_protocol::machine::TerminalStreamArgs {

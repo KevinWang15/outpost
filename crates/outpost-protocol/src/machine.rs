@@ -54,6 +54,18 @@ pub struct TerminalDelivery {
     pub files: Vec<SessionFile>,
 }
 
+/// Reply to `sessions.deliver`: either an accepted terminal delivery receipt, or `UseChat`
+/// when `start: true` finds the session already running in Chat or using a chat-only tool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum TerminalDeliverReply {
+    Accepted(TerminalDelivery),
+    UseChat {
+        #[serde(rename = "useChat")]
+        use_chat: bool,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteError {

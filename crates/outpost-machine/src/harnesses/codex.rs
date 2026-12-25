@@ -189,9 +189,58 @@ async fn probe_codex_hooks(
     Ok(out)
 }
 
+fn open_codex_state_db(home: &Path) -> Option<Connection> {
+    let db_path = home.join("state_5.sqlite");
+    let meta = std::fs::symlink_metadata(&db_path).ok()?;
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return None;
+    }
+    let conn = Connection::open_with_flags(
+        &db_path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .ok()?;
+    let _ = conn.busy_timeout(std::time::Duration::from_millis(100));
+    Some(conn)
+}
+
+fn is_subagent_source(source: &str) -> bool {
+    serde_json::from_str::<Value>(source)
+        .ok()
+        .and_then(|v| v.as_object().map(|o| o.contains_key("subagent")))
+        .unwrap_or(false)
+}
+
+fn is_subagent_thread(session: &StoredSession, conversation: &str) -> bool {
+    let home = PathBuf::from(session.primary_storage_home());
+    let Some(conn) = open_codex_state_db(&home) else {
+        return false;
+    };
+    let source: Option<String> = conn
+        .query_row(
+            "SELECT source FROM threads WHERE id = ?1",
+            [conversation],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    source.as_deref().is_some_and(is_subagent_source)
+}
+
 impl Harness for CodexHarness {
     fn id(&self) -> HarnessId {
         HarnessId::Codex
+    }
+
+    fn hook_payload(&self, session: &StoredSession, payload: Value) -> Option<Value> {
+        if let Some(conv_id) = payload.get("session_id").and_then(Value::as_str)
+            && self.valid_id(conv_id)
+            && is_subagent_thread(session, conv_id)
+        {
+            return None;
+        }
+        Some(payload)
     }
 
     fn terminal_environment(&self, _launch: &LaunchContext) -> BTreeMap<String, String> {
@@ -203,17 +252,7 @@ impl Harness for CodexHarness {
 
     fn transcript(&self, session: &StoredSession, conversation: &str) -> Option<PathBuf> {
         let home = PathBuf::from(session.primary_storage_home());
-        let db_path = home.join("state_5.sqlite");
-        let meta = std::fs::symlink_metadata(&db_path).ok()?;
-        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
-            return None;
-        }
-        let conn = Connection::open_with_flags(
-            &db_path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )
-        .ok()?;
-        let _ = conn.busy_timeout(std::time::Duration::from_millis(100));
+        let conn = open_codex_state_db(&home)?;
         let rollout: Option<String> = conn
             .query_row(
                 "SELECT rollout_path FROM threads WHERE id = ?1",
@@ -534,8 +573,13 @@ impl Harness for CodexHarness {
             .await
             {
                 Ok(out) => Ok(out),
-                // Older Codex versions reject unknown `hooks.UserPromptSubmit` flags.
-                Err(_) => {
+                // Older Codex versions reject unknown `hooks.UserPromptSubmit` flags by exiting
+                // immediately; avoid retrying on timeouts or spawn failures.
+                Err(err)
+                    if err.status == 409
+                        && !err.message.contains("in time")
+                        && !err.message.starts_with("Could not start") =>
+                {
                     probe_codex_hooks(
                         launch,
                         &command,
@@ -544,6 +588,7 @@ impl Harness for CodexHarness {
                     )
                     .await
                 }
+                Err(err) => Err(err),
             }
         })
     }
@@ -666,5 +711,47 @@ for line in sys.stdin:
         assert!(!joined_fb.contains("hooks.UserPromptSubmit="), "{joined_fb}");
         assert!(joined_fb.contains("hooks.Stop="), "{joined_fb}");
         assert!(joined_fb.contains("sha256:1111") && joined_fb.contains("sha256:3333"), "{joined_fb}");
+    }
+
+    #[test]
+    fn hook_payload_drops_subagent_threads_and_allows_cli_threads() {
+        let tmp = tempfile::tempdir().unwrap();
+        let codex_home = tmp.path().join(".codex");
+        std::fs::create_dir_all(&codex_home).unwrap();
+        let conn = Connection::open(codex_home.join("state_5.sqlite")).unwrap();
+        conn.execute(
+            "CREATE TABLE threads (id TEXT PRIMARY KEY, source TEXT)",
+            [],
+        )
+        .unwrap();
+        let cli_id = "01a281af-ae82-73b2-9379-3d281238333a";
+        let sub_id = "01a281af-ae82-73b2-9379-3d281238333b";
+        let fresh_id = "01a281af-ae82-73b2-9379-3d281238333c";
+        conn.execute(
+            "INSERT INTO threads (id, source) VALUES (?1, ?2), (?3, ?4)",
+            rusqlite::params![
+                cli_id,
+                "cli",
+                sub_id,
+                r#"{"subagent":{"thread_spawn":{"parent_thread_id":"01a281af-ae82-73b2-9379-3d281238333a","depth":1}}}"#,
+            ],
+        )
+        .unwrap();
+        drop(conn);
+
+        let mut launch = make_launch(tmp.path(), PathBuf::from("/usr/bin/codex"));
+        launch.session.storage.insert(
+            HarnessId::Codex.storage_key().into(),
+            codex_home.to_string_lossy().into_owned(),
+        );
+
+        let sub = json!({ "hook_event_name": "Stop", "session_id": sub_id });
+        assert!(CodexHarness.hook_payload(&launch.session, sub).is_none());
+
+        let root = json!({ "hook_event_name": "Stop", "session_id": cli_id });
+        assert!(CodexHarness.hook_payload(&launch.session, root).is_some());
+
+        let fresh = json!({ "hook_event_name": "SessionStart", "session_id": fresh_id });
+        assert!(CodexHarness.hook_payload(&launch.session, fresh).is_some());
     }
 }

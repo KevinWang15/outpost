@@ -920,8 +920,16 @@ async fn get_desktop_session(
 ) -> Response {
     let res: ServerResult<Json<Value>> = async {
         let ctx = state.resolve(&owner, &target_id).await?;
-        let session = state.sessions.get(&ctx, &session_id, None).await?;
+        let (mut session, pending_prompts) = tokio::try_join!(
+            state.sessions.get(&ctx, &session_id, None),
+            state.deployment.db.pending_prompt_count(
+                ctx.owner.user_id.clone(),
+                ctx.target.id().to_owned(),
+                session_id.clone(),
+            ),
+        )?;
         ensure_app_active(&state, &owner)?;
+        session.pending_prompts = pending_prompts;
         let mut conversations: BTreeMap<String, String> = BTreeMap::new();
         for item in &session.conversations {
             if item.moved_to.is_none() {

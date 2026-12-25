@@ -112,6 +112,16 @@ impl Workspace {
                 if let Some(b) = self.bridge.clone() {
                     self.form.busy = false;
                     let fs = self.prefs.font_size;
+                    let session_key = e["sessionKey"].as_str().map(str::to_owned);
+                    let pending_prompts = e["pendingPrompts"]
+                        .as_u64()
+                        .map(|count| count as u32)
+                        .unwrap_or_else(|| {
+                            session_key
+                                .as_deref()
+                                .map(|key| self.session_pending_prompts(key, cx))
+                                .unwrap_or(0)
+                        });
                     let p = cx.new(|cx| {
                         let mut pane = Pane::remote(
                             b,
@@ -123,8 +133,8 @@ impl Workspace {
                             cx,
                         );
                         pane.mark = AgentMark::get(e["tool"].as_str());
-                        pane.session_key = e["sessionKey"].as_str().map(str::to_owned);
-                        pane.pending_prompts = e["pendingPrompts"].as_u64().unwrap_or(0) as u32;
+                        pane.session_key = session_key;
+                        pane.pending_prompts = pending_prompts;
                         pane
                     });
                     // A reopened tab kept this session's place; otherwise it is a new tab.
@@ -329,6 +339,12 @@ impl Workspace {
             "sessionSourceRead" => {
                 if let Some(&id) = self.remote.get(&n) {
                     self.handle_session_source_read(id, &e, cx);
+                }
+            }
+            "pendingPrompts" => {
+                if let Some(&id) = self.remote.get(&n) {
+                    let count = e["pendingPrompts"].as_u64().unwrap_or(0) as u32;
+                    self.set_pane_pending_prompts(id, count, cx);
                 }
             }
             "sessionTodo" => {

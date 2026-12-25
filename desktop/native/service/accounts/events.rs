@@ -58,33 +58,44 @@ impl Accounts {
     }
 
     async fn watch_events(self: Arc<Self>, login: Workspace, cancel: CancellationToken) {
+        let mut disconnected = false;
         let feed = activity::watch(&self.client, &login, |event| {
             if self.outbox.closing() || !self.valid(&login) {
                 return std::future::ready(false);
             }
-            if let Feed::Change {
-                change,
-                timestamp_ms,
-                alert,
-            } = event
-            {
-                let key = change.session(&login.key, &login.credential.account.id).key();
-                use outpost_protocol::activity::ActivityState;
-                if change.status.needs_attention() || change.status.state == ActivityState::Working
-                {
-                    self.record_session_activity(&key, timestamp_ms as f64);
+            match event {
+                Feed::Connected => {
+                    if std::mem::take(&mut disconnected) {
+                        let accounts = self.clone();
+                        tokio::spawn(async move { accounts.refresh().await });
+                    }
                 }
-                self.outbox.emit(
-                    "sessionActivity",
-                    json!({
-                        "key": key, "server": login.key, "accountId": login.credential.account.id,
-                        "targetId": change.target_id, "targetName": change.target_name,
-                        "sessionId": change.session_id, "sessionName": change.session_name,
-                        "state": change.status.state, "previous": change.previous,
-                        "label": change.status.label(), "alert": alert,
-                        "occurrenceId": change.occurrence_id, "detail": change.detail,
-                    }),
-                );
+                Feed::Disconnected => {
+                    disconnected = true;
+                }
+                Feed::Change {
+                    change,
+                    timestamp_ms,
+                    alert,
+                } => {
+                    let key = change.session(&login.key, &login.credential.account.id).key();
+                    use outpost_protocol::activity::ActivityState;
+                    if change.status.needs_attention() || change.status.state == ActivityState::Working
+                    {
+                        self.record_session_activity(&key, timestamp_ms as f64);
+                    }
+                    self.outbox.emit(
+                        "sessionActivity",
+                        json!({
+                            "key": key, "server": login.key, "accountId": login.credential.account.id,
+                            "targetId": change.target_id, "targetName": change.target_name,
+                            "sessionId": change.session_id, "sessionName": change.session_name,
+                            "state": change.status.state, "previous": change.previous,
+                            "label": change.status.label(), "alert": alert,
+                            "occurrenceId": change.occurrence_id, "detail": change.detail,
+                        }),
+                    );
+                }
             }
             std::future::ready(true)
         });

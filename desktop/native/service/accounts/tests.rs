@@ -2111,6 +2111,7 @@ async fn load_session_info_for_open_pane() {
             }
             let session_path = format!("/api/desktop/targets/machine-1/sessions/{session_id}");
             let connect_path = format!("{session_path}/connect");
+            let todo_path = format!("{session_path}/todo");
             match (seen.method.as_str(), seen.path.as_str()) {
                 ("GET", "/api/desktop/account") => Reply::Json(200, login("account")),
                 ("GET", "/api/desktop/targets") => {
@@ -2120,16 +2121,28 @@ async fn load_session_info_for_open_pane() {
                     200,
                     json!([listed("machine-1", session_id, "Billing · Devbox", "codex")]),
                 ),
-                ("POST", p) if p == connect_path => Reply::Json(
-                    200,
-                    launch(
+                ("POST", p) if p == connect_path => {
+                    let mut granted = launch(
                         origin,
                         "account",
                         "machine-1",
                         session_id,
                         "Billing · Devbox",
                         "fixture.grant",
-                    ),
+                    );
+                    granted["pendingPrompts"] = json!(3);
+                    Reply::Json(200, granted)
+                }
+                ("GET", p) if p == todo_path => Reply::Json(
+                    200,
+                    json!({
+                        "scratchpad": "",
+                        "prompts": [
+                            { "id": "p-1", "text": "Run migrations" },
+                            { "id": "p-2", "text": "Check metrics" }
+                        ],
+                        "updatedAt": "2026-12-10T11:31:00Z"
+                    }),
                 ),
                 ("GET", p) if p == session_path => Reply::Json(
                     200,
@@ -2174,7 +2187,8 @@ async fn load_session_info_for_open_pane() {
                                 "observation": "current",
                                 "observedAt": null
                             },
-                            "pendingPrompts": 2
+                            // Simulate an older server that omits pendingPrompts on GET /sessions/{id}.
+                            "pendingPrompts": 0
                         },
                         "conversations": { "codex": "thread-abc" },
                         "remembered": { "codex": ["thread-abc"] }
@@ -2231,9 +2245,28 @@ async fn load_session_info_for_open_pane() {
         "origin": origin,
         "targetId": "machine-1"
     }));
+    // Launching a session with a newer pendingPrompts count refreshes the catalogue too.
+    let updated_on_launch = h
+        .wait(|e| {
+            e["event"] == "accounts"
+                && e["sessions"]
+                    .as_array()
+                    .is_some_and(|s| s.len() == 1 && s[0]["pendingPrompts"] == 3)
+        })
+        .await;
+    assert_eq!(updated_on_launch["sessions"][0]["pendingPrompts"], 3);
     let pane = h.wait(|e| e["event"] == "opened").await["pane"].as_u64().unwrap();
 
     h.send(json!({ "op": "sessionInfo", "pane": pane, "seq": 1 }));
+    let updated_on_info = h
+        .wait(|e| {
+            e["event"] == "accounts"
+                && e["sessions"]
+                    .as_array()
+                    .is_some_and(|s| s.len() == 1 && s[0]["pendingPrompts"] == 2)
+        })
+        .await;
+    assert_eq!(updated_on_info["sessions"][0]["pendingPrompts"], 2);
     let info = h.wait(|e| e["event"] == "sessionInfo").await;
     assert_eq!(info["pane"], pane);
     assert_eq!(info["seq"], 1);
@@ -2243,6 +2276,7 @@ async fn load_session_info_for_open_pane() {
     assert_eq!(info["session"]["rootDir"], "/srv/billing");
     assert_eq!(info["session"]["runningRevision"], 2);
     assert_eq!(info["session"]["config"]["revision"], 3);
+    assert_eq!(info["session"]["pendingPrompts"], 2);
     assert_eq!(info["provider"]["name"], "Internal Gateway");
     assert_eq!(info["proxy"]["name"], "Corp Proxy");
     assert!(info["startCommand"].as_str().unwrap().contains("codex"));

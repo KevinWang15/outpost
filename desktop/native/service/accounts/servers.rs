@@ -423,7 +423,9 @@ impl Accounts {
         let login =
             login.ok_or_else(|| ServiceError::new("Sign in to the server account that owns this session."))?;
         let answer = self.request(&login, api::launch_call(session), signal).await?;
-        login.launch(session, answer)
+        let launch = login.launch(session, answer)?;
+        self.update_session_todo_count(&launch.session.key(), launch.pending_prompts);
+        Ok(launch)
     }
 
     /// A login was saved over `previous`: a different account's login is gone.

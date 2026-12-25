@@ -339,10 +339,8 @@ impl Panes {
                         "title": launch.title,
                         "server": launch.session.server,
                         "sessionKey": key,
+                        "pendingPrompts": launch.pending_prompts,
                     });
-                    if launch.pending_prompts > 0 {
-                        opened["pendingPrompts"] = launch.pending_prompts.into();
-                    }
                     if let Some(window) = window {
                         opened["window"] = window.into();
                     }
@@ -859,7 +857,9 @@ impl Pane {
         self.rendering = Rendering::new(self.events.clone());
         self.activity = Activity::default();
         self.files = FileCache::new(self.link());
+        let pending_prompts = launch.pending_prompts;
         self.launch = launch;
+        self.emit("pendingPrompts", json!({ "pendingPrompts": pending_prompts }));
         self.set_active(self.focused);
         self.draft(self.drafting);
         self.set_scrollback(self.host.scrollback());
@@ -872,6 +872,7 @@ impl Pane {
         }
         if self.launch.login_id == launch.login_id && self.socket.connected() {
             // Keep the live connection and its draft; the fresh grant is for recovery.
+            self.emit("pendingPrompts", json!({ "pendingPrompts": launch.pending_prompts }));
             let answer = self.request(json!({ "type": "activate", "token": launch.token }), None);
             return Box::pin(async move { answer.await?.check("").map(drop) });
         }

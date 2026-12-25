@@ -746,10 +746,16 @@ impl Accounts {
         let result = async {
             let session_ref = self.panes().session(pane)?;
             let server = self.session_server(&session_ref.server, &session_ref.account_id)?;
-            let details = server
-                .details(&session_ref.target_id, &session_ref.session_id)
-                .await?;
-            let session = details.session;
+            let (details, todo) = futures_util::future::join(
+                server.details(&session_ref.target_id, &session_ref.session_id),
+                server.get_session_todo(&session_ref.target_id, &session_ref.session_id),
+            )
+            .await;
+            let mut session = details?.session;
+            let todo_count = todo.ok().map(|t| t.pending_prompt_count());
+            if let Some(count) = todo_count {
+                session.pending_prompts = count;
+            }
             let provider_id = session.config.launch.provider.clone();
             let proxy_id = session.config.launch.proxy.clone();
             let (provider, proxy) = futures_util::future::join(
@@ -821,7 +827,11 @@ impl Accounts {
                 &session.config.launch.args,
             );
 
-            self.update_session_todo_count(&session_ref.key(), session.pending_prompts);
+            if let Some(count) = todo_count {
+                self.update_session_todo_count(&session_ref.key(), count);
+            } else if session.pending_prompts > 0 {
+                self.update_session_todo_count(&session_ref.key(), session.pending_prompts);
+            }
 
             Ok::<_, ServiceError>(json!({
                 "pane": pane,

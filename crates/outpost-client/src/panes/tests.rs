@@ -810,9 +810,11 @@ async fn reconnect_mints_a_fresh_launch_after_expiry_and_a_failed_launch() {
     let expired = h.event(|e| e["event"] == "connection" && e["state"]["reason"] == "expired").await;
     assert_eq!(expired["state"]["kind"], "closed");
 
+    let mut fresh = h.launch("fresh.launch_3", "one");
+    fresh.pending_prompts = 4;
     h.host.launches.lock().unwrap().extend([
         Err(ServiceError::new("Server temporarily unavailable.")),
-        Ok(h.launch("fresh.launch_3", "one")),
+        Ok(fresh),
     ]);
     h.command(pane, "reconnect", json!({"start": StartIfStopped}));
     let failed = h
@@ -820,6 +822,10 @@ async fn reconnect_mints_a_fresh_launch_after_expiry_and_a_failed_launch() {
         .await;
     assert_eq!((failed["pane"].as_u64(), failed["state"]["kind"].as_str()), (Some(pane), Some("closed")));
     h.command(pane, "reconnect", json!({"start": StartIfStopped}));
+    let updated = h
+        .event(|e| e["event"] == "pendingPrompts" && e["pane"].as_u64() == Some(pane))
+        .await;
+    assert_eq!(updated["pendingPrompts"], 4);
     h.connected().await;
     let tokens: Vec<_> = h.server().connections.iter().map(|(query, _)| query["token"].clone()).collect();
     assert_eq!(tokens, ["fresh.launch_1", "fresh.launch_3"]);

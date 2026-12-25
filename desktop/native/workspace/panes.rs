@@ -57,6 +57,37 @@ pub(super) fn pane_activity_state(pane: &Pane) -> Option<ActivityState> {
     }
 }
 
+/// Concise connection/activity status without prose detail (suitable for badges and pills).
+pub(super) fn pane_short_status_label(pane: &Pane) -> String {
+    if pane.server.is_none() {
+        if !pane.status.is_empty() {
+            return pane.status.clone();
+        }
+        if let Some(label) = format_activity_label(pane) {
+            return label;
+        }
+        return if pane.bell {
+            "Needs attention".into()
+        } else {
+            "Local".into()
+        };
+    }
+    match pane.connection {
+        ConnectionState::Connected => {
+            if let Some(label) = format_activity_label(pane) {
+                label
+            } else if pane.bell {
+                "Needs attention".into()
+            } else {
+                "Connected".into()
+            }
+        }
+        ConnectionState::Connecting => "Connecting…".into(),
+        ConnectionState::Reconnecting => "Reconnecting…".into(),
+        ConnectionState::Closed => "Disconnected".into(),
+    }
+}
+
 pub(super) fn pane_status_label(pane: &Pane) -> String {
     if pane.server.is_none() {
         if !pane.status.is_empty() {

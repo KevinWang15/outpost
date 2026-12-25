@@ -1828,7 +1828,7 @@ mod ui_test {
         test.advance_clock(Duration::from_millis(500));
         save(&mut test, "desktop-pane-badge-tooltip.png")?;
 
-        // 3. Hover the inactive Tab 2 badge ("1") and advance virtual clock for tooltip.
+        // 3. Hover the inactive Tab 2 area (left of close button) and advance virtual clock for unified tab tooltip.
         test.update_window(window.into(), |_, w, cx| {
             w.dispatch_event(
                 PlatformInput::MouseMove(MouseMoveEvent {
@@ -1840,7 +1840,7 @@ mod ui_test {
             );
         })?;
         draw(&mut test)?;
-        test.advance_clock(Duration::from_millis(500));
+        test.advance_clock(Duration::from_millis(700));
         save(&mut test, "desktop-tab-badge-tooltip.png")?;
 
         // 4. Clicking the pane header badge directly opens Session TODO for pane 1.

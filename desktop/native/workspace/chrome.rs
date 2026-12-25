@@ -8,7 +8,120 @@ const TAB_GAP: f32 = 2.;
 const TAB_TOP_RADIUS: f32 = 7.;
 const COMPACT_BAR_WIDTH: f32 = 760.;
 const CHROME_TOOLTIP_DELAY: Duration = Duration::from_millis(800);
-const TAB_TITLE_TOOLTIP_DELAY: Duration = Duration::from_millis(850);
+const TAB_TOOLTIP_DELAY: Duration = Duration::from_millis(650);
+
+struct TabTooltip {
+    title: SharedString,
+    status: SharedString,
+    activity: Option<ActivityState>,
+    pane_count: usize,
+    todo_count: u32,
+}
+
+impl TabTooltip {
+    fn new(
+        title: impl Into<SharedString>,
+        status: impl Into<SharedString>,
+        activity: Option<ActivityState>,
+        pane_count: usize,
+        todo_count: u32,
+        _window: &mut Window,
+        cx: &mut App,
+    ) -> AnyView {
+        let title = title.into();
+        let status = status.into();
+        cx.new(|_| Self {
+            title,
+            status,
+            activity,
+            pane_count,
+            todo_count,
+        })
+        .into()
+    }
+}
+
+impl Render for TabTooltip {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let bg = theme.tooltip_bg;
+        let fg = theme.tooltip_foreground;
+        let border = theme.tooltip_border;
+        let panes_label = if self.pane_count == 1 {
+            "1 pane".to_owned()
+        } else {
+            format!("{} panes", self.pane_count)
+        };
+        let todo_label = if self.todo_count == 1 {
+            "1 TODO".to_owned()
+        } else {
+            format!("{} TODOs", self.todo_count)
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .max_w(px(340.))
+            .px(px(10.))
+            .py(px(7.))
+            .rounded(theme.radius_md)
+            .bg(bg)
+            .text_color(fg)
+            .border_1()
+            .border_color(border)
+            .when(theme.elevation_shadows, |el| el.shadow_md())
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(fg)
+                    .child(self.title.clone()),
+            )
+            .when(!self.status.is_empty(), |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_start()
+                        .gap(px(5.))
+                        .children(self.activity.map(|state| {
+                            div()
+                                .flex_none()
+                                .pt(px(2.))
+                                .child(panes::activity_state_badge(state, px(12.), true))
+                        }))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(11.5))
+                                .text_color(fg.opacity(0.8))
+                                .child(self.status.clone()),
+                        ),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(px(11.))
+                    .text_color(fg.opacity(0.62))
+                    .child(panes_label)
+                    .child("·")
+                    .child(
+                        div()
+                            .when(self.todo_count > 0, |e| {
+                                e.text_color(fg.opacity(0.9))
+                                    .font_weight(FontWeight::MEDIUM)
+                            })
+                            .child(todo_label),
+                    ),
+            )
+    }
+}
 
 /// Lay out the real tab in its drop slot, then paint it above its neighbors at the grab point.
 struct FloatingTab {
@@ -81,6 +194,7 @@ struct ChromeLayout {
     show_overflow_menu: bool,
     drag_min: f32,
     est_max_scroll_x: f32,
+    #[cfg_attr(not(test), allow(dead_code))]
     tab_w: f32,
 }
 
@@ -135,31 +249,6 @@ fn compute_chrome_layout(
         est_max_scroll_x,
         tab_w,
     }
-}
-
-/// Measure whether a tab title overflows its available width so non-truncated tabs stay quiet.
-fn tab_title_is_truncated(w: &Window, title: &str, active: bool, avail_w: f32) -> bool {
-    if title.is_empty() || avail_w <= 0. {
-        return false;
-    }
-    let style = w.text_style();
-    let mut font = style.font();
-    if active {
-        font.weight = FontWeight::MEDIUM;
-    }
-    let font_size = style.font_size.to_pixels(w.rem_size());
-    let run = TextRun {
-        len: title.len(),
-        font,
-        color: style.color,
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    let line = w
-        .text_system()
-        .shape_line(title.to_owned().into(), font_size, &[run], None);
-    f32::from(line.width) > avail_w - 1.
 }
 
 fn show_tab_divider(
@@ -692,19 +781,16 @@ impl Workspace {
             };
             let rep = panes::tab_representative(tab, &self.panes, cx);
             let status_tip = panes::pane_status_label(rep);
+            let activity = panes::pane_activity_state(rep);
             let tab_status =
-                panes::status_badge_with_emphasis(rep, px(16.), active).map(|badge| {
-                    div()
-                        .id(("tab-status", tab.id))
-                        .flex_none()
-                        .when(floating_left.is_none(), |e| {
-                            e.tooltip(move |w, cx| Tooltip::text(status_tip.clone(), w, cx))
-                                .tooltip_show_delay(CHROME_TOOLTIP_DELAY)
-                        })
-                        .child(badge)
-                });
-            let mark = self.panes[&id].read(cx).mark;
-            let has_split_count = !matches!(tab.layout, Layout::Pane(_));
+                panes::status_badge_with_emphasis(rep, px(16.), active)
+                    .map(|badge| div().flex_none().child(badge));
+            let pane_count = self
+                .panes
+                .keys()
+                .filter(|pid| tab.layout.contains(**pid))
+                .count()
+                .max(1);
             let tab_pending_prompts: u32 = self
                 .panes
                 .iter()
@@ -715,9 +801,7 @@ impl Workspace {
                 ("tab-todo", tab.id),
                 tab_pending_prompts,
                 active,
-                floating_left
-                    .is_none()
-                    .then(|| todo::pending_prompts_tooltip(tab_pending_prompts, true, false)),
+                None,
             )
             .map(|badge| {
                 #[cfg(feature = "ui-tests")]
@@ -735,41 +819,29 @@ impl Workspace {
                         .inset_0(),
                     )
                 };
-                badge.ml(px(2.)).cursor(cursor).on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |s, e: &MouseDownEvent, w, cx| {
-                        w.prevent_default();
-                        s.strip_scroll_anim = None;
-                        s.arm(id, true, e.position, w, cx);
-                    }),
-                )
+                badge.cursor(cursor)
             });
-            // Tab chrome widths: 2px borders + 5px pr + 2px gap + 22px close + 8px handle pl = 39px.
-            let mut chrome_w = 39.;
-            if tab_status.is_some() {
-                chrome_w += 16. + 5.;
-            }
-            if mark.is_some() {
-                chrome_w += 14. + 5.;
-            }
-            if has_split_count {
-                chrome_w += 14. + 5.;
-            }
-            if tab_pending_prompts > 0 {
-                chrome_w += 24. + (tab_pending_prompts.to_string().len() as f32 * 6.5) + 4.;
-            }
-            let title_truncated = floating_left.is_none()
-                && tab_title_is_truncated(w, &title, active, (layout.tab_w - chrome_w).max(0.));
-            let tab_tip = title.clone();
             let handle = row()
                 .id(("tab-handle", tab.id))
                 .role(gpui::accesskit::Role::Tab)
                 .aria_selected(active)
                 .focusable()
                 .tab_stop(i == self.current)
-                .when(title_truncated, |e| {
-                    e.tooltip(move |w, cx| Tooltip::text(tab_tip.clone(), w, cx))
-                        .tooltip_show_delay(TAB_TITLE_TOOLTIP_DELAY)
+                .when(floating_left.is_none(), |e| {
+                    let tip_title: SharedString = title.clone().into();
+                    let tip_status: SharedString = status_tip.into();
+                    e.tooltip(move |w, cx| {
+                        TabTooltip::new(
+                            tip_title.clone(),
+                            tip_status.clone(),
+                            activity,
+                            pane_count,
+                            tab_pending_prompts,
+                            w,
+                            cx,
+                        )
+                    })
+                    .tooltip_show_delay(TAB_TOOLTIP_DELAY)
                 })
                 .on_click(cx.listener(move |s, e: &ClickEvent, w, cx| {
                     if !matches!(e, ClickEvent::Mouse(_)) {
@@ -779,8 +851,9 @@ impl Workspace {
                 .flex_1()
                 .min_w_0()
                 .h_full()
-                .pl(px(8.))
-                .gap(px(5.))
+                .pl(px(7.))
+                .gap(px(4.))
+                .overflow_hidden()
                 .cursor(cursor)
                 .aria_label(format!("Select or drag tab {title}"))
                 .on_mouse_down(
@@ -799,17 +872,17 @@ impl Workspace {
                 .children(tab_status)
                 .children(self.panes[&id].read(cx).mark.map(|m| m.icon(14.)))
                 .child(div().flex_1().min_w_0().truncate().child(title.clone()))
-                .when(!matches!(tab.layout, Layout::Pane(_)), |e| {
-                    e.child(text(
-                        self.panes
-                            .keys()
-                            .filter(|id| tab.layout.contains(**id))
-                            .count()
-                            .to_string(),
-                        10.,
-                        if active { MUTED } else { 0x6a6a6a },
-                    ))
-                });
+                .when(pane_count > 1, |e| {
+                    e.child(
+                        text(
+                            pane_count.to_string(),
+                            10.,
+                            if active { MUTED } else { 0x6a6a6a },
+                        )
+                        .flex_none(),
+                    )
+                })
+                .children(tab_todo_badge);
             let tab = row()
                 .id(("tab", tab.id))
                 .relative()
@@ -871,7 +944,6 @@ impl Workspace {
                         })
                 })
                 .child(handle)
-                .children(tab_todo_badge)
                 .child(
                     panes::header_button(
                         ("tab-close", tab.id),
@@ -1301,5 +1373,167 @@ mod tests {
         assert!(narrow_four.overflowing);
         assert!(narrow_four.show_overflow_menu);
         assert!(narrow_four.est_max_scroll_x > 0.);
+    }
+
+    #[cfg(feature = "ui-tests")]
+    #[core::prelude::v1::test]
+    fn narrow_tab_no_overlap_and_unified_tooltip() -> anyhow::Result<()> {
+        use super::*;
+        use crate::prefs::ShellProfile;
+        let dir = std::env::var_os("OUTPOST_TAB_UI_SCREENSHOTS").map(std::path::PathBuf::from);
+        if let Some(ref d) = dir {
+            std::fs::create_dir_all(d)?;
+        }
+        let mut test = HeadlessAppContext::with_platform(
+            gpui_platform::current_platform(true).text_system(),
+            std::sync::Arc::new(gpui::icons::LucideAssetSource::new()),
+            gpui_platform::current_headless_renderer,
+        );
+        test.update(|cx| {
+            cx.set_reduce_motion(true);
+            crate::init(cx);
+            cx.set_global(crate::hub::Hub {
+                bridge: None,
+                prefs: Some(Preferences {
+                    sound: false,
+                    notifications: NotificationLevel::Off,
+                    profiles: vec![ShellProfile {
+                        id: "sh".into(),
+                        name: "Local shell".into(),
+                        executable: "/bin/sh".into(),
+                        args: vec![],
+                    }],
+                    ..Default::default()
+                }),
+                accounts: Value::Null,
+                error: String::new(),
+            });
+        });
+
+        let (bridge, _) = Bridge::recording();
+        let window = test.open_window(size(px(620.), px(260.)), |w, cx| {
+            cx.new(|cx| {
+                let mut ws = Workspace::new(false, w, cx);
+                ws.bridge = Some(bridge);
+                ws.traffic_lights = false;
+                ws
+            })
+        })?;
+
+        let draw = |test: &mut HeadlessAppContext| -> anyhow::Result<()> {
+            test.run_until_parked();
+            test.update_window(window.into(), |_, w, cx| {
+                w.draw(cx).clear(cx);
+            })?;
+            Ok(())
+        };
+
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.show(Page::Terminal, w, cx);
+                // Tab 1: split (2 panes), 3 TODOs, Codex mark, Idle status (clock icon), long title.
+                s.event(
+                    json!({
+                        "event": "opened",
+                        "pane": 1,
+                        "title": "Billing API refactor · Ubuntu (WSL)",
+                        "server": "http://127.0.0.1:6620",
+                        "tool": "codex",
+                        "sessionKey": "sess-1",
+                        "pendingPrompts": 3
+                    }),
+                    w,
+                    cx,
+                );
+                s.event(
+                    json!({
+                        "event": "connection",
+                        "pane": 1,
+                        "state": { "kind": "connected" }
+                    }),
+                    w,
+                    cx,
+                );
+                let p1 = *s.remote.get(&1).unwrap();
+                s.panes[&p1].update(cx, |p, _| {
+                    p.activity = "idle".into();
+                    p.activity_detail = Some("Waiting for your next prompt".into());
+                });
+                s.split_at = Some((p1, Axis::Across));
+                s.event(
+                    json!({
+                        "event": "opened",
+                        "pane": 2,
+                        "title": "Worker · Ubuntu (WSL)",
+                        "server": "http://127.0.0.1:6620",
+                        "tool": "claude",
+                        "sessionKey": "sess-2"
+                    }),
+                    w,
+                    cx,
+                );
+                s.event(
+                    json!({
+                        "event": "connection",
+                        "pane": 2,
+                        "state": { "kind": "connected" }
+                    }),
+                    w,
+                    cx,
+                );
+                // Add 3 more tabs so tabs shrink to TAB_MIN_W (108px) on a 620px window.
+                for idx in 3..=5u64 {
+                    s.event(
+                        json!({
+                            "event": "opened",
+                            "pane": idx,
+                            "title": format!("Session {idx} · Ubuntu (WSL)"),
+                            "server": "http://127.0.0.1:6620",
+                            "tool": "claude",
+                            "sessionKey": format!("sess-{idx}"),
+                            "pendingPrompts": if idx == 3 { 1 } else { 0 }
+                        }),
+                        w,
+                        cx,
+                    );
+                    s.event(
+                        json!({
+                            "event": "connection",
+                            "pane": idx,
+                            "state": { "kind": "connected" }
+                        }),
+                        w,
+                        cx,
+                    );
+                }
+                s.select(p1, w, cx);
+            });
+        })?;
+
+        draw(&mut test)?;
+        if let Some(ref d) = dir {
+            test.capture_screenshot(window.into())?
+                .save(d.join("narrow-tabs.png"))?;
+        }
+
+        // Hover Tab 1 left of close button (over the status/mark area) and wait for unified TabTooltip.
+        test.update_window(window.into(), |_, w, cx| {
+            w.dispatch_event(
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position: point(px(90.), px(20.)),
+                    pressed_button: None,
+                    modifiers: Default::default(),
+                }),
+                cx,
+            );
+        })?;
+        draw(&mut test)?;
+        test.advance_clock(Duration::from_millis(700));
+        draw(&mut test)?;
+        if let Some(ref d) = dir {
+            test.capture_screenshot(window.into())?
+                .save(d.join("narrow-tab-tooltip.png"))?;
+        }
+        Ok(())
     }
 }

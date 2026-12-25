@@ -972,13 +972,14 @@ impl DragLabel {
         row()
             .flex_1()
             .min_w_0()
+            .overflow_hidden()
             .gap(px(6.))
             .children(
                 self.status
                     .map(|state| panes::activity_state_badge(state, px(16.), true)),
             )
             .children(self.mark.map(|m| m.icon(14.)))
-            .child(div().flex_1().truncate().child(self.title.clone()))
+            .child(div().flex_1().min_w_0().truncate().child(self.title.clone()))
     }
 }
 impl Render for DragLabel {

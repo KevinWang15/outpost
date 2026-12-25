@@ -511,7 +511,12 @@ impl Workspace {
         let pending_prompts = data
             .map(|d| d.session.pending_prompts.max(pane.pending_prompts))
             .unwrap_or(pane.pending_prompts);
-        let live_status = panes::pane_status_label(pane);
+        let short_status = panes::pane_short_status_label(pane);
+        let live_detail = pane
+            .activity_detail
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         let live_badge = panes::status_badge(pane, px(12.5));
         let grid_size = pane.grid_size();
 
@@ -562,9 +567,12 @@ impl Workspace {
                 col()
                     .flex_1()
                     .min_w_0()
+                    .overflow_hidden()
                     .gap(px(2.))
                     .child(
                         row()
+                            .w_full()
+                            .min_w_0()
                             .gap(px(8.))
                             .child(
                                 div()
@@ -578,6 +586,7 @@ impl Workspace {
                             .child(
                                 row()
                                     .flex_none()
+                                    .max_w(px(160.))
                                     .gap(px(5.))
                                     .px(px(7.))
                                     .py(px(2.))
@@ -588,14 +597,18 @@ impl Workspace {
                                     .children(live_badge)
                                     .child(
                                         div()
+                                            .min_w_0()
+                                            .truncate()
                                             .text_size(px(11.))
                                             .text_color(rgb(0xd4d4d8))
-                                            .child(live_status.clone()),
+                                            .child(short_status.clone()),
                                     ),
                             ),
                     )
                     .child(
                         row()
+                            .w_full()
+                            .min_w_0()
                             .gap(px(6.))
                             .child(
                                 div()
@@ -767,7 +780,16 @@ impl Workspace {
                 .child(text("Loading session info…", 13., MUTED))
                 .into_any_element()
         } else if let Some(d) = data {
-            self.render_session_info_sections(d, &live_status, grid_size, files_count, pending_prompts, cx)
+            self.render_session_info_sections(
+                d,
+                &short_status,
+                live_detail,
+                pane.bell,
+                grid_size,
+                files_count,
+                pending_prompts,
+                cx,
+            )
         } else {
             col()
                 .flex_1()
@@ -823,7 +845,9 @@ impl Workspace {
     fn render_session_info_sections(
         &self,
         d: &SessionInfoPayload,
-        live_status: &str,
+        short_status: &str,
+        live_detail: Option<&str>,
+        bell: bool,
         grid_size: Option<(u16, u16)>,
         files_count: usize,
         pending_prompts: u32,
@@ -909,25 +933,31 @@ impl Workspace {
 
         // --- Card 1: Overview ---
         let (proc_label, proc_color) = session_status_label(session);
+        let detail_text = live_detail.or_else(|| {
+            session
+                .activity
+                .detail
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        });
         let status_cell = col()
-            .gap(px(3.))
+            .gap(px(4.))
             .child(
                 row()
                     .flex_wrap()
                     .gap(px(6.))
                     .child(text(proc_label, 12.5, proc_color).font_weight(FontWeight::MEDIUM))
-                    .when(!live_status.is_empty(), |el| {
-                        el.child(text(format!("· {live_status}"), 12., MUTED))
+                    .when(!short_status.is_empty(), |el| {
+                        el.child(pill(short_status.to_owned(), 0xd4d4d8, 0x131313, 0x292929))
+                    })
+                    .when(bell && short_status != "Needs attention", |el| {
+                        el.child(pill("Bell rang", 0xfde68a, 0x28200e, 0x5c4618))
                     }),
             )
-            .when_some(
-                session
-                    .activity
-                    .detail
-                    .as_deref()
-                    .filter(|s| !s.is_empty()),
-                |el, detail| el.child(text(detail.to_owned(), 11.5, MUTED)),
-            )
+            .when_some(detail_text, |el, detail| {
+                el.child(text(detail.to_owned(), 11.5, MUTED))
+            })
             .into_any_element();
 
         let machine_label = if d.machine.is_empty() {
@@ -1777,7 +1807,10 @@ mod ui_test {
                 let id = s.tabs[0].active;
                 s.panes[&id].update(cx, |p, cx| {
                     p.connection = ConnectionState::Connected;
-                    p.activity = "idle".into();
+                    p.activity = "working".into();
+                    p.activity_detail = Some(
+                        "Feeding the real modifier state from the Windows hook and the demo into the live session".into(),
+                    );
                     p.pending_prompts = 2;
                     p.files = json!([
                         { "id": "f1", "name": "trace.log", "size": 1024, "mediaType": "text/plain" },

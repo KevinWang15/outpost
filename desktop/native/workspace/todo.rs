@@ -109,7 +109,9 @@ pub(super) struct SessionTodoState {
     #[cfg(feature = "ui-tests")]
     delete_bounds: Arc<std::sync::Mutex<HashMap<u64, Bounds<Pixels>>>>,
     #[cfg(feature = "ui-tests")]
-    empty_add_bounds: Arc<std::sync::Mutex<Option<Bounds<Pixels>>>>,
+    empty_placeholder_bounds: Arc<std::sync::Mutex<Option<Bounds<Pixels>>>>,
+    #[cfg(feature = "ui-tests")]
+    add_prompt_bounds: Arc<std::sync::Mutex<Option<Bounds<Pixels>>>>,
     #[cfg(feature = "ui-tests")]
     pub(super) badge_bounds: Arc<std::sync::Mutex<HashMap<String, Bounds<Pixels>>>>,
 }
@@ -154,7 +156,9 @@ impl SessionTodoState {
             #[cfg(feature = "ui-tests")]
             delete_bounds: Arc::new(std::sync::Mutex::new(HashMap::new())),
             #[cfg(feature = "ui-tests")]
-            empty_add_bounds: Arc::new(std::sync::Mutex::new(None)),
+            empty_placeholder_bounds: Arc::new(std::sync::Mutex::new(None)),
+            #[cfg(feature = "ui-tests")]
+            add_prompt_bounds: Arc::new(std::sync::Mutex::new(None)),
             #[cfg(feature = "ui-tests")]
             badge_bounds: Arc::new(std::sync::Mutex::new(HashMap::new())),
         }
@@ -246,6 +250,9 @@ impl Workspace {
             self.info.open = false;
             self.info.pane = None;
             self.info.reveal_secrets = false;
+        }
+        if self.deliveries.open {
+            self.deliveries.reset();
         }
         self.select(id, w, cx);
         let Some(pane) = self.panes.get(&id).cloned() else {
@@ -905,6 +912,32 @@ impl Workspace {
             })
             .collect();
 
+        let add_prompt_btn = Button::new("todo-add-prompt")
+            .secondary()
+            .size(ComponentSize::Sm)
+            .leading_icon(LucideIcon::Plus)
+            .label("Add prompt")
+            .disabled(!self.todo.loaded || at_limit)
+            .on_click(cx.listener(|s, _, w, cx| s.add_todo_prompt(w, cx)));
+        let add_prompt_wrap = {
+            let wrap = div().relative().child(add_prompt_btn);
+            #[cfg(feature = "ui-tests")]
+            let wrap = {
+                let add_prompt_bounds = self.todo.add_prompt_bounds.clone();
+                wrap.child(
+                    canvas(
+                        move |bounds, _, _| {
+                            *add_prompt_bounds.lock().unwrap() = Some(bounds);
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+            };
+            wrap
+        };
+
         let prompts_section = col()
             .gap(px(10.))
             .child(
@@ -932,23 +965,12 @@ impl Workspace {
                                 .text_color(rgb(MUTED))
                                 .child(prompt_count.to_string()),
                         )
-                    })
-                    .child(div().flex_1())
-                    .child(
-                        Button::new("todo-add-prompt")
-                            .secondary()
-                            .size(ComponentSize::Xs)
-                            .leading_icon(LucideIcon::Plus)
-                            .label("Add prompt")
-                            .disabled(!self.todo.loaded || at_limit)
-                            .on_click(cx.listener(|s, _, w, cx| s.add_todo_prompt(w, cx))),
-                    ),
+                    }),
             )
             .when(prompt_rows.is_empty(), |el| {
-                let can_add = self.todo.loaded && !at_limit;
                 #[allow(unused_mut)]
                 let mut empty_box = div()
-                    .id("todo-empty-add-prompt")
+                    .id("todo-empty-placeholder")
                     .relative()
                     .w_full()
                     .px(px(14.))
@@ -959,23 +981,14 @@ impl Workspace {
                     .bg(rgb(0x0f0f0f))
                     .text_size(px(12.5))
                     .text_color(rgb(MUTED))
-                    .when(can_add, |el| {
-                        el.cursor_pointer()
-                            .hover(|s| {
-                                s.border_color(rgb(0x3a3a3a))
-                                    .bg(rgb(0x161616))
-                                    .text_color(rgb(TEXT))
-                            })
-                            .on_click(cx.listener(|s, _, w, cx| s.add_todo_prompt(w, cx)))
-                    })
-                    .child("No pending prompts yet. Click here or “Add prompt” to queue follow-ups you can type into the terminal later.");
+                    .child("No pending prompts yet. Use “Add prompt” below to queue follow-ups you can type into the terminal later.");
                 #[cfg(feature = "ui-tests")]
                 {
-                    let empty_add_bounds = self.todo.empty_add_bounds.clone();
+                    let empty_bounds = self.todo.empty_placeholder_bounds.clone();
                     empty_box = empty_box.child(
                         canvas(
                             move |bounds, _, _| {
-                                *empty_add_bounds.lock().unwrap() = Some(bounds);
+                                *empty_bounds.lock().unwrap() = Some(bounds);
                             },
                             |_, _, _, _| {},
                         )
@@ -987,7 +1000,8 @@ impl Workspace {
             })
             .when(!prompt_rows.is_empty(), |el| {
                 el.child(col().w_full().gap(px(8.)).children(prompt_rows))
-            });
+            })
+            .child(row().w_full().child(add_prompt_wrap));
 
         let body = if self.todo.loading && !self.todo.loaded {
             col()
@@ -1513,8 +1527,8 @@ mod ui_test {
             "closing Session TODO via shortcut must flush pending unsaved edits"
         );
 
-        // 6. Clicking the empty Pending prompts placeholder acts the same as clicking "Add prompt"
-        // (adds a prompt row and focuses its input).
+        // 6. The empty Pending prompts placeholder is non-interactive, and "Add prompt" sits
+        // below it so users can click it consecutively at the bottom while adding prompts.
         let empty_open_seq = test.update_window(window.into(), |root, w, cx| {
             root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
                 s.open_session_todo(pane_id, w, cx);
@@ -1539,15 +1553,30 @@ mod ui_test {
             });
         })?;
         draw(&mut test)?;
-        let empty_center = test.update_window(window.into(), |root, _w, cx| {
+        if let Some(ref d) = dir {
+            test.capture_screenshot(window.into())?
+                .save(d.join("todo-empty-bottom-add.png"))?;
+        }
+        let (empty_bounds, add_bounds) = test.update_window(window.into(), |root, _w, cx| {
             let ws = root.downcast::<Workspace>().unwrap().read(cx);
-            ws.todo
-                .empty_add_bounds
-                .lock()
-                .unwrap()
-                .expect("empty placeholder bounds")
-                .center()
+            (
+                ws.todo
+                    .empty_placeholder_bounds
+                    .lock()
+                    .unwrap()
+                    .expect("empty placeholder bounds"),
+                ws.todo
+                    .add_prompt_bounds
+                    .lock()
+                    .unwrap()
+                    .expect("add prompt button bounds"),
+            )
         })?;
+        assert!(
+            add_bounds.origin.y >= empty_bounds.bottom(),
+            "Add prompt button must sit below the empty placeholder"
+        );
+        let empty_center = empty_bounds.center();
         test.update_window(window.into(), |_, w, cx| {
             w.dispatch_event(
                 PlatformInput::MouseDown(MouseDownEvent {
@@ -1570,12 +1599,43 @@ mod ui_test {
             );
         })?;
         draw(&mut test)?;
+        test.update_window(window.into(), |root, _w, cx| {
+            let ws = root.downcast::<Workspace>().unwrap().read(cx);
+            assert!(
+                ws.todo.prompts.is_empty(),
+                "clicking the non-interactive empty placeholder must not add a prompt"
+            );
+        })?;
+
+        let add_center = add_bounds.center();
+        test.update_window(window.into(), |_, w, cx| {
+            w.dispatch_event(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    position: add_center,
+                    button: MouseButton::Left,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                cx,
+            );
+            w.dispatch_event(
+                PlatformInput::MouseUp(MouseUpEvent {
+                    position: add_center,
+                    button: MouseButton::Left,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                }),
+                cx,
+            );
+        })?;
+        draw(&mut test)?;
         test.update_window(window.into(), |root, w, cx| {
             let ws = root.downcast::<Workspace>().unwrap().read(cx);
             assert_eq!(
                 ws.todo.prompts.len(),
                 1,
-                "clicking the empty Pending prompts area must add a prompt"
+                "clicking the bottom Add prompt button must add a prompt"
             );
             assert!(
                 ws.todo.prompts[0].input.read(cx).focus_handle(cx).is_focused(w),

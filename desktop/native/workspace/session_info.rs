@@ -298,6 +298,9 @@ impl Workspace {
             self.todo.open = false;
             self.todo.pane = None;
         }
+        if self.deliveries.open {
+            self.deliveries.reset();
+        }
         self.select(id, w, cx);
         let Some(pane) = self.panes.get(&id).cloned() else {
             return;

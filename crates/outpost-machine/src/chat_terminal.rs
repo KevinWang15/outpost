@@ -821,6 +821,21 @@ async fn run_chat_terminal(
                         send_ctrl(&json!({ "type": "geometry", "cols": cols, "rows": rows }));
                     }
                     "scrollback" | "focus" | "draft" | "deliver-now" => {}
+                    "delivery-list" => {
+                        if let Some(id) = req_id {
+                            send_ctrl(&json!({ "type": "result", "id": id, "ok": true, "deliveries": [] }));
+                        }
+                    }
+                    "delivery-delete" => {
+                        if let Some(id) = req_id {
+                            send_ctrl(&json!({
+                                "type": "result",
+                                "id": id,
+                                "ok": false,
+                                "message": "This message already started or was removed.",
+                            }));
+                        }
+                    }
                     _ => break,
                 }
             }

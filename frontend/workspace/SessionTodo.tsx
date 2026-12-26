@@ -598,26 +598,12 @@ function SessionTodoEditor({
           <ClipboardList size={15} aria-hidden="true" />
           <h3>Pending prompts</h3>
           {prompts.length > 0 && <span className="session-todo-count">{prompts.length}</span>}
-          <button
-            type="button"
-            className="button small session-todo-add-btn"
-            disabled={!loaded || prompts.length >= MAX_PROMPTS}
-            onClick={addPrompt}
-          >
-            <Plus size={14} aria-hidden="true" />
-            <span>Add prompt</span>
-          </button>
         </div>
 
         {prompts.length === 0 ? (
-          <button
-            type="button"
-            className="session-todo-empty"
-            disabled={!loaded || prompts.length >= MAX_PROMPTS}
-            onClick={addPrompt}
-          >
-            No pending prompts yet. Click here or “Add prompt” to queue follow-ups you can type into the session later.
-          </button>
+          <p className="session-todo-empty">
+            No pending prompts yet. Use “Add prompt” below to queue follow-ups you can type into the session later.
+          </p>
         ) : (
           <ul className="session-todo-list">
             {prompts.map((prompt, index) => {
@@ -659,6 +645,18 @@ function SessionTodoEditor({
             })}
           </ul>
         )}
+
+        <div className="session-todo-add-row">
+          <button
+            type="button"
+            className="button small session-todo-add-btn"
+            disabled={!loaded || prompts.length >= MAX_PROMPTS}
+            onClick={addPrompt}
+          >
+            <Plus size={14} aria-hidden="true" />
+            <span>Add prompt</span>
+          </button>
+        </div>
       </section>
     </div>
   )

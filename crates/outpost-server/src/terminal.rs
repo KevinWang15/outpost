@@ -17,12 +17,13 @@ use outpost_protocol::frame::{encode_control, encode_frame, FrameDecoder, FrameK
 use outpost_protocol::logs::{LogDetailValue, LogKind, LogLevel};
 use outpost_protocol::machine::{TerminalStreamArgs, TerminalWindow};
 use outpost_protocol::terminal::{
-    Checkpoint, ClientMessage, CloseReason, ImagePasteDelivery, Scrollback, ServerMessage,
-    SignalMessage, TerminalAttachment, TerminalSessionMeta, TerminalTargetMeta, ATTACH_TIMEOUT_MS,
-    HEARTBEAT_MS, MAX_INPUT_MESSAGE_BYTES, MAX_INPUT_QUEUE_BYTES,
-    OUTPUT_STALL_MS, OUTPUT_WINDOW_BYTES as HIGH_WATER_BYTES, PROBE_TIMEOUT_MS, TERMINAL_PROTOCOL_VERSION,
+    Checkpoint, ClientMessage, CloseReason, ImagePasteDelivery, PendingDelivery, Scrollback,
+    ServerMessage, SignalMessage, TerminalAttachment, TerminalSessionMeta, TerminalTargetMeta,
+    ATTACH_TIMEOUT_MS, HEARTBEAT_MS, MAX_INPUT_MESSAGE_BYTES, MAX_INPUT_QUEUE_BYTES,
+    MAX_PENDING_DELIVERIES, OUTPUT_STALL_MS, OUTPUT_WINDOW_BYTES as HIGH_WATER_BYTES,
+    PROBE_TIMEOUT_MS, TERMINAL_PROTOCOL_VERSION,
 };
-use outpost_protocol::validate::{is_absolute_machine_path, valid_browser_url};
+use outpost_protocol::validate::{is_absolute_machine_path, is_key_id, valid_browser_url};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -81,6 +82,8 @@ impl InputWindow {
             }
             ClientMessage::FileList { .. } => ("file-list", false),
             ClientMessage::FileRemove { .. } => ("file-remove", false),
+            ClientMessage::DeliveryList { .. } => ("delivery-list", false),
+            ClientMessage::DeliveryDelete { .. } => ("delivery-delete", false),
             ClientMessage::ImagePaste { .. } => ("image-paste", false),
             ClientMessage::FileCommit { .. } => ("file-commit", false),
             ClientMessage::FileCancel { .. } => ("file-cancel", false),
@@ -695,6 +698,20 @@ impl TerminalBroker {
                                         } else {
                                             None
                                         };
+                                        let deliveries = if transfer == Some("delivery-list") {
+                                            obj.get("deliveries")
+                                                .cloned()
+                                                .and_then(|v| serde_json::from_value::<Vec<PendingDelivery>>(v).ok())
+                                                .filter(|list| {
+                                                    list.len() <= MAX_PENDING_DELIVERIES
+                                                        && list.iter().all(|d| {
+                                                            is_key_id(&d.key)
+                                                                && d.text.len() <= MAX_INPUT_MESSAGE_BYTES
+                                                        })
+                                                })
+                                        } else {
+                                            None
+                                        };
                                         let chunk = if matches!(transfer, Some("file-read" | "image-read")) {
                                             obj.get("chunk")
                                                 .and_then(Value::as_str)
@@ -754,6 +771,7 @@ impl TerminalBroker {
                                             size,
                                             mime,
                                             files,
+                                            deliveries,
                                             delivery,
                                             file,
                                             path,
@@ -907,6 +925,7 @@ impl TerminalBroker {
                                         size: None,
                                         mime: None,
                                         files: None,
+                                        deliveries: None,
                                         delivery: None,
                                         file: None,
                                         path: None,
@@ -947,6 +966,8 @@ impl TerminalBroker {
                                 }
                                 ClientMessage::FileList { id }
                                 | ClientMessage::FileRemove { id, .. }
+                                | ClientMessage::DeliveryList { id }
+                                | ClientMessage::DeliveryDelete { id, .. }
                                 | ClientMessage::FileRead { id, .. }
                                 | ClientMessage::InlineImageRead { id, .. }
                                 | ClientMessage::ImageWrite { id, .. }
@@ -1059,6 +1080,7 @@ fn simple_error_result(id: &str, message: &str) -> ServerMessage {
         size: None,
         mime: None,
         files: None,
+        deliveries: None,
         delivery: None,
         file: None,
         path: None,

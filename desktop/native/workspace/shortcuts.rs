@@ -161,6 +161,28 @@ impl Workspace {
             }
             return;
         }
+        if self.deliveries.open {
+            if e.keystroke.key == "escape" && !e.keystroke.modifiers.modified() {
+                if !e.is_held {
+                    self.close_pending_deliveries(w, cx);
+                }
+                w.prevent_default();
+                cx.stop_propagation();
+            } else if is_todo_shortcut {
+                if !e.is_held {
+                    self.toggle_session_todo(w, cx);
+                }
+                w.prevent_default();
+                cx.stop_propagation();
+            } else if is_info_shortcut {
+                if !e.is_held {
+                    self.toggle_session_info(w, cx);
+                }
+                w.prevent_default();
+                cx.stop_propagation();
+            }
+            return;
+        }
         if matches!(
             self.overlay,
             Some(OverlayMenu::Tab(..) | OverlayMenu::Split(..))

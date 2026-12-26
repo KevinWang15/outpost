@@ -50,6 +50,7 @@ pub const MAX_TERMINAL_COLS: u16 = 400;
 pub const MAX_TERMINAL_ROWS: u16 = 200;
 pub const MAX_INPUT_MESSAGE_BYTES: usize = 64 * 1024;
 pub const MAX_INPUT_QUEUE_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_PENDING_DELIVERIES: usize = 100;
 /// Outstanding output at which the broker pauses and the machine requests a drain.
 pub const OUTPUT_WINDOW_BYTES: usize = 256 * 1024;
 
@@ -284,6 +285,10 @@ pub enum ClientMessage {
     Draft { active: bool },
     #[serde(rename = "deliver-now")]
     DeliverNow,
+    #[serde(rename = "delivery-list")]
+    DeliveryList { id: String },
+    #[serde(rename = "delivery-delete")]
+    DeliveryDelete { id: String, key: String },
 }
 
 impl ClientMessage {
@@ -357,9 +362,17 @@ impl ClientMessage {
                     return Err("Invalid file transfer identifiers.");
                 }
             }
-            Self::FileList { id } | Self::Ping { id } | Self::Clear { id } => {
+            Self::FileList { id }
+            | Self::DeliveryList { id }
+            | Self::Ping { id }
+            | Self::Clear { id } => {
                 if !is_key_id(id) {
                     return Err("Invalid request ID.");
+                }
+            }
+            Self::DeliveryDelete { id, key } => {
+                if !is_key_id(id) || !is_key_id(key) {
+                    return Err("Invalid delivery-delete request.");
                 }
             }
             Self::FileRemove { id, file } => {
@@ -444,6 +457,18 @@ pub enum DeliveryWaitReason {
     Typing,
 }
 
+/// One queued message waiting to be typed into a terminal session, ordered most imminent first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct PendingDelivery {
+    pub key: String,
+    pub text: String,
+    #[serde(default)]
+    pub forced: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-export", ts(export))]
@@ -486,6 +511,8 @@ pub enum ServerMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         files: Option<Vec<SessionFile>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        deliveries: Option<Vec<PendingDelivery>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         delivery: Option<ImagePasteDelivery>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         file: Option<SessionFile>,
@@ -509,4 +536,50 @@ pub struct TerminalTicket {
     pub id: String,
     pub token: String,
     pub expires_at: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delivery_list_and_delete_messages_round_trip_and_validate() {
+        let list: ClientMessage =
+            serde_json::from_str(r#"{"type":"delivery-list","id":"req-1"}"#).unwrap();
+        assert_eq!(list, ClientMessage::DeliveryList { id: "req-1".into() });
+        assert!(list.validate().is_ok());
+
+        let bad_list = ClientMessage::DeliveryList { id: "bad/id".into() };
+        assert!(bad_list.validate().is_err());
+
+        let del: ClientMessage =
+            serde_json::from_str(r#"{"type":"delivery-delete","id":"req-2","key":"msg_1"}"#)
+                .unwrap();
+        assert_eq!(del, ClientMessage::DeliveryDelete { id: "req-2".into(), key: "msg_1".into() });
+        assert!(del.validate().is_ok());
+
+        let bad_del = ClientMessage::DeliveryDelete { id: "req-2".into(), key: "".into() };
+        assert!(bad_del.validate().is_err());
+
+        let result = ServerMessage::Result {
+            id: "req-1".into(),
+            ok: true,
+            message: None,
+            chunk: None,
+            size: None,
+            mime: None,
+            files: None,
+            deliveries: Some(vec![PendingDelivery {
+                key: "msg_1".into(),
+                text: "First pending prompt".into(),
+                forced: true,
+            }]),
+            delivery: None,
+            file: None,
+            path: None,
+        };
+        let encoded = serde_json::to_string(&result).unwrap();
+        let decoded: ServerMessage = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, result);
+    }
 }

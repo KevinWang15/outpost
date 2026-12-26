@@ -372,6 +372,26 @@ impl Workspace {
                     self.handle_session_info_error(id, &e, cx);
                 }
             }
+            "pendingDeliveries" => {
+                if let Some(&id) = self.remote.get(&n) {
+                    self.handle_pending_deliveries(id, &e, cx);
+                }
+            }
+            "pendingDeliveriesError" => {
+                if let Some(&id) = self.remote.get(&n) {
+                    self.handle_pending_deliveries_error(id, &e, cx);
+                }
+            }
+            "pendingDeliveryDeleted" => {
+                if let Some(&id) = self.remote.get(&n) {
+                    self.handle_pending_delivery_deleted(id, &e, cx);
+                }
+            }
+            "pendingDeliveryDeleteError" => {
+                if let Some(&id) = self.remote.get(&n) {
+                    self.handle_pending_delivery_delete_error(id, &e, cx);
+                }
+            }
             "submitted" => {
                 if let Some(id) = self.remote.get(&n)
                     && let Some(p) = self.panes.get(id)
@@ -511,17 +531,22 @@ impl Workspace {
                     });
                     if kind == "activity" {
                         self.sync_pane_alert(pane_id, &p, w, cx);
+                    } else if kind == "deliveries" {
+                        self.sync_open_pending_deliveries(pane_id, cx);
                     } else if kind == "connection"
                         && p.read(cx).connection == ConnectionState::Connected
-                        && (p.read(cx).active
+                    {
+                        self.sync_open_pending_deliveries(pane_id, cx);
+                        if p.read(cx).active
                             || (w.is_window_active()
                                 && self.page == Page::Terminal
                                 && self
                                     .tabs
                                     .get(self.current)
-                                    .is_some_and(|t| t.active == pane_id)))
-                    {
-                        self.dismiss_pane_alert(pane_id, cx);
+                                    .is_some_and(|t| t.active == pane_id))
+                        {
+                            self.dismiss_pane_alert(pane_id, cx);
+                        }
                     }
                 }
             }

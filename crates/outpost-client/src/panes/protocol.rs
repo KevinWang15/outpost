@@ -8,8 +8,8 @@ pub use outpost_protocol::{
     },
     terminal::{
         Checkpoint, CloseReason, MAX_INPUT_MESSAGE_BYTES as MAX_INPUT_MESSAGE,
-        MAX_INPUT_QUEUE_BYTES as MAX_INPUT_QUEUE, TERMINAL_PROTOCOL_VERSION as PROTOCOL_VERSION,
-        valid_terminal_size,
+        MAX_INPUT_QUEUE_BYTES as MAX_INPUT_QUEUE, MAX_PENDING_DELIVERIES, PendingDelivery,
+        TERMINAL_PROTOCOL_VERSION as PROTOCOL_VERSION, valid_terminal_size,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -230,6 +230,15 @@ pub fn parse_session_file(value: &Value) -> Result<SessionFile, ServiceError> {
     if valid { Ok(file) } else { Err(invalid()) }
 }
 
+/// Queued terminal delivery metadata validation.
+pub fn parse_pending_delivery(value: &Value) -> Result<PendingDelivery, ServiceError> {
+    let invalid = || ServiceError::new("Invalid pending message.");
+    let item: PendingDelivery = serde_json::from_value(value.clone()).map_err(|_| invalid())?;
+    let valid = outpost_protocol::validate::is_key_id(&item.key)
+        && item.text.len() <= MAX_INPUT_MESSAGE;
+    if valid { Ok(item) } else { Err(invalid()) }
+}
+
 /// Why a file cannot be uploaded.
 pub fn upload_problem(name: &str, size: u64) -> Option<String> {
     if size > MAX_UPLOAD_BYTES {
@@ -291,6 +300,7 @@ pub struct Reply {
     pub size: Option<Value>,
     pub mime: Option<String>,
     pub files: Option<Value>,
+    pub deliveries: Option<Value>,
     pub delivery: Option<String>,
     pub file: Option<Value>,
     pub path: Option<String>,
@@ -319,7 +329,7 @@ pub enum Server {
     Clear,
     Activity(SessionActivity),
     Deliveries { waiting: u64, reason: Option<String> },
-    Result(String, Reply),
+    Result(String, Box<Reply>),
     Signal(String, Value),
     Closed(CloseReason, String),
     Other,
@@ -380,7 +390,7 @@ pub fn parse_server(text: &str) -> Option<Server> {
         "result" => {
             let id = message.get("id")?.as_str()?.to_owned();
             message.get("ok")?.as_bool()?;
-            Server::Result(id, serde_json::from_value(Value::Object(message)).ok()?)
+            Server::Result(id, Box::new(serde_json::from_value(Value::Object(message)).ok()?))
         }
         "signal" => {
             let signal = message.get("signal")?;

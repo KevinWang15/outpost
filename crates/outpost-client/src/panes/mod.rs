@@ -211,6 +211,13 @@ enum Command {
     },
     Clear {},
     Deliver {},
+    Deliveries {
+        #[serde(default)]
+        seq: Option<u64>,
+    },
+    DeleteDelivery {
+        key: String,
+    },
     Files {},
     Preview { file: Value },
     InlineImage { id: Value },
@@ -657,6 +664,63 @@ impl Pane {
                 return Box::pin(async move { answer.await?.check("").map(drop) });
             }
             Command::Deliver {} => self.deliver_now(),
+            Command::Deliveries { seq } => {
+                let answer = self.request(json!({ "type": "delivery-list" }), None);
+                let link = self.link();
+                return Box::pin(async move {
+                    let parsed = answer.await.and_then(|reply| {
+                        let reply = reply.check("Could not load pending messages.")?;
+                        let list = reply
+                            .deliveries
+                            .as_ref()
+                            .and_then(Value::as_array)
+                            .filter(|items| items.len() <= protocol::MAX_PENDING_DELIVERIES)
+                            .ok_or_else(|| ServiceError::new("Invalid pending message list."))?;
+                        list.iter()
+                            .map(protocol::parse_pending_delivery)
+                            .collect::<Result<Vec<_>, _>>()
+                    });
+                    match parsed {
+                        Ok(deliveries) => {
+                            link.emit_if_current(
+                                "pendingDeliveries",
+                                json!({ "deliveries": deliveries, "seq": seq }),
+                            );
+                        }
+                        Err(error) => {
+                            link.emit_if_current(
+                                "pendingDeliveriesError",
+                                json!({ "message": error.message, "seq": seq }),
+                            );
+                        }
+                    }
+                    Ok(())
+                });
+            }
+            Command::DeleteDelivery { key } => {
+                if !outpost_protocol::validate::is_key_id(&key) {
+                    return failed("Invalid pending message ID.");
+                }
+                let answer = self.request(json!({ "type": "delivery-delete", "key": key }), None);
+                let link = self.link();
+                return Box::pin(async move {
+                    match answer
+                        .await
+                        .and_then(|reply| reply.check("Could not delete the pending message."))
+                    {
+                        Ok(_) => {
+                            link.emit_if_current("pendingDeliveryDeleted", json!({ "key": key }));
+                        }
+                        Err(error) => {
+                            link.emit_if_current(
+                                "pendingDeliveryDeleteError",
+                                json!({ "key": key, "message": error.message }),
+                            );
+                        }
+                    }
+                    Ok(())
+                });
+            }
             Command::Upload { files } => return self.upload(files),
             Command::CancelUpload {} => {
                 if let Some((_, abort)) = &self.upload {

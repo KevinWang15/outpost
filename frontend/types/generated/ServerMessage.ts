@@ -3,10 +3,11 @@ import type { Checkpoint } from "./Checkpoint";
 import type { CloseReason } from "./CloseReason";
 import type { DeliveryWaitReason } from "./DeliveryWaitReason";
 import type { ImagePasteDelivery } from "./ImagePasteDelivery";
+import type { PendingDelivery } from "./PendingDelivery";
 import type { SessionActivity } from "./SessionActivity";
 import type { SessionFile } from "./SessionFile";
 import type { SignalMessage } from "./SignalMessage";
 import type { TerminalSessionMeta } from "./TerminalSessionMeta";
 import type { TerminalTargetMeta } from "./TerminalTargetMeta";
 
-export type ServerMessage = { "type": "hello", resume: string, session: TerminalSessionMeta, target: TerminalTargetMeta, } | { "type": "ready" } | { "type": "restore", checkpoint: Checkpoint, } | { "type": "geometry", cols: number, rows: number, } | { "type": "clear" } | { "type": "activity", activity: SessionActivity, } | { "type": "deliveries", waiting: number, reason?: DeliveryWaitReason | null, } | { "type": "result", id: string, ok: boolean, message?: string | null, chunk?: string | null, size?: number | null, mime?: string | null, files?: Array<SessionFile> | null, delivery?: ImagePasteDelivery | null, file?: SessionFile | null, path?: string | null, } | { "type": "signal", signal: SignalMessage, } | { "type": "closed", reason: CloseReason, message: string, };
+export type ServerMessage = { "type": "hello", resume: string, session: TerminalSessionMeta, target: TerminalTargetMeta, } | { "type": "ready" } | { "type": "restore", checkpoint: Checkpoint, } | { "type": "geometry", cols: number, rows: number, } | { "type": "clear" } | { "type": "activity", activity: SessionActivity, } | { "type": "deliveries", waiting: number, reason?: DeliveryWaitReason | null, } | { "type": "result", id: string, ok: boolean, message?: string | null, chunk?: string | null, size?: number | null, mime?: string | null, files?: Array<SessionFile> | null, deliveries?: Array<PendingDelivery> | null, delivery?: ImagePasteDelivery | null, file?: SessionFile | null, path?: string | null, } | { "type": "signal", signal: SignalMessage, } | { "type": "closed", reason: CloseReason, message: string, };

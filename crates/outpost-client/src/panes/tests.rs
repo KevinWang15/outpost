@@ -252,6 +252,24 @@ async fn serve(listener: TcpListener, script: Script, state: Arc<Mutex<ServerSta
                             Some(ok(json!({"delivery": delivery})))
                         }
                         "file-list" => Some(ok(json!({"files": [file()]}))),
+                        "delivery-list" => Some(ok(json!({
+                            "deliveries": [
+                                {"key": "msg_1", "text": "First queued prompt", "forced": true},
+                                {"key": "msg_2", "text": "Second queued prompt", "forced": false},
+                            ]
+                        }))),
+                        "delivery-delete" => {
+                            if message["key"] == "msg_gone" {
+                                Some(json!({
+                                    "type": "result",
+                                    "id": id,
+                                    "ok": false,
+                                    "message": "This message already started or was removed."
+                                }))
+                            } else {
+                                Some(ok(json!({})))
+                            }
+                        }
                         "file-commit" => {
                             let name = state
                                 .received
@@ -993,5 +1011,32 @@ async fn phone_starts_only_on_the_explicit_attempt() {
             .iter()
             .all(|(q, _)| q["mode"] == "control" && q["cols"] == "51" && q["rows"] == "41")
     );
+    h.panes.close_all();
+}
+
+#[tokio::test]
+async fn pending_deliveries_list_and_delete_emit_events() {
+    let mut h = Harness::new(Script::default()).await;
+    let pane = h.open().await;
+
+    h.command(pane, "deliveries", json!({"seq": 7})).await.unwrap().unwrap();
+    let listed = h.named("pendingDeliveries").await;
+    assert_eq!(listed["seq"], 7);
+    assert_eq!(listed["deliveries"].as_array().unwrap().len(), 2);
+    assert_eq!(listed["deliveries"][0]["key"], "msg_1");
+    assert_eq!(listed["deliveries"][0]["forced"], true);
+    assert_eq!(listed["deliveries"][1]["key"], "msg_2");
+
+    h.command(pane, "deleteDelivery", json!({"key": "msg_1"})).await.unwrap().unwrap();
+    let deleted = h.named("pendingDeliveryDeleted").await;
+    assert_eq!(deleted["key"], "msg_1");
+
+    h.command(pane, "deleteDelivery", json!({"key": "msg_gone"})).await.unwrap().unwrap();
+    let failed = h.named("pendingDeliveryDeleteError").await;
+    assert_eq!(failed["key"], "msg_gone");
+    assert_eq!(failed["message"], "This message already started or was removed.");
+
+    assert_eq!(h.sent("delivery-list").len(), 1);
+    assert_eq!(h.sent("delivery-delete").len(), 2);
     h.panes.close_all();
 }

@@ -87,6 +87,7 @@ export type { NativeTerminalInfo } from "./NativeTerminalInfo";
 export type { NoticeLevel } from "./NoticeLevel";
 export type { OriginPeer } from "./OriginPeer";
 export type { OutboundEnrollmentInput } from "./OutboundEnrollmentInput";
+export type { PendingDelivery } from "./PendingDelivery";
 export type { PreviewKind } from "./PreviewKind";
 export type { ProviderApi } from "./ProviderApi";
 export type { ProviderChoice } from "./ProviderChoice";

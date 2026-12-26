@@ -59,6 +59,10 @@ export type ClientMessage =
   | { type: 'draft'; active: boolean }
   /** Type the next waiting message in once the agent is idle. */
   | { type: 'deliver-now' }
+  /** List waiting messages in delivery order (most imminent first). */
+  | { type: 'delivery-list'; id: string }
+  /** Cancel one waiting message by key. */
+  | { type: 'delivery-delete'; id: string; key: string }
 
 // Only `error` is transient. Other reasons require an explicit user action.
 export type CloseReason = 'ended' | 'expired' | 'outdated' | 'unavailable' | 'error'
@@ -67,6 +71,12 @@ interface SignalMessage {
   payload: unknown
 }
 export type DeliveryWaitReason = 'manual' | 'busy' | 'draft' | 'typing'
+
+export interface PendingDelivery {
+  key: string
+  text: string
+  forced: boolean
+}
 
 export type ServerMessage =
   | {
@@ -91,6 +101,7 @@ export type ServerMessage =
       size?: number
       mime?: string
       files?: SessionFile[]
+      deliveries?: PendingDelivery[]
       delivery?: ImagePasteDelivery
       /** `file-commit`: the stored file and its path on the machine. */
       file?: SessionFile

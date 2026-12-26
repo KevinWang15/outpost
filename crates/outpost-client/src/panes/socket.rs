@@ -779,7 +779,7 @@ impl Pane {
                     return self.schedule_probe();
                 }
                 if let Some(waiting) = self.socket.pending.remove(&id) {
-                    let _ = waiting.send(Ok(reply));
+                    let _ = waiting.send(Ok(*reply));
                 }
             }
             Server::Signal(kind, payload) => self.on_signal(&kind, &payload),

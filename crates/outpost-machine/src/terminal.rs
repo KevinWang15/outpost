@@ -1434,6 +1434,73 @@ pub async fn serve_terminal_with_config(
                                     &loop_tx,
                                 );
                             }
+                            "delivery-list" => {
+                                let pending = deliveries.pending();
+                                if let Some(c) = conns.get(&conn_id) {
+                                    c.writer.send_control(&json!({
+                                        "type": "result",
+                                        "id": req_id,
+                                        "ok": true,
+                                        "deliveries": pending,
+                                    }));
+                                }
+                            }
+                            "delivery-delete" => {
+                                let key = message.get("key").and_then(Value::as_str).unwrap_or("");
+                                if !is_key_id(key) {
+                                    if let Some(c) = conns.get(&conn_id) {
+                                        c.writer.send_control(&json!({
+                                            "type": "result",
+                                            "id": req_id,
+                                            "ok": false,
+                                            "message": "Invalid pending message ID.",
+                                        }));
+                                    }
+                                    continue;
+                                }
+                                match deliveries.cancel(key) {
+                                    Ok(true) => {
+                                        if let Some(status) = deliveries.take_status_change(
+                                            now_ms(),
+                                            current_delivery_mode(),
+                                            activity.current(),
+                                        ) {
+                                            broadcast_control(
+                                                &deliveries_control_payload(status),
+                                                &conns,
+                                                &viewers,
+                                            );
+                                        }
+                                        if let Some(c) = conns.get(&conn_id) {
+                                            c.writer.send_control(&json!({
+                                                "type": "result",
+                                                "id": req_id,
+                                                "ok": true,
+                                            }));
+                                        }
+                                    }
+                                    Ok(false) => {
+                                        if let Some(c) = conns.get(&conn_id) {
+                                            c.writer.send_control(&json!({
+                                                "type": "result",
+                                                "id": req_id,
+                                                "ok": false,
+                                                "message": "This message already started or was removed.",
+                                            }));
+                                        }
+                                    }
+                                    Err(err) => {
+                                        if let Some(c) = conns.get(&conn_id) {
+                                            c.writer.send_control(&json!({
+                                                "type": "result",
+                                                "id": req_id,
+                                                "ok": false,
+                                                "message": err.message,
+                                            }));
+                                        }
+                                    }
+                                }
+                            }
                             "signal-result" => {
                                 if let Some(waiter) = pending_signals.remove(&req_id)
                                     && let Some(caller) = conns.get_mut(&waiter.caller_conn_id)

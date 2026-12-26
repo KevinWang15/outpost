@@ -17,8 +17,8 @@ use tokio_util::task::TaskTracker;
 /// JSON commands a pane handles itself, in the order they arrive.
 const PANE_OPS: &[&str] = &[
     "ack", "input", "resize", "focus", "observe", "resume", "reconnect", "close", "draft", "submit",
-    "clear", "deliver", "image", "files", "preview", "inlineImage", "saveFile", "deleteFile",
-    "deleteFiles", "upload", "cancelUpload",
+    "clear", "deliver", "deliveries", "deleteDelivery", "image", "files", "preview", "inlineImage",
+    "saveFile", "deleteFile", "deleteFiles", "upload", "cancelUpload",
 ];
 
 /// The window title of a failed action the person started. Failures without one
@@ -51,6 +51,8 @@ fn action_title(op: &str, command: &Value) -> Option<&'static str> {
         "saveProvider" => "Could not add the provider",
         "removeProvider" => "Could not remove the provider",
         "submit" | "deliver" => "Could not send the message",
+        "deliveries" => "Could not load pending messages",
+        "deleteDelivery" => "Could not delete the pending message",
         "image" => "Could not paste the image",
         "files" => "Could not list the session files",
         "saveFile" => "Could not save the file",

@@ -9,7 +9,7 @@ use outpost_protocol::activity::{ActivityState, SessionActivity};
 use outpost_protocol::files::{SessionFile, SessionFileSource};
 use outpost_protocol::machine::{TerminalDelivery, TerminalDeliveryState};
 use outpost_protocol::session::DeliveryMode;
-use outpost_protocol::terminal::DeliveryWaitReason;
+use outpost_protocol::terminal::{DeliveryWaitReason, PendingDelivery, MAX_PENDING_DELIVERIES};
 use std::collections::{HashSet, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -532,6 +532,42 @@ impl Deliveries {
             return true;
         }
         false
+    }
+
+    /// Waiting deliveries ordered from most imminent (next to be delivered) to least.
+    pub fn pending(&self) -> Vec<PendingDelivery> {
+        self.items
+            .iter()
+            .filter(|i| i.state == TerminalDeliveryState::Waiting)
+            .take(MAX_PENDING_DELIVERIES)
+            .map(|i| PendingDelivery {
+                key: i.key.clone(),
+                text: i.text.clone(),
+                forced: i.forced,
+            })
+            .collect()
+    }
+
+    /// Cancel one waiting delivery, keeping a failed receipt so the server retires it cleanly.
+    pub fn cancel(&mut self, key: &str) -> MachineResult<bool> {
+        let Some(pos) = self
+            .items
+            .iter()
+            .position(|i| i.key == key && i.state == TerminalDeliveryState::Waiting)
+        else {
+            return Ok(false);
+        };
+        let prev_forced = self.items[pos].forced;
+        self.items[pos].state = TerminalDeliveryState::Failed;
+        self.items[pos].error = Some("Removed from the pending queue.".into());
+        self.items[pos].forced = false;
+        if let Err(error) = self.save_items() {
+            self.items[pos].state = TerminalDeliveryState::Waiting;
+            self.items[pos].error = None;
+            self.items[pos].forced = prev_forced;
+            return Err(error);
+        }
+        Ok(true)
     }
 
     pub fn status(&self, keys: &[String]) -> Vec<TerminalDelivery> {
@@ -1101,5 +1137,68 @@ mod tests {
         assert!(is_user_input_bytes(b"\x1b[<0;10;20M")); // SGR mouse click
         assert!(is_user_input_bytes(b"\x1bOA")); // arrow / scroll
         assert!(is_user_input_bytes(b"a"));
+    }
+
+    #[test]
+    fn pending_orders_most_imminent_first_and_cancel_marks_failed() {
+        let (_tmp, mut d) = new_deliveries();
+        let idle = idle_act();
+        let working = working_act();
+
+        d.add("k1", "first message", &[]).unwrap();
+        d.add("k2", "second message", &[]).unwrap();
+        d.add("k3", "third message", &[]).unwrap();
+        d.deliver_now();
+
+        assert_eq!(
+            d.pending(),
+            vec![
+                PendingDelivery { key: "k1".into(), text: "first message".into(), forced: true },
+                PendingDelivery { key: "k2".into(), text: "second message".into(), forced: false },
+                PendingDelivery { key: "k3".into(), text: "third message".into(), forced: false },
+            ]
+        );
+
+        // Cancel the middle item; order of remaining items is preserved.
+        assert!(d.cancel("k2").unwrap());
+        assert_eq!(
+            d.pending(),
+            vec![
+                PendingDelivery { key: "k1".into(), text: "first message".into(), forced: true },
+                PendingDelivery { key: "k3".into(), text: "third message".into(), forced: false },
+            ]
+        );
+        // Server receipt polling sees an explicit Failed state rather than a missing receipt.
+        let status = d.status(&["k2".into()]);
+        assert_eq!(status.len(), 1);
+        assert_eq!(status[0].state, TerminalDeliveryState::Failed);
+        assert_eq!(status[0].error.as_deref(), Some("Removed from the pending queue."));
+
+        // Cancelling a non-waiting or unknown key returns Ok(false).
+        assert!(!d.cancel("k2").unwrap());
+        assert!(!d.cancel("missing").unwrap());
+
+        // Start typing k1; once Typed, k1 leaves pending() and cannot be cancelled.
+        let typed = d.tick(10_000, DeliveryMode::Auto, &idle, || None, |_, _| TranscriptAnswer::default());
+        assert_eq!(typed.text_to_type.as_deref(), Some("first message"));
+        assert!(!d.cancel("k1").unwrap());
+        assert_eq!(
+            d.pending(),
+            vec![PendingDelivery { key: "k3".into(), text: "third message".into(), forced: false }]
+        );
+
+        // Cancel last remaining item while agent is working.
+        assert!(d.cancel("k3").unwrap());
+        assert!(d.pending().is_empty());
+        assert_eq!(d.waiting_count(), 0);
+        assert_eq!(
+            d.status_snapshot(11_000, DeliveryMode::Auto, &working),
+            DeliveryStatus { waiting: 0, reason: None }
+        );
+
+        // Reloading from SQLite preserves the cancelled receipts and empty pending queue.
+        let reloaded = Deliveries::load(d.state.clone(), d.session_id.clone()).unwrap();
+        assert!(reloaded.pending().is_empty());
+        assert_eq!(reloaded.status(&["k2".into()])[0].state, TerminalDeliveryState::Failed);
     }
 }

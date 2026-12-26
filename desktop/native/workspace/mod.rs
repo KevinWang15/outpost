@@ -1,4 +1,5 @@
 mod chrome;
+mod deliveries;
 mod drag;
 mod events;
 pub(crate) mod files;
@@ -238,6 +239,7 @@ pub struct Workspace {
     providers: providers::ProviderManager,
     todo: todo::SessionTodoState,
     info: session_info::SessionInfoState,
+    deliveries: deliveries::PendingDeliveriesState,
     picker: PickerState,
     files: FilesState,
     /// How far each pane's session files button was dragged from its corner, for
@@ -413,6 +415,7 @@ impl Workspace {
         let providers = providers::ProviderManager::new(cx);
         let todo = todo::SessionTodoState::new(cx);
         let info = session_info::SessionInfoState::new(cx);
+        let deliveries = deliveries::PendingDeliveriesState::new(cx);
         Self {
             watches: HashMap::new(),
             drag: DragState::default(),
@@ -469,6 +472,7 @@ impl Workspace {
             providers,
             todo,
             info,
+            deliveries,
             picker: PickerState {
                 index: 0,
                 scroll: ScrollHandle::new(),
@@ -542,6 +546,9 @@ impl Workspace {
             self.info.open = false;
             self.info.pane = None;
             self.info.reveal_secrets = false;
+        }
+        if self.page != Page::Terminal && self.deliveries.open {
+            self.deliveries.reset();
         }
         self.files.preview_id = None;
         self.set_preview(None);
@@ -1475,6 +1482,9 @@ impl Workspace {
             self.info.pane = None;
             self.info.reveal_secrets = false;
         }
+        if self.deliveries.pane == Some(id) {
+            self.deliveries.reset();
+        }
         if self.toast.as_ref().is_some_and(|t| t.pane == Some(id)) {
             self.toast = None;
         }
@@ -1680,7 +1690,10 @@ impl Workspace {
     }
 
     fn any_popup_open(&self) -> bool {
-        self.overlay.is_some() || self.files.preview_id.is_some() || self.info.open
+        self.overlay.is_some()
+            || self.files.preview_id.is_some()
+            || self.info.open
+            || self.deliveries.open
     }
 
     fn restore_focus(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -1896,19 +1909,7 @@ impl Workspace {
                 }
                 let status = self.pane_status_overlay(id, pane, cx);
                 if pane.waiting > 0 {
-                    let suffix = match pane.waiting_reason.as_deref() {
-                        Some("manual") => " · manual mode",
-                        Some("busy") => " · agent busy",
-                        Some("draft") => " · paused for draft",
-                        Some("typing") => " · paused while typing",
-                        _ => "",
-                    };
-                    body = body.child(control(
-                        format!("Deliver waiting message ({}){suffix}", pane.waiting),
-                        false,
-                        cx,
-                        move |s, _, cx| s.panes[&id].read(cx).command("deliver", json!({})),
-                    ))
+                    body = body.child(self.waiting_delivery_banner(id, pane, cx));
                 }
                 let badge = (self.overlay == Some(OverlayMenu::Files(id))
                     || !items(&pane.files).is_empty())
@@ -2127,7 +2128,8 @@ impl Render for Workspace {
                     .child(body)
                     .children(self.picker_overlay(cx))
                     .children(self.session_todo_overlay(cx))
-                    .children(self.session_info_overlay(cx)),
+                    .children(self.session_info_overlay(cx))
+                    .children(self.pending_deliveries_overlay(cx)),
             )
             .child(self.context_menu_overlay(cx))
             .child(self.file_context_menu_overlay(cx))

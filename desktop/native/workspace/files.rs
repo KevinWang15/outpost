@@ -1288,7 +1288,9 @@ impl Workspace {
                     }
                 });
                 let (origin, shown) = view.frame(stage_size(bounds));
+                let image_id = image.id();
                 let mut picture = img(image)
+                    .id(("viewer-image", image_id))
                     .w(px(shown.width))
                     .h(px(shown.height))
                     .object_fit(ObjectFit::Fill)
@@ -1738,5 +1740,163 @@ mod tests {
             "2026-11-30 12:04"
         );
         assert_eq!(format_time("not a time", &zone), "not a time");
+    }
+}
+
+#[cfg(all(test, feature = "ui-tests"))]
+mod ui_test {
+    use super::*;
+    use crate::prefs::{Preferences, ShellProfile};
+    use image::{Delay, Frame, Rgba, RgbaImage, codecs::gif::GifEncoder};
+    use std::time::Duration;
+
+    fn make_two_frame_gif() -> Vec<u8> {
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = GifEncoder::new(&mut bytes);
+            let red = RgbaImage::from_pixel(32, 32, Rgba([220, 30, 30, 255]));
+            let blue = RgbaImage::from_pixel(32, 32, Rgba([30, 80, 230, 255]));
+            encoder
+                .encode_frame(Frame::from_parts(
+                    red,
+                    0,
+                    0,
+                    Delay::from_numer_denom_ms(120, 1),
+                ))
+                .unwrap();
+            encoder
+                .encode_frame(Frame::from_parts(
+                    blue,
+                    0,
+                    0,
+                    Delay::from_numer_denom_ms(120, 1),
+                ))
+                .unwrap();
+        }
+        bytes
+    }
+
+    #[core::prelude::v1::test]
+    fn animated_gif_advances_frames_in_file_viewer() -> anyhow::Result<()> {
+        let mut test = HeadlessAppContext::with_platform(
+            gpui_platform::current_platform(true).text_system(),
+            Arc::new(gpui::icons::LucideAssetSource::new()),
+            gpui_platform::current_headless_renderer,
+        );
+        test.update(|cx| {
+            // Animated GIFs pause when reduce_motion is enabled; test normal playback.
+            cx.set_reduce_motion(false);
+            crate::init(cx);
+            cx.set_global(crate::hub::Hub {
+                bridge: None,
+                prefs: Some(Preferences {
+                    sound: false,
+                    notifications: NotificationLevel::Off,
+                    profiles: vec![ShellProfile {
+                        id: "sh".into(),
+                        name: "Local shell".into(),
+                        executable: "/bin/sh".into(),
+                        args: vec![],
+                    }],
+                    ..Default::default()
+                }),
+                accounts: Value::Null,
+                error: String::new(),
+            });
+        });
+
+        let (bridge, _commands) = Bridge::recording();
+        let window = test.open_window(size(px(640.), px(480.)), |w, cx| {
+            cx.new(|cx| {
+                let mut s = Workspace::new(false, w, cx);
+                s.traffic_lights = false;
+                s.bridge = Some(bridge);
+                s
+            })
+        })?;
+
+        let gif_bytes = make_two_frame_gif();
+        let gif_image = Arc::new(Image::from_bytes(ImageFormat::Gif, gif_bytes));
+
+        test.update_window(window.into(), |root, w, cx| {
+            w.activate_window();
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.event(
+                    json!({
+                        "event": "opened",
+                        "pane": 1,
+                        "window": s.id,
+                        "title": "gif-test",
+                        "tool": "codex",
+                        "server": "http://127.0.0.1:6620",
+                        "sessionKey": "http://127.0.0.1:6620\0t1\0s1"
+                    }),
+                    w,
+                    cx,
+                );
+                s.event(
+                    json!({
+                        "event": "files",
+                        "pane": 1,
+                        "files": [{
+                            "id": "0123456789abcdef0123456789abcdef",
+                            "name": "demo.gif",
+                            "createdAt": "2026-12-26T00:00:00Z",
+                            "size": 256,
+                            "mediaType": "image/gif",
+                            "source": "published"
+                        }]
+                    }),
+                    w,
+                    cx,
+                );
+                s.files.preview_id = Some("0123456789abcdef0123456789abcdef".into());
+                s.set_preview(Some((gif_image.clone(), (32, 32))));
+                cx.notify();
+            });
+        })?;
+
+        let draw = |test: &mut HeadlessAppContext| -> anyhow::Result<()> {
+            test.run_until_parked();
+            test.update_window(window.into(), |_, w, cx| w.draw(cx).clear(cx))?;
+            Ok(())
+        };
+
+        // Trigger the asset load, let the background decoder finish, and paint frame 0 (red).
+        draw(&mut test)?;
+        draw(&mut test)?;
+        let first = test.capture_screenshot(window.into())?;
+        let center_pixel = |img: &image::RgbaImage| -> Rgba<u8> {
+            *img.get_pixel(img.width() / 2, img.height() / 2)
+        };
+        let p0 = center_pixel(&first);
+        assert!(
+            p0[0] > 180 && p0[2] < 80,
+            "expected frame 0 to be red, got {p0:?}"
+        );
+
+        // Wait past the 120ms frame delay and redraw; frame 1 (blue) must now render.
+        std::thread::sleep(Duration::from_millis(160));
+        draw(&mut test)?;
+        let second = test.capture_screenshot(window.into())?;
+        let p1 = center_pixel(&second);
+        assert!(
+            p1[2] > 180 && p1[0] < 80,
+            "expected frame 1 to advance to blue, got {p1:?}"
+        );
+
+        // Wait past frame 1's 120ms delay and redraw; animation must loop back to frame 0 (red).
+        std::thread::sleep(Duration::from_millis(160));
+        draw(&mut test)?;
+        let third = test.capture_screenshot(window.into())?;
+        let p2 = center_pixel(&third);
+        assert!(
+            p2[0] > 180 && p2[2] < 80,
+            "expected animation to loop back to red, got {p2:?}"
+        );
+
+        test.update_window(window.into(), |_, w, _| w.remove_window())?;
+        test.run_until_parked();
+        Ok(())
     }
 }

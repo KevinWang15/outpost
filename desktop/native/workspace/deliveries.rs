@@ -175,13 +175,10 @@ impl Workspace {
         }
         if self.todo.open {
             self.flush_session_todo(cx);
-            self.todo.open = false;
-            self.todo.pane = None;
+            self.todo.close();
         }
         if self.info.open {
-            self.info.open = false;
-            self.info.pane = None;
-            self.info.reveal_secrets = false;
+            self.info.close();
         }
         self.select(id, w, cx);
         let Some(pane) = self.panes.get(&id).cloned() else {
@@ -1023,6 +1020,174 @@ mod ui_test {
                 "closing Pending Messages drawer must restore terminal focus"
             );
             w.remove_window();
+        })?;
+        test.run_until_parked();
+        Ok(())
+    }
+
+    #[core::prelude::v1::test]
+    fn switching_sessions_closes_open_drawers_and_flushes_todo() -> anyhow::Result<()> {
+        let mut test = HeadlessAppContext::with_platform(
+            gpui_platform::current_platform(true).text_system(),
+            Arc::new(gpui::icons::LucideAssetSource::new()),
+            gpui_platform::current_headless_renderer,
+        );
+        test.update(|cx| {
+            cx.set_reduce_motion(true);
+            crate::init(cx);
+            cx.set_global(crate::hub::Hub {
+                bridge: None,
+                prefs: Some(Preferences {
+                    sound: false,
+                    notifications: NotificationLevel::Off,
+                    profiles: vec![ShellProfile {
+                        id: "sh".into(),
+                        name: "Local shell".into(),
+                        executable: "/bin/sh".into(),
+                        args: vec![],
+                    }],
+                    ..Default::default()
+                }),
+                accounts: Value::Null,
+                error: String::new(),
+            });
+        });
+
+        let (bridge, commands) = Bridge::recording();
+        let window = test.open_window(size(px(1180.), px(760.)), |w, cx| {
+            cx.new(|cx| {
+                let mut s = Workspace::new(false, w, cx);
+                s.traffic_lights = false;
+                s.bridge = Some(bridge);
+                s
+            })
+        })?;
+
+        let render = |test: &mut HeadlessAppContext| -> anyhow::Result<()> {
+            test.run_until_parked();
+            test.update_window(window.into(), |_, w, cx| w.draw(cx).clear(cx))?;
+            Ok(())
+        };
+
+        // Open two managed session tabs (pane A and pane B).
+        let (pane_a, pane_b) = test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.event(
+                    json!({
+                        "event": "opened",
+                        "pane": 1,
+                        "window": s.id,
+                        "title": "session-a · Ubuntu",
+                        "tool": "codex",
+                        "server": "http://127.0.0.1:6620",
+                        "sessionKey": "http://127.0.0.1:6620\0t1\0s1"
+                    }),
+                    w,
+                    cx,
+                );
+                s.event(
+                    json!({
+                        "event": "opened",
+                        "pane": 2,
+                        "window": s.id,
+                        "title": "session-b · Ubuntu",
+                        "tool": "claude",
+                        "server": "http://127.0.0.1:6620",
+                        "sessionKey": "http://127.0.0.1:6620\0t1\0s2"
+                    }),
+                    w,
+                    cx,
+                );
+                let a = s.remote[&1];
+                let b = s.remote[&2];
+                s.select(a, w, cx);
+                (a, b)
+            })
+        })?;
+        render(&mut test)?;
+
+        // 1. Open Session Info on A, re-selecting A keeps it open and focused; switching to B closes it and focuses B.
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.open_session_info(pane_a, w, cx);
+                s.info.reveal_secrets = true;
+                s.select(pane_a, w, cx);
+                assert!(s.info.open, "re-selecting the same pane must keep Session Info open");
+                assert!(
+                    !s.panes[&pane_a].read(cx).focus.is_focused(w),
+                    "re-selecting the same pane must not steal focus from the open drawer"
+                );
+                s.select(pane_b, w, cx);
+                assert!(!s.info.open, "switching sessions must close Session Info");
+                assert!(s.info.pane.is_none());
+                assert!(!s.info.reveal_secrets);
+                assert!(
+                    s.panes[&pane_b].read(cx).focus.is_focused(w),
+                    "switching sessions must focus the newly selected terminal"
+                );
+            });
+        })?;
+
+        // 2. Open Session TODO on B with unsaved edits; switching to A flushes edits, closes TODO, and focuses A.
+        let todo_seq = test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.open_session_todo(pane_b, w, cx);
+                s.todo.load_seq
+            })
+        })?;
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.event(
+                    json!({
+                        "event": "sessionTodo",
+                        "pane": 2,
+                        "seq": todo_seq,
+                        "scratchpad": "",
+                        "prompts": [],
+                        "updatedAt": null
+                    }),
+                    w,
+                    cx,
+                );
+                s.todo.scratchpad.update(cx, |input, cx| {
+                    input.set_value("Unsaved note before tab switch", cx);
+                });
+            });
+        })?;
+        while commands.try_recv().is_ok() {}
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.select(pane_a, w, cx);
+                assert!(!s.todo.open, "switching sessions must close Session TODO");
+                assert!(s.todo.pane.is_none());
+                assert!(
+                    s.panes[&pane_a].read(cx).focus.is_focused(w),
+                    "switching sessions must focus pane A after closing TODO"
+                );
+            });
+        })?;
+        let mut flushed_b = false;
+        while let Ok(cmd) = commands.try_recv() {
+            if cmd["op"] == "saveSessionTodo"
+                && cmd["pane"] == 2
+                && cmd["input"]["scratchpad"] == "Unsaved note before tab switch"
+            {
+                flushed_b = true;
+            }
+        }
+        assert!(flushed_b, "closing Session TODO on session switch must flush unsaved edits");
+
+        // 3. Open Pending messages on A; switching to B closes it and focuses B.
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.open_pending_deliveries(pane_a, w, cx);
+                assert!(s.deliveries.open);
+                s.select(pane_b, w, cx);
+                assert!(!s.deliveries.open, "switching sessions must close Pending messages");
+                assert!(s.deliveries.pane.is_none());
+                assert!(s.panes[&pane_b].read(cx).focus.is_focused(w));
+                w.remove_window();
+            });
         })?;
         test.run_until_parked();
         Ok(())

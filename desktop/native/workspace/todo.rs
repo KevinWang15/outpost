@@ -164,6 +164,11 @@ impl SessionTodoState {
         }
     }
 
+    pub(super) fn close(&mut self) {
+        self.open = false;
+        self.pane = None;
+    }
+
     pub(super) fn forget_pane(&mut self, id: Id) {
         self.in_flight.remove(&id);
         self.pending_save.remove(&id);
@@ -247,9 +252,7 @@ impl Workspace {
             self.flush_session_todo(cx);
         }
         if self.info.open {
-            self.info.open = false;
-            self.info.pane = None;
-            self.info.reveal_secrets = false;
+            self.info.close();
         }
         if self.deliveries.open {
             self.deliveries.reset();
@@ -291,8 +294,7 @@ impl Workspace {
             return;
         }
         self.flush_session_todo(cx);
-        self.todo.open = false;
-        self.todo.pane = None;
+        self.todo.close();
         self.restore_focus(w, cx);
         cx.notify();
     }
@@ -551,8 +553,7 @@ impl Workspace {
             return;
         }
         self.flush_session_todo(cx);
-        self.todo.open = false;
-        self.todo.pane = None;
+        self.todo.close();
         self.select(id, w, cx);
         pane.update(cx, |p, cx| p.paste(text, cx));
         self.show_toast(Some(id), "Typed prompt into terminal".into(), false, cx);

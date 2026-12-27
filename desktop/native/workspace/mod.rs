@@ -524,6 +524,23 @@ impl Workspace {
             .cloned()
     }
 
+    /// Close any session-scoped drawer whose pane is no longer the active terminal pane.
+    pub(super) fn sync_session_drawers(&mut self, cx: &mut Context<Self>) {
+        let active = (self.page == Page::Terminal)
+            .then(|| self.tabs.get(self.current).map(|t| t.active))
+            .flatten();
+        if self.todo.open && self.todo.pane != active {
+            self.flush_session_todo(cx);
+            self.todo.close();
+        }
+        if self.info.open && self.info.pane != active {
+            self.info.close();
+        }
+        if self.deliveries.open && self.deliveries.pane != active {
+            self.deliveries.reset();
+        }
+    }
+
     fn show(&mut self, page: Page, w: &mut Window, cx: &mut Context<Self>) {
         self.startup_cloak = false;
         self.startup_hint = false;
@@ -537,19 +554,7 @@ impl Workspace {
         }
         self.message.clear();
         self.overlay = None;
-        if self.page != Page::Terminal && self.todo.open {
-            self.flush_session_todo(cx);
-            self.todo.open = false;
-            self.todo.pane = None;
-        }
-        if self.page != Page::Terminal && self.info.open {
-            self.info.open = false;
-            self.info.pane = None;
-            self.info.reveal_secrets = false;
-        }
-        if self.page != Page::Terminal && self.deliveries.open {
-            self.deliveries.reset();
-        }
+        self.sync_session_drawers(cx);
         self.files.preview_id = None;
         self.set_preview(None);
         self.form.close_all(cx);
@@ -565,7 +570,9 @@ impl Workspace {
                 if self.find.open {
                     self.sync_find(true, cx);
                 }
-                if let Some(p) = self.active() {
+                if !self.any_popup_open()
+                    && let Some(p) = self.active()
+                {
                     p.update(cx, |p, cx| p.focus_terminal(w, cx))
                 }
             }
@@ -1310,6 +1317,15 @@ impl Workspace {
             if self.hovered_tab == Some(tab.id) {
                 self.hovered_tab = None;
             }
+            if self.todo.pane.is_some_and(|p| tab.layout.contains(p)) {
+                self.todo.close();
+            }
+            if self.info.pane.is_some_and(|p| tab.layout.contains(p)) {
+                self.info.close();
+            }
+            if self.deliveries.pane.is_some_and(|p| tab.layout.contains(p)) {
+                self.deliveries.reset();
+            }
             if self.current > i {
                 self.current -= 1
             }
@@ -1473,14 +1489,11 @@ impl Workspace {
             self.find.pane = None;
         }
         if self.todo.pane == Some(id) {
-            self.todo.open = false;
-            self.todo.pane = None;
+            self.todo.close();
         }
         self.todo.forget_pane(id);
         if self.info.pane == Some(id) {
-            self.info.open = false;
-            self.info.pane = None;
-            self.info.reveal_secrets = false;
+            self.info.close();
         }
         if self.deliveries.pane == Some(id) {
             self.deliveries.reset();
@@ -1692,6 +1705,7 @@ impl Workspace {
     fn any_popup_open(&self) -> bool {
         self.overlay.is_some()
             || self.files.preview_id.is_some()
+            || self.todo.open
             || self.info.open
             || self.deliveries.open
     }

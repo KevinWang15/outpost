@@ -654,6 +654,7 @@ impl Workspace {
             self.current = i;
             self.tabs[i].active = id;
         }
+        self.sync_session_drawers(cx);
         self.overlay = Some(OverlayMenu::Context(id, position));
         cx.notify();
     }

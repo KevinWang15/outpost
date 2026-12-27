@@ -89,6 +89,12 @@ impl SessionInfoState {
             focus: cx.focus_handle(),
         }
     }
+
+    pub(super) fn close(&mut self) {
+        self.open = false;
+        self.pane = None;
+        self.reveal_secrets = false;
+    }
 }
 
 /// Whether an environment variable name looks like it holds a secret/credential.
@@ -295,8 +301,7 @@ impl Workspace {
         }
         if self.todo.open {
             self.flush_session_todo(cx);
-            self.todo.open = false;
-            self.todo.pane = None;
+            self.todo.close();
         }
         if self.deliveries.open {
             self.deliveries.reset();
@@ -348,9 +353,7 @@ impl Workspace {
         if !self.info.open {
             return;
         }
-        self.info.open = false;
-        self.info.pane = None;
-        self.info.reveal_secrets = false;
+        self.info.close();
         self.restore_focus(w, cx);
         cx.notify();
     }

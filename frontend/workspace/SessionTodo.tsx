@@ -649,7 +649,7 @@ function SessionTodoEditor({
         <div className="session-todo-add-row">
           <button
             type="button"
-            className="button small session-todo-add-btn"
+            className="button small"
             disabled={!loaded || prompts.length >= MAX_PROMPTS}
             onClick={addPrompt}
           >

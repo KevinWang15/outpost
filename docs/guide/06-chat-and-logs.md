@@ -36,7 +36,7 @@ Attach recurring or one-time **Schedules** to a session from its menu (**Schedul
 
 - Prompts are delivered automatically on the configured cadence, or once at the chosen time.
 - Agents can schedule messages to their own session with the Outpost MCP tool `schedule_task`, for example to check on a build later. These appear in the same list, marked as set up by the session, and you can change or delete them.
-- For terminal sessions, message delivery follows the session's **Type messages from other sessions into the terminal** checkbox. When it is on, messages are typed in when the agent is idle and you are not typing. When it is off, they wait until you choose **Deliver now**.
+- For terminal sessions, message delivery follows the session's **Type messages from other sessions into the terminal** checkbox. When it is on, messages are typed in when the agent is idle and you are not typing. When it is off, they wait until you choose **Deliver now**. In Outpost Desktop, you can also click **View pending** on the waiting banner to inspect queued messages in delivery order, copy them, or delete entries before delivery.
 
 ## Search your conversation history
 

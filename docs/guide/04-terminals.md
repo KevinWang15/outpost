@@ -51,7 +51,7 @@ Press `Ctrl+Shift+F` (`Cmd+F` on macOS) in Outpost Desktop, or `Ctrl+F` (`Cmd+F`
 - **Image paste**: Copy a screenshot and paste normally (`Ctrl+V` / `Cmd+V`). Outpost uploads the image to the remote machine and passes it to the coding agent (or choose **Paste image as file path** from the right-click menu).
 - **Image paste quality** is in **Terminal settings** on Desktop and the terminal’s right-click menu on the web. **Auto** leaves images below 2 MiB alone, tries lossless compression for screenshots, and can compress large JPEGs on remote connections. **Optimized for bandwidth** also allows lossy compression on large screenshots. Both modes try to fit oversized still images under 16 MiB before reducing resolution. **Original** keeps the original quality and enforces the 16 MiB limit. Desktop converts clipboard TIFF and BMP images to PNG first. Use a regular file upload to keep the exact file or transfer an oversized animation.
 - **Drop files**: Drag files from your file manager onto a local terminal to type their paths, as other terminals do: quoted for the shell where needed, separated by spaces, and followed by one. PowerShell, Command Prompt and WSL each get the form they read. On an Outpost session a menu asks whether to paste the paths on this computer or to **upload** the files to the session's machine and paste their paths there; it shows the total size. A small card in the pane's corner shows the upload's progress while you keep working, with a button to cancel it. Uploads take files up to 512 MiB each, and appear in the session's **Files**. The web terminal offers the same upload when you drop files on it, and **Attach the image** for a single image; browsers do not reveal where a dropped file is on your computer, so there is no local path to paste.
-- **Inline images**: Images that Kimi Code, Pi and omp show in their transcript (a pasted screenshot, an image a tool read) appear in the terminal, in Outpost Desktop and the web terminal alike, and come back when you reconnect. Click an image to open it full size in the image viewer, where you can zoom (Desktop) and save it. Pi and omp show images in their regular mode, not fullscreen.
+- **Inline images and file viewer**: Images that Kimi Code, Pi and omp show in their transcript (a pasted screenshot, an image a tool read) appear in the terminal, in Outpost Desktop and the web terminal alike, and come back when you reconnect. Click an image to open it full size in the built-in viewer, where Outpost Desktop supports zoom/pan, right-click actions, copy to clipboard (`Cmd+C` / `Ctrl+C`), animated GIF playback, and saving. Pi and omp show images in their regular mode, not fullscreen.
 - **Newlines**: Press `Shift+Enter` to insert a literal newline in coding tools without submitting the prompt.
 - **Clipboard (OSC 52)**: Copy inside remote tools (including `tmux` or editors) and it lands on your local clipboard.
 - **Auto-open from CLI**: Running `outpost new` or `outpost attach` inside any Outpost Desktop pane (including a local WSL/SSH shell pane!) automatically opens and focuses the target session in a new tab. See [Machine CLI](05-machine-cli.md#auto-open-in-outpost).
@@ -59,6 +59,8 @@ Press `Ctrl+Shift+F` (`Cmd+F` on macOS) in Outpost Desktop, or `Ctrl+F` (`Cmd+F`
 ![Opening an inline image in the native terminal viewer](../images/desktop-images.gif)
 
 - **Session TODO (`Cmd+Shift+L` / `Ctrl+Shift+L`)**: Open a per-session scratchpad and pending-prompts drawer saved on your Outpost server. Tabs, split pane headers, and session lists display a lowkey count whenever prompts are waiting, and **Type In** pastes a queued prompt straight into the terminal input without auto-submitting.
+- **Session Info (`Cmd+I` / `Ctrl+Shift+I`)**: Inspect a managed session's live status, machine, directory, tool/model/provider/context-window settings, start command, MCP servers, environment variables (masked by default), and conversation history in a slide-over drawer.
+- **Pending messages**: When cross-agent or scheduled messages are waiting to be typed into a terminal session, the waiting banner lets you open **View pending** to inspect queued messages from most imminent to least, copy their text, or delete entries before delivery, or click **Deliver now** to send the next one immediately.
 
 ![Opening Session TODO in Outpost Desktop, adding a pending prompt, and typing a queued prompt straight into Claude Code](../images/desktop-todo.gif)
 
@@ -89,6 +91,7 @@ Running `claude`, `codex`, `kimi`, `agy`, `pi`, `omp`, or `opencode` inside that
 | Zoom or restore focused pane | `Cmd+Shift+Enter` | `Ctrl+Alt+Enter` |
 | Find in terminal | `Cmd+F` | `Ctrl+Shift+F` |
 | Session TODO | `Cmd+Shift+L` | `Ctrl+Shift+L` |
+| Session Info | `Cmd+I` | `Ctrl+Shift+I` |
 | Reload / reconnect terminal | `Cmd+R` | `Ctrl+Shift+R` |
 | Close focused pane / tab | `Cmd+W` / `Cmd+Option+W` | `Ctrl+Shift+W` / `Ctrl+Alt+W` |
 

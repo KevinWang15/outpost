@@ -51,9 +51,10 @@ Options:
       --no-create-dir        Do not create directory if missing
       --copy-from <SESSION>  Copy settings from an existing session (name or ID)
   -i, --instructions <TEXT>  Session instructions
-  -m, --model <MODEL>        Model name override
-      --context-window <N>   Max context window override (e.g. 200k, 500K, 1M)
-      --mode <MODE>          Agent mode for Outpost Chat
+  -m, --model <MODEL>            Model name override
+      --context-window <N>       Max context window override (e.g. 200k, 500K, 1M)
+      --reasoning-effort <LEVEL> Reasoning effort override (e.g. low, medium, high, xhigh, max)
+      --mode <MODE>              Agent mode for Outpost Chat
   -a, --args <ARGS>          Extra CLI arguments (Bash syntax)
   -e, --env <KEY=VALUE>      Environment variable (repeatable)
       --mcp <JSON|@FILE>     MCP servers JSON object or @path/to/file.json
@@ -106,6 +107,7 @@ pub struct ParsedNewArgs {
     pub instructions: Option<String>,
     pub model: Option<String>,
     pub context_window: Option<String>,
+    pub reasoning_effort: Option<String>,
     pub mode: Option<String>,
     pub args: Option<String>,
     pub env: BTreeMap<String, String>,
@@ -299,6 +301,7 @@ pub fn parse_new_args(argv: &[String]) -> MachineResult<ParsedNewArgs> {
             "-i" | "--instructions" => parsed.instructions = Some(take(&mut i, arg)?),
             "-m" | "--model" => parsed.model = Some(take(&mut i, arg)?),
             "--context-window" => parsed.context_window = Some(take(&mut i, arg)?),
+            "--reasoning-effort" => parsed.reasoning_effort = Some(take(&mut i, arg)?),
             "--mode" => parsed.mode = Some(take(&mut i, arg)?),
             "-a" | "--args" => parsed.args = Some(take(&mut i, arg)?),
             "-e" | "--env" => {
@@ -693,6 +696,15 @@ pub async fn run_new_command(
                     .map(outpost_protocol::session::format_context_window)
             })
             .unwrap_or_default(),
+        reasoning_effort: parsed
+            .reasoning_effort
+            .clone()
+            .or_else(|| {
+                copied
+                    .as_ref()
+                    .and_then(|c| c.config.launch.reasoning_effort.clone())
+            })
+            .unwrap_or_default(),
         mode: parsed
             .mode
             .clone()
@@ -754,6 +766,11 @@ pub async fn run_new_command(
         if let Err(err) = outpost_protocol::session::parse_opt_context_window(&draft.context_window) {
             return Some((Some(FieldId::ContextWindow), err.message));
         }
+        if let Err(err) =
+            outpost_protocol::session::parse_opt_reasoning_effort(&draft.reasoning_effort)
+        {
+            return Some((Some(FieldId::ReasoningEffort), err.message));
+        }
         if draft.mode.trim().chars().count() > 200 {
             return Some((Some(FieldId::Mode), "Agent mode must fit within 200 characters.".into()));
         }
@@ -805,6 +822,9 @@ pub async fn run_new_command(
     let context_window =
         outpost_protocol::session::parse_opt_context_window(&final_draft.context_window)
             .map_err(|e| MachineError::bad_request(e.message))?;
+    let reasoning_effort =
+        outpost_protocol::session::parse_opt_reasoning_effort(&final_draft.reasoning_effort)
+            .map_err(|e| MachineError::bad_request(e.message))?;
     let input = SessionInput {
         name: final_draft.name.trim().to_owned(),
         root_dir,
@@ -815,6 +835,7 @@ pub async fn run_new_command(
         model: (!final_draft.model.trim().is_empty())
             .then(|| final_draft.model.trim().to_owned()),
         context_window,
+        reasoning_effort,
         mode: (!final_draft.mode.trim().is_empty())
             .then(|| final_draft.mode.trim().to_owned()),
         args: Some(final_draft.args),
@@ -1093,14 +1114,25 @@ mod tests {
 
     #[test]
     fn parse_new_args_accepts_dot_shorthand_with_flags() {
-        let argv: Vec<String> = [".", "-t", "claude", "--context-window", "500K", "-y", "--no-open"]
-            .into_iter()
-            .map(String::from)
-            .collect();
+        let argv: Vec<String> = [
+            ".",
+            "-t",
+            "claude",
+            "--context-window",
+            "500K",
+            "--reasoning-effort",
+            "xhigh",
+            "-y",
+            "--no-open",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
         let parsed = parse_new_args(&argv).unwrap();
         assert_eq!(parsed.dir.as_deref(), Some("."));
         assert_eq!(parsed.tool, Some(HarnessId::Claude));
         assert_eq!(parsed.context_window.as_deref(), Some("500K"));
+        assert_eq!(parsed.reasoning_effort.as_deref(), Some("xhigh"));
         assert!(parsed.yes);
         assert!(!parsed.open);
 

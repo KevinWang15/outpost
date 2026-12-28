@@ -14,6 +14,7 @@ const errorFields = [
   'instructions',
   'model',
   'contextWindow',
+  'reasoningEffort',
   'mode',
   'mcpServers',
   'args',

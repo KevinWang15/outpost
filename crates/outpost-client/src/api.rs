@@ -28,6 +28,7 @@ const ERROR_FIELDS: &[&str] = &[
     "instructions",
     "model",
     "contextWindow",
+    "reasoningEffort",
     "mode",
     "mcpServers",
     "args",

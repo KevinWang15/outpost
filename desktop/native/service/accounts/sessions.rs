@@ -19,6 +19,7 @@ use outpost_protocol::{
     session::{
         DeliveryMode, ForkInput, LaunchSettings, McpServer, SessionInput, SessionSettings,
         SessionTodo, SessionTodoInput, format_context_window, parse_opt_context_window,
+        parse_opt_reasoning_effort,
     },
 };
 use outpost_client::creation;
@@ -41,6 +42,8 @@ pub(super) struct Draft {
     model: String,
     #[serde(default)]
     context_window: String,
+    #[serde(default)]
+    reasoning_effort: String,
     mode: String,
     /// The mcpServers JSON object, or empty for none.
     servers: String,
@@ -73,6 +76,7 @@ impl Draft {
                 .context_window
                 .map(format_context_window)
                 .unwrap_or_default(),
+            reasoning_effort: launch.reasoning_effort.clone().unwrap_or_default(),
             mode: launch.mode.clone().unwrap_or_default(),
             servers,
             args: launch.args.clone(),
@@ -114,10 +118,12 @@ impl Draft {
             (!trimmed.is_empty()).then(|| trimmed.to_owned())
         };
         let context_window = parse_opt_context_window(&self.context_window)?;
+        let reasoning_effort = parse_opt_reasoning_effort(&self.reasoning_effort)?;
         Ok(LaunchSettings {
             instructions: opt(&self.instructions),
             model: opt(&self.model),
             context_window,
+            reasoning_effort,
             mode: opt(&self.mode),
             mcp_servers,
             args: self.args.clone(),
@@ -240,6 +246,7 @@ pub(super) fn local_start_command(
     instructions: &str,
     model: &str,
     context_window: Option<u64>,
+    reasoning_effort: Option<&str>,
     args: &str,
 ) -> StartCommandPreview {
     fn non_empty(s: &str) -> Option<&str> {
@@ -251,6 +258,7 @@ pub(super) fn local_start_command(
         non_empty(instructions),
         non_empty(model),
         context_window,
+        reasoning_effort.and_then(non_empty),
         args,
         non_empty(conversation),
     )
@@ -370,6 +378,7 @@ impl<'a> SessionServer<'a> {
                 next.launch.instructions.as_deref(),
                 next.launch.model.as_deref(),
                 next.launch.context_window,
+                next.launch.reasoning_effort.as_deref(),
                 &next.launch.args,
                 next.conversation.as_deref(),
             );
@@ -478,5 +487,35 @@ mod tests {
         .unwrap();
         let err = invalid.to_input(None).unwrap_err();
         assert_eq!(err.field.as_deref(), Some("contextWindow"));
+    }
+
+    #[test]
+    fn draft_parses_normalizes_and_validates_reasoning_effort() {
+        let form: NewForm = serde_json::from_value(json!({
+            "name": "eff", "tool": "claude", "rootDir": "~/a",
+            "draft": {
+                "instructions": "", "model": "opus", "contextWindow": "", "reasoningEffort": " XHigh ", "mode": "",
+                "servers": "", "args": "", "env": [], "proxy": "", "provider": "",
+            },
+            "fork": null,
+        }))
+        .unwrap();
+        let input = form.to_input(None).unwrap();
+        assert_eq!(input.reasoning_effort.as_deref(), Some("xhigh"));
+
+        let round_tripped = Draft::from_launch(&input.to_launch());
+        assert_eq!(round_tripped.reasoning_effort, "xhigh");
+
+        let invalid: NewForm = serde_json::from_value(json!({
+            "name": "eff", "tool": "claude", "rootDir": "~/a",
+            "draft": {
+                "instructions": "", "model": "", "contextWindow": "", "reasoningEffort": "very high", "mode": "",
+                "servers": "", "args": "", "env": [], "proxy": "", "provider": "",
+            },
+            "fork": null,
+        }))
+        .unwrap();
+        let err = invalid.to_input(None).unwrap_err();
+        assert_eq!(err.field.as_deref(), Some("reasoningEffort"));
     }
 }

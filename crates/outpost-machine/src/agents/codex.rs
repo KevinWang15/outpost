@@ -115,6 +115,7 @@ struct CodexModel {
     id: String,
     name: String,
     default_effort: Option<String>,
+    supported_efforts: Vec<(String, Option<String>)>,
     is_default: bool,
 }
 
@@ -173,6 +174,14 @@ struct SessionState {
     seen_reasoning_deltas: HashSet<String>,
 }
 
+fn effort_display_name(effort: &str) -> String {
+    let mut chars = effort.chars();
+    match chars.next() {
+        Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+        None => String::new(),
+    }
+}
+
 impl SessionState {
     fn config_options(&self) -> Vec<Value> {
         let mut opts = vec![self.mode.mode_config_option()];
@@ -189,6 +198,52 @@ impl SessionState {
                 "type": "select",
                 "currentValue": self.current_model,
                 "options": model_opts,
+            }));
+        }
+        let mut effort_entries: Vec<(String, Option<String>)> = self
+            .models
+            .iter()
+            .find(|m| m.id == self.current_model)
+            .map(|m| m.supported_efforts.clone())
+            .unwrap_or_default();
+        if effort_entries.is_empty() {
+            effort_entries = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+                .into_iter()
+                .map(|e| (e.to_owned(), None))
+                .collect();
+        }
+        if let Some(ref cur) = self.current_effort
+            && !effort_entries.iter().any(|(e, _)| e == cur)
+        {
+            effort_entries.push((cur.clone(), None));
+        }
+        if !effort_entries.is_empty() {
+            let current_val = self
+                .current_effort
+                .clone()
+                .unwrap_or_else(|| effort_entries[0].0.clone());
+            let effort_opts: Vec<Value> = effort_entries
+                .into_iter()
+                .map(|(value, desc)| {
+                    let mut entry = json!({
+                        "value": value,
+                        "name": effort_display_name(&value),
+                    });
+                    if let Some(d) = desc
+                        && let Some(obj) = entry.as_object_mut()
+                    {
+                        obj.insert("description".into(), Value::String(d));
+                    }
+                    entry
+                })
+                .collect();
+            opts.push(json!({
+                "id": "reasoning_effort",
+                "name": "Reasoning effort",
+                "category": "thought_level",
+                "type": "select",
+                "currentValue": current_val,
+                "options": effort_opts,
             }));
         }
         opts
@@ -245,6 +300,14 @@ fn parse_startup_config() -> CodexStartup {
     {
         args.push("-c".into());
         args.push(format!("model_context_window={tokens}"));
+    }
+    if let Some(effort) = config_json
+        .get("model_reasoning_effort")
+        .and_then(Value::as_str)
+        && let Ok(t) = toml_inline(&Value::String(effort.to_owned()))
+    {
+        args.push("-c".into());
+        args.push(format!("model_reasoning_effort={t}"));
     }
 
     CodexStartup { args, config_json, model_provider }
@@ -425,11 +488,31 @@ async fn fetch_models(client: &AppServerClient) -> Vec<CodexModel> {
                     .get("defaultReasoningEffort")
                     .and_then(Value::as_str)
                     .map(str::to_owned);
+                let supported_efforts = item
+                    .get("supportedReasoningEfforts")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|e| {
+                                let eff = e
+                                    .get("reasoningEffort")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned)?;
+                                let desc = e
+                                    .get("description")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned);
+                                Some((eff, desc))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 let is_default = item.get("isDefault").and_then(Value::as_bool).unwrap_or(false);
                 models.push(CodexModel {
                     id: id.to_owned(),
                     name: name.to_owned(),
                     default_effort,
+                    supported_efforts,
                     is_default,
                 });
             }
@@ -893,6 +976,12 @@ pub async fn run_codex_agent() -> MachineResult<i32> {
                                 .and_then(Value::as_str)
                                 .map(str::to_owned)
                                 .or_else(|| {
+                                    cfg_base
+                                        .get("model_reasoning_effort")
+                                        .and_then(Value::as_str)
+                                        .map(str::to_owned)
+                                })
+                                .or_else(|| {
                                     models
                                         .iter()
                                         .find(|m| m.id == current_model)
@@ -1072,6 +1161,10 @@ pub async fn run_codex_agent() -> MachineResult<i32> {
                                     .iter()
                                     .find(|m| m.id == val)
                                     .and_then(|m| m.default_effort.clone());
+                                true
+                            }
+                            "reasoning_effort" if !val.is_empty() => {
+                                st.current_effort = Some(val.to_owned());
                                 true
                             }
                             _ => false,

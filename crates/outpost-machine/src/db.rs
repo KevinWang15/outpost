@@ -1027,6 +1027,10 @@ pub fn normalize_launch_settings(mut launch: LaunchSettings) -> LaunchSettings {
         let t = s.trim();
         (!t.is_empty()).then(|| t.to_owned())
     });
+    launch.reasoning_effort = launch.reasoning_effort.and_then(|s| {
+        let t = s.trim();
+        (!t.is_empty()).then(|| t.to_ascii_lowercase())
+    });
     launch.mode = launch.mode.and_then(|s| {
         let t = s.trim();
         (!t.is_empty()).then(|| t.to_owned())

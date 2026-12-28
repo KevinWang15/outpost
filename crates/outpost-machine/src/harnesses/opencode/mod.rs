@@ -54,6 +54,72 @@ fn opencode_limit(tokens: u64) -> Value {
     json!({ "context": tokens, "output": output })
 }
 
+fn opencode_variant_options(api: ProviderApi, effort: &str) -> Value {
+    let disabled = matches!(effort, "none" | "off");
+    match api {
+        ProviderApi::OpenAiCompletions => {
+            json!({ "reasoningEffort": if disabled { "none" } else { effort } })
+        }
+        ProviderApi::OpenAiResponses => {
+            if disabled {
+                json!({ "reasoningEffort": "none" })
+            } else {
+                json!({
+                    "reasoningEffort": effort,
+                    "reasoningSummary": "auto",
+                })
+            }
+        }
+        ProviderApi::Anthropic => {
+            if disabled {
+                json!({ "thinking": { "type": "disabled" } })
+            } else {
+                json!({
+                    "thinking": { "type": "adaptive" },
+                    "effort": effort,
+                })
+            }
+        }
+        ProviderApi::Gemini => {
+            if disabled {
+                json!({ "thinkingConfig": { "includeThoughts": false, "thinkingBudget": 0 } })
+            } else {
+                json!({ "thinkingConfig": { "includeThoughts": true, "thinkingLevel": effort } })
+            }
+        }
+    }
+}
+
+fn opencode_variants(api: ProviderApi, selected: &str) -> Value {
+    let mut map = Map::new();
+    for level in ["none", "minimal", "low", "medium", "high", "xhigh", "max"] {
+        map.insert(level.to_owned(), opencode_variant_options(api, level));
+    }
+    if !map.contains_key(selected) {
+        map.insert(selected.to_owned(), opencode_variant_options(api, selected));
+    }
+    Value::Object(map)
+}
+
+fn set_agent_variant(
+    cfg: &mut Value,
+    model: Option<&str>,
+    variant: &str,
+) -> MachineResult<()> {
+    let agents = ensure_object(cfg, "agent", "agent")?;
+    for name in ["build", "plan"] {
+        let entry = agents.entry(name.to_owned()).or_insert_with(|| json!({}));
+        let obj = entry.as_object_mut().ok_or_else(|| {
+            MachineError::conflict(format!("Expected an object for OpenCode agent.{name}."))
+        })?;
+        obj.insert("variant".into(), json!(variant));
+        if let Some(m) = model {
+            obj.insert("model".into(), json!(m));
+        }
+    }
+    Ok(())
+}
+
 fn ensure_object<'a>(
     val: &'a mut Value,
     key: &str,
@@ -170,45 +236,57 @@ impl Harness for OpenCodeHarness {
                 serde_json::to_string(&launch.hook)?,
             );
         }
+        let target_model = launch
+            .session
+            .config
+            .launch
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                cfg.get("model")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            });
         // When using a built-in provider with a qualified `provider/model` ID, patch that model's
         // limit in `OPENCODE_CONFIG_CONTENT` (preserving all built-in capabilities).
         if launch.provider.is_none()
             && let Some(tokens) = launch.session.config.launch.context_window
+            && let Some(ref qualified) = target_model
+            && let Some((prov_id, model_id)) = qualified.split_once('/')
+            && !prov_id.is_empty()
+            && !model_id.is_empty()
         {
-            let target_model = launch
+            let providers = ensure_object(&mut cfg, "provider", "provider")?;
+            let prov_entry = providers
+                .entry(prov_id.to_owned())
+                .or_insert_with(|| json!({}));
+            let models = ensure_object(prov_entry, "models", "provider.models")?;
+            let model_entry = models
+                .entry(model_id.to_owned())
+                .or_insert_with(|| json!({}));
+            let model_obj = model_entry.as_object_mut().ok_or_else(|| {
+                MachineError::conflict("Expected an object for OpenCode model override.")
+            })?;
+            model_obj.insert("limit".into(), opencode_limit(tokens));
+        }
+        // When using a built-in provider with a reasoning effort override, bind the variant
+        // on the primary agents (`build` and `plan`) so interactive TUI launches select it.
+        if launch.provider.is_none()
+            && let Some(effort) = launch
                 .session
                 .config
                 .launch
-                .model
+                .reasoning_effort
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .or_else(|| {
-                    cfg.get("model")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned)
-                });
-            if let Some(ref qualified) = target_model
-                && let Some((prov_id, model_id)) = qualified.split_once('/')
-                && !prov_id.is_empty()
-                && !model_id.is_empty()
-            {
-                let providers = ensure_object(&mut cfg, "provider", "provider")?;
-                let prov_entry = providers
-                    .entry(prov_id.to_owned())
-                    .or_insert_with(|| json!({}));
-                let models = ensure_object(prov_entry, "models", "provider.models")?;
-                let model_entry = models
-                    .entry(model_id.to_owned())
-                    .or_insert_with(|| json!({}));
-                let model_obj = model_entry.as_object_mut().ok_or_else(|| {
-                    MachineError::conflict("Expected an object for OpenCode model override.")
-                })?;
-                model_obj.insert("limit".into(), opencode_limit(tokens));
-            }
+        {
+            set_agent_variant(&mut cfg, target_model.as_deref(), effort)?;
         }
         launch.environment.insert(CONFIG.into(), cfg.to_string());
         Ok(())
@@ -241,6 +319,21 @@ impl Harness for OpenCodeHarness {
             {
                 obj.insert("limit".into(), opencode_limit(tokens));
             }
+            let reasoning_effort = launch
+                .session
+                .config
+                .launch
+                .reasoning_effort
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if let Some(effort) = reasoning_effort
+                && let Some(obj) = model_spec.as_object_mut()
+            {
+                obj.insert("reasoning".into(), json!(true));
+                obj.insert("options".into(), opencode_variant_options(provider.api, effort));
+                obj.insert("variants".into(), opencode_variants(provider.api, effort));
+            }
             let mut cfg = config(&launch.environment)?;
             insert(
                 &mut cfg,
@@ -258,6 +351,9 @@ impl Harness for OpenCodeHarness {
             cfg["model"] = json!(qualified);
             cfg["small_model"] = json!(qualified);
             cfg["enabled_providers"] = json!(["outpost"]);
+            if let Some(effort) = reasoning_effort {
+                set_agent_variant(&mut cfg, Some(&qualified), effort)?;
+            }
             Ok(ProviderLaunch {
                 env: BTreeMap::from([
                     (CONFIG.into(), cfg.to_string()),

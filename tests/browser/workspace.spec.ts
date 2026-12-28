@@ -250,6 +250,7 @@ test('Machines detects installed coding tools, offers auto-setup for unavailable
       instructions: null,
       model: null,
       contextWindow: null,
+      reasoningEffort: null,
       mode: null,
       mcpServers: {},
       args: '',

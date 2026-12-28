@@ -971,6 +971,7 @@ async fn update_desktop_session(
             || update.instructions.is_set()
             || update.model.is_set()
             || update.context_window.is_set()
+            || update.reasoning_effort.is_set()
             || update.mode.is_set()
             || update.mcp_servers.is_set()
             || update.args.is_set()
@@ -999,6 +1000,7 @@ async fn update_desktop_session(
             saved.config.launch.instructions.as_deref(),
             saved.config.launch.model.as_deref(),
             saved.config.launch.context_window,
+            saved.config.launch.reasoning_effort.as_deref(),
             &saved.config.launch.args,
             saved.conversation.as_deref(),
         );

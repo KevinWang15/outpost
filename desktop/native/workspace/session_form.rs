@@ -301,6 +301,7 @@ pub(super) struct SessionForm {
     instructions: Entity<TextBoxState>,
     model: Entity<InputState>,
     context_window: Entity<InputState>,
+    reasoning_effort: Entity<InputState>,
     mode: Entity<InputState>,
     servers: Entity<TextBoxState>,
     pub(super) args: Entity<InputState>,
@@ -534,6 +535,11 @@ impl SessionForm {
                 .placeholder("Tool default (e.g. 200k, 1M)")
                 .max_length(32)
         });
+        let reasoning_effort = cx.new(|cx| {
+            InputState::new(cx)
+                .placeholder("Tool default (e.g. low, high, max)")
+                .max_length(64)
+        });
         let mode = cx.new(|cx| {
             InputState::new(cx)
                 .placeholder("Tool default")
@@ -546,13 +552,13 @@ impl SessionForm {
         });
         let source = cx.new(|cx| TextBoxState::new(cx).auto_grow(16, 40));
         // The Start command follows what it is made of: tool, conversation, instructions,
-        // model, max context window, and arguments.
+        // model, max context window, reasoning effort, and arguments.
         let follow = |s: &mut Workspace, _, event: &InputEvent, cx: &mut Context<Workspace>| {
             if matches!(event, InputEvent::Change(_)) {
                 s.request_start_command(cx);
             }
         };
-        let mut follows: Vec<Subscription> = [&conversation, &model, &context_window, &args]
+        let mut follows: Vec<Subscription> = [&conversation, &model, &context_window, &reasoning_effort, &args]
             .into_iter()
             .map(|input| cx.subscribe(input, follow))
             .collect();
@@ -594,6 +600,7 @@ impl SessionForm {
             instructions,
             model,
             context_window,
+            reasoning_effort,
             mode,
             servers,
             args,
@@ -650,7 +657,7 @@ impl SessionForm {
         self.provider.clear();
         self.directory
             .update(cx, |d, cx| d.set_value_silent("", cx));
-        for input in [&self.args, &self.model, &self.context_window, &self.mode, &self.conversation] {
+        for input in [&self.args, &self.model, &self.context_window, &self.reasoning_effort, &self.mode, &self.conversation] {
             input.update(cx, |i, cx| i.set_value_silent("", cx));
         }
         for text in [&self.instructions, &self.servers] {
@@ -704,6 +711,7 @@ impl SessionForm {
         let draft = &e["draft"];
         set(&self.model, &draft["model"], cx);
         set(&self.context_window, &draft["contextWindow"], cx);
+        set(&self.reasoning_effort, &draft["reasoningEffort"], cx);
         set(&self.mode, &draft["mode"], cx);
         set(&self.args, &draft["args"], cx);
         let root_dir = strval(e, "rootDir");
@@ -785,6 +793,7 @@ impl SessionForm {
                 "instructions": self.instructions.read(cx).value(),
                 "model": self.model.read(cx).value(),
                 "contextWindow": self.context_window.read(cx).value(),
+                "reasoningEffort": self.reasoning_effort.read(cx).value(),
                 "mode": self.mode.read(cx).value(),
                 "servers": self.servers.read(cx).value(),
                 "args": self.args.read(cx).value(),
@@ -810,7 +819,7 @@ impl SessionForm {
         match field {
             "name" | "tool" | "rootDir" => wire[field].clone(),
             "mcpServers" => wire["draft"]["servers"].clone(),
-            "instructions" | "model" | "contextWindow" | "mode" | "args" | "env" | "proxy" | "provider" => {
+            "instructions" | "model" | "contextWindow" | "reasoningEffort" | "mode" | "args" | "env" | "proxy" | "provider" => {
                 wire["draft"][field].clone()
             }
             "branch" => json!(self.branch.read(cx).value()),
@@ -833,7 +842,7 @@ impl SessionForm {
         if self.field_error.as_ref().is_some_and(|e| {
             matches!(
                 e.field.as_str(),
-                "instructions" | "model" | "contextWindow" | "mode" | "mcpServers" | "args" | "env"
+                "instructions" | "model" | "contextWindow" | "reasoningEffort" | "mode" | "mcpServers" | "args" | "env"
             )
         }) {
             self.launch_open = true;
@@ -863,6 +872,7 @@ impl SessionForm {
             "instructions" => Some(self.instructions.read(cx).focus_handle(cx)),
             "model" => Some(self.model.read(cx).focus_handle(cx)),
             "contextWindow" => Some(self.context_window.read(cx).focus_handle(cx)),
+            "reasoningEffort" => Some(self.reasoning_effort.read(cx).focus_handle(cx)),
             "mode" => Some(self.mode.read(cx).focus_handle(cx)),
             "mcpServers" => Some(self.servers.read(cx).focus_handle(cx)),
             "proxy" => Some(self.proxy_select.read(cx).focus_handle(cx)),
@@ -918,6 +928,7 @@ impl SessionForm {
                 "Model",
             ),
             (set(self.context_window.read(cx).value()), "Max context"),
+            (set(self.reasoning_effort.read(cx).value()), "Effort"),
             (set(self.servers.read(cx).value()), "MCP servers"),
             (set(self.args.read(cx).value()), "Custom args"),
         ]
@@ -1717,6 +1728,7 @@ impl Workspace {
                     "instructions": self.form.instructions.read(cx).value(),
                     "model": self.form.model.read(cx).value(),
                     "contextWindow": self.form.context_window.read(cx).value(),
+                    "reasoningEffort": self.form.reasoning_effort.read(cx).value(),
                     "args": self.form.args.read(cx).value(),
                 },
             }),
@@ -2446,10 +2458,11 @@ impl Workspace {
         if launch_open {
             let reveal = &self.form.reveal;
             let problem = |field| self.form.field_problem(field, cx);
-            let (instructions_problem, model_problem, context_window_problem, mode_problem) = (
+            let (instructions_problem, model_problem, context_window_problem, reasoning_effort_problem, mode_problem) = (
                 problem("instructions"),
                 problem("model"),
                 problem("contextWindow"),
+                problem("reasoningEffort"),
                 problem("mode"),
             );
             let (servers_problem, args_problem, env_problem) =
@@ -2590,15 +2603,39 @@ impl Workspace {
                                 ),
                         )
                         .child(
-                            col()
+                            row()
                                 .w_full()
-                                .gap(px(7.))
-                                .child(field_label("Agent mode in Chat"))
-                                .child(marked(mono_field(&self.form.mode), &mode_problem))
-                                .children(mode_problem.map(|m| field_problem_note(m, reveal))),
+                                .items_start()
+                                .gap(px(12.))
+                                .child(
+                                    col()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .gap(px(7.))
+                                        .child(field_label("Reasoning effort"))
+                                        .child(marked(
+                                            mono_field(&self.form.reasoning_effort),
+                                            &reasoning_effort_problem,
+                                        ))
+                                        .children(
+                                            reasoning_effort_problem
+                                                .map(|m| field_problem_note(m, reveal)),
+                                        ),
+                                )
+                                .child(
+                                    col()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .gap(px(7.))
+                                        .child(field_label("Agent mode in Chat"))
+                                        .child(marked(mono_field(&self.form.mode), &mode_problem))
+                                        .children(
+                                            mode_problem.map(|m| field_problem_note(m, reveal)),
+                                        ),
+                                ),
                         )
                         .child(text(
-                            format!("Use the model and mode names {tool_name} accepts, and a token count such as 200k, 500K, or 1M for max context window."),
+                            format!("Use the model, effort, and mode names {tool_name} accepts, and a token count such as 200k, 500K, or 1M for max context window."),
                             11.5,
                             0x7e7e7e,
                         )),

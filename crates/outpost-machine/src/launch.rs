@@ -66,6 +66,8 @@ pub struct ChatServeConfig {
     #[serde(default)]
     pub instructions_configured: bool,
     pub model: Option<String>,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
     pub mode: Option<String>,
     pub proxy: Option<String>,
 }
@@ -674,6 +676,7 @@ pub async fn start_chat(state: &StateDir, session: &StoredSession) -> MachineRes
         instructions: session.config.launch.instructions.clone(),
         instructions_configured: session.tool == outpost_protocol::harness::HarnessId::Opencode,
         model,
+        reasoning_effort: session.config.launch.reasoning_effort.clone(),
         mode: session.config.launch.mode.clone(),
         proxy: session.config.launch.proxy.clone(),
     };

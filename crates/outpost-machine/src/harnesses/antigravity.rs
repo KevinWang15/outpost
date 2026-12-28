@@ -21,7 +21,7 @@ use crate::stores::{
     timestamp_from_value, visit_lines, Scan, ScanCache,
 };
 use futures_util::future::BoxFuture;
-use outpost_protocol::harness::{DriverKind, HarnessId};
+use outpost_protocol::harness::{map_reasoning_effort_for_harness, DriverKind, HarnessId};
 use outpost_protocol::provider::{Provider, ProviderApi};
 use regex::Regex;
 use rusqlite::{Connection, OpenFlags};
@@ -547,11 +547,17 @@ impl Harness for AntigravityHarness {
     }
 
     fn settings(&self, launch: &LaunchContext) -> Vec<String> {
+        let mut out = Vec::new();
         if let Some(ref model) = launch.session.config.launch.model {
-            vec!["--model".into(), model.clone()]
-        } else {
-            Vec::new()
+            out.push("--model".into());
+            out.push(model.clone());
         }
+        if let Some(ref effort) = launch.session.config.launch.reasoning_effort {
+            let mapped = map_reasoning_effort_for_harness(HarnessId::Antigravity, effort);
+            out.push("--effort".into());
+            out.push(mapped.to_owned());
+        }
+        out
     }
 
     fn provider<'a>(

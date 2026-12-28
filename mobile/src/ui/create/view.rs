@@ -316,6 +316,7 @@ impl Phone {
             .multiline("Instructions", &launch.instructions, cx)
             .input("Model", &launch.model, cx)
             .input("Max context window", &launch.context_window, cx)
+            .input("Reasoning effort", &launch.reasoning_effort, cx)
             .input("Mode", &launch.mode, cx)
             .input("Arguments", &launch.args, cx)
             .multiline("Environment variables · JSON", &launch.env, cx)
@@ -326,11 +327,17 @@ impl Phone {
             )
             .ok()
             .flatten();
+            let effort = outpost_protocol::session::parse_opt_reasoning_effort(
+                launch.reasoning_effort.read(cx).value(),
+            )
+            .ok()
+            .flatten();
             let p = preview_start_command(
                 tool,
                 optional(launch.instructions.read(cx).value()).as_deref(),
                 optional(launch.model.read(cx).value()).as_deref(),
                 ctx,
+                effort.as_deref(),
                 launch.args.read(cx).value(),
                 optional(launch.conversation.read(cx).value()).as_deref(),
             );

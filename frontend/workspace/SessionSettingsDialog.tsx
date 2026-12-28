@@ -15,6 +15,7 @@ import {
   formSettings,
   launchDraft,
   parseOptContextWindow,
+  parseOptReasoningEffort,
   parseSource,
   readDraft,
   settingsChange,
@@ -92,12 +93,20 @@ export default function SessionSettingsDialog({
     previewContextWindow = null
   }
 
+  let previewReasoningEffort: string | null
+  try {
+    previewReasoningEffort = parseOptReasoningEffort(launch.reasoningEffort)
+  } catch {
+    previewReasoningEffort = null
+  }
+
   const preview = previewStartCommand(
     tool,
     {
       instructions: launch.instructions.trim() || null,
       model: launch.model.trim() || null,
       contextWindow: previewContextWindow,
+      reasoningEffort: previewReasoningEffort,
       args: launch.args,
     },
     conversation.trim() || null,

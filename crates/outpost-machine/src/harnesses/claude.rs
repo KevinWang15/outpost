@@ -404,6 +404,10 @@ impl Harness for ClaudeHarness {
             out.push("--model".into());
             out.push(model.clone());
         }
+        if let Some(ref effort) = launch.session.config.launch.reasoning_effort {
+            out.push("--effort".into());
+            out.push(effort.clone());
+        }
         out
     }
 

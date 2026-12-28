@@ -68,7 +68,7 @@ mod tests {
         assert!(HarnessId::Opencode.valid_native_id("ses_d9319cf5cffefrf7W8pDe4fxGR"));
         assert!(!HarnessId::Opencode.valid_native_id("ses_../escape"));
         assert!(args_select_session(HarnessId::Opencode, "-s ses_test"));
-        assert_eq!(preview_start_command(HarnessId::Opencode, None, None, None, "", Some("ses_test")).command, "opencode --session ses_test");
+        assert_eq!(preview_start_command(HarnessId::Opencode, None, None, None, None, "", Some("ses_test")).command, "opencode --session ses_test");
         assert!(HarnessId::Claude.valid_native_id("550e8400-e29b-41d4-a716-446655440000"));
         assert!(!HarnessId::Claude.valid_native_id("not-a-uuid"));
         assert!(HarnessId::Kimi.valid_native_id("session_abc-123"));
@@ -81,12 +81,36 @@ mod tests {
             Some("be concise"),
             Some("o3"),
             Some(500_000),
+            Some("xhigh"),
             "--sandbox read-only",
             None,
         );
         assert!(prev.command.contains("codex -c"));
         assert!(prev.command.contains("model_context_window=500000"));
+        assert!(prev.command.contains("model_reasoning_effort="));
         assert!(prev.command.contains("--sandbox read-only"));
+
+        let claude_prev = preview_start_command(
+            HarnessId::Claude,
+            None,
+            Some("opus"),
+            None,
+            Some("max"),
+            "",
+            None,
+        );
+        assert!(claude_prev.command.contains("--effort max"));
+
+        let pi_prev = preview_start_command(
+            HarnessId::Pi,
+            None,
+            None,
+            None,
+            Some("none"),
+            "",
+            None,
+        );
+        assert!(pi_prev.command.contains("--thinking off"));
 
         assert_eq!(fork_name("api", &["api (2)".into()]), "api (3)");
         assert_eq!(worktree_path("/home/me/app", "feat/rust rewrite"), "/home/me/app-feat-rust-rewrite");
@@ -168,6 +192,7 @@ mod tests {
             instructions: None,
             model: None,
             context_window: Some(500_000),
+            reasoning_effort: Some("high".into()),
             mode: None,
             mcp_servers: None,
             args: None,

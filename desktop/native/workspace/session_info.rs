@@ -1249,6 +1249,17 @@ impl Workspace {
                 .child(kv_row("Max context", ctx_cell, None));
         }
 
+        if let Some(effort) = launch
+            .reasoning_effort
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            runtime_card = runtime_card
+                .child(info_divider())
+                .child(kv_row("Reasoning effort", mono_value(effort, TEXT).into_any_element(), None));
+        }
+
         if let Some(mode) = launch.mode.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             runtime_card = runtime_card
                 .child(info_divider())

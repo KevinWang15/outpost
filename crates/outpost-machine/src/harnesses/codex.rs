@@ -17,7 +17,7 @@ use crate::stores::{
     visit_lines, Scan, ScanCache,
 };
 use futures_util::future::BoxFuture;
-use outpost_protocol::harness::{DriverKind, HarnessId};
+use outpost_protocol::harness::{map_reasoning_effort_for_harness, DriverKind, HarnessId};
 use outpost_protocol::provider::Provider;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::{json, Map, Value};
@@ -485,21 +485,35 @@ impl Harness for CodexHarness {
         launch: &mut LaunchContext,
         driver: DriverKind,
     ) -> MachineResult<()> {
-        // Provider launches already carry `model_context_window` inside `provider_config.chat_env["CODEX_CONFIG"]`.
-        if driver == DriverKind::Chat
-            && launch.provider.is_none()
-            && let Some(tokens) = launch.session.config.launch.context_window
-        {
-            let mut obj = launch
-                .environment
-                .get("CODEX_CONFIG")
-                .and_then(|s| serde_json::from_str::<Value>(s).ok())
-                .and_then(|v| v.as_object().cloned())
-                .unwrap_or_default();
-            obj.insert("model_context_window".into(), json!(tokens));
-            launch
-                .environment
-                .insert("CODEX_CONFIG".into(), serde_json::to_string(&Value::Object(obj))?);
+        // Provider launches already carry `model_context_window` and `model_reasoning_effort`
+        // inside `provider_config.chat_env["CODEX_CONFIG"]`.
+        if driver == DriverKind::Chat && launch.provider.is_none() {
+            let tokens = launch.session.config.launch.context_window;
+            let effort = launch
+                .session
+                .config
+                .launch
+                .reasoning_effort
+                .as_deref()
+                .map(|e| map_reasoning_effort_for_harness(HarnessId::Codex, e));
+            if tokens.is_some() || effort.is_some() {
+                let mut obj = launch
+                    .environment
+                    .get("CODEX_CONFIG")
+                    .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                    .and_then(|v| v.as_object().cloned())
+                    .unwrap_or_default();
+                if let Some(tokens) = tokens {
+                    obj.insert("model_context_window".into(), json!(tokens));
+                }
+                if let Some(effort) = effort {
+                    obj.insert("model_reasoning_effort".into(), json!(effort));
+                }
+                launch.environment.insert(
+                    "CODEX_CONFIG".into(),
+                    serde_json::to_string(&Value::Object(obj))?,
+                );
+            }
         }
         Ok(())
     }
@@ -521,6 +535,13 @@ impl Harness for CodexHarness {
         if let Some(tokens) = launch.session.config.launch.context_window {
             out.push("-c".into());
             out.push(format!("model_context_window={tokens}"));
+        }
+        if let Some(ref effort) = launch.session.config.launch.reasoning_effort {
+            let mapped = map_reasoning_effort_for_harness(HarnessId::Codex, effort);
+            if let Ok(val) = toml_inline(&Value::String(mapped.to_owned())) {
+                out.push("-c".into());
+                out.push(format!("model_reasoning_effort={val}"));
+            }
         }
         out
     }
@@ -569,6 +590,12 @@ impl Harness for CodexHarness {
                 && let Some(obj) = codex_cfg.as_object_mut()
             {
                 obj.insert("model_context_window".into(), json!(tokens));
+            }
+            if let Some(ref effort) = launch.session.config.launch.reasoning_effort
+                && let Some(obj) = codex_cfg.as_object_mut()
+            {
+                let mapped = map_reasoning_effort_for_harness(HarnessId::Codex, effort);
+                obj.insert("model_reasoning_effort".into(), json!(mapped));
             }
             let mut chat_env = BTreeMap::new();
             chat_env.insert("MODEL_PROVIDER".into(), "outpost".into());

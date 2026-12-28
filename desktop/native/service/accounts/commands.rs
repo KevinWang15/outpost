@@ -182,6 +182,8 @@ struct StartDraft {
     model: String,
     #[serde(default)]
     context_window: String,
+    #[serde(default)]
+    reasoning_effort: String,
     args: String,
 }
 
@@ -407,12 +409,17 @@ impl Accounts {
                     outpost_protocol::session::parse_opt_context_window(&draft.context_window)
                         .ok()
                         .flatten();
+                let reasoning_effort =
+                    outpost_protocol::session::parse_opt_reasoning_effort(&draft.reasoning_effort)
+                        .ok()
+                        .flatten();
                 let start = local_start_command(
                     harness,
                     &conversation,
                     &draft.instructions,
                     &draft.model,
                     context_window,
+                    reasoning_effort.as_deref(),
                     &draft.args,
                 );
                 let event = json!({ "pane": pane, "seq": seq, "command": start.command, "note": start.note });
@@ -833,6 +840,7 @@ impl Accounts {
                 session.config.launch.instructions.as_deref().unwrap_or(""),
                 session.config.launch.model.as_deref().unwrap_or(""),
                 session.config.launch.context_window,
+                session.config.launch.reasoning_effort.as_deref(),
                 &session.config.launch.args,
             );
 

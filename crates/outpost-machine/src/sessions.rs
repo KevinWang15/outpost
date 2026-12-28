@@ -617,6 +617,9 @@ pub async fn update_session(
     if let Patch::Set(v) = update.context_window {
         next_launch.context_window = v;
     }
+    if let Patch::Set(v) = update.reasoning_effort {
+        next_launch.reasoning_effort = v;
+    }
     if let Patch::Set(v) = update.mode {
         next_launch.mode = v;
     }

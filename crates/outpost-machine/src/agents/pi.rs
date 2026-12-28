@@ -65,6 +65,7 @@ struct PiRpcState {
     turn: Arc<Mutex<Option<(Value, bool)>>>,
     models: Vec<PiModel>,
     model: Option<String>,
+    thinking_level: Option<String>,
     _child: Child,
 }
 
@@ -88,26 +89,51 @@ impl PiRpcState {
     }
 
     fn config_options(&self) -> Vec<Value> {
-        if self.models.is_empty() {
-            return Vec::new();
+        let mut opts = Vec::new();
+        if !self.models.is_empty() {
+            let current = self
+                .model
+                .clone()
+                .unwrap_or_else(|| format!("{}/{}", self.models[0].provider, self.models[0].id));
+            let options: Vec<Value> = self
+                .models
+                .iter()
+                .map(|m| json!({ "value": format!("{}/{}", m.provider, m.id), "name": m.name }))
+                .collect();
+            opts.push(json!({
+                "id": "model",
+                "name": "Model",
+                "category": "model",
+                "type": "select",
+                "currentValue": current,
+                "options": options,
+            }));
         }
-        let current = self
-            .model
+        let thinking_levels = [
+            ("off", "Off"),
+            ("minimal", "Minimal"),
+            ("low", "Low"),
+            ("medium", "Medium"),
+            ("high", "High"),
+            ("xhigh", "Xhigh"),
+            ("max", "Max"),
+        ];
+        let current_thinking = self
+            .thinking_level
             .clone()
-            .unwrap_or_else(|| format!("{}/{}", self.models[0].provider, self.models[0].id));
-        let options: Vec<Value> = self
-            .models
-            .iter()
-            .map(|m| json!({ "value": format!("{}/{}", m.provider, m.id), "name": m.name }))
-            .collect();
-        vec![json!({
-            "id": "model",
-            "name": "Model",
-            "category": "model",
+            .unwrap_or_else(|| "off".to_owned());
+        opts.push(json!({
+            "id": "thinking",
+            "name": "Thinking",
+            "category": "thought_level",
             "type": "select",
-            "currentValue": current,
-            "options": options,
-        })]
+            "currentValue": current_thinking,
+            "options": thinking_levels
+                .iter()
+                .map(|(v, n)| json!({ "value": v, "name": n }))
+                .collect::<Vec<_>>(),
+        }));
+        opts
     }
 }
 
@@ -288,6 +314,12 @@ pub async fn run_pi_agent(state: &StateDir, executable: &str) -> MachineResult<i
                         if let Some(sys) = system_prompt {
                             pi_args.push("--append-system-prompt".into());
                             pi_args.push(sys);
+                        }
+                        if let Ok(thinking) = std::env::var("OUTPOST_PI_THINKING")
+                            && !thinking.trim().is_empty()
+                        {
+                            pi_args.push("--thinking".into());
+                            pi_args.push(thinking.trim().to_owned());
                         }
 
                         let (prog, argv) = platform_command(Path::new(executable), &pi_args);
@@ -479,6 +511,7 @@ pub async fn run_pi_agent(state: &StateDir, executable: &str) -> MachineResult<i
                             turn,
                             models: Vec::new(),
                             model: None,
+                            thinking_level: None,
                             _child: child,
                         };
 
@@ -503,14 +536,22 @@ pub async fn run_pi_agent(state: &StateDir, executable: &str) -> MachineResult<i
                                 })
                                 .collect();
                         }
-                        if let Ok(st) = pi.command("get_state", Map::new()).await
-                            && let Some(cur) = st.get("data").and_then(|d| d.get("model"))
-                            && let (Some(p), Some(mid)) = (
-                                cur.get("provider").and_then(Value::as_str),
-                                cur.get("id").and_then(Value::as_str),
-                            )
-                        {
-                            pi.model = Some(format!("{p}/{mid}"));
+                        if let Ok(st) = pi.command("get_state", Map::new()).await {
+                            if let Some(cur) = st.get("data").and_then(|d| d.get("model"))
+                                && let (Some(p), Some(mid)) = (
+                                    cur.get("provider").and_then(Value::as_str),
+                                    cur.get("id").and_then(Value::as_str),
+                                )
+                            {
+                                pi.model = Some(format!("{p}/{mid}"));
+                            }
+                            if let Some(level) = st
+                                .get("data")
+                                .and_then(|d| d.get("thinkingLevel"))
+                                .and_then(Value::as_str)
+                            {
+                                pi.thinking_level = Some(level.to_owned());
+                            }
                         }
                         if is_load
                             && let Ok(resp) = pi.command("get_messages", Map::new()).await
@@ -668,24 +709,59 @@ pub async fn run_pi_agent(state: &StateDir, executable: &str) -> MachineResult<i
                         let config_id = params.get("configId").and_then(Value::as_str).unwrap_or("");
                         let value = params.get("value").and_then(Value::as_str);
                         let sess_opt = session_slot.lock().await.clone();
-                        let (Some(sess_arc), Some(val)) = (sess_opt, value.filter(|_| config_id == "model")) else {
+                        let (Some(sess_arc), Some(val)) = (
+                            sess_opt,
+                            value.filter(|v| {
+                                config_id == "model"
+                                    || (config_id == "thinking"
+                                        && matches!(
+                                            *v,
+                                            "off"
+                                                | "minimal"
+                                                | "low"
+                                                | "medium"
+                                                | "high"
+                                                | "xhigh"
+                                                | "max"
+                                        ))
+                            }),
+                        ) else {
                             fail(&out_tx, id, -32602, "Unknown configuration option.");
                             continue;
                         };
+                        let config_id_owned = config_id.to_owned();
                         let val_owned = val.to_owned();
                         let tx_c = out_tx.clone();
                         tokio::spawn(async move {
                             let mut guard = sess_arc.lock().await;
-                            let (provider, model_id) = match val_owned.split_once('/') {
-                                Some((p, m)) => (p.to_owned(), m.to_owned()),
-                                None => (String::new(), val_owned.clone()),
-                            };
-                            let mut fields = Map::new();
-                            fields.insert("provider".into(), Value::String(provider));
-                            fields.insert("modelId".into(), Value::String(model_id));
-                            match guard.command("set_model", fields).await {
-                                Ok(_) => {
+                            let res = if config_id_owned == "model" {
+                                let (provider, model_id) = match val_owned.split_once('/') {
+                                    Some((p, m)) => (p.to_owned(), m.to_owned()),
+                                    None => (String::new(), val_owned.clone()),
+                                };
+                                let mut fields = Map::new();
+                                fields.insert("provider".into(), Value::String(provider));
+                                fields.insert("modelId".into(), Value::String(model_id));
+                                guard.command("set_model", fields).await.map(|_| {
                                     guard.model = Some(val_owned);
+                                })
+                            } else {
+                                let mut fields = Map::new();
+                                fields.insert("level".into(), Value::String(val_owned.clone()));
+                                guard.command("set_thinking_level", fields).await.map(|_| {
+                                    guard.thinking_level = Some(val_owned);
+                                })
+                            };
+                            match res {
+                                Ok(()) => {
+                                    if let Ok(st) = guard.command("get_state", Map::new()).await
+                                        && let Some(level) = st
+                                            .get("data")
+                                            .and_then(|d| d.get("thinkingLevel"))
+                                            .and_then(Value::as_str)
+                                    {
+                                        guard.thinking_level = Some(level.to_owned());
+                                    }
                                     let _ = tx_c.send(json!({
                                         "jsonrpc": "2.0",
                                         "id": id,

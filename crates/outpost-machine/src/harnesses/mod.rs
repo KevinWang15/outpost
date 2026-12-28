@@ -640,7 +640,7 @@ mod context_window_tests {
         assert!(prov_patch.contains("contextWindow: 1000000"), "{prov_patch}");
 
         let gem_prov = sample_provider(ProviderApi::Gemini, Some("gemini-2.5-pro"));
-        let gem_patch = deepseek::deepseek_provider_patch(&gem_prov, Some("gemini-2.5-pro"), Some(200_000));
+        let gem_patch = deepseek::deepseek_provider_patch(&gem_prov, Some("gemini-2.5-pro"), Some(200_000), None);
         assert!(gem_patch.contains("contextWindow: 200000"), "{gem_patch}");
 
         // 5. Antigravity: sets AGY_CLI_AUTO_COMPACT_OVERRIDE.
@@ -699,5 +699,145 @@ mod context_window_tests {
         dsh_clean.environment.insert("OUTPOST_DSH_PATCH".into(), "/tmp/stale.yml".into());
         dsh.configure_launch(&mut dsh_clean, DriverKind::Chat).unwrap();
         assert!(!dsh_clean.environment.contains_key("OUTPOST_DSH_PATCH"));
+    }
+
+    #[tokio::test]
+    async fn all_eight_harnesses_wire_reasoning_effort_override() {
+        let tmp = tempfile::tempdir().unwrap();
+        let make_eff_ctx = |tool: HarnessId,
+                            model: Option<&str>,
+                            effort: Option<&str>,
+                            provider: Option<Provider>| {
+            let mut ctx = make_ctx(tmp.path(), tool, model, None, provider);
+            ctx.session.config.launch.reasoning_effort = effort.map(str::to_owned);
+            ctx
+        };
+
+        // 1. Claude: Terminal passes --effort <level>.
+        let claude = get_harness(HarnessId::Claude);
+        let ctx = make_eff_ctx(HarnessId::Claude, Some("opus"), Some("max"), None);
+        let args = claude.settings(&ctx);
+        assert!(args.windows(2).any(|w| w == ["--effort", "max"]), "{args:?}");
+
+        // 2. Codex: Terminal -c model_reasoning_effort, Chat CODEX_CONFIG (with & without provider), off -> none.
+        let codex = get_harness(HarnessId::Codex);
+        let mut ctx = make_eff_ctx(HarnessId::Codex, Some("o3"), Some("xhigh"), None);
+        let args = codex.settings(&ctx);
+        assert!(args.windows(2).any(|w| w == ["-c", "model_reasoning_effort=\"xhigh\""]), "{args:?}");
+        codex.configure_launch(&mut ctx, DriverKind::Chat).unwrap();
+        let cfg: Value = serde_json::from_str(&ctx.environment["CODEX_CONFIG"]).unwrap();
+        assert_eq!(cfg["model_reasoning_effort"], "xhigh");
+
+        let ctx_off = make_eff_ctx(HarnessId::Codex, None, Some("off"), None);
+        let args_off = codex.settings(&ctx_off);
+        assert!(args_off.windows(2).any(|w| w == ["-c", "model_reasoning_effort=\"none\""]), "{args_off:?}");
+
+        let prov = sample_provider(ProviderApi::OpenAiResponses, Some("gpt-5"));
+        let ctx_prov = make_eff_ctx(HarnessId::Codex, None, Some("high"), Some(prov.clone()));
+        let prov_launch = codex.provider(&ctx_prov, &prov).await.unwrap();
+        let prov_cfg: Value = serde_json::from_str(&prov_launch.chat_env["CODEX_CONFIG"]).unwrap();
+        assert_eq!(prov_cfg["model_reasoning_effort"], "high");
+
+        // 3. Kimi: sets KIMI_MODEL_THINKING_EFFORT in configure_launch() and provider(), none -> off.
+        let kimi = get_harness(HarnessId::Kimi);
+        let kimi_prov = sample_provider(ProviderApi::OpenAiCompletions, Some("kimi-k3"));
+        let mut ctx = make_eff_ctx(HarnessId::Kimi, None, Some("low"), Some(kimi_prov.clone()));
+        let prov_launch = kimi.provider(&ctx, &kimi_prov).await.unwrap();
+        assert_eq!(prov_launch.env.get("KIMI_MODEL_THINKING_EFFORT").map(String::as_str), Some("low"));
+        kimi.configure_launch(&mut ctx, DriverKind::Terminal).unwrap();
+        assert_eq!(ctx.environment.get("KIMI_MODEL_THINKING_EFFORT").map(String::as_str), Some("low"));
+
+        let mut ctx_none = make_eff_ctx(HarnessId::Kimi, None, Some("none"), None);
+        kimi.configure_launch(&mut ctx_none, DriverKind::Terminal).unwrap();
+        assert_eq!(ctx_none.environment.get("KIMI_MODEL_THINKING_EFFORT").map(String::as_str), Some("off"));
+
+        // 4. DeepSeek: default patch supports off/low/high/max (none -> off); unsupported official value
+        // skips patch safely so ACP warns cleanly; 3rd-party provider declares reasoningEfforts.
+        let dsh = get_harness(HarnessId::Deepseek);
+        let mut ctx_default = make_eff_ctx(HarnessId::Deepseek, None, Some("none"), None);
+        dsh.configure_launch(&mut ctx_default, DriverKind::Chat).unwrap();
+        let default_patch = std::fs::read_to_string(&ctx_default.environment["OUTPOST_DSH_PATCH"]).unwrap();
+        assert!(default_patch.contains("reasoningEffort: \"off\""), "{default_patch}");
+
+        let mut ctx_unsupported = make_eff_ctx(HarnessId::Deepseek, None, Some("medium"), None);
+        dsh.configure_launch(&mut ctx_unsupported, DriverKind::Chat).unwrap();
+        assert!(!ctx_unsupported.environment.contains_key("OUTPOST_DSH_PATCH"));
+
+        let dsh_prov = sample_provider(ProviderApi::OpenAiCompletions, Some("my-model"));
+        let ctx_prov = make_eff_ctx(HarnessId::Deepseek, None, Some("xhigh"), Some(dsh_prov.clone()));
+        let prov_launch = dsh.provider(&ctx_prov, &dsh_prov).await.unwrap();
+        let prov_patch = std::fs::read_to_string(&prov_launch.chat_env["OUTPOST_DSH_PATCH"]).unwrap();
+        assert!(prov_patch.contains("reasoningEfforts:"), "{prov_patch}");
+        assert!(prov_patch.contains("reasoningEffort: \"xhigh\""), "{prov_patch}");
+
+        // 5. Antigravity: Terminal passes --effort (off -> none).
+        let agy = get_harness(HarnessId::Antigravity);
+        let ctx = make_eff_ctx(HarnessId::Antigravity, Some("gemini-4-neon"), Some("xhigh"), None);
+        let args = agy.settings(&ctx);
+        assert!(args.windows(2).any(|w| w == ["--effort", "xhigh"]), "{args:?}");
+        let ctx_off = make_eff_ctx(HarnessId::Antigravity, None, Some("off"), None);
+        assert!(agy.settings(&ctx_off).windows(2).any(|w| w == ["--effort", "none"]));
+
+        // 6. Pi: Terminal passes --thinking (none -> off), Chat sets OUTPOST_PI_THINKING, no env leakage.
+        let pi_h = get_harness(HarnessId::Pi);
+        let mut ctx = make_eff_ctx(HarnessId::Pi, None, Some("none"), None);
+        let args = pi_h.settings(&ctx);
+        assert!(args.windows(2).any(|w| w == ["--thinking", "off"]), "{args:?}");
+        pi_h.configure_launch(&mut ctx, DriverKind::Chat).unwrap();
+        assert_eq!(ctx.environment.get("OUTPOST_PI_THINKING").map(String::as_str), Some("off"));
+
+        let mut pi_clean = make_eff_ctx(HarnessId::Pi, None, None, None);
+        pi_clean.environment.insert("OUTPOST_PI_THINKING".into(), "high".into());
+        pi_h.configure_launch(&mut pi_clean, DriverKind::Chat).unwrap();
+        assert!(!pi_clean.environment.contains_key("OUTPOST_PI_THINKING"));
+
+        // 7. omp: Terminal passes --thinking (none -> off) AND Chat passes --mode acp --thinking=<level>.
+        let omp = get_harness(HarnessId::Omp);
+        let ctx = make_eff_ctx(HarnessId::Omp, None, Some("high"), None);
+        assert!(omp.settings(&ctx).windows(2).any(|w| w == ["--thinking", "high"]));
+        let chat = omp.chat(&ctx.state, &ctx.executable, Some(&ctx)).unwrap();
+        assert!(chat.command.contains(&"--mode".to_owned()) && chat.command.contains(&"--thinking=high".to_owned()), "{:?}", chat.command);
+
+        // 8. OpenCode: sets reasoning, options, variants, and agent.{build,plan}.variant for 3rd-party
+        // providers and agent.{build,plan}.variant for built-in models.
+        let oc = get_harness(HarnessId::Opencode);
+        for (api, expected_key) in [
+            (ProviderApi::OpenAiCompletions, "reasoningEffort"),
+            (ProviderApi::OpenAiResponses, "reasoningEffort"),
+            (ProviderApi::Anthropic, "effort"),
+            (ProviderApi::Gemini, "thinkingConfig"),
+        ] {
+            let oc_prov = sample_provider(api, Some("my-model"));
+            let ctx_prov = make_eff_ctx(HarnessId::Opencode, None, Some("high"), Some(oc_prov.clone()));
+            let prov_launch = oc.provider(&ctx_prov, &oc_prov).await.unwrap();
+            let cfg: Value = serde_json::from_str(&prov_launch.env["OPENCODE_CONFIG_CONTENT"]).unwrap();
+            let model_cfg = &cfg["provider"]["outpost"]["models"]["my-model"];
+            assert_eq!(model_cfg["reasoning"], true);
+            assert!(model_cfg["options"].get(expected_key).is_some(), "{api:?}: {model_cfg}");
+            assert!(model_cfg["variants"].get("high").is_some(), "{api:?}: {model_cfg}");
+            assert_eq!(cfg["agent"]["build"]["variant"], "high");
+            assert_eq!(cfg["agent"]["plan"]["variant"], "high");
+        }
+
+        // OpenCode "off" maps to OpenAI "none" and omits reasoningSummary on Responses.
+        let oc_resp_prov = sample_provider(ProviderApi::OpenAiResponses, Some("gpt-5"));
+        let ctx_oc_off = make_eff_ctx(HarnessId::Opencode, None, Some("off"), Some(oc_resp_prov.clone()));
+        let prov_off = oc.provider(&ctx_oc_off, &oc_resp_prov).await.unwrap();
+        let cfg_off: Value = serde_json::from_str(&prov_off.env["OPENCODE_CONFIG_CONTENT"]).unwrap();
+        let off_opts = &cfg_off["provider"]["outpost"]["models"]["gpt-5"]["options"];
+        assert_eq!(off_opts["reasoningEffort"], "none");
+        assert!(off_opts.get("reasoningSummary").is_none(), "{off_opts}");
+
+        let mut ctx_builtin = make_eff_ctx(
+            HarnessId::Opencode,
+            Some("anthropic/claude-sonnet-4-6"),
+            Some("max"),
+            None,
+        );
+        oc.configure_launch(&mut ctx_builtin, DriverKind::Terminal).unwrap();
+        let cfg_b: Value = serde_json::from_str(&ctx_builtin.environment["OPENCODE_CONFIG_CONTENT"]).unwrap();
+        assert_eq!(cfg_b["agent"]["build"]["model"], "anthropic/claude-sonnet-4-6");
+        assert_eq!(cfg_b["agent"]["build"]["variant"], "max");
+        assert_eq!(cfg_b["agent"]["plan"]["variant"], "max");
     }
 }

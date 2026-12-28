@@ -10,7 +10,7 @@ use crate::harnesses::{
 use crate::state::{ensure_private_dir, write_file_atomic, write_if_changed, StateDir};
 use crate::stores::{glob_confined, newest_path, timestamp_from_value, visit_lines, Scan, ScanCache};
 use futures_util::future::BoxFuture;
-use outpost_protocol::harness::{DriverKind, HarnessId};
+use outpost_protocol::harness::{map_reasoning_effort_for_harness, DriverKind, HarnessId};
 use outpost_protocol::provider::{Provider, ProviderApi};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -48,6 +48,14 @@ export default function outpost(pi) {
             id: provider.model,
             name: provider.model,
             reasoning: true,
+            thinkingLevelMap: {
+              minimal: 'minimal',
+              low: 'low',
+              medium: 'medium',
+              high: 'high',
+              xhigh: 'xhigh',
+              max: 'max',
+            },
             input: ['text', 'image'],
             cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
             contextWindow: cw,
@@ -272,7 +280,7 @@ fn pi_family_ends_turn(record: &Map<String, Value>) -> bool {
     !has_tool_call && matches!(stop, "stop" | "length" | "error" | "aborted")
 }
 
-fn pi_family_settings(launch: &LaunchContext) -> Vec<String> {
+fn pi_family_settings(id: HarnessId, launch: &LaunchContext) -> Vec<String> {
     let mut out = Vec::new();
     if let Some(instr) = launch
         .session
@@ -298,6 +306,19 @@ fn pi_family_settings(launch: &LaunchContext) -> Vec<String> {
     {
         out.push("--model".into());
         out.push(model.to_owned());
+    }
+    if let Some(effort) = launch
+        .session
+        .config
+        .launch
+        .reasoning_effort
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let mapped = map_reasoning_effort_for_harness(id, effort);
+        out.push("--thinking".into());
+        out.push(mapped.to_owned());
     }
     out
 }
@@ -442,11 +463,25 @@ impl Harness for PiHarness {
         {
             launch.environment.remove("OUTPOST_PI_CONTEXT_WINDOW");
         }
+        if let Some(ref effort) = launch.session.config.launch.reasoning_effort {
+            let mapped = map_reasoning_effort_for_harness(HarnessId::Pi, effort);
+            launch
+                .environment
+                .insert("OUTPOST_PI_THINKING".into(), mapped.to_owned());
+        } else if !launch
+            .session
+            .config
+            .launch
+            .env
+            .contains_key("OUTPOST_PI_THINKING")
+        {
+            launch.environment.remove("OUTPOST_PI_THINKING");
+        }
         Ok(())
     }
 
     fn settings(&self, launch: &LaunchContext) -> Vec<String> {
-        pi_family_settings(launch)
+        pi_family_settings(HarnessId::Pi, launch)
     }
 
     fn provider<'a>(
@@ -624,7 +659,7 @@ impl Harness for OmpHarness {
     }
 
     fn settings(&self, launch: &LaunchContext) -> Vec<String> {
-        let mut out = pi_family_settings(launch);
+        let mut out = pi_family_settings(HarnessId::Omp, launch);
         out.push("--allow-home".into());
         out
     }
@@ -656,17 +691,25 @@ impl Harness for OmpHarness {
         launch: Option<&LaunchContext>,
     ) -> MachineResult<ChatLaunch> {
         let exe = executable.to_string_lossy().into_owned();
-        let command = if launch.is_some_and(|l| {
+        let needs_ext = launch.is_some_and(|l| {
             l.provider.is_some() || l.session.config.launch.context_window.is_some()
-        }) {
-            let ext = pi_extension_path(state)?;
-            vec![
-                exe,
-                "--mode".into(),
-                "acp".into(),
-                "-e".into(),
-                ext.to_string_lossy().into_owned(),
-            ]
+        });
+        let thinking = launch
+            .and_then(|l| l.session.config.launch.reasoning_effort.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|e| map_reasoning_effort_for_harness(HarnessId::Omp, e));
+        let command = if needs_ext || thinking.is_some() {
+            let mut cmd = vec![exe, "--mode".into(), "acp".into()];
+            if needs_ext {
+                let ext = pi_extension_path(state)?;
+                cmd.push("-e".into());
+                cmd.push(ext.to_string_lossy().into_owned());
+            }
+            if let Some(level) = thinking {
+                cmd.push(format!("--thinking={level}"));
+            }
+            cmd
         } else {
             vec![exe, "acp".into()]
         };

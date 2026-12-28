@@ -23,6 +23,53 @@ pub const MAX_MCP_HEADERS: usize = 16;
 pub const MAX_CONVERSATIONS: usize = 200;
 pub const MIN_CONTEXT_WINDOW: u64 = 1_000;
 pub const MAX_CONTEXT_WINDOW: u64 = 100_000_000;
+pub const MAX_REASONING_EFFORT_CHARS: usize = 64;
+
+/// Validate a canonicalized reasoning effort override string.
+pub fn validate_reasoning_effort(effort: &str) -> Result<(), ValidationError> {
+    if !is_plain_text(effort, MAX_REASONING_EFFORT_CHARS)
+        || effort.chars().any(char::is_whitespace)
+    {
+        return Err(ValidationError::field(
+            ErrorField::ReasoningEffort,
+            "Reasoning effort must be up to 64 characters without spaces or control characters (e.g. low, medium, high, xhigh, max).",
+        ));
+    }
+    Ok(())
+}
+
+/// Normalize and validate a reasoning effort override (trims whitespace and lowercases ASCII).
+pub fn parse_reasoning_effort(raw: &str) -> Result<String, ValidationError> {
+    let normalized = raw.trim().to_ascii_lowercase();
+    validate_reasoning_effort(&normalized)?;
+    Ok(normalized)
+}
+
+/// Parse an optional form input string for reasoning effort (blank -> `Ok(None)`).
+pub fn parse_opt_reasoning_effort(raw: &str) -> Result<Option<String>, ValidationError> {
+    if raw.trim().is_empty() {
+        Ok(None)
+    } else {
+        parse_reasoning_effort(raw).map(Some)
+    }
+}
+
+fn deserialize_opt_reasoning_effort<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let opt = Option::<String>::deserialize(deserializer)?;
+    Ok(opt.map(|s| s.trim().to_ascii_lowercase()))
+}
+
+fn deserialize_patch_reasoning_effort<'de, D>(
+    deserializer: D,
+) -> Result<Patch<Option<String>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    deserialize_opt_reasoning_effort(deserializer).map(Patch::Set)
+}
 
 /// Validate a numeric max context window token count.
 pub fn validate_context_window(tokens: u64) -> Result<u64, ValidationError> {
@@ -359,6 +406,8 @@ pub struct LaunchSettings {
     #[serde(default, deserialize_with = "deserialize_opt_context_window")]
     #[cfg_attr(feature = "ts-export", ts(type = "number | null"))]
     pub context_window: Option<u64>,
+    #[serde(default, deserialize_with = "deserialize_opt_reasoning_effort")]
+    pub reasoning_effort: Option<String>,
     pub mode: Option<String>,
     pub mcp_servers: BTreeMap<String, McpServer>,
     pub args: String,
@@ -387,6 +436,9 @@ impl LaunchSettings {
         }
         if let Some(tokens) = self.context_window {
             validate_context_window(tokens)?;
+        }
+        if let Some(ref effort) = self.reasoning_effort {
+            validate_reasoning_effort(effort)?;
         }
         if let Some(ref mode) = self.mode
             && !is_plain_text(mode, 200)
@@ -467,6 +519,12 @@ pub struct SessionInput {
     )]
     #[cfg_attr(feature = "ts-export", ts(type = "number | null"))]
     pub context_window: Option<u64>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_opt_reasoning_effort"
+    )]
+    pub reasoning_effort: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -489,6 +547,7 @@ impl SessionInput {
             instructions: self.instructions.clone(),
             model: self.model.clone(),
             context_window: self.context_window,
+            reasoning_effort: self.reasoning_effort.clone(),
             mode: self.mode.clone(),
             mcp_servers: self.mcp_servers.clone().unwrap_or_default(),
             args: self.args.clone().unwrap_or_default(),
@@ -609,6 +668,9 @@ impl SessionSettings {
         if self.launch.context_window != next.launch.context_window {
             update.context_window = Patch::Set(next.launch.context_window);
         }
+        if self.launch.reasoning_effort != next.launch.reasoning_effort {
+            update.reasoning_effort = Patch::Set(next.launch.reasoning_effort.clone());
+        }
         if self.launch.mode != next.launch.mode {
             update.mode = Patch::Set(next.launch.mode.clone());
         }
@@ -660,6 +722,12 @@ pub struct SessionUpdate {
     )]
     #[cfg_attr(feature = "ts-export", ts(type = "number | null"))]
     pub context_window: Patch<Option<u64>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Patch::is_unchanged",
+        deserialize_with = "deserialize_patch_reasoning_effort"
+    )]
+    pub reasoning_effort: Patch<Option<String>>,
     #[serde(default, skip_serializing_if = "Patch::is_unchanged")]
     pub mode: Patch<Option<String>>,
     #[serde(default, skip_serializing_if = "Patch::is_unchanged")]
@@ -684,6 +752,7 @@ impl SessionUpdate {
             || self.instructions.is_set()
             || self.model.is_set()
             || self.context_window.is_set()
+            || self.reasoning_effort.is_set()
             || self.mode.is_set()
             || self.mcp_servers.is_set()
             || self.args.is_set()
@@ -738,6 +807,9 @@ impl SessionUpdate {
         }
         if let Patch::Set(Some(tokens)) = self.context_window {
             validate_context_window(tokens)?;
+        }
+        if let Patch::Set(Some(ref effort)) = self.reasoning_effort {
+            validate_reasoning_effort(effort)?;
         }
         if let Patch::Set(Some(ref mode)) = self.mode
             && !is_plain_text(mode, 200)
@@ -1162,5 +1234,53 @@ mod todo_tests {
         assert!(set_shorthand.validate().is_ok());
         let out_of_range: SessionUpdate = serde_json::from_str(r#"{"revision":1,"contextWindow":500}"#).unwrap();
         assert_eq!(out_of_range.validate().unwrap_err().details.field, Some(ErrorField::ContextWindow));
+    }
+
+    #[test]
+    fn reasoning_effort_parsing_validation_and_serde_round_trip() {
+        assert_eq!(parse_reasoning_effort("high").unwrap(), "high");
+        assert_eq!(parse_reasoning_effort("  XHIGH  ").unwrap(), "xhigh");
+        assert_eq!(parse_reasoning_effort("Max").unwrap(), "max");
+        assert_eq!(parse_opt_reasoning_effort("   ").unwrap(), None);
+        assert_eq!(parse_opt_reasoning_effort("Medium").unwrap(), Some("medium".into()));
+
+        for bad in ["", "   ", "very high", "high\nlow", &"a".repeat(65)] {
+            let err = parse_reasoning_effort(bad).unwrap_err();
+            assert_eq!(
+                err.details.field,
+                Some(ErrorField::ReasoningEffort),
+                "expected ReasoningEffort field for {bad:?}"
+            );
+        }
+
+        // Legacy SessionConfig without reasoningEffort deserializes cleanly via #[serde(default)].
+        let legacy: SessionConfig = serde_json::from_str(
+            r#"{"revision":1,"instructions":null,"model":"sonnet","mode":null,"mcpServers":{},"args":"","env":{},"proxy":null,"provider":null}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.launch.reasoning_effort, None);
+
+        // SessionSettings normalizes case/whitespace on deserialize.
+        let with_effort: SessionSettings = serde_json::from_str(
+            r#"{"name":"dev","tool":"codex","rootDir":"/work","conversation":null,"delivery":"auto","instructions":null,"model":null,"contextWindow":null,"reasoningEffort":" High ","mode":null,"mcpServers":{},"args":"","env":{},"proxy":null,"provider":null}"#,
+        )
+        .unwrap();
+        assert_eq!(with_effort.launch.reasoning_effort.as_deref(), Some("high"));
+        assert!(with_effort.validate().is_ok());
+        let serialized = serde_json::to_value(&with_effort).unwrap();
+        assert_eq!(serialized["reasoningEffort"], "high");
+
+        // SessionUpdate distinguishes omitted vs null vs value vs invalid.
+        let omitted: SessionUpdate = serde_json::from_str(r#"{"revision":1,"model":"o3"}"#).unwrap();
+        assert_eq!(omitted.reasoning_effort, Patch::Unchanged);
+        let cleared: SessionUpdate = serde_json::from_str(r#"{"revision":1,"reasoningEffort":null}"#).unwrap();
+        assert_eq!(cleared.reasoning_effort, Patch::Set(None));
+        assert!(cleared.has_changes());
+        assert!(cleared.validate().is_ok());
+        let set_val: SessionUpdate = serde_json::from_str(r#"{"revision":1,"reasoningEffort":"XHigh"}"#).unwrap();
+        assert_eq!(set_val.reasoning_effort, Patch::Set(Some("xhigh".into())));
+        assert!(set_val.validate().is_ok());
+        let bad_val: SessionUpdate = serde_json::from_str(r#"{"revision":1,"reasoningEffort":"too high"}"#).unwrap();
+        assert_eq!(bad_val.validate().unwrap_err().details.field, Some(ErrorField::ReasoningEffort));
     }
 }

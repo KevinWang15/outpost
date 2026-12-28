@@ -203,12 +203,26 @@ pub struct StartCommandPreview {
     pub note: String,
 }
 
+/// Translate cross-harness reasoning effort synonyms (`none` <-> `off`) to each harness's native spelling.
+pub fn map_reasoning_effort_for_harness(tool: HarnessId, effort: &str) -> &str {
+    match tool {
+        HarnessId::Codex | HarnessId::Antigravity if effort.eq_ignore_ascii_case("off") => "none",
+        HarnessId::Kimi | HarnessId::Deepseek | HarnessId::Pi | HarnessId::Omp
+            if effort.eq_ignore_ascii_case("none") =>
+        {
+            "off"
+        }
+        _ => effort,
+    }
+}
+
 /// Human-readable preview of the command Outpost runs when a session starts.
 pub fn preview_start_command(
     tool: HarnessId,
     instructions: Option<&str>,
     model: Option<&str>,
     context_window: Option<u64>,
+    reasoning_effort: Option<&str>,
     args: &str,
     conversation: Option<&str>,
 ) -> StartCommandPreview {
@@ -265,6 +279,27 @@ pub fn preview_start_command(
     {
         parts.push("-c".into());
         parts.push(format!("model_context_window={tokens}"));
+    }
+    if let Some(effort) = reasoning_effort.map(str::trim).filter(|s| !s.is_empty()) {
+        let mapped = map_reasoning_effort_for_harness(tool, effort);
+        match tool {
+            HarnessId::Claude | HarnessId::Antigravity => {
+                parts.push("--effort".into());
+                parts.push(mapped.into());
+            }
+            HarnessId::Codex => {
+                parts.push("-c".into());
+                parts.push(format!(
+                    "model_reasoning_effort={}",
+                    serde_json::to_string(mapped).unwrap_or_default()
+                ));
+            }
+            HarnessId::Pi | HarnessId::Omp => {
+                parts.push("--thinking".into());
+                parts.push(mapped.into());
+            }
+            _ => {}
+        }
     }
 
     let custom_selection = conversation.is_none() && args_select_session(tool, extra);

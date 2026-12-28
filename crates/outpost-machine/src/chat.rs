@@ -153,6 +153,7 @@ fn valid_launch(config: &ChatServeConfig) -> bool {
             .as_ref()
             .is_none_or(|s| s.len() <= 32_000)
         && config.model.as_ref().is_none_or(|m| m.len() <= 200)
+        && config.reasoning_effort.as_ref().is_none_or(|e| e.len() <= 64)
         && config.mode.as_ref().is_none_or(|m| m.len() <= 200)
 }
 
@@ -2044,6 +2045,7 @@ async fn apply_initial_choices(
     for (category, wanted) in [
         ("model", config.model.as_deref()),
         ("mode", config.mode.as_deref()),
+        ("thought_level", config.reasoning_effort.as_deref()),
     ] {
         let Some(wanted) = wanted else { continue };
         match select_choice(tp, session_id, category, wanted, info).await {
@@ -2088,10 +2090,37 @@ async fn select_choice(
                 }
             }
         }
+        let label = if category == "thought_level" {
+            "reasoning effort"
+        } else {
+            category
+        };
+        let alt_synonym = if category == "thought_level" {
+            match wanted.to_ascii_lowercase().as_str() {
+                "none" => Some("off"),
+                "off" => Some("none"),
+                _ => None,
+            }
+        } else {
+            None
+        };
         let found = choices
             .iter()
             .find(|(v, _)| v == wanted)
-            .or_else(|| choices.iter().find(|(_, n)| n.eq_ignore_ascii_case(wanted)));
+            .or_else(|| {
+                (category == "thought_level")
+                    .then(|| choices.iter().find(|(v, _)| v.eq_ignore_ascii_case(wanted)))
+                    .flatten()
+            })
+            .or_else(|| choices.iter().find(|(_, n)| n.eq_ignore_ascii_case(wanted)))
+            .or_else(|| {
+                alt_synonym.and_then(|alt| {
+                    choices
+                        .iter()
+                        .find(|(v, _)| v.eq_ignore_ascii_case(alt))
+                        .or_else(|| choices.iter().find(|(_, n)| n.eq_ignore_ascii_case(alt)))
+                })
+            });
         let Some((val, _)) = found else {
             let names: Vec<&str> = choices.iter().map(|(_, n)| n.as_str()).collect();
             let suffix = if names.is_empty() {
@@ -2100,7 +2129,7 @@ async fn select_choice(
                 format!(" ({})", names.join(", "))
             };
             return Ok(Some(format!(
-                "The {category} {wanted} is not one this coding tool offers{suffix}; it was not selected."
+                "The {label} {wanted} is not one this coding tool offers{suffix}; it was not selected."
             )));
         };
         if val == current_val {
@@ -2163,8 +2192,13 @@ async fn select_choice(
         return Ok(None);
     }
 
+    let label = if category == "thought_level" {
+        "reasoning effort"
+    } else {
+        category
+    };
     Ok(Some(format!(
-        "This coding tool offers no {category} choice over ACP; {wanted} was not selected."
+        "This coding tool offers no {label} choice over ACP; {wanted} was not selected."
     )))
 }
 

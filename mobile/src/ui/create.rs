@@ -13,7 +13,7 @@ use outpost_protocol::{
     harness::{HarnessId, preview_start_command},
     session::{
         DeliveryMode, ForkInput, LaunchSettings, SessionInput, SessionSettings,
-        format_context_window, parse_opt_context_window,
+        format_context_window, parse_opt_context_window, parse_opt_reasoning_effort,
     },
 };
 
@@ -57,6 +57,7 @@ struct Launch {
     instructions: Field<TextBoxState>,
     model: Field<InputState>,
     context_window: Field<InputState>,
+    reasoning_effort: Field<InputState>,
     mode: Field<InputState>,
     args: Field<InputState>,
     env: Field<TextBoxState>,
@@ -101,6 +102,12 @@ impl Launch {
                 32,
                 cx,
             ),
+            reasoning_effort: field(
+                "Tool default (e.g. low, high, max)",
+                v.reasoning_effort.as_deref().unwrap_or_default(),
+                64,
+                cx,
+            ),
             mode: field(
                 "Tool default",
                 v.mode.as_deref().unwrap_or_default(),
@@ -127,7 +134,7 @@ impl Launch {
             conversation: field("New conversation", conversation, 4096, cx),
             delivery: baseline.map(|s| s.delivery).unwrap_or_default(),
         };
-        for input in [&launch.model, &launch.context_window, &launch.conversation] {
+        for input in [&launch.model, &launch.context_window, &launch.reasoning_effort, &launch.conversation] {
             cx.observe(input, |_, _, cx| cx.notify()).detach();
         }
         cx.observe(&launch.instructions, |_, _, cx| cx.notify())
@@ -137,10 +144,12 @@ impl Launch {
 
     fn settings(&self, cx: &App) -> Result<LaunchSettings> {
         let context_window = parse_opt_context_window(self.context_window.read(cx).value())?;
+        let reasoning_effort = parse_opt_reasoning_effort(self.reasoning_effort.read(cx).value())?;
         Ok(LaunchSettings {
             instructions: optional(self.instructions.read(cx).value()),
             model: optional(self.model.read(cx).value()),
             context_window,
+            reasoning_effort,
             mode: optional(self.mode.read(cx).value()),
             args: self.args.read(cx).value().to_owned(),
             env: serde_json::from_str(

@@ -30,6 +30,7 @@ pub struct NewSessionDraft {
     pub instructions: String,
     pub model: String,
     pub context_window: String,
+    pub reasoning_effort: String,
     pub mode: String,
     pub args: String,
     pub env_text: String,
@@ -50,6 +51,7 @@ pub enum FieldId {
     Advanced,
     Model,
     ContextWindow,
+    ReasoningEffort,
     Mode,
     Args,
     EnvText,
@@ -67,6 +69,7 @@ impl FieldId {
                 | Self::Instructions
                 | Self::Model
                 | Self::ContextWindow
+                | Self::ReasoningEffort
                 | Self::Mode
                 | Self::Args
                 | Self::EnvText
@@ -151,6 +154,7 @@ mod layout {
         [
             !draft.model.trim().is_empty(),
             !draft.context_window.trim().is_empty(),
+            !draft.reasoning_effort.trim().is_empty(),
             !draft.mode.trim().is_empty(),
             !draft.args.trim().is_empty(),
             !draft.env_text.trim().is_empty(),
@@ -469,7 +473,7 @@ mod layout {
         draft: &NewSessionDraft,
         focused: FieldId,
         advanced_open: bool,
-        cursors: &[usize; 9],
+        cursors: &[usize; 10],
         error: &str,
         term_size: (usize, usize),
     ) -> RenderedFrame {
@@ -809,7 +813,7 @@ mod layout {
         );
 
         let adv_count = count_advanced_set(draft);
-        let adv_full = "▸ Show advanced options (model, context, mode, args, env, MCP)";
+        let adv_full = "▸ Show advanced options (model, context, effort, mode, args, env, MCP)";
         let adv_body = if advanced_open {
             format!("{MUTED}{}{RESET}", truncate_str("▾ Hide advanced options", input_w))
         } else if adv_count > 0 {
@@ -834,10 +838,11 @@ mod layout {
             };
             push_row(&mut body, FieldId::Model, "Model", &render_text_input(&draft.model, cursors[3], input_w, focused == FieldId::Model, &model_placeholder));
             push_row(&mut body, FieldId::ContextWindow, "Max context", &render_text_input(&draft.context_window, cursors[4], input_w, focused == FieldId::ContextWindow, "Tool default (e.g. 200k, 1M)"));
-            push_row(&mut body, FieldId::Mode, "Mode", &render_text_input(&draft.mode, cursors[5], input_w, focused == FieldId::Mode, "Default mode"));
-            push_row(&mut body, FieldId::Args, "CLI args", &render_text_input(&draft.args, cursors[6], input_w, focused == FieldId::Args, "Extra arguments"));
-            push_row(&mut body, FieldId::EnvText, "Environment", &render_text_input(&draft.env_text, cursors[7], input_w, focused == FieldId::EnvText, "KEY=VALUE"));
-            push_row(&mut body, FieldId::McpText, "MCP JSON", &render_text_input(&draft.mcp_text, cursors[8], input_w, focused == FieldId::McpText, "{...} or @file.json"));
+            push_row(&mut body, FieldId::ReasoningEffort, "Effort", &render_text_input(&draft.reasoning_effort, cursors[5], input_w, focused == FieldId::ReasoningEffort, "Tool default (e.g. low, high, max)"));
+            push_row(&mut body, FieldId::Mode, "Mode", &render_text_input(&draft.mode, cursors[6], input_w, focused == FieldId::Mode, "Default mode"));
+            push_row(&mut body, FieldId::Args, "CLI args", &render_text_input(&draft.args, cursors[7], input_w, focused == FieldId::Args, "Extra arguments"));
+            push_row(&mut body, FieldId::EnvText, "Environment", &render_text_input(&draft.env_text, cursors[8], input_w, focused == FieldId::EnvText, "KEY=VALUE"));
+            push_row(&mut body, FieldId::McpText, "MCP JSON", &render_text_input(&draft.mcp_text, cursors[9], input_w, focused == FieldId::McpText, "{...} or @file.json"));
         }
 
         // Visual breathing room separating inputs from the primary action button.
@@ -872,7 +877,19 @@ mod layout {
         let ctx_opt = outpost_protocol::session::parse_opt_context_window(&draft.context_window)
             .ok()
             .flatten();
-        let preview = preview_start_command(draft.tool, instr_opt, eff_model, ctx_opt, &draft.args, None);
+        let effort_opt =
+            outpost_protocol::session::parse_opt_reasoning_effort(&draft.reasoning_effort)
+                .ok()
+                .flatten();
+        let preview = preview_start_command(
+            draft.tool,
+            instr_opt,
+            eff_model,
+            ctx_opt,
+            effort_opt.as_deref(),
+            &draft.args,
+            None,
+        );
         let mut tags = Vec::new();
         if let Some(p) = selected_provider {
             tags.push(p.name.clone());
@@ -1263,6 +1280,7 @@ mod unix_impl {
             FieldId::Instructions => Some(&mut draft.instructions),
             FieldId::Model => Some(&mut draft.model),
             FieldId::ContextWindow => Some(&mut draft.context_window),
+            FieldId::ReasoningEffort => Some(&mut draft.reasoning_effort),
             FieldId::Mode => Some(&mut draft.mode),
             FieldId::Args => Some(&mut draft.args),
             FieldId::EnvText => Some(&mut draft.env_text),
@@ -1314,6 +1332,7 @@ pub fn run_new_session_tui(opts: TuiOptions<'_>) -> MachineResult<Option<NewSess
         let mut create_dir_touched = false;
         let mut advanced_open = !draft.model.trim().is_empty()
             || !draft.context_window.trim().is_empty()
+            || !draft.reasoning_effort.trim().is_empty()
             || !draft.mode.trim().is_empty()
             || !draft.args.trim().is_empty()
             || !draft.env_text.trim().is_empty()
@@ -1321,12 +1340,13 @@ pub fn run_new_session_tui(opts: TuiOptions<'_>) -> MachineResult<Option<NewSess
         let mut error = String::new();
         let mut focused = FieldId::Name;
 
-        let mut cursors: [usize; 9] = [
+        let mut cursors: [usize; 10] = [
             draft.name.chars().count(),
             draft.root_dir.chars().count(),
             draft.instructions.chars().count(),
             draft.model.chars().count(),
             draft.context_window.chars().count(),
+            draft.reasoning_effort.chars().count(),
             draft.mode.chars().count(),
             draft.args.chars().count(),
             draft.env_text.chars().count(),
@@ -1339,10 +1359,11 @@ pub fn run_new_session_tui(opts: TuiOptions<'_>) -> MachineResult<Option<NewSess
                 FieldId::Instructions => Some(2),
                 FieldId::Model => Some(3),
                 FieldId::ContextWindow => Some(4),
-                FieldId::Mode => Some(5),
-                FieldId::Args => Some(6),
-                FieldId::EnvText => Some(7),
-                FieldId::McpText => Some(8),
+                FieldId::ReasoningEffort => Some(5),
+                FieldId::Mode => Some(6),
+                FieldId::Args => Some(7),
+                FieldId::EnvText => Some(8),
+                FieldId::McpText => Some(9),
                 _ => None,
             }
         };
@@ -1367,6 +1388,7 @@ pub fn run_new_session_tui(opts: TuiOptions<'_>) -> MachineResult<Option<NewSess
                 list.extend([
                     FieldId::Model,
                     FieldId::ContextWindow,
+                    FieldId::ReasoningEffort,
                     FieldId::Mode,
                     FieldId::Args,
                     FieldId::EnvText,
@@ -1382,7 +1404,7 @@ pub fn run_new_session_tui(opts: TuiOptions<'_>) -> MachineResult<Option<NewSess
                               draft: &mut NewSessionDraft,
                               create_dir_touched: &mut bool,
                               advanced_open: &mut bool,
-                              cursors: &mut [usize; 9]| {
+                              cursors: &mut [usize; 10]| {
             match focused {
                 FieldId::Tool if !opts.installed_tools.is_empty() => {
                     let pos = opts
@@ -1472,6 +1494,7 @@ pub fn run_new_session_tui(opts: TuiOptions<'_>) -> MachineResult<Option<NewSess
                         draft.instructions.clear();
                         draft.model.clear();
                         draft.context_window.clear();
+                        draft.reasoning_effort.clear();
                         draft.mode.clear();
                         draft.args.clear();
                         draft.env_text.clear();
@@ -1505,6 +1528,12 @@ pub fn run_new_session_tui(opts: TuiOptions<'_>) -> MachineResult<Option<NewSess
                             .context_window
                             .map(outpost_protocol::session::format_context_window)
                             .unwrap_or_default();
+                        draft.reasoning_effort = src
+                            .config
+                            .launch
+                            .reasoning_effort
+                            .clone()
+                            .unwrap_or_default();
                         draft.mode = src.config.launch.mode.clone().unwrap_or_default();
                         draft.args = src.config.launch.args.clone();
                         draft.env_text = (opts.format_env)(&src.config.launch.env);
@@ -1515,6 +1544,7 @@ pub fn run_new_session_tui(opts: TuiOptions<'_>) -> MachineResult<Option<NewSess
                         };
                         if !draft.model.is_empty()
                             || !draft.context_window.is_empty()
+                            || !draft.reasoning_effort.is_empty()
                             || !draft.mode.is_empty()
                             || !draft.args.is_empty()
                             || !draft.env_text.is_empty()
@@ -1526,10 +1556,11 @@ pub fn run_new_session_tui(opts: TuiOptions<'_>) -> MachineResult<Option<NewSess
                     cursors[2] = draft.instructions.chars().count();
                     cursors[3] = draft.model.chars().count();
                     cursors[4] = draft.context_window.chars().count();
-                    cursors[5] = draft.mode.chars().count();
-                    cursors[6] = draft.args.chars().count();
-                    cursors[7] = draft.env_text.chars().count();
-                    cursors[8] = draft.mcp_text.chars().count();
+                    cursors[5] = draft.reasoning_effort.chars().count();
+                    cursors[6] = draft.mode.chars().count();
+                    cursors[7] = draft.args.chars().count();
+                    cursors[8] = draft.env_text.chars().count();
+                    cursors[9] = draft.mcp_text.chars().count();
                 }
                 FieldId::Advanced => *advanced_open = !*advanced_open,
                 _ => {}
@@ -1539,7 +1570,7 @@ pub fn run_new_session_tui(opts: TuiOptions<'_>) -> MachineResult<Option<NewSess
         let render = |draft: &NewSessionDraft,
                       focused: FieldId,
                       advanced_open: bool,
-                      cursors: &[usize; 9],
+                      cursors: &[usize; 10],
                       error: &str| {
             let (term_cols, term_rows) = tty_size();
             let frame = render_frame(
@@ -1594,7 +1625,7 @@ pub fn run_new_session_tui(opts: TuiOptions<'_>) -> MachineResult<Option<NewSess
                         if let Some((bad_field, msg)) = (opts.validate)(&draft) {
                             error = msg;
                             if let Some(bf) = bad_field {
-                                if matches!(bf, FieldId::Model | FieldId::ContextWindow | FieldId::Mode | FieldId::Args | FieldId::EnvText | FieldId::McpText) {
+                                if matches!(bf, FieldId::Model | FieldId::ContextWindow | FieldId::ReasoningEffort | FieldId::Mode | FieldId::Args | FieldId::EnvText | FieldId::McpText) {
                                     advanced_open = true;
                                 }
                                 focused = bf;
@@ -1619,7 +1650,7 @@ pub fn run_new_session_tui(opts: TuiOptions<'_>) -> MachineResult<Option<NewSess
                             if let Some((bad_field, msg)) = (opts.validate)(&draft) {
                                 error = msg;
                                 if let Some(bf) = bad_field {
-                                    if matches!(bf, FieldId::Model | FieldId::ContextWindow | FieldId::Mode | FieldId::Args | FieldId::EnvText | FieldId::McpText) {
+                                    if matches!(bf, FieldId::Model | FieldId::ContextWindow | FieldId::ReasoningEffort | FieldId::Mode | FieldId::Args | FieldId::EnvText | FieldId::McpText) {
                                         advanced_open = true;
                                     }
                                     focused = bf;
@@ -1647,7 +1678,7 @@ pub fn run_new_session_tui(opts: TuiOptions<'_>) -> MachineResult<Option<NewSess
                             if let Some((bad_field, msg)) = (opts.validate)(&draft) {
                                 error = msg;
                                 if let Some(bf) = bad_field {
-                                    if matches!(bf, FieldId::Model | FieldId::ContextWindow | FieldId::Mode | FieldId::Args | FieldId::EnvText | FieldId::McpText) {
+                                    if matches!(bf, FieldId::Model | FieldId::ContextWindow | FieldId::ReasoningEffort | FieldId::Mode | FieldId::Args | FieldId::EnvText | FieldId::McpText) {
                                         advanced_open = true;
                                     }
                                     focused = bf;
@@ -1802,6 +1833,7 @@ mod tests {
             instructions: String::new(),
             model: String::new(),
             context_window: String::new(),
+            reasoning_effort: String::new(),
             mode: String::new(),
             args: String::new(),
             env_text: String::new(),
@@ -1918,7 +1950,7 @@ mod tests {
                         validate: &validate,
                         format_env: &format_env,
                     };
-                    let cursors = [9, 13, 0, 0, 0, 0, 0, 0, 0];
+                    let cursors = [9, 13, 0, 0, 0, 0, 0, 0, 0, 0];
                     for advanced in [false, true] {
                         let frame = render_frame(
                             &opts,
@@ -1984,7 +2016,7 @@ mod tests {
             validate: &validate,
             format_env: &format_env,
         };
-        let cursors = [9, 13, 0, 0, 0, 0, 0, 0, 0];
+        let cursors = [9, 13, 0, 0, 0, 0, 0, 0, 0, 0];
 
         // Large terminal (140x40): centered horizontally and optically vertically.
         let large = render_frame(&opts, &draft, FieldId::Tool, false, &cursors, "", (140, 40));
@@ -2070,7 +2102,7 @@ mod tests {
             validate: &validate,
             format_env: &format_env,
         };
-        let cursors = [0; 9];
+        let cursors = [0; 10];
         let text_existing = render_frame(&opts, &draft, FieldId::Name, false, &cursors, "", (80, 26))
             .lines
             .into_iter()
@@ -2139,7 +2171,7 @@ mod tests {
             validate: &validate,
             format_env: &format_env,
         };
-        let cursors = [draft.name.chars().count(), draft.root_dir.chars().count(), 0, 0, 0, 0, 0, 0, 0];
+        let cursors = [draft.name.chars().count(), draft.root_dir.chars().count(), 0, 0, 0, 0, 0, 0, 0, 0];
         let frame = render_frame(&opts, &draft, FieldId::Name, false, &cursors, "", (64, 26));
         for (idx, line) in frame.lines.iter().enumerate() {
             assert_eq!(visible_width(line), frame.box_cols, "CJK line {idx} overflowed: {:?}", strip_ansi(line));

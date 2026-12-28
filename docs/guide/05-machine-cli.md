@@ -102,6 +102,8 @@ outpost new -y --json --no-open
 | `--copy-from <SESSION>` | Copy launch settings from an existing session (name or ID prefix) |
 | `-i, --instructions <TEXT>` | Session instructions |
 | `-m, --model <MODEL>` | Model override |
+| `--context-window <N>` | Max context window override (e.g. `200k`, `500K`, `1M`) |
+| `--reasoning-effort <LEVEL>` | Reasoning effort override (e.g. `low`, `medium`, `high`, `xhigh`, `max`) |
 | `--mode <MODE>` | Agent mode for Outpost Chat |
 | `-a, --args <ARGS>` | Extra CLI arguments (Bash syntax) |
 | `-e, --env <KEY=VALUE>` | Environment variable (repeatable) |

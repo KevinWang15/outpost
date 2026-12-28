@@ -65,11 +65,14 @@ export default function LaunchFields({
   // Open when technical settings are populated or a provider requires an explicit model.
   const [open, setOpen] = useState(
     () =>
-      [value.model, value.contextWindow, value.mode, value.servers, value.args].some(item => item.trim()) ||
+      [value.model, value.contextWindow, value.reasoningEffort, value.mode, value.servers, value.args].some(item =>
+        item.trim(),
+      ) ||
       value.env.length > 0 ||
       Boolean(modelWarning),
   )
-  const disclosureOpen = open || Boolean(errorFor('model')) || Boolean(errorFor('contextWindow'))
+  const disclosureOpen =
+    open || Boolean(errorFor('model')) || Boolean(errorFor('contextWindow')) || Boolean(errorFor('reasoningEffort'))
   return (
     <>
       <label className="field" data-error-field="instructions">
@@ -124,23 +127,38 @@ export default function LaunchFields({
               <FieldMessage text={errorFor('contextWindow')} />
             </label>
           </div>
-          <label className="field" data-error-field="mode">
-            <span className="label">Agent mode in Chat</span>
-            <input
-              name="mode"
-              maxLength={200}
-              spellCheck={false}
-              value={value.mode}
-              onChange={event => set({ mode: event.target.value })}
-              placeholder="Tool default"
-              aria-invalid={invalid('mode')}
-            />
-            <FieldMessage text={errorFor('mode')} />
-          </label>
+          <div className="field-pair">
+            <label className="field" data-error-field="reasoningEffort">
+              <span className="label">Reasoning effort</span>
+              <input
+                name="reasoningEffort"
+                maxLength={64}
+                spellCheck={false}
+                value={value.reasoningEffort}
+                onChange={event => set({ reasoningEffort: event.target.value })}
+                placeholder="Tool default (e.g. low, high, max)"
+                aria-invalid={invalid('reasoningEffort')}
+              />
+              <FieldMessage text={errorFor('reasoningEffort')} />
+            </label>
+            <label className="field" data-error-field="mode">
+              <span className="label">Agent mode in Chat</span>
+              <input
+                name="mode"
+                maxLength={200}
+                spellCheck={false}
+                value={value.mode}
+                onChange={event => set({ mode: event.target.value })}
+                placeholder="Tool default"
+                aria-invalid={invalid('mode')}
+              />
+              <FieldMessage text={errorFor('mode')} />
+            </label>
+          </div>
           <small>
-            Use the model and mode names that {label} accepts, and a token count such as 200k, 500K, or 1M for max
-            context window. {terminal && 'Terminal sessions apply model and context window. '}
-            Chat applies all three when it opens a conversation.
+            Use the model, effort, and mode names that {label} accepts, and a token count such as 200k, 500K, or 1M for
+            max context window. {terminal && 'Terminal sessions apply model, context window, and reasoning effort. '}
+            Chat applies all four when it opens a conversation.
           </small>
         </div>
         <label className="field" data-error-field="mcpServers">

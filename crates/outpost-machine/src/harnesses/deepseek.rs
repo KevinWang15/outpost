@@ -15,7 +15,7 @@ use crate::stores::{
     timestamp_from_system_time, timestamp_from_value, visit_lines, Scan, ScanCache,
 };
 use futures_util::future::BoxFuture;
-use outpost_protocol::harness::{DriverKind, HarnessId};
+use outpost_protocol::harness::{map_reasoning_effort_for_harness, DriverKind, HarnessId};
 use outpost_protocol::provider::{Provider, ProviderApi};
 use regex::Regex;
 use ruzstd::decoding::{BlockDecodingStrategy, FrameDecoder};
@@ -35,13 +35,35 @@ fn generation_regex() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"^session(?:\.v([0-9]+))?\.jsonl(?:\.zstd)?$").unwrap())
 }
 
+const PI_AI_THINKING_LEVELS: &[&str] = &["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+const DEEPSEEK_OFFICIAL_EFFORTS: &[&str] = &["off", "low", "high", "max"];
+
+fn push_pi_ai_reasoning_efforts(lines: &mut Vec<String>) {
+    lines.extend([
+        "            reasoningEfforts:".to_owned(),
+        "              off: null".to_owned(),
+        "              minimal: \"minimal\"".to_owned(),
+        "              low: \"low\"".to_owned(),
+        "              medium: \"medium\"".to_owned(),
+        "              high: \"high\"".to_owned(),
+        "              xhigh: \"xhigh\"".to_owned(),
+        "              max: \"max\"".to_owned(),
+    ]);
+}
+
 /// Build a Cordis `--patch` YAML overlay routing DeepSeek Harness to a 3rd-party provider.
 pub fn deepseek_provider_patch(
     provider: &Provider,
     model: Option<&str>,
     context_window: Option<u64>,
+    reasoning_effort: Option<&str>,
 ) -> String {
     let q = |v: &str| serde_json::to_string(v).unwrap_or_else(|_| "\"\"".into());
+    let mapped_effort = reasoning_effort
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|e| map_reasoning_effort_for_harness(HarnessId::Deepseek, e));
+    let pi_ai_effort = mapped_effort.filter(|e| PI_AI_THINKING_LEVELS.contains(e));
     if provider.api == ProviderApi::Gemini {
         let resolved = model.unwrap_or("gemini-2.5-pro");
         let mut lines = vec![
@@ -53,19 +75,29 @@ pub fn deepseek_provider_patch(
             "        apiKeyEnv: OUTPOST_PROVIDER_API_KEY".to_owned(),
             format!("        baseURL: {}", q(&provider.base_url)),
         ];
-        if let Some(tokens) = context_window {
+        if context_window.is_some() || mapped_effort.is_some() {
             lines.extend([
                 "        models:".to_owned(),
                 format!("          - id: {}", q(resolved)),
                 format!("            name: {}", q(resolved)),
-                format!("            contextWindow: {tokens}"),
             ]);
+            if let Some(tokens) = context_window {
+                lines.push(format!("            contextWindow: {tokens}"));
+            }
+            if mapped_effort.is_some() {
+                push_pi_ai_reasoning_efforts(&mut lines);
+            }
         }
         lines.extend([
             "- id: agent-default-model".to_owned(),
             "  config:".to_owned(),
             "    provider: google".to_owned(),
             format!("    model: {}", q(resolved)),
+        ]);
+        if let Some(eff) = pi_ai_effort {
+            lines.push(format!("    reasoningEffort: {}", q(eff)));
+        }
+        lines.extend([
             "- id: acp".to_owned(),
             "  config:".to_owned(),
             "    provider: google".to_owned(),
@@ -96,11 +128,19 @@ pub fn deepseek_provider_patch(
     if let Some(tokens) = context_window {
         lines.push(format!("            contextWindow: {tokens}"));
     }
+    if mapped_effort.is_some() {
+        push_pi_ai_reasoning_efforts(&mut lines);
+    }
     lines.extend([
         "- id: agent-default-model".to_owned(),
         "  config:".to_owned(),
         "    provider: outpost".to_owned(),
         format!("    model: {}", q(resolved)),
+    ]);
+    if let Some(eff) = pi_ai_effort {
+        lines.push(format!("    reasoningEffort: {}", q(eff)));
+    }
+    lines.extend([
         "- id: acp".to_owned(),
         "  config:".to_owned(),
         "    provider: outpost".to_owned(),
@@ -110,8 +150,21 @@ pub fn deepseek_provider_patch(
     lines.join("\n")
 }
 
-/// Build a Cordis `--patch` YAML overlay overriding context window on DeepSeek's default providers.
-pub fn deepseek_context_window_patch(model: Option<&str>, context_window: u64) -> String {
+/// Build a Cordis `--patch` YAML overlay overriding context window and/or reasoning effort
+/// on DeepSeek's default providers.
+pub fn deepseek_default_patch(
+    model: Option<&str>,
+    context_window: Option<u64>,
+    reasoning_effort: Option<&str>,
+) -> Option<String> {
+    let official_effort = reasoning_effort
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|e| map_reasoning_effort_for_harness(HarnessId::Deepseek, e))
+        .filter(|e| DEEPSEEK_OFFICIAL_EFFORTS.contains(e));
+    if context_window.is_none() && official_effort.is_none() {
+        return None;
+    }
     let q = |v: &str| serde_json::to_string(v).unwrap_or_else(|_| "\"\"".into());
     let mut model_ids: Vec<&str> = vec!["deepseek-flash", "deepseek-v4-pro"];
     if let Some(m) = model.map(str::trim).filter(|s| !s.is_empty())
@@ -123,15 +176,25 @@ pub fn deepseek_context_window_patch(model: Option<&str>, context_window: u64) -
     for plugin_id in ["llm-deepseek", "llm-deepseek-account"] {
         lines.push(format!("- id: {plugin_id}"));
         lines.push("  config:".to_owned());
-        lines.push(format!("    defaultContextWindow: {context_window}"));
-        lines.push("    models:".to_owned());
-        for mid in &model_ids {
-            lines.push(format!("      - id: {}", q(mid)));
-            lines.push(format!("        contextWindow: {context_window}"));
+        if let Some(eff) = official_effort {
+            lines.push(format!("    reasoningEffort: {}", q(eff)));
+        }
+        if let Some(tokens) = context_window {
+            lines.push(format!("    defaultContextWindow: {tokens}"));
+            lines.push("    models:".to_owned());
+            for mid in &model_ids {
+                lines.push(format!("      - id: {}", q(mid)));
+                lines.push(format!("        contextWindow: {tokens}"));
+            }
         }
     }
     lines.push(String::new());
-    lines.join("\n")
+    Some(lines.join("\n"))
+}
+
+/// Build a Cordis `--patch` YAML overlay overriding context window on DeepSeek's default providers.
+pub fn deepseek_context_window_patch(model: Option<&str>, context_window: u64) -> String {
+    deepseek_default_patch(model, Some(context_window), None).unwrap_or_default()
 }
 
 /// Decode complete multi-frame Zstandard data using pure-Rust `ruzstd::decoding::FrameDecoder`.
@@ -470,13 +533,13 @@ impl Harness for DeepSeekHarness {
         launch: &mut LaunchContext,
         _driver: DriverKind,
     ) -> MachineResult<()> {
-        // Provider launches already embed `contextWindow` inside their Cordis patch.
+        // Provider launches already embed `contextWindow` and `reasoningEffort` inside their Cordis patch.
         if launch.provider.is_none() {
-            if let Some(tokens) = launch.session.config.launch.context_window {
-                let yaml = deepseek_context_window_patch(
-                    launch.session.config.launch.model.as_deref(),
-                    tokens,
-                );
+            if let Some(yaml) = deepseek_default_patch(
+                launch.session.config.launch.model.as_deref(),
+                launch.session.config.launch.context_window,
+                launch.session.config.launch.reasoning_effort.as_deref(),
+            ) {
                 let patch_path = write_hashed_provider_file(
                     &launch.state,
                     "deepseek",
@@ -526,6 +589,7 @@ impl Harness for DeepSeekHarness {
                 provider,
                 model,
                 launch.session.config.launch.context_window,
+                launch.session.config.launch.reasoning_effort.as_deref(),
             );
             let patch_path =
                 write_hashed_provider_file(&launch.state, "deepseek", "patch", "yml", &yaml)?;

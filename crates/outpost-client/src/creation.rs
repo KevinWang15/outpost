@@ -123,6 +123,7 @@ pub fn session_input(
         instructions: launch.instructions,
         model: launch.model,
         context_window: launch.context_window,
+        reasoning_effort: launch.reasoning_effort,
         mode: launch.mode,
         mcp_servers: (!launch.mcp_servers.is_empty()).then_some(launch.mcp_servers),
         args: (!launch.args.is_empty()).then_some(launch.args),

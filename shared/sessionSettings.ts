@@ -76,11 +76,36 @@ export function formatContextWindow(tokens: number): string {
   return String(tokens)
 }
 
+export const MAX_REASONING_EFFORT_CHARS = 64
+
+/** Normalize and validate a reasoning effort override (e.g. "low", "medium", "high", "xhigh", "max"). */
+export function parseReasoningEffort(raw: string): string {
+  const normalized = raw.trim().toLowerCase()
+  const hasInvalidChar =
+    /\s/.test(normalized) ||
+    Array.from(normalized).some(ch => {
+      const code = ch.charCodeAt(0)
+      return code < 0x20 || code === 0x7f
+    })
+  if (!normalized || normalized.length > MAX_REASONING_EFFORT_CHARS || hasInvalidChar) {
+    throw new FieldError(
+      'Reasoning effort must be up to 64 characters without spaces or control characters (e.g. low, medium, high, xhigh, max).',
+      'reasoningEffort',
+    )
+  }
+  return normalized
+}
+
+export function parseOptReasoningEffort(raw: string): string | null {
+  return raw.trim() ? parseReasoningEffort(raw) : null
+}
+
 /** A form's copy of launch settings: text as typed, environment as rows. */
 export interface LaunchDraft {
   instructions: string
   model: string
   contextWindow: string
+  reasoningEffort: string
   mode: string
   /** The mcpServers JSON object, or empty for none. */
   servers: string
@@ -107,6 +132,7 @@ export const launchDraft = (settings?: LaunchSettings): LaunchDraft => ({
   instructions: settings?.instructions ?? '',
   model: settings?.model ?? '',
   contextWindow: settings?.contextWindow != null ? formatContextWindow(settings.contextWindow) : '',
+  reasoningEffort: settings?.reasoningEffort ?? '',
   mode: settings?.mode ?? '',
   servers: settings && Object.keys(settings.mcpServers).length ? JSON.stringify(settings.mcpServers, null, 2) : '',
   args: settings?.args ?? '',
@@ -130,6 +156,7 @@ export function readDraft(draft: LaunchDraftValues): LaunchSettings {
     instructions: draft.instructions.trim() || null,
     model: draft.model.trim() || null,
     contextWindow: parseOptContextWindow(draft.contextWindow),
+    reasoningEffort: parseOptReasoningEffort(draft.reasoningEffort),
     mode: draft.mode.trim() || null,
     mcpServers,
     args: draft.args,
@@ -149,6 +176,8 @@ const hints: Record<string, string> = {
   model: 'model is the coding tool’s name for a model, or null',
   contextWindow:
     'contextWindow is an integer token count from 1,000 to 100,000,000 (or shorthand like "200k", "1M"), or null',
+  reasoningEffort:
+    'reasoningEffort is a reasoning effort level without spaces (e.g. "low", "medium", "high", "xhigh", "max"), or null',
   mode: 'mode is the coding tool’s name for a mode, or null',
   args: 'args is one string of Bash arguments',
   env: 'env maps variable names (letters, digits and _) to string values',
@@ -220,6 +249,11 @@ export function parseSource(text: string): SessionSettings {
     } else if (!('contextWindow' in obj)) {
       obj.contextWindow = null
     }
+    if (typeof obj.reasoningEffort === 'string') {
+      obj.reasoningEffort = parseReasoningEffort(obj.reasoningEffort)
+    } else if (!('reasoningEffort' in obj)) {
+      obj.reasoningEffort = null
+    }
   }
   const problem = settingsProblem(value)
   if (problem) throw problem
@@ -255,6 +289,7 @@ const restartKeys = new Set<keyof SessionSettings>([
   'instructions',
   'model',
   'contextWindow',
+  'reasoningEffort',
   'mode',
   'mcpServers',
   'args',

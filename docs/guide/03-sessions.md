@@ -25,9 +25,9 @@ In the Web UI and Outpost Desktop, choose the session's directory on the machine
 
 Every session supports the same configuration:
 
-- **Copy settings from**: pre-fill tool, instructions, model, agent mode, arguments, environment variables, and MCP servers from an existing session on that machine.
+- **Copy settings from**: pre-fill tool, instructions, model, max context window, reasoning effort, agent mode, arguments, environment variables, and MCP servers from an existing session on that machine.
 - **Instructions**: extra system/developer instructions appended to the coding tool.
-- **Model & Agent mode**: override the model name (used in terminals and Chat) and agent mode (used in Chat).
+- **Model, Max context window, Reasoning effort & Agent mode**: override the model name, max context window (e.g. `200k`, `500K`, `1M`), reasoning effort (e.g. `low`, `medium`, `high`, `xhigh`, `max`), and Chat agent mode.
 - **Arguments**: extra CLI flags parsed with Bash syntax (e.g., `--verbose`). Flags that hijack conversation selection (like `--resume`) are reserved for Outpost.
 - **Environment variables**: `KEY=VALUE` pairs passed to both terminal and Chat drivers.
 - **MCP servers**: standard `mcpServers` JSON objects (`stdio` command or `http` URL) merged alongside Outpost's built-in `outpost` MCP server.

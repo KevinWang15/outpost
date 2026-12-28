@@ -39,6 +39,7 @@ export const harnesses = [
     preview: {
       instructions: (value: string) => ['--append-system-prompt', value],
       model: (value: string) => ['--model', value],
+      reasoningEffort: (value: string) => ['--effort', value],
       resume: (id: string) => ['--resume', id],
       fresh: () => ['--session-id', '<new-id>'],
     },
@@ -62,6 +63,10 @@ export const harnesses = [
       instructions: (value: string) => ['-c', `developer_instructions=${JSON.stringify(value)}`],
       model: (value: string) => ['-c', `model=${JSON.stringify(value)}`],
       contextWindow: (value: number) => ['-c', `model_context_window=${value}`],
+      reasoningEffort: (value: string) => [
+        '-c',
+        `model_reasoning_effort=${JSON.stringify(value.toLowerCase() === 'off' ? 'none' : value)}`,
+      ],
       resume: (id: string) => ['resume', id],
       fresh: () => [] as string[],
     },
@@ -126,6 +131,7 @@ export const harnesses = [
     preview: {
       instructions: null,
       model: (value: string) => ['--model', value],
+      reasoningEffort: (value: string) => ['--effort', value.toLowerCase() === 'off' ? 'none' : value],
       resume: (id: string) => ['--conversation', id],
       fresh: () => [] as string[],
     },
@@ -148,6 +154,7 @@ export const harnesses = [
     preview: {
       instructions: (value: string) => ['--append-system-prompt', value],
       model: (value: string) => ['--model', value],
+      reasoningEffort: (value: string) => ['--thinking', value.toLowerCase() === 'none' ? 'off' : value],
       resume: (id: string) => ['--session-id', id],
       fresh: () => ['--session-id', '<new-id>'],
     },
@@ -171,6 +178,7 @@ export const harnesses = [
     preview: {
       instructions: (value: string) => ['--append-system-prompt', value],
       model: (value: string) => ['--model', value],
+      reasoningEffort: (value: string) => ['--thinking', value.toLowerCase() === 'none' ? 'off' : value],
       resume: (id: string) => ['--resume', id],
       // omp names a new session itself when it starts.
       fresh: () => [] as string[],
@@ -242,7 +250,13 @@ export function argsSelectSession(id: HarnessId, args: string): boolean {
 /** Human-readable preview of the command Outpost runs when this session starts. */
 export function previewStartCommand(
   tool: HarnessId,
-  settings: { instructions: string | null; model: string | null; contextWindow?: number | null; args: string },
+  settings: {
+    instructions: string | null
+    model: string | null
+    contextWindow?: number | null
+    reasoningEffort?: string | null
+    args: string
+  },
   conversation: string | null,
 ): { command: string; note: string } {
   const def = harnessDefinition(tool)
@@ -258,6 +272,7 @@ export function previewStartCommand(
   const parts: string[] = [def.command]
   const instructions = settings.instructions?.trim()
   const model = settings.model?.trim()
+  const reasoningEffort = settings.reasoningEffort?.trim().toLowerCase()
   if (instructions && def.preview.instructions) parts.push(...def.preview.instructions(instructions))
   if (model && def.preview.model) parts.push(...def.preview.model(model))
   if (
@@ -266,6 +281,9 @@ export function previewStartCommand(
     typeof def.preview.contextWindow === 'function'
   ) {
     parts.push(...def.preview.contextWindow(settings.contextWindow))
+  }
+  if (reasoningEffort && 'reasoningEffort' in def.preview && typeof def.preview.reasoningEffort === 'function') {
+    parts.push(...def.preview.reasoningEffort(reasoningEffort))
   }
 
   const customSelection = !conversation && argsSelectSession(tool, extra)

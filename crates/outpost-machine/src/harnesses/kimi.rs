@@ -15,7 +15,7 @@ use crate::stores::{
 };
 use futures_util::future::BoxFuture;
 use outpost_protocol::error::ErrorField;
-use outpost_protocol::harness::{DriverKind, HarnessId};
+use outpost_protocol::harness::{map_reasoning_effort_for_harness, DriverKind, HarnessId};
 use outpost_protocol::provider::{
     effective_provider_model, provider_model_warning, Provider, ProviderApi,
 };
@@ -344,6 +344,12 @@ impl Harness for KimiHarness {
                 .environment
                 .insert("KIMI_MODEL_MAX_CONTEXT_SIZE".into(), tokens.to_string());
         }
+        if let Some(ref effort) = launch.session.config.launch.reasoning_effort {
+            let mapped = map_reasoning_effort_for_harness(HarnessId::Kimi, effort);
+            launch
+                .environment
+                .insert("KIMI_MODEL_THINKING_EFFORT".into(), mapped.to_owned());
+        }
         Ok(())
     }
 
@@ -394,6 +400,10 @@ impl Harness for KimiHarness {
             );
             if let Some(tokens) = launch.session.config.launch.context_window {
                 env.insert("KIMI_MODEL_MAX_CONTEXT_SIZE".into(), tokens.to_string());
+            }
+            if let Some(ref effort) = launch.session.config.launch.reasoning_effort {
+                let mapped = map_reasoning_effort_for_harness(HarnessId::Kimi, effort);
+                env.insert("KIMI_MODEL_THINKING_EFFORT".into(), mapped.to_owned());
             }
             Ok(ProviderLaunch {
                 env,

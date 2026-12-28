@@ -3265,6 +3265,7 @@ impl ChatHub {
                         .map(ToOwned::to_owned),
                     model: None,
                     context_window: None,
+                    reasoning_effort: None,
                     mode: None,
                     mcp_servers: None,
                     args: None,

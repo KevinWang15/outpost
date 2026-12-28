@@ -524,6 +524,7 @@ async fn chat_serve_acp_and_chat_terminal_cross_interface_view() {
         instructions: Some("Be concise.".into()),
         instructions_configured: false,
         model: None,
+        reasoning_effort: None,
         mode: None,
         proxy: None,
     };

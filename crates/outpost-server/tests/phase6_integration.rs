@@ -1970,3 +1970,223 @@ async fn web_history_search_and_context_follow_the_current_machine_scope() {
     state.close().await;
     server.await.unwrap();
 }
+
+#[tokio::test]
+async fn session_templates_web_and_desktop_api_round_trip() {
+    let tmp = TempDir::new().unwrap();
+    let dep = Arc::new(Deployment::open_local(tmp.path().join("local-data"), None, false, None).unwrap());
+    let state = AppState::new(AppOptions {
+        deployment: dep.clone(),
+        env: HashMap::new(),
+        trust_proxy: TrustProxy::default(),
+        multiplex: false,
+        client_dir: None,
+        start_initial_local_setup: false,
+    })
+    .await
+    .unwrap();
+    let (addr, server) = spawn_server(state.clone()).await;
+    let base = format!("http://{addr}");
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+
+    // 1. Web CRUD + auto-resolved variable metadata
+    let initial: Value = http
+        .get(format!("{base}/api/templates"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(initial, json!([]));
+
+    let created_res = http
+        .post(format!("{base}/api/templates"))
+        .header("x-outpost-request", "1")
+        .json(&json!({
+            "name": "Feature workflow",
+            "description": "Liquid parameterized template",
+            "fields": {
+                "sessionName": "{{ name | upcase | truncate: 10 }}",
+                "tool": "codex",
+                "rootDir": "~/dev/{{ repo | kebabCase }}",
+                "instructions": "Work on {{ name }} in {{ repo }}",
+                "model": "gpt-5",
+                "contextWindow": "{{ ctx | default: '500k' }}",
+                "reasoningEffort": "high",
+                "mode": "",
+                "mcpServers": "{\"docs\":{\"type\":\"http\",\"url\":\"https://{{ env }}.example.com/mcp\"}}",
+                "args": "--verbose",
+                "env": [{ "name": "{{ env | constantCase }}_KEY", "value": "{{ token }}" }]
+            }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(created_res.status(), StatusCode::CREATED);
+    let created: Value = created_res.json().await.unwrap();
+    let tpl_id = created["id"].as_str().unwrap().to_owned();
+    assert_eq!(created["variables"], json!(["name", "repo", "ctx", "env", "token"]));
+
+    // Duplicate name rejected with 409 + field "name"
+    let dup = http
+        .post(format!("{base}/api/templates"))
+        .header("x-outpost-request", "1")
+        .json(&json!({ "name": "feature workflow", "description": "", "fields": {} }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(dup.status(), StatusCode::CONFLICT);
+    let dup_body: Value = dup.json().await.unwrap();
+    assert_eq!(dup_body["field"], "name");
+
+    // PATCH updates fields and recomputes variable metadata
+    let updated: Value = http
+        .patch(format!("{base}/api/templates/{tpl_id}"))
+        .header("x-outpost-request", "1")
+        .json(&json!({
+            "name": "Feature workflow v2",
+            "description": "Updated",
+            "fields": {
+                "sessionName": "{{ name | pascalCase }}",
+                "tool": "claude",
+                "rootDir": "~/dev/outpost",
+                "instructions": "",
+                "model": "",
+                "contextWindow": "",
+                "reasoningEffort": "",
+                "mode": "",
+                "mcpServers": "",
+                "args": "",
+                "env": []
+            }
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(updated["name"], "Feature workflow v2");
+    assert_eq!(updated["variables"], json!(["name"]));
+
+    // 2. Desktop /api/desktop/templates (PKCE login bearer token)
+    let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+    let challenge = outpost_server::db::sha256_b64url(verifier.as_bytes());
+    let auth_start: Value = http
+        .post(format!("{base}/api/desktop/authorizations"))
+        .header("x-outpost-request", "1")
+        .json(&json!({ "challenge": challenge, "state": verifier }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let auth_id = auth_start["requestId"].as_str().unwrap();
+    let approved: Value = http
+        .post(format!("{base}/api/desktop/authorizations/{auth_id}"))
+        .header("x-outpost-request", "1")
+        .json(&json!({ "allow": true, "accountId": "local" }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let callback = approved["callback"].as_str().unwrap();
+    let code = callback.rsplit('/').next().unwrap().to_owned();
+    let token_resp: Value = http
+        .post(format!("{base}/api/desktop/token"))
+        .header("x-outpost-request", "1")
+        .json(&json!({
+            "code": code,
+            "verifier": verifier,
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let bearer = format!("Bearer {}", token_resp["token"].as_str().unwrap());
+
+    let desktop_list: Value = http
+        .get(format!("{base}/api/desktop/templates"))
+        .header("authorization", &bearer)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(desktop_list["templates"].as_array().unwrap().len(), 1);
+    assert_eq!(desktop_list["templates"][0]["id"], tpl_id);
+
+    let desktop_saved: Value = http
+        .post(format!("{base}/api/desktop/templates"))
+        .header("authorization", &bearer)
+        .header("x-outpost-request", "1")
+        .json(&json!({
+            "name": "Desktop static",
+            "description": "Saved from native terminal",
+            "fields": {
+                "sessionName": "Quick fix",
+                "tool": "codex",
+                "rootDir": "~/dev/app",
+                "instructions": "",
+                "model": "",
+                "contextWindow": "",
+                "reasoningEffort": "",
+                "mode": "",
+                "mcpServers": "",
+                "args": "",
+                "env": []
+            }
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(desktop_saved["variables"], json!([]));
+    let desktop_id = desktop_saved["id"].as_str().unwrap().to_owned();
+
+    // 3. Delete both via Web API
+    for id in [tpl_id, desktop_id] {
+        let del = http
+            .delete(format!("{base}/api/templates/{id}"))
+            .header("x-outpost-request", "1")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(del.status(), StatusCode::NO_CONTENT);
+    }
+    let after: Value = http
+        .get(format!("{base}/api/templates"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(after, json!([]));
+
+    state.close().await;
+    server.await.unwrap();
+}

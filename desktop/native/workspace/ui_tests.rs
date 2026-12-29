@@ -832,7 +832,12 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
 
             let origin = "https://example.com";
             s.create_form(origin.into(), "first".into(), w, cx);
-            assert_eq!(commands.try_recv().unwrap()["accountId"], "first");
+            let targets_cmd = commands.try_recv().unwrap();
+            assert_eq!(targets_cmd["op"], "targets");
+            assert_eq!(targets_cmd["accountId"], "first");
+            let templates_cmd = commands.try_recv().unwrap();
+            assert_eq!(templates_cmd["op"], "templates");
+            assert_eq!(templates_cmd["accountId"], "first");
             // Receiving targets auto-selects the first machine and probes its coding tools.
             s.event(
                 json!({
@@ -4685,6 +4690,142 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             assert!(s.page == Page::SessionForm);
             assert_eq!(s.form.proxy, office);
         });
+
+        // Session templates: apply a static template directly, apply a parameterized Liquid
+        // template through the FillVariables modal, and save the current form as a template.
+        form.update(|s, w, cx| {
+            s.event(
+                json!({"event":"options","origin":origin,"accountId":"first","target":"machine","tools":["claude","codex"],"missing":[],"proxies":[]}),
+                w,
+                cx,
+            );
+            s.refresh_templates(cx);
+        });
+        assert!(asked("templates").is_some(), "refreshing templates requests templates");
+        form.update(|s, w, cx| {
+            s.event(
+                json!({
+                    "event": "templates",
+                    "origin": origin,
+                    "accountId": "first",
+                    "templates": [
+                        {
+                            "id": "11111111-1111-1111-1111-111111111111",
+                            "name": "Static review",
+                            "description": "No variables",
+                            "fields": {
+                                "sessionName": "PR Review",
+                                "tool": "codex",
+                                "rootDir": "~/dev/static-app",
+                                "instructions": "Review carefully",
+                                "model": "o3",
+                                "contextWindow": "500k",
+                                "reasoningEffort": "high",
+                                "mode": "",
+                                "mcpServers": "",
+                                "args": "--verbose",
+                                "env": [{ "name": "MODE", "value": "review" }]
+                            },
+                            "variables": [],
+                            "createdAt": "2026-12-29T00:00:00Z",
+                            "updatedAt": "2026-12-29T00:00:00Z"
+                        },
+                        {
+                            "id": "22222222-2222-2222-2222-222222222222",
+                            "name": "Feature workflow",
+                            "description": "Liquid pipes + change-case",
+                            "fields": {
+                                "sessionName": "{{ name | upcase | truncate: 10 }}",
+                                "tool": "claude",
+                                "rootDir": "~/dev/{{ repo | kebabCase }}",
+                                "instructions": "Implement {{ name | capitalCase }} in {{ repo | pascalCase }}",
+                                "model": "",
+                                "contextWindow": "",
+                                "reasoningEffort": "",
+                                "mode": "",
+                                "mcpServers": "",
+                                "args": "",
+                                "env": []
+                            },
+                            "variables": ["name", "repo"],
+                            "createdAt": "2026-12-29T00:00:00Z",
+                            "updatedAt": "2026-12-29T00:00:00Z"
+                        }
+                    ]
+                }),
+                w,
+                cx,
+            );
+            // Static template fills immediately without opening a modal.
+            s.pick_template("11111111-1111-1111-1111-111111111111".into(), w, cx);
+            assert!(s.form.template_modal.is_none());
+            assert_eq!(s.form.name.read(cx).value(), "PR Review");
+            assert_eq!(s.form.directory_value(cx), "~/dev/static-app");
+            assert_eq!(s.form.tool, "codex");
+            assert!(s.form.launch_open);
+
+            // Parameterized template opens the variable fill modal.
+            s.pick_template("22222222-2222-2222-2222-222222222222".into(), w, cx);
+            if let Some(session_form::TemplateModal::FillVariables { inputs, .. }) =
+                &s.form.template_modal
+            {
+                assert_eq!(inputs.len(), 2);
+                assert_eq!(inputs[0].0, "name");
+                assert_eq!(inputs[1].0, "repo");
+                inputs[0].1.update(cx, |i, cx| i.set_value_silent("billing refactor", cx));
+                inputs[1].1.update(cx, |i, cx| i.set_value_silent("Outpost App", cx));
+            } else {
+                panic!("expected FillVariables modal");
+            }
+            s.apply_fill_variables_modal(w, cx);
+            assert!(s.form.template_modal.is_none());
+            assert_eq!(s.form.name.read(cx).value(), "BILLING...");
+            assert_eq!(s.form.directory_value(cx), "~/dev/outpost-app");
+            assert_eq!(s.form.tool, "claude");
+
+            // Save as template detects variables from current inputs and sends `saveTemplate`.
+            s.form.name.update(cx, |i, cx| i.set_value_silent("{{ ticket | upcase }}", cx));
+            s.open_save_template_modal(w, cx);
+            if let Some(session_form::TemplateModal::SaveTemplate {
+                name,
+                variables,
+                ..
+            }) = &s.form.template_modal
+            {
+                assert_eq!(variables, &vec!["ticket".to_owned()]);
+                name.update(cx, |i, cx| i.set_value_silent("Saved from desktop", cx));
+            } else {
+                panic!("expected SaveTemplate modal");
+            }
+            s.submit_save_template_modal(cx);
+        });
+        let saved_cmd = asked("saveTemplate").expect("saveTemplate command sent");
+        assert_eq!(saved_cmd["input"]["name"], "Saved from desktop");
+        assert_eq!(saved_cmd["input"]["fields"]["sessionName"], "{{ ticket | upcase }}");
+        form.update(|s, w, cx| {
+            s.event(
+                json!({
+                    "event": "templateSaved",
+                    "origin": origin,
+                    "accountId": "first",
+                    "template": {
+                        "id": "33333333-3333-3333-3333-333333333333",
+                        "name": "Saved from desktop",
+                        "description": "",
+                        "fields": saved_cmd["input"]["fields"],
+                        "variables": ["ticket"],
+                        "createdAt": "2026-12-29T00:00:00Z",
+                        "updatedAt": "2026-12-29T00:00:00Z"
+                    }
+                }),
+                w,
+                cx,
+            );
+            assert!(s.form.template_modal.is_none());
+            assert_eq!(s.form.templates.len(), 3);
+            assert_eq!(s.form.templates[0].name, "Saved from desktop");
+        });
+
         form.update(|_, w, _| w.remove_window());
         prompts.run_until_parked();
     }

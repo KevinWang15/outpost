@@ -54,6 +54,14 @@ pub fn machine_link(address: &str, target: Option<&str>) -> String {
     url.into()
 }
 
+pub fn templates_link(address: &str) -> String {
+    let Ok(mut url) = url::Url::parse(address) else {
+        return address.to_owned();
+    };
+    url.query_pairs_mut().append_pair("templates", "1");
+    url.into()
+}
+
 pub fn origin(address: &str) -> &str {
     address
         .split_once("/?server=")

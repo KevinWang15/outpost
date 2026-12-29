@@ -33,6 +33,69 @@ Every session supports the same configuration:
 - **MCP servers**: standard `mcpServers` JSON objects (`stdio` command or `http` URL) merged alongside Outpost's built-in `outpost` MCP server.
 - **Proxy**: **No proxy** (the default) or one of the machine's [proxies](02-machines.md#proxies). The session's Outpost process then opens a CONNECT proxy on `127.0.0.1` for as long as the session runs, and the coding tool gets `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` pointing at it. Each connection is tunnelled through the machine's proxy unread, so the tool's TLS goes end to end. Only the coding tool and what it starts use it; the machine's connection to Outpost does not.
 
+## Session templates
+
+Save any New Session configuration as a reusable **template** so you can spin up recurring workflows in one click on both the Web UI and Outpost Desktop:
+
+- **Save as template**: Fill in New Session on the web or in Outpost Desktop, then click **Save as template** (to the right of **Create session** / **Create and open**). Give the template a name and optional description.
+- **Use a template**: Choose a saved template from **Use a template** at the top of **New session**. Static templates fill the form immediately; templates that contain variables open a prompt asking for each variable's value with a live preview before filling the form.
+- **Edit and manage templates**: On the web, expand the **Session templates** card on [Machines](/) — or click **Manage templates** inside **New session** — to create, edit, duplicate, or delete templates. In Outpost Desktop, click **Manage on web** to jump straight to the web template manager.
+
+### Optional Liquid variables and filters
+
+Templates work out of the box with plain static values. When you want a dynamic template, you can optionally use Liquid-style `{{ variable | filter: arg }}` expressions in any text field (session name, project directory, instructions, model, max context window, reasoning effort, agent mode, MCP servers JSON, arguments, and environment variable names or values):
+
+```text
+Session name:       {{ ticket | upcase }} - {{ feature | capitalCase | truncate: 40 }}
+Project directory:  ~/projects/{{ repo | kebabCase }}
+Instructions:       Implement {{ feature }} for {{ ticket | upcase }} targeting {{ env | default: 'staging' }}.
+Environment var:    {{ env | constantCase }}_API_TOKEN={{ token }}
+```
+
+Outpost automatically scans all template fields and stores the unique variable names (e.g. `ticket`, `feature`, `repo`, `env`, `token`) as template metadata in first-appearance order — there is no separate schema to maintain. When you pick the template in **New session**, Outpost prompts for those exact variables.
+
+Whitespace control (`{{- name -}}`) and literal blocks (`{% raw %}{{ literal }}{% endraw %}`) are also supported. Unrecognized double-brace patterns such as Go template flags (`{{.Names}}`) are left untouched.
+
+#### Case-conversion filters (`change-case`)
+
+Every [`change-case`](https://www.npmjs.com/package/change-case) transform is available as a pipe filter (in camelCase or snake_case):
+
+| Filter | Aliases | Example (`"fooBar_baz HTTP"`) |
+| --- | --- | --- |
+| `camelCase` | `camel_case`, `camel` | `fooBarBazHttp` |
+| `pascalCase` | `pascal_case`, `pascal` | `FooBarBazHttp` |
+| `snakeCase` | `snake_case`, `snake` | `foo_bar_baz_http` |
+| `kebabCase` | `kebab_case`, `kebab`, `paramCase`, `slug` | `foo-bar-baz-http` |
+| `capitalCase` | `capital_case`, `capital` | `Foo Bar Baz Http` |
+| `constantCase` | `constant_case`, `constant` | `FOO_BAR_BAZ_HTTP` |
+| `dotCase` | `dot_case`, `dot` | `foo.bar.baz.http` |
+| `noCase` | `no_case` | `foo bar baz http` |
+| `pascalSnakeCase` | `pascal_snake_case` | `Foo_Bar_Baz_Http` |
+| `pathCase` | `path_case`, `path` | `foo/bar/baz/http` |
+| `sentenceCase` | `sentence_case`, `sentence` | `Foo bar baz http` |
+| `trainCase` | `train_case`, `train`, `headerCase` | `Foo-Bar-Baz-Http` |
+
+#### Standard Liquid filters
+
+You can chain any combination of Liquid filters with `|`:
+
+| Filter | Usage | Description |
+| --- | --- | --- |
+| `upcase` / `downcase` | `{{ name \| upcase }}` | Convert to uppercase or lowercase (`uppercase`, `lowercase` aliases) |
+| `capitalize` | `{{ name \| capitalize }}` | Uppercase first character, lowercase the rest |
+| `strip` / `lstrip` / `rstrip` | `{{ name \| strip }}` | Trim whitespace (`trim` alias for `strip`) |
+| `strip_newlines` | `{{ text \| strip_newlines }}` | Remove `\r` and `\n` characters |
+| `truncate` | `{{ name \| truncate: 10 }}` | Truncate to at most `N` characters with `...` (optional custom ellipsis: `truncate: 10, ''`) |
+| `truncatewords` | `{{ text \| truncatewords: 5 }}` | Keep at most `N` words with `...` (optional custom ellipsis) |
+| `replace` / `replace_first` / `replace_last` | `{{ s \| replace: 'a', 'b' }}` | Replace all, first, or last occurrence |
+| `remove` / `remove_first` / `remove_last` | `{{ s \| remove: 'prefix-' }}` | Remove all, first, or last occurrence |
+| `prepend` / `append` | `{{ s \| prepend: 'feat/' }}` | Add a prefix or suffix |
+| `default` | `{{ env \| default: 'dev' }}` | Fallback value when a variable is left blank |
+| `slice` | `{{ s \| slice: 0, 8 }}` | Substring/sublist by start index (negative counts from end) and length |
+| `split` / `join` | `{{ s \| split: '/' \| join: '-' }}` | Split by delimiter (or into words when called with no argument) and join |
+| `first` / `last` / `reverse` / `size` | `{{ s \| split: ',' \| first }}` | Inspect or reverse lists and strings |
+| `url_encode` / `json` | `{{ host \| url_encode }}` | Percent-encode for URLs, or escape as a JSON string literal |
+
 ## Editing a session
 
 Open **Edit session** from a session's **…** menu to update any session parameter after creation:

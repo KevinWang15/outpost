@@ -7,6 +7,8 @@ const errorCode = (value: unknown): value is ErrorCode => (errorCodes as readonl
 /** The session form fields an error can name, so a client marks the one to fix. */
 const errorFields = [
   'name',
+  'description',
+  'sessionName',
   'tool',
   'rootDir',
   'conversation',

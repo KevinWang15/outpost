@@ -1,6 +1,14 @@
 use super::*;
-use outpost_client::workspace::machine_link;
+use outpost_client::workspace::{machine_link, templates_link};
+use outpost_protocol::{
+    harness::HarnessId,
+    template::{
+        SessionTemplate, SessionTemplateEnvVar, SessionTemplateFields, SessionTemplateInput,
+        extract_template_variables, render_template_fields,
+    },
+};
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -18,10 +26,10 @@ pub(super) const HARNESSES: &[(&str, &str, &str)] = &[
 // field with the web's own checks (shared/sessionSettings.ts).
 const MAX_ENV_VARS: usize = 32;
 const MAX_ARGS_LEN: usize = 8192;
-const MAX_ENV_KEY_LEN: usize = 128;
+const MAX_ENV_KEY_LEN: usize = 256;
 const MAX_ENV_VAL_LEN: usize = 4096;
 const MAX_INSTRUCTIONS_LEN: usize = 32_000;
-const MAX_CHOICE_LEN: usize = 200;
+const MAX_CHOICE_LEN: usize = 512;
 const MAX_CONVERSATION_LEN: usize = 128;
 
 pub(super) fn harness_label(id: &str) -> &str {
@@ -41,8 +49,13 @@ fn parse_server_key(key: &str) -> Option<(String, String)> {
 }
 
 fn valid_remote_dir_query(path: &str) -> bool {
-    (path.is_empty() || path == "~" || path.starts_with("~/") || path.starts_with("~\\") || path.starts_with('/') ||
-        matches!(path.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic()))
+    !path.contains("{{")
+        && (path.is_empty()
+            || path == "~"
+            || path.starts_with("~/")
+            || path.starts_with("~\\")
+            || path.starts_with('/')
+            || matches!(path.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic()))
         && !path.chars().any(|c| (c as u32) < 32 || c as u32 == 127)
 }
 
@@ -264,6 +277,26 @@ pub(super) struct Editing {
     machine: String,
 }
 
+/// Modal overlays launched from New session's template controls.
+pub(super) enum TemplateModal {
+    /// Prompt the user for each auto-resolved Liquid variable in the chosen template.
+    FillVariables {
+        template: SessionTemplate,
+        inputs: Vec<(String, Entity<InputState>)>,
+        _subscriptions: Vec<Subscription>,
+    },
+    /// Save the current New session fields as a reusable template.
+    SaveTemplate {
+        name: Entity<InputState>,
+        description: Entity<InputState>,
+        fields: SessionTemplateFields,
+        variables: Vec<String>,
+        busy: bool,
+        error: Option<String>,
+        _subscriptions: Vec<Subscription>,
+    },
+}
+
 /// One form for New session and Edit session, as the web's two dialogs share their fields.
 pub(super) struct SessionForm {
     pub(super) origin: String,
@@ -272,6 +305,16 @@ pub(super) struct SessionForm {
     pub(super) tool: String,
     pub(super) targets: Value,
     pub(super) options: Value,
+    pub(super) templates: Vec<SessionTemplate>,
+    pub(super) templates_loaded: bool,
+    pub(super) templates_failed: bool,
+    template_select: Entity<ComboBoxState<String>>,
+    pub(super) applied_template_name: Option<String>,
+    pub(super) template_notice: Option<String>,
+    pub(super) template_modal: Option<TemplateModal>,
+    pub(super) pending_template_tool: Option<String>,
+    pub(super) pending_template_proxy: Option<String>,
+    pub(super) pending_template_provider: Option<String>,
     /// Creating or saving, until the session service answers.
     pub(super) busy: bool,
     /// The session being edited; None while creating one.
@@ -337,6 +380,26 @@ impl SessionForm {
             |s: &mut Workspace, _, event: &InputEvent, w, cx| {
                 if matches!(event, InputEvent::Submit(_)) && s.page == Page::SessionForm {
                     s.submit(w, cx);
+                }
+            },
+        );
+
+        let template_select = cx.new(|cx| {
+            ComboBoxState::new(Vec::new(), cx)
+                .placeholder("Loading templates…")
+                .empty_message("No matching templates.")
+                .clearable(false)
+                .disabled(true)
+        });
+        let template_sub = cx.subscribe_in(
+            &template_select,
+            w,
+            |s: &mut Workspace, _, event: &ComboBoxEvent<String>, w, cx| {
+                if let ComboBoxEvent::Change(values) = event
+                    && let Some(id) = values.first()
+                    && !id.is_empty()
+                {
+                    s.pick_template(id.clone(), w, cx);
                 }
             },
         );
@@ -533,12 +596,12 @@ impl SessionForm {
         let context_window = cx.new(|cx| {
             InputState::new(cx)
                 .placeholder("Tool default (e.g. 200k, 1M)")
-                .max_length(32)
+                .max_length(256)
         });
         let reasoning_effort = cx.new(|cx| {
             InputState::new(cx)
                 .placeholder("Tool default (e.g. low, high, max)")
-                .max_length(64)
+                .max_length(256)
         });
         let mode = cx.new(|cx| {
             InputState::new(cx)
@@ -578,6 +641,16 @@ impl SessionForm {
             tool: String::new(),
             targets: Value::Null,
             options: Value::Null,
+            templates: Vec::new(),
+            templates_loaded: false,
+            templates_failed: false,
+            template_select,
+            applied_template_name: None,
+            template_notice: None,
+            template_modal: None,
+            pending_template_tool: None,
+            pending_template_proxy: None,
+            pending_template_provider: None,
             busy: false,
             editing: None,
             forking: None,
@@ -613,15 +686,26 @@ impl SessionForm {
             source_open: false,
             start_command: None,
             start_command_seq: 0,
-            _subscriptions: [name_sub, server_sub, machine_sub, tool_sub, dir_sub, branch_sub, proxy_sub, provider_sub]
-                .into_iter()
-                .chain(follows)
-                .collect(),
+            _subscriptions: [
+                name_sub,
+                template_sub,
+                server_sub,
+                machine_sub,
+                tool_sub,
+                dir_sub,
+                branch_sub,
+                proxy_sub,
+                provider_sub,
+            ]
+            .into_iter()
+            .chain(follows)
+            .collect(),
         }
     }
 
     pub(super) fn any_open(&self, cx: &App) -> bool {
-        self.server_select.read(cx).is_open()
+        self.template_select.read(cx).is_open()
+            || self.server_select.read(cx).is_open()
             || self.machine_select.read(cx).is_open()
             || self.tool_select.read(cx).is_open()
             || self.directory.read(cx).is_open()
@@ -629,7 +713,8 @@ impl SessionForm {
 
     /// A field that uses Enter itself is focused: a select, the directory, or a multi-line field.
     pub(super) fn any_focused(&self, w: &Window, cx: &App) -> bool {
-        self.server_select.focus_handle(cx).is_focused(w)
+        self.template_select.focus_handle(cx).is_focused(w)
+            || self.server_select.focus_handle(cx).is_focused(w)
             || self.machine_select.focus_handle(cx).is_focused(w)
             || self.tool_select.focus_handle(cx).is_focused(w)
             || self.directory.focus_handle(cx).is_focused(w)
@@ -638,6 +723,7 @@ impl SessionForm {
     }
 
     pub(super) fn close_all(&self, cx: &mut App) {
+        self.template_select.update(cx, |s, cx| s.close_menu(cx));
         self.server_select.update(cx, |s, cx| s.close_menu(cx));
         self.machine_select.update(cx, |s, cx| s.close_menu(cx));
         self.tool_select.update(cx, |s, cx| s.close_menu(cx));
@@ -672,6 +758,12 @@ impl SessionForm {
     /// Empty every field, for a form that starts over.
     fn clear(&mut self, cx: &mut App) {
         self.field_error = None;
+        self.applied_template_name = None;
+        self.template_notice = None;
+        self.template_modal = None;
+        self.pending_template_tool = None;
+        self.pending_template_proxy = None;
+        self.pending_template_provider = None;
         self.name.update(cx, |n, cx| n.set_value_silent("", cx));
         self.branch.update(cx, |b, cx| b.set_value_silent("", cx));
         self.fork_directory.clear();
@@ -679,6 +771,33 @@ impl SessionForm {
         self.source.update(cx, |t, cx| t.set_value_silent("", cx));
         self.source_open = false;
         self.start_command = None;
+    }
+
+    /// Capture the current form's fields as a `SessionTemplateFields` snapshot for saving.
+    pub(super) fn snapshot_template_fields(&self, cx: &App) -> SessionTemplateFields {
+        let env = self
+            .env_rows
+            .iter()
+            .map(|r| (r.name.read(cx).value().trim().to_owned(), r.value.read(cx).value().to_owned()))
+            .filter(|(name, value)| !name.is_empty() || !value.is_empty())
+            .map(|(name, value)| SessionTemplateEnvVar { name, value })
+            .collect();
+        SessionTemplateFields {
+            target_id: (!self.target.is_empty()).then(|| self.target.clone()),
+            session_name: self.name.read(cx).value().trim().to_owned(),
+            tool: HarnessId::from_str_id(&self.tool),
+            root_dir: self.directory.read(cx).value(cx).trim().to_owned(),
+            instructions: self.instructions.read(cx).value().to_owned(),
+            model: self.model.read(cx).value().trim().to_owned(),
+            context_window: self.context_window.read(cx).value().trim().to_owned(),
+            reasoning_effort: self.reasoning_effort.read(cx).value().trim().to_owned(),
+            mode: self.mode.read(cx).value().trim().to_owned(),
+            mcp_servers: self.servers.read(cx).value().to_owned(),
+            args: self.args.read(cx).value().to_owned(),
+            env,
+            proxy: (!self.proxy.is_empty()).then(|| self.proxy.clone()),
+            provider: (!self.provider.is_empty()).then(|| self.provider.clone()),
+        }
     }
 
     /// Fill the form with a session's settings, as the session service sends them (`sessionSettings`).
@@ -1422,15 +1541,30 @@ impl Workspace {
         self.form.tool.clear();
         self.form.targets = Value::Null;
         self.form.options = Value::Null;
+        self.form.templates.clear();
+        self.form.templates_loaded = false;
+        self.form.templates_failed = false;
+        self.form.applied_template_name = None;
+        self.form.template_notice = None;
+        self.form.template_modal = None;
+        self.form.pending_template_tool = None;
+        self.form.pending_template_proxy = None;
+        self.form.pending_template_provider = None;
         self.form.lookup_failed = false;
         self.form.busy = false;
         self.message.clear();
         self.form.cancel_directory_lookups(true, cx);
+        self.sync_template_select(cx);
         self.sync_server_select(cx);
         self.sync_machine_select(cx);
         self.sync_tool_select(cx);
         self.call(json!({
             "op": "targets",
+            "origin": self.form.origin,
+            "accountId": self.form.account_id,
+        }));
+        self.call(json!({
+            "op": "templates",
             "origin": self.form.origin,
             "accountId": self.form.account_id,
         }));
@@ -2728,6 +2862,34 @@ impl Workspace {
                     .disabled(!self.form_ready())
                     .on_click(cx.listener(|s, _, w, cx| s.submit_session_form(w, cx))),
             )
+            .when(creating && !forking, |r| {
+                let busy = self.form.busy;
+                r.child(
+                    div()
+                        .id("save-as-template")
+                        .role(gpui::accesskit::Role::Button)
+                        .focusable()
+                        .tab_stop(true)
+                        .focus_visible(|s| s.text_color(rgb(0xffffff)))
+                        .flex_none()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(5.))
+                        .px(px(4.))
+                        .py(px(4.))
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(if busy { 0x606060 } else { 0x93c5fd }))
+                        .when(!busy, |el| {
+                            el.cursor_pointer()
+                                .hover(|s| s.text_color(rgb(0xbfdbfe)).underline())
+                                .on_click(cx.listener(|s, _, w, cx| s.open_save_template_modal(w, cx)))
+                        })
+                        .child(lucide_icon(LucideIcon::BookmarkPlus).size(px(13.)))
+                        .child("Save as template"),
+                )
+            })
             .when(!creating, |r| {
                 r.child(
                     Button::new("cancel-session-form")
@@ -2755,6 +2917,55 @@ impl Workspace {
                 )
             });
 
+        let template_card = (creating && !forking).then(|| {
+            let mut label_row = row()
+                .w_full()
+                .justify_between()
+                .child(
+                    row()
+                        .gap(px(6.))
+                        .child(
+                            lucide_icon(LucideIcon::LayoutTemplate)
+                                .size(px(13.))
+                                .text_color(rgb(0x9a9a9a)),
+                        )
+                        .child(field_label("Use a template")),
+                );
+            if !self.form.origin.is_empty() {
+                let web_url = templates_link(&self.form.origin);
+                label_row = label_row.child(
+                    row()
+                        .gap(px(6.))
+                        .child(subtle_action(
+                            "refresh-templates",
+                            LucideIcon::RefreshCw,
+                            "Refresh",
+                            false,
+                            cx,
+                            |s, _, cx| s.refresh_templates(cx),
+                        ))
+                        .child(subtle_action(
+                            "manage-templates-web",
+                            LucideIcon::ExternalLink,
+                            "Manage on web",
+                            true,
+                            cx,
+                            move |_, _, cx| cx.open_url(&web_url),
+                        )),
+                );
+            }
+            card().child(
+                col()
+                    .gap(px(7.))
+                    .p(px(16.))
+                    .child(label_row)
+                    .child(styled_select(&self.form.template_select))
+                    .when_some(self.form.template_notice.clone(), |c, note| {
+                        c.child(text(note, 11.5, 0xe3b341))
+                    }),
+            )
+        });
+
         let page = col().w_full().gap(px(16.)).child(header);
         if self.form.source_open {
             // Edit source: the settings as one document, in place of the fields.
@@ -2776,10 +2987,805 @@ impl Workspace {
             );
             return page.child(source).child(footer);
         }
-        page.child(target_card)
+        page.children(template_card)
+            .child(target_card)
             .child(details_card)
             .child(launch_card)
             .child(footer)
+    }
+
+    pub(super) fn refresh_templates(&mut self, cx: &mut Context<Self>) {
+        if self.form.origin.is_empty() || self.form.account_id.is_empty() {
+            return;
+        }
+        self.form.templates_loaded = false;
+        self.form.templates_failed = false;
+        self.sync_template_select(cx);
+        self.call(json!({
+            "op": "templates",
+            "origin": self.form.origin,
+            "accountId": self.form.account_id,
+        }));
+        cx.notify();
+    }
+
+    pub(super) fn sync_template_select(&mut self, cx: &mut Context<Self>) {
+        let options: Vec<ComboBoxOption<String>> = self
+            .form
+            .templates
+            .iter()
+            .map(|tpl| {
+                let mut desc_parts: Vec<String> = Vec::new();
+                if let Some(tool) = tpl.fields.tool {
+                    desc_parts.push(tool.label().to_owned());
+                }
+                if !tpl.variables.is_empty() {
+                    let count = tpl.variables.len();
+                    desc_parts.push(if count == 1 {
+                        format!("1 variable ({})", tpl.variables[0])
+                    } else {
+                        format!("{count} variables ({})", tpl.variables.join(", "))
+                    });
+                } else {
+                    desc_parts.push("Static".to_owned());
+                }
+                if !tpl.description.is_empty() {
+                    desc_parts.push(tpl.description.clone());
+                }
+                let mut opt = ComboBoxOption::new(tpl.id.clone(), tpl.name.clone())
+                    .icon(LucideIcon::LayoutTemplate)
+                    .description(desc_parts.join(" · "));
+                let mut keywords: Vec<String> = Vec::new();
+                if !tpl.description.is_empty() {
+                    keywords.push(tpl.description.clone());
+                }
+                if let Some(tool) = tpl.fields.tool {
+                    keywords.push(tool.as_str().to_owned());
+                }
+                for v in &tpl.variables {
+                    keywords.push(v.clone());
+                }
+                if !keywords.is_empty() {
+                    opt = opt.keywords(keywords);
+                }
+                opt
+            })
+            .collect();
+        let placeholder = if !self.form.templates_loaded && !self.form.templates_failed {
+            "Loading templates…".to_owned()
+        } else if self.form.templates_failed {
+            "Could not load templates".to_owned()
+        } else if options.is_empty() {
+            "No saved templates yet".to_owned()
+        } else if let Some(applied) = &self.form.applied_template_name {
+            format!("Applied: {applied} · choose another…")
+        } else {
+            "Search or choose a template…".to_owned()
+        };
+        let disabled = options.is_empty();
+        self.form.template_select.update(cx, |cb, cx| {
+            cb.set_options(options, cx);
+            cb.set_values_silent(None, cx);
+            cb.set_placeholder(placeholder, cx);
+            cb.set_disabled(disabled, cx);
+        });
+    }
+
+    pub(super) fn handle_templates(&mut self, e: &Value, cx: &mut Context<Self>) {
+        if self.form.origin != e["origin"] || self.form.account_id != e["accountId"] {
+            return;
+        }
+        self.form.templates =
+            serde_json::from_value(e["templates"].clone()).unwrap_or_default();
+        self.form.templates_loaded = true;
+        self.form.templates_failed = false;
+        self.sync_template_select(cx);
+        cx.notify();
+    }
+
+    pub(super) fn handle_templates_error(&mut self, e: &Value, cx: &mut Context<Self>) {
+        if self.form.origin != e["origin"] || self.form.account_id != e["accountId"] {
+            return;
+        }
+        self.form.templates_loaded = false;
+        self.form.templates_failed = true;
+        self.sync_template_select(cx);
+        cx.notify();
+    }
+
+    pub(super) fn handle_template_saved(&mut self, e: &Value, cx: &mut Context<Self>) {
+        if self.form.origin != e["origin"] || self.form.account_id != e["accountId"] {
+            return;
+        }
+        let Ok(saved) = serde_json::from_value::<SessionTemplate>(e["template"].clone()) else {
+            return;
+        };
+        let saved_name = saved.name.clone();
+        self.form.templates.retain(|t| t.id != saved.id);
+        self.form.templates.insert(0, saved);
+        self.form.templates_loaded = true;
+        self.form.templates_failed = false;
+        self.form.template_modal = None;
+        self.sync_template_select(cx);
+        self.show_toast(None, format!("Saved template \"{saved_name}\""), false, cx);
+        cx.notify();
+    }
+
+    pub(super) fn handle_template_save_error(&mut self, e: &Value, cx: &mut Context<Self>) {
+        if self.form.origin != e["origin"] || self.form.account_id != e["accountId"] {
+            return;
+        }
+        let msg = strval(e, "message");
+        if let Some(TemplateModal::SaveTemplate { busy, error, .. }) =
+            self.form.template_modal.as_mut()
+        {
+            *busy = false;
+            *error = Some(if msg.is_empty() {
+                "Could not save template.".to_owned()
+            } else {
+                msg
+            });
+        }
+        cx.notify();
+    }
+
+    pub(super) fn pick_template(&mut self, id: String, w: &mut Window, cx: &mut Context<Self>) {
+        self.form
+            .template_select
+            .update(cx, |cb, cx| cb.set_values_silent(None, cx));
+        let Some(template) = self.form.templates.iter().find(|t| t.id == id).cloned() else {
+            return;
+        };
+        self.form.close_all(cx);
+        if !template.variables.is_empty() {
+            let mut inputs = Vec::with_capacity(template.variables.len());
+            let mut subs = Vec::with_capacity(template.variables.len());
+            for var in &template.variables {
+                let placeholder = format!("Value for {var}");
+                let input = cx.new(|cx| InputState::new(cx).placeholder(placeholder));
+                let sub = cx.subscribe_in(
+                    &input,
+                    w,
+                    |s: &mut Workspace, _, event: &InputEvent, w, cx| {
+                        if matches!(event, InputEvent::Submit(_)) {
+                            s.apply_fill_variables_modal(w, cx);
+                        } else if matches!(event, InputEvent::Change(_)) {
+                            cx.notify();
+                        }
+                    },
+                );
+                inputs.push((var.clone(), input));
+                subs.push(sub);
+            }
+            if let Some((_, first)) = inputs.first() {
+                first.read(cx).focus_handle(cx).focus(w, cx);
+            }
+            self.form.template_modal = Some(TemplateModal::FillVariables {
+                template,
+                inputs,
+                _subscriptions: subs,
+            });
+            cx.notify();
+        } else {
+            let name = template.name.clone();
+            self.apply_rendered_template(name, template.fields, cx);
+        }
+    }
+
+    pub(super) fn apply_fill_variables_modal(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(TemplateModal::FillVariables { template, inputs, .. }) =
+            self.form.template_modal.take()
+        else {
+            return;
+        };
+        let mut values = BTreeMap::new();
+        for (var, input) in &inputs {
+            values.insert(var.clone(), input.read(cx).value().to_owned());
+        }
+        let rendered = render_template_fields(&template.fields, &values);
+        self.apply_rendered_template(template.name, rendered, cx);
+        self.form.name.read(cx).focus_handle(cx).focus(w, cx);
+    }
+
+    pub(super) fn apply_rendered_template(
+        &mut self,
+        template_name: String,
+        rendered: SessionTemplateFields,
+        cx: &mut Context<Self>,
+    ) {
+        self.form.field_error = None;
+        self.form.template_notice = None;
+        self.form.pending_template_tool = None;
+        self.form.pending_template_proxy = None;
+        self.form.pending_template_provider = None;
+
+        // Fill form text fields.
+        self.form
+            .name
+            .update(cx, |i, cx| i.set_value_silent(rendered.session_name.clone(), cx));
+        self.form
+            .directory
+            .update(cx, |d, cx| d.set_value_silent(rendered.root_dir.clone(), cx));
+        self.form
+            .instructions
+            .update(cx, |t, cx| t.set_value_silent(rendered.instructions.clone(), cx));
+        self.form
+            .model
+            .update(cx, |i, cx| i.set_value_silent(rendered.model.clone(), cx));
+        self.form
+            .context_window
+            .update(cx, |i, cx| i.set_value_silent(rendered.context_window.clone(), cx));
+        self.form
+            .reasoning_effort
+            .update(cx, |i, cx| i.set_value_silent(rendered.reasoning_effort.clone(), cx));
+        self.form
+            .mode
+            .update(cx, |i, cx| i.set_value_silent(rendered.mode.clone(), cx));
+        self.form
+            .servers
+            .update(cx, |t, cx| t.set_value_silent(rendered.mcp_servers.clone(), cx));
+        self.form
+            .args
+            .update(cx, |i, cx| i.set_value_silent(rendered.args.clone(), cx));
+        self.form.env_rows.clear();
+        for row in &rendered.env {
+            self.form.push_env(&row.name, &row.value, cx);
+        }
+
+        let desired_tool = rendered.tool.map(|t| t.as_str().to_owned());
+        let desired_proxy = rendered.proxy.unwrap_or_default();
+        let desired_provider = rendered.provider.unwrap_or_default();
+
+        // Switch machine if the template pins a target that exists on this account.
+        let switching_target = rendered.target_id.as_deref().is_some_and(|tid| {
+            !tid.is_empty()
+                && tid != self.form.target
+                && items(&self.form.targets)
+                    .iter()
+                    .any(|t| t["id"].as_str() == Some(tid))
+        });
+
+        if switching_target {
+            let tid = rendered.target_id.unwrap();
+            self.form.pending_template_tool = desired_tool;
+            self.form.pending_template_proxy = (!desired_proxy.is_empty()).then_some(desired_proxy);
+            self.form.pending_template_provider =
+                (!desired_provider.is_empty()).then_some(desired_provider);
+            self.form.proxy.clear();
+            self.form.provider.clear();
+            self.select_target(tid, cx);
+        } else if self.form.options.is_object() {
+            self.reconcile_template_machine_choices(desired_tool, desired_proxy, desired_provider);
+            self.sync_tool_select(cx);
+        } else {
+            self.form.pending_template_tool = desired_tool;
+            self.form.pending_template_proxy = (!desired_proxy.is_empty()).then_some(desired_proxy);
+            self.form.pending_template_provider =
+                (!desired_provider.is_empty()).then_some(desired_provider);
+            self.form.proxy.clear();
+            self.form.provider.clear();
+            self.sync_tool_select(cx);
+        }
+
+        self.form.launch_open = self.form.configured_launch_summary(cx).is_some();
+        self.form.applied_template_name = Some(template_name);
+        self.sync_template_select(cx);
+        cx.notify();
+    }
+
+    pub(super) fn reconcile_template_machine_choices(
+        &mut self,
+        desired_tool: Option<String>,
+        desired_proxy: String,
+        desired_provider: String,
+    ) {
+        let mut notices = Vec::new();
+        let tools: Vec<&str> = items(&self.form.options["tools"])
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        if let Some(tool) = desired_tool {
+            if tools.contains(&tool.as_str()) {
+                self.form.tool = tool;
+            } else {
+                notices.push(format!(
+                    "Template prefers {}, which is not installed on this machine.",
+                    harness_label(&tool)
+                ));
+            }
+        }
+        if desired_proxy.is_empty() {
+            self.form.proxy.clear();
+        } else if items(&self.form.options["proxies"])
+            .iter()
+            .any(|p| strval(p, "id") == desired_proxy)
+        {
+            self.form.proxy = desired_proxy;
+        } else {
+            self.form.proxy.clear();
+            notices.push("Template proxy is not configured on this machine; using No proxy.".into());
+        }
+        if desired_provider.is_empty() {
+            self.form.provider.clear();
+        } else if items(&self.form.options["providers"])
+            .iter()
+            .any(|p| strval(p, "id") == desired_provider)
+        {
+            self.form.provider = desired_provider;
+        } else {
+            self.form.provider.clear();
+            notices.push("Template provider is not configured on this machine; using Default.".into());
+        }
+        self.form.template_notice = (!notices.is_empty()).then(|| notices.join(" "));
+    }
+
+    pub(super) fn open_save_template_modal(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.form.busy || self.form.editing.is_some() || self.form.forking.is_some() {
+            return;
+        }
+        self.form.close_all(cx);
+        let fields = self.form.snapshot_template_fields(cx);
+        let variables = extract_template_variables(&fields);
+        let initial_name = if !fields.session_name.is_empty()
+            && !fields.session_name.contains("{{")
+            && fields.session_name.chars().count() <= 80
+        {
+            fields.session_name.clone()
+        } else {
+            String::new()
+        };
+        let name = cx.new(|cx| {
+            let mut state = InputState::new(cx)
+                .placeholder("e.g. Feature branch workflow")
+                .max_length(80);
+            if !initial_name.is_empty() {
+                state.set_value_silent(initial_name, cx);
+            }
+            state
+        });
+        let description = cx.new(|cx| {
+            InputState::new(cx)
+                .placeholder("Optional short note shown when choosing a template")
+                .max_length(280)
+        });
+        let sub_name = cx.subscribe(&name, |s: &mut Workspace, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Submit(_)) {
+                s.submit_save_template_modal(cx);
+            } else if matches!(event, InputEvent::Change(_))
+                && let Some(TemplateModal::SaveTemplate { error, .. }) =
+                    s.form.template_modal.as_mut()
+            {
+                *error = None;
+                cx.notify();
+            }
+        });
+        let sub_desc = cx.subscribe(&description, |s: &mut Workspace, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Submit(_)) {
+                s.submit_save_template_modal(cx);
+            }
+        });
+        name.read(cx).focus_handle(cx).focus(w, cx);
+        self.form.template_modal = Some(TemplateModal::SaveTemplate {
+            name,
+            description,
+            fields,
+            variables,
+            busy: false,
+            error: None,
+            _subscriptions: vec![sub_name, sub_desc],
+        });
+        cx.notify();
+    }
+
+    pub(super) fn submit_save_template_modal(&mut self, cx: &mut Context<Self>) {
+        let Some(TemplateModal::SaveTemplate {
+            name,
+            description,
+            fields,
+            busy,
+            error,
+            ..
+        }) = self.form.template_modal.as_mut()
+        else {
+            return;
+        };
+        if *busy {
+            return;
+        }
+        let input = SessionTemplateInput {
+            name: name.read(cx).value().trim().to_owned(),
+            description: description.read(cx).value().trim().to_owned(),
+            fields: fields.clone(),
+        };
+        if let Err(err) = input.validate() {
+            *error = Some(err.message);
+            cx.notify();
+            return;
+        }
+        *busy = true;
+        *error = None;
+        let payload = json!({
+            "op": "saveTemplate",
+            "origin": self.form.origin,
+            "accountId": self.form.account_id,
+            "input": input,
+        });
+        self.call(payload);
+        cx.notify();
+    }
+
+    pub(super) fn close_template_modal(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.form.template_modal.take().is_some() {
+            self.form.name.read(cx).focus_handle(cx).focus(w, cx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn confirm_template_modal(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        match &self.form.template_modal {
+            Some(TemplateModal::FillVariables { .. }) => self.apply_fill_variables_modal(w, cx),
+            Some(TemplateModal::SaveTemplate { .. }) => self.submit_save_template_modal(cx),
+            None => {}
+        }
+    }
+
+    pub(super) fn template_modal_overlay(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        if self.page != Page::SessionForm {
+            return None;
+        }
+        let modal = self.form.template_modal.as_ref()?;
+        let dialog_card: Div = match modal {
+            TemplateModal::FillVariables { template, inputs, .. } => {
+                let mut values = BTreeMap::new();
+                for (var, input) in inputs {
+                    values.insert(var.clone(), input.read(cx).value().to_owned());
+                }
+                let rendered = render_template_fields(&template.fields, &values);
+                let mut preview_rows: Vec<(&'static str, String)> = Vec::new();
+                let mut push_preview = |label: &'static str, raw: &str, out: &str| {
+                    if raw.contains("{{") || raw.contains("{%") {
+                        preview_rows.push((label, out.to_owned()));
+                    }
+                };
+                push_preview("Name", &template.fields.session_name, &rendered.session_name);
+                push_preview("Directory", &template.fields.root_dir, &rendered.root_dir);
+                push_preview("Instructions", &template.fields.instructions, &rendered.instructions);
+                push_preview("Model", &template.fields.model, &rendered.model);
+                push_preview("Context", &template.fields.context_window, &rendered.context_window);
+                push_preview("Effort", &template.fields.reasoning_effort, &rendered.reasoning_effort);
+                push_preview("Mode", &template.fields.mode, &rendered.mode);
+                push_preview("MCP servers", &template.fields.mcp_servers, &rendered.mcp_servers);
+                push_preview("Arguments", &template.fields.args, &rendered.args);
+                for (raw_env, out_env) in template.fields.env.iter().zip(rendered.env.iter()) {
+                    if raw_env.name.contains("{{") || raw_env.value.contains("{{") {
+                        preview_rows.push(("Env", format!("{}={}", out_env.name, out_env.value)));
+                    }
+                }
+
+                let subtitle = if !template.description.is_empty() {
+                    template.description.clone()
+                } else {
+                    format!(
+                        "Fill in {} for this template.",
+                        if template.variables.len() == 1 {
+                            "the variable".to_owned()
+                        } else {
+                            format!("the {} variables", template.variables.len())
+                        }
+                    )
+                };
+
+                let mut fields_col = col().gap(px(12.));
+                for (var, input) in inputs {
+                    fields_col = fields_col.child(
+                        col()
+                            .gap(px(5.))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .font_family(crate::terminal::FAMILY)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(0xd4d4d4))
+                                    .child(format!("{{{{ {var} }}}}")),
+                            )
+                            .child(field(input)),
+                    );
+                }
+
+                let preview_box = (!preview_rows.is_empty()).then(|| {
+                    let mut list = col()
+                        .gap(px(6.))
+                        .p(px(10.))
+                        .rounded(px(8.))
+                        .bg(rgb(0x101010))
+                        .border_1()
+                        .border_color(rgb(0x262626))
+                        .child(
+                            text("PREVIEW", 10., 0x808080).font_weight(FontWeight::SEMIBOLD),
+                        );
+                    for (label, value) in preview_rows {
+                        list = list.child(
+                            row()
+                                .w_full()
+                                .items_start()
+                                .gap(px(10.))
+                                .child(
+                                    div()
+                                        .w(px(90.))
+                                        .flex_none()
+                                        .text_size(px(11.5))
+                                        .text_color(rgb(0x8a8a8a))
+                                        .child(label),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_size(px(12.))
+                                        .font_family(crate::terminal::FAMILY)
+                                        .text_color(rgb(if value.is_empty() {
+                                            0x666666
+                                        } else {
+                                            0xe5e5e5
+                                        }))
+                                        .child(if value.is_empty() {
+                                            "(empty)".to_owned()
+                                        } else {
+                                            value
+                                        }),
+                                ),
+                        );
+                    }
+                    list
+                });
+
+                col()
+                    .w(px(520.))
+                    .max_h(px(620.))
+                    .rounded(px(12.))
+                    .bg(rgb(0x141414))
+                    .border_1()
+                    .border_color(rgb(0x2e2e2e))
+                    .shadow_lg()
+                    .child(
+                        row()
+                            .w_full()
+                            .justify_between()
+                            .items_start()
+                            .px(px(18.))
+                            .pt(px(16.))
+                            .pb(px(12.))
+                            .border_b_1()
+                            .border_color(rgb(0x222222))
+                            .child(
+                                col()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap(px(3.))
+                                    .child(
+                                        text(format!("Use \"{}\"", template.name), 15., 0xfafafa)
+                                            .font_weight(FontWeight::SEMIBOLD),
+                                    )
+                                    .child(text(subtitle, 12., 0x888888)),
+                            )
+                            .child(icon(
+                                "close-template-vars-modal",
+                                LucideIcon::X,
+                                cx,
+                                |s, w, cx| s.close_template_modal(w, cx),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .id("template-vars-body")
+                            .flex_1()
+                            .overflow_y_scroll()
+                            .p(px(18.))
+                            .child(col().gap(px(14.)).child(fields_col).children(preview_box)),
+                    )
+                    .child(
+                        row()
+                            .w_full()
+                            .justify_end()
+                            .gap(px(8.))
+                            .px(px(18.))
+                            .py(px(12.))
+                            .border_t_1()
+                            .border_color(rgb(0x222222))
+                            .child(
+                                Button::new("cancel-template-vars")
+                                    .secondary()
+                                    .label("Cancel")
+                                    .on_click(cx.listener(|s, _, w, cx| {
+                                        s.close_template_modal(w, cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new("apply-template-vars")
+                                    .primary()
+                                    .label("Apply template")
+                                    .on_click(cx.listener(|s, _, w, cx| {
+                                        s.apply_fill_variables_modal(w, cx)
+                                    })),
+                            ),
+                    )
+            }
+            TemplateModal::SaveTemplate {
+                name,
+                description,
+                variables,
+                busy,
+                error,
+                ..
+            } => {
+                let busy = *busy;
+                let has_name = !name.read(cx).value().trim().is_empty();
+                let mut vars_box = col()
+                    .gap(px(6.))
+                    .p(px(10.))
+                    .rounded(px(8.))
+                    .bg(rgb(0x101010))
+                    .border_1()
+                    .border_color(rgb(0x262626));
+                if !variables.is_empty() {
+                    let mut chips = div().flex().flex_row().flex_wrap().gap(px(6.));
+                    for var in variables {
+                        chips = chips.child(
+                            div()
+                                .px(px(7.))
+                                .py(px(2.))
+                                .rounded(px(5.))
+                                .bg(rgb(0x1f2937))
+                                .border_1()
+                                .border_color(rgb(0x334155))
+                                .font_family(crate::terminal::FAMILY)
+                                .text_size(px(11.5))
+                                .text_color(rgb(0x93c5fd))
+                                .child(format!("{{{{ {var} }}}}")),
+                        );
+                    }
+                    vars_box = vars_box
+                        .child(
+                            text(
+                                format!("Detected variables ({})", variables.len()),
+                                12.,
+                                0xd4d4d4,
+                            )
+                            .font_weight(FontWeight::MEDIUM),
+                        )
+                        .child(chips)
+                        .child(text(
+                            "Outpost will prompt for these values when this template is applied.",
+                            11.5,
+                            0x808080,
+                        ));
+                } else {
+                    vars_box = vars_box.child(text(
+                        "Static template (no variables detected). You can optionally add {{ name | kebabCase }} placeholders in any field, or edit templates on the web.",
+                        11.5,
+                        0x888888,
+                    ));
+                }
+
+                col()
+                    .w(px(460.))
+                    .rounded(px(12.))
+                    .bg(rgb(0x141414))
+                    .border_1()
+                    .border_color(rgb(0x2e2e2e))
+                    .shadow_lg()
+                    .child(
+                        row()
+                            .w_full()
+                            .justify_between()
+                            .items_start()
+                            .px(px(18.))
+                            .pt(px(16.))
+                            .pb(px(12.))
+                            .border_b_1()
+                            .border_color(rgb(0x222222))
+                            .child(
+                                col()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap(px(3.))
+                                    .child(
+                                        text("Save as template", 15., 0xfafafa)
+                                            .font_weight(FontWeight::SEMIBOLD),
+                                    )
+                                    .child(text(
+                                        "Reuse these session settings on the web and in Outpost Desktop.",
+                                        12.,
+                                        0x888888,
+                                    )),
+                            )
+                            .child(icon(
+                                "close-save-template-modal",
+                                LucideIcon::X,
+                                cx,
+                                |s, w, cx| s.close_template_modal(w, cx),
+                            )),
+                    )
+                    .child(
+                        col()
+                            .gap(px(12.))
+                            .p(px(18.))
+                            .child(
+                                col()
+                                    .gap(px(5.))
+                                    .child(field_label("Template name"))
+                                    .child(field(name)),
+                            )
+                            .child(
+                                col()
+                                    .gap(px(5.))
+                                    .child(field_label("Description (optional)"))
+                                    .child(field(description)),
+                            )
+                            .child(vars_box)
+                            .when_some(error.clone(), |c, msg| {
+                                c.child(
+                                    row()
+                                        .gap(px(6.))
+                                        .p(px(8.))
+                                        .rounded(px(7.))
+                                        .bg(rgb(0x2a1414))
+                                        .border_1()
+                                        .border_color(rgb(0x5c2626))
+                                        .child(
+                                            lucide_icon(LucideIcon::CircleExclamationPoint)
+                                                .size(px(13.))
+                                                .text_color(rgb(0xf87171)),
+                                        )
+                                        .child(text(msg, 12., 0xfecaca).flex_1().min_w_0()),
+                                )
+                            }),
+                    )
+                    .child(
+                        row()
+                            .w_full()
+                            .justify_end()
+                            .gap(px(8.))
+                            .px(px(18.))
+                            .py(px(12.))
+                            .border_t_1()
+                            .border_color(rgb(0x222222))
+                            .child(
+                                Button::new("cancel-save-template")
+                                    .secondary()
+                                    .label("Cancel")
+                                    .disabled(busy)
+                                    .on_click(cx.listener(|s, _, w, cx| {
+                                        s.close_template_modal(w, cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new("confirm-save-template")
+                                    .primary()
+                                    .label(if busy { "Saving…" } else { "Save template" })
+                                    .disabled(busy || !has_name)
+                                    .on_click(cx.listener(|s, _, _, cx| {
+                                        s.submit_save_template_modal(cx)
+                                    })),
+                            ),
+                    )
+            }
+        };
+
+        Some(
+            div()
+                .id("template-modal-backdrop")
+                .absolute()
+                .inset_0()
+                .bg(rgba(0x000000b8))
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(px(24.))
+                .child(dialog_card)
+                .into_any_element(),
+        )
     }
 
     /// The conversations this session has had with the form's tool, to resume one.

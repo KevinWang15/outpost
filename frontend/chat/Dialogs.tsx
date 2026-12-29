@@ -80,6 +80,8 @@ export function NewSessionDialog({
   return (
     <SessionDialog
       target={options ? target : null}
+      targets={client.targets}
+      onSelectTarget={fork ? undefined : setTargetId}
       proxies={options?.proxies ?? null}
       providers={options?.providers ?? null}
       tools={options && !options.missing.length ? options.tools : []}

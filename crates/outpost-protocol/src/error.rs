@@ -30,6 +30,8 @@ impl ErrorCode {
 #[serde(rename_all = "camelCase")]
 pub enum ErrorField {
     Name,
+    Description,
+    SessionName,
     Tool,
     RootDir,
     Conversation,
@@ -50,6 +52,8 @@ impl ErrorField {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Name => "name",
+            Self::Description => "description",
+            Self::SessionName => "sessionName",
             Self::Tool => "tool",
             Self::RootDir => "rootDir",
             Self::Conversation => "conversation",

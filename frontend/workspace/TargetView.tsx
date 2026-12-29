@@ -47,10 +47,12 @@ type Panel =
 
 export default function TargetView({
   target,
+  targets,
   onUpdated,
   onRemoved,
 }: {
   target: Target
+  targets?: readonly Pick<Target, 'id' | 'name'>[]
   onUpdated: (target: Target) => void
   onRemoved: (target: Target) => void
 }) {
@@ -215,6 +217,7 @@ export default function TargetView({
       {(panel?.kind === 'session' || panel?.kind === 'fork') && (
         <SessionDialog
           target={target}
+          targets={targets}
           tools={ready ? tools : []}
           unavailableTools={available && missing.length === 0 ? unavailableTools : []}
           settingUpTools={software.jobs.filter(item => item.status === 'running').flatMap(item => item.software)}

@@ -10,6 +10,7 @@ use outpost_protocol::{
     provider::{MAX_PROVIDERS, ProviderApi, is_provider_id},
     proxy::{MAX_PROXIES, is_proxy_id},
     session::{ForkInput, LaunchSettings, SessionInput},
+    template::{MAX_TEMPLATES, SessionTemplate, SessionTemplateInput},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -138,6 +139,34 @@ pub fn create_call(target_id: &str, input: &SessionInput, request_id: &str) -> R
     input.validate()?;
     let path = format!("{}/sessions", target_path(target_id)?);
     Ok(Call::post(path).json(json!({"requestId":request_id,"input":input})))
+}
+
+#[derive(Debug, Deserialize)]
+struct TemplatesEnvelope {
+    templates: Vec<SessionTemplate>,
+}
+
+pub fn templates_call() -> Call {
+    Call::get("/templates")
+}
+
+pub fn parse_templates(value: Option<Value>) -> Result<Vec<SessionTemplate>> {
+    let invalid = "Invalid session templates response.";
+    let env: TemplatesEnvelope = parse(value, invalid)?;
+    if env.templates.len() > MAX_TEMPLATES {
+        return Err(ServiceError::new(invalid));
+    }
+    Ok(env.templates)
+}
+
+pub fn save_template_call(input: &SessionTemplateInput) -> Result<Call> {
+    let norm = input.normalized()?;
+    let body = serde_json::to_value(norm)?;
+    Ok(Call::post("/templates").json(body))
+}
+
+pub fn parse_template(value: Option<Value>) -> Result<SessionTemplate> {
+    parse(value, "Invalid saved template response.")
 }
 
 pub fn created(target_id: &str, response: Result<Option<Value>>) -> Result<ListedSession> {

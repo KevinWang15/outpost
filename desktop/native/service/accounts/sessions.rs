@@ -21,6 +21,7 @@ use outpost_protocol::{
         SessionTodo, SessionTodoInput, format_context_window, parse_opt_context_window,
         parse_opt_reasoning_effort,
     },
+    template::{SessionTemplate, SessionTemplateInput},
 };
 use outpost_client::creation;
 #[cfg(test)]
@@ -308,6 +309,15 @@ impl<'a> SessionServer<'a> {
 
     pub(super) async fn targets(&self, signal: &CancellationToken) -> Result<Vec<Target>> {
         parse_targets(self.call(Call::get("/targets"), Some(signal)).await?)
+    }
+
+    pub(super) async fn templates(&self, signal: &CancellationToken) -> Result<Vec<SessionTemplate>> {
+        creation::parse_templates(self.call(creation::templates_call(), Some(signal)).await?)
+    }
+
+    pub(super) async fn save_template(&self, input: &SessionTemplateInput) -> Result<SessionTemplate> {
+        let call = creation::save_template_call(input)?;
+        creation::parse_template(self.call(call, None).await?)
     }
 
     /// What New session can choose on the machine: installed coding tools, missing core software,

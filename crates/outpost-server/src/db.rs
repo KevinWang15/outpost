@@ -10,10 +10,14 @@
 use crate::error::{ServerError, ServerResult};
 use crate::signed::{now_iso, now_ms};
 use outpost_protocol::auth::AccountUser;
+use outpost_protocol::error::ErrorField;
 use outpost_protocol::session::{
     count_pending_prompts, SessionTodo, SessionTodoInput, SessionTodoPrompt,
 };
 use outpost_protocol::target::{ExecutionEnvironment, Target};
+use outpost_protocol::template::{
+    extract_template_variables, SessionTemplate, SessionTemplateInput, MAX_TEMPLATES,
+};
 use parking_lot::Mutex;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use std::collections::HashMap;
@@ -250,6 +254,17 @@ CREATE TABLE IF NOT EXISTS session_todos (
     PRIMARY KEY (user_id, target_id, session_id)
 );
 CREATE INDEX IF NOT EXISTS idx_session_todos_target ON session_todos(user_id, target_id);
+
+CREATE TABLE IF NOT EXISTS session_templates (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    template_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_session_templates_user_name ON session_templates(user_id, lower(name));
+CREATE INDEX IF NOT EXISTS idx_session_templates_user_updated ON session_templates(user_id, updated_at DESC);
 "#;
 
 #[derive(Debug, Clone)]
@@ -1364,6 +1379,194 @@ impl ServerDb {
         })
         .await
     }
+
+    // -------------------------------------------------------------------------
+    // Session Templates (reusable New Session templates with Liquid variables)
+    // -------------------------------------------------------------------------
+
+    pub async fn list_session_templates(&self, user_id: String) -> ServerResult<Vec<SessionTemplate>> {
+        self.read(move |c| {
+            let mut stmt = c.prepare(
+                "SELECT template_json
+                 FROM session_templates
+                 WHERE user_id = ?1
+                 ORDER BY updated_at DESC, name COLLATE NOCASE ASC",
+            )?;
+            let rows = stmt.query_map(params![user_id], |r| r.get::<_, String>(0))?;
+            let mut out = Vec::new();
+            for row in rows {
+                let raw = row?;
+                let mut tpl: SessionTemplate = serde_json::from_str(&raw)?;
+                // Always keep auto-resolved variable metadata in sync with the current parser.
+                tpl.variables = extract_template_variables(&tpl.fields);
+                out.push(tpl);
+            }
+            Ok(out)
+        })
+        .await
+    }
+
+    pub async fn get_session_template(
+        &self,
+        user_id: String,
+        template_id: String,
+    ) -> ServerResult<Option<SessionTemplate>> {
+        self.read(move |c| {
+            let raw: Option<String> = c
+                .query_row(
+                    "SELECT template_json
+                     FROM session_templates
+                     WHERE user_id = ?1 AND id = ?2",
+                    params![user_id, template_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            match raw {
+                Some(raw) => {
+                    let mut tpl: SessionTemplate = serde_json::from_str(&raw)?;
+                    tpl.variables = extract_template_variables(&tpl.fields);
+                    Ok(Some(tpl))
+                }
+                None => Ok(None),
+            }
+        })
+        .await
+    }
+
+    pub async fn create_session_template(
+        &self,
+        user_id: String,
+        input: SessionTemplateInput,
+    ) -> ServerResult<SessionTemplate> {
+        let norm = input.normalized().map_err(ServerError::from)?;
+        self.write(move |c| {
+            let tx = c.transaction()?;
+            let count: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM session_templates WHERE user_id = ?1",
+                params![user_id],
+                |r| r.get(0),
+            )?;
+            if count as usize >= MAX_TEMPLATES {
+                return Err(ServerError::bad_request(format!(
+                    "At most {MAX_TEMPLATES} session templates can be saved."
+                )));
+            }
+            let dup: Option<i64> = tx
+                .query_row(
+                    "SELECT 1 FROM session_templates WHERE user_id = ?1 AND lower(name) = lower(?2)",
+                    params![user_id, norm.name],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if dup.is_some() {
+                return Err(
+                    ServerError::conflict("A template with this name already exists.")
+                        .with_field(ErrorField::Name),
+                );
+            }
+            let now = now_iso();
+            let variables = extract_template_variables(&norm.fields);
+            let template = SessionTemplate {
+                id: Uuid::new_v4().to_string(),
+                name: norm.name,
+                description: norm.description,
+                fields: norm.fields,
+                variables,
+                created_at: now.clone(),
+                updated_at: now,
+            };
+            let json = serde_json::to_string(&template)?;
+            tx.execute(
+                "INSERT INTO session_templates (id, user_id, name, template_json, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    template.id,
+                    user_id,
+                    template.name,
+                    json,
+                    template.created_at,
+                    template.updated_at,
+                ],
+            )?;
+            tx.commit()?;
+            Ok(template)
+        })
+        .await
+    }
+
+    pub async fn update_session_template(
+        &self,
+        user_id: String,
+        template_id: String,
+        input: SessionTemplateInput,
+    ) -> ServerResult<SessionTemplate> {
+        let norm = input.normalized().map_err(ServerError::from)?;
+        self.write(move |c| {
+            let tx = c.transaction()?;
+            let existing_raw: Option<String> = tx
+                .query_row(
+                    "SELECT template_json FROM session_templates WHERE user_id = ?1 AND id = ?2",
+                    params![user_id, template_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(existing_raw) = existing_raw else {
+                return Err(ServerError::not_found("Template not found."));
+            };
+            let existing: SessionTemplate = serde_json::from_str(&existing_raw)?;
+            let dup: Option<i64> = tx
+                .query_row(
+                    "SELECT 1 FROM session_templates WHERE user_id = ?1 AND id <> ?2 AND lower(name) = lower(?3)",
+                    params![user_id, template_id, norm.name],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if dup.is_some() {
+                return Err(
+                    ServerError::conflict("A template with this name already exists.")
+                        .with_field(ErrorField::Name),
+                );
+            }
+            let variables = extract_template_variables(&norm.fields);
+            let updated = SessionTemplate {
+                id: existing.id,
+                name: norm.name,
+                description: norm.description,
+                fields: norm.fields,
+                variables,
+                created_at: existing.created_at,
+                updated_at: now_iso(),
+            };
+            let json = serde_json::to_string(&updated)?;
+            tx.execute(
+                "UPDATE session_templates
+                 SET name = ?1, template_json = ?2, updated_at = ?3
+                 WHERE user_id = ?4 AND id = ?5",
+                params![updated.name, json, updated.updated_at, user_id, template_id],
+            )?;
+            tx.commit()?;
+            Ok(updated)
+        })
+        .await
+    }
+
+    pub async fn delete_session_template(
+        &self,
+        user_id: String,
+        template_id: String,
+    ) -> ServerResult<()> {
+        self.write(move |c| {
+            let affected = c.execute(
+                "DELETE FROM session_templates WHERE user_id = ?1 AND id = ?2",
+                params![user_id, template_id],
+            )?;
+            if affected == 0 {
+                return Err(ServerError::not_found("Template not found."));
+            }
+            Ok(())
+        })
+        .await
+    }
 }
 
 pub fn hex_lower(bytes: &[u8]) -> String {
@@ -1499,5 +1702,89 @@ mod tests {
             0
         );
         assert!(db.pending_prompt_counts("local".into(), None).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn session_templates_crud_and_variable_metadata() {
+        use outpost_protocol::harness::HarnessId;
+        use outpost_protocol::template::{SessionTemplateEnvVar, SessionTemplateFields};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let db = ServerDb::open(tmp.path()).unwrap();
+
+        let created = db
+            .create_session_template(
+                "local".into(),
+                SessionTemplateInput {
+                    name: "Feature workflow".into(),
+                    description: "Spin up a feature branch session".into(),
+                    fields: SessionTemplateFields {
+                        session_name: "{{ ticket | upcase }} - {{ name | capitalCase }}".into(),
+                        tool: Some(HarnessId::Codex),
+                        root_dir: "~/dev/{{ repo | kebabCase }}".into(),
+                        instructions: "Implement {{ name }}".into(),
+                        env: vec![SessionTemplateEnvVar {
+                            name: "ENV_NAME".into(),
+                            value: "{{ env | default: 'dev' }}".into(),
+                        }],
+                        ..Default::default()
+                    },
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(created.variables, vec!["ticket", "name", "repo", "env"]);
+
+        // Case-insensitive duplicate name rejected with 409 on "name" field.
+        let dup = db
+            .create_session_template(
+                "local".into(),
+                SessionTemplateInput {
+                    name: "FEATURE WORKFLOW".into(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(dup.status, axum::http::StatusCode::CONFLICT);
+        assert_eq!(dup.details.field, Some(ErrorField::Name));
+
+        // Update recomputes variables metadata and preserves created_at.
+        let updated = db
+            .update_session_template(
+                "local".into(),
+                created.id.clone(),
+                SessionTemplateInput {
+                    name: "Static review".into(),
+                    description: "No variables".into(),
+                    fields: SessionTemplateFields {
+                        session_name: "PR Review".into(),
+                        tool: Some(HarnessId::Claude),
+                        root_dir: "~/dev/outpost".into(),
+                        ..Default::default()
+                    },
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.id, created.id);
+        assert_eq!(updated.created_at, created.created_at);
+        assert!(updated.variables.is_empty());
+
+        let listed = db.list_session_templates("local".into()).await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, "Static review");
+
+        db.delete_session_template("local".into(), created.id.clone())
+            .await
+            .unwrap();
+        assert!(db.list_session_templates("local".into()).await.unwrap().is_empty());
+        assert_eq!(
+            db.delete_session_template("local".into(), created.id)
+                .await
+                .unwrap_err()
+                .status,
+            axum::http::StatusCode::NOT_FOUND
+        );
     }
 }

@@ -8,6 +8,7 @@ import { SidebarBody } from './ui/AppSidebar'
 import { Link } from './ui/Link'
 import { getCachedTargets, setCachedTargets } from './workspace/cache'
 import HistoryPanel from './workspace/HistoryPanel'
+import TemplatesPanel from './workspace/TemplatesPanel'
 import { address } from './workspace/labels'
 import { MachineIcon } from './workspace/MachineMethodFields'
 import TargetDialog from './workspace/TargetDialog'
@@ -145,6 +146,7 @@ export default function App() {
         {/* Without machines the welcome below already points to the guide. */}
         {Boolean(targets?.length) && <OnboardingBanner />}
         {Boolean(targets?.length) && <HistoryPanel />}
+        {Boolean(targets?.length) && <TemplatesPanel targets={targets ?? []} />}
         {error && (
           <p className="banner error" role="alert">
             {error}{' '}
@@ -169,6 +171,7 @@ export default function App() {
           <TargetView
             key={`${target.id}:${visit}`}
             target={target}
+            targets={targets}
             onUpdated={updated => dispatch({ type: 'updated', target: updated })}
             onRemoved={removed => dispatch({ type: 'removed', id: removed.id })}
           />

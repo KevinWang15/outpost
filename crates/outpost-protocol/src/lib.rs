@@ -20,6 +20,7 @@ pub mod proxy;
 pub mod session;
 pub mod software;
 pub mod target;
+pub mod template;
 pub mod terminal;
 pub mod validate;
 

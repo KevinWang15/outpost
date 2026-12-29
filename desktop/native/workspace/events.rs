@@ -288,12 +288,30 @@ impl Workspace {
                     self.sync_machine_select(cx);
                 }
             }
+            "templates" => self.handle_templates(&e, cx),
+            "templatesError" => self.handle_templates_error(&e, cx),
+            "templateSaved" => self.handle_template_saved(&e, cx),
+            "templateSaveError" => self.handle_template_save_error(&e, cx),
             "options"
                 if self.form.origin == e["origin"]
                     && self.form.account_id == e["accountId"]
                     && self.form.target == e["target"] =>
             {
-                let tools: Vec<&str> = items(&e["tools"])
+                self.form.options = e;
+                let pending_tool = self.form.pending_template_tool.take();
+                let pending_proxy = self.form.pending_template_proxy.take();
+                let pending_provider = self.form.pending_template_provider.take();
+                if pending_tool.is_some()
+                    || pending_proxy.is_some()
+                    || pending_provider.is_some()
+                {
+                    self.reconcile_template_machine_choices(
+                        pending_tool,
+                        pending_proxy.unwrap_or_default(),
+                        pending_provider.unwrap_or_default(),
+                    );
+                }
+                let tools: Vec<&str> = items(&self.form.options["tools"])
                     .iter()
                     .filter_map(Value::as_str)
                     .collect();
@@ -303,7 +321,6 @@ impl Workspace {
                 {
                     self.form.tool = tools.first().copied().unwrap_or("").into();
                 }
-                self.form.options = e;
                 self.sync_tool_select(cx);
             }
             "directories" => {

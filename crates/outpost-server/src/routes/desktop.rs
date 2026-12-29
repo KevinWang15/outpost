@@ -29,6 +29,7 @@ use outpost_protocol::provider::{is_provider_id, ProviderInput};
 use outpost_protocol::proxy::{is_proxy_id, ProxyInput, ProxyType, DEFAULT_NO_PROXY};
 use outpost_protocol::session::{SessionInput, SessionTodo, SessionTodoInput, SessionUpdate};
 use outpost_protocol::target::{Installation, InstallationStatus, Target};
+use outpost_protocol::template::{SessionTemplate, SessionTemplateInput};
 use outpost_protocol::validate::{is_uuid_lower, server_origin};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -66,6 +67,16 @@ pub(super) fn workspace_routes() -> super::Routes {
             post(refresh_desktop_history),
         ),
         ("/api/desktop/targets", get(list_desktop_targets)),
+        (
+            "/api/desktop/templates",
+            get(list_desktop_templates).post(create_desktop_template),
+        ),
+        (
+            "/api/desktop/templates/{template_id}",
+            axum::routing::patch(update_desktop_template)
+                .put(update_desktop_template)
+                .delete(delete_desktop_template),
+        ),
         (
             "/api/desktop/targets/{target_id}/software",
             get(get_desktop_target_software),
@@ -1160,6 +1171,86 @@ async fn put_desktop_session_todo(
             saved.pending_prompt_count(),
         );
         Ok(Json(saved))
+    }
+    .await;
+    respond(&state, res)
+}
+
+async fn list_desktop_templates(
+    State(state): State<AppState>,
+    AppSession { owner, .. }: AppSession,
+) -> Response {
+    let res: ServerResult<Json<Value>> = async {
+        let templates = state
+            .deployment
+            .db
+            .list_session_templates(owner.user_id.clone())
+            .await?;
+        ensure_app_active(&state, &owner)?;
+        Ok(Json(json!({ "templates": templates })))
+    }
+    .await;
+    respond(&state, res)
+}
+
+async fn create_desktop_template(
+    State(state): State<AppState>,
+    AppSession { owner, .. }: AppSession,
+    Json(input): Json<SessionTemplateInput>,
+) -> Response {
+    let res: ServerResult<(StatusCode, Json<SessionTemplate>)> = async {
+        ensure_app_active(&state, &owner)?;
+        let saved = state
+            .deployment
+            .db
+            .create_session_template(owner.user_id.clone(), input)
+            .await?;
+        ensure_app_active(&state, &owner)?;
+        Ok((StatusCode::CREATED, Json(saved)))
+    }
+    .await;
+    respond(&state, res)
+}
+
+async fn update_desktop_template(
+    State(state): State<AppState>,
+    AppSession { owner, .. }: AppSession,
+    Path(template_id): Path<String>,
+    Json(input): Json<SessionTemplateInput>,
+) -> Response {
+    let res: ServerResult<Json<SessionTemplate>> = async {
+        if !is_uuid_lower(&template_id) {
+            return Err(ServerError::not_found("Template not found."));
+        }
+        ensure_app_active(&state, &owner)?;
+        let saved = state
+            .deployment
+            .db
+            .update_session_template(owner.user_id.clone(), template_id, input)
+            .await?;
+        ensure_app_active(&state, &owner)?;
+        Ok(Json(saved))
+    }
+    .await;
+    respond(&state, res)
+}
+
+async fn delete_desktop_template(
+    State(state): State<AppState>,
+    AppSession { owner, .. }: AppSession,
+    Path(template_id): Path<String>,
+) -> Response {
+    let res: ServerResult<StatusCode> = async {
+        if !is_uuid_lower(&template_id) {
+            return Err(ServerError::not_found("Template not found."));
+        }
+        ensure_app_active(&state, &owner)?;
+        state
+            .deployment
+            .db
+            .delete_session_template(owner.user_id.clone(), template_id)
+            .await?;
+        Ok(StatusCode::NO_CONTENT)
     }
     .await;
     respond(&state, res)

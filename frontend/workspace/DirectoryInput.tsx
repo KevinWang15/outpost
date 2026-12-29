@@ -12,12 +12,18 @@ export default function DirectoryInput({
   value,
   onChange,
   error,
+  required = true,
+  placeholder = '~/projects/my-app',
+  helpText,
 }: {
   source: DirectorySource
   value?: string
   onChange?: (path: string) => void
   /** What an error said about the directory, until it is edited. */
   error?: string
+  required?: boolean
+  placeholder?: string
+  helpText?: string
 }) {
   const id = useId()
   const field = useRef<HTMLDivElement>(null)
@@ -33,7 +39,10 @@ export default function DirectoryInput({
   const [active, setActive] = useState(-1)
   const [attempt, setAttempt] = useState(0)
   const [lookup, setLookup] = useState<Lookup | null>(null)
+  // Suppress live remote lookup when a Liquid placeholder like `{{ repo | kebabCase }}` is being typed.
+  const hasTemplate = path.includes('{{')
   const valid =
+    !hasTemplate &&
     (path === '' || path === '~' || path.startsWith('~/') || absoluteMachinePath(path) || path.startsWith('~\\')) &&
     !Array.from(path).some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)
   const current = lookup?.source === source && lookup.path === path ? lookup : null
@@ -133,15 +142,15 @@ export default function DirectoryInput({
       }}
     >
       <span className="label" id={`${id}-label`}>
-        Project directory
+        Project directory {!required && <span className="muted">(optional)</span>}
       </span>
       <div className="directory-control" ref={control}>
         <input
           ref={input}
           id={id}
           name="rootDir"
-          placeholder="~/projects/my-app"
-          required
+          placeholder={placeholder}
+          required={required}
           maxLength={4096}
           value={path}
           onChange={event => choose(event.target.value)}
@@ -206,7 +215,7 @@ export default function DirectoryInput({
         )}
       </div>
       <FieldMessage text={error} />
-      <small id={`${id}-help`}>An absolute or ~/ path on the machine. Suggestions are live.</small>
+      <small id={`${id}-help`}>{helpText ?? 'An absolute or ~/ path on the machine. Suggestions are live.'}</small>
     </div>
   )
 }

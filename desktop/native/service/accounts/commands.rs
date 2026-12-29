@@ -78,6 +78,17 @@ enum Command {
         origin: String,
         account_id: String,
     },
+    Templates {
+        window: u64,
+        origin: String,
+        account_id: String,
+    },
+    SaveTemplate {
+        window: u64,
+        origin: String,
+        account_id: String,
+        input: outpost_protocol::template::SessionTemplateInput,
+    },
     Options {
         window: u64,
         origin: String,
@@ -227,6 +238,7 @@ pub(super) struct Creation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum LookupKind {
     Targets,
+    Templates,
     Options,
     Directories,
 }
@@ -313,6 +325,12 @@ impl Accounts {
                 self.emit_prefs();
             }
             Command::Targets { window, origin, account_id } => self.targets(window, origin, account_id).await?,
+            Command::Templates { window, origin, account_id } => {
+                self.templates(window, origin, account_id).await;
+            }
+            Command::SaveTemplate { window, origin, account_id, input } => {
+                self.save_template(window, origin, account_id, input).await;
+            }
             Command::Options { window, origin, account_id, target } => {
                 self.options(window, origin, account_id, target).await?
             }
@@ -514,6 +532,80 @@ impl Accounts {
                 Ok(())
             }
             Err(error) => Err(error),
+        }
+    }
+
+    /// The account's reusable session templates, for New session's "Use a template" field.
+    async fn templates(&self, window: u64, origin: String, account_id: String) {
+        let (serial, token) = self.start_lookup(LookupKind::Templates, window, &origin, &account_id);
+        let result = async { self.session_server(&origin, &account_id)?.templates(&token).await }.await;
+        self.finish_lookup(LookupKind::Templates, window, serial);
+        if token.is_cancelled() {
+            return;
+        }
+        match result {
+            Ok(templates) => {
+                self.outbox.emit(
+                    "templates",
+                    json!({
+                        "window": window,
+                        "origin": origin,
+                        "accountId": account_id,
+                        "templates": templates,
+                    }),
+                );
+            }
+            Err(error) => {
+                self.outbox.emit(
+                    "templatesError",
+                    json!({
+                        "window": window,
+                        "origin": origin,
+                        "accountId": account_id,
+                        "message": error.message,
+                    }),
+                );
+            }
+        }
+    }
+
+    /// Save the current New Session form as a reusable template.
+    async fn save_template(
+        &self,
+        window: u64,
+        origin: String,
+        account_id: String,
+        input: outpost_protocol::template::SessionTemplateInput,
+    ) {
+        let result = async {
+            let server = self.session_server(&origin, &account_id)?;
+            server.save_template(&input).await
+        }
+        .await;
+        match result {
+            Ok(saved) => {
+                self.outbox.emit(
+                    "templateSaved",
+                    json!({
+                        "window": window,
+                        "origin": origin,
+                        "accountId": account_id,
+                        "template": saved,
+                    }),
+                );
+            }
+            Err(error) => {
+                self.outbox.emit(
+                    "templateSaveError",
+                    json!({
+                        "window": window,
+                        "origin": origin,
+                        "accountId": account_id,
+                        "message": error.message,
+                        "field": error.field,
+                    }),
+                );
+            }
         }
     }
 

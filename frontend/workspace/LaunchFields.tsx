@@ -26,14 +26,18 @@ const serversExample = `{
 /** What a session's coding tool starts with: instructions in view, the
  * technical settings in a disclosure. */
 export default function LaunchFields({
+  mode = 'session',
   tool,
   value,
   onChange,
   proxies,
   providers,
+  showMachineProfiles = true,
   existingConversation = false,
   errorFor = () => undefined,
 }: {
+  /** In template mode, constraints relax to accept Liquid expressions (e.g. `{{ name | upcase }}`). */
+  mode?: 'session' | 'template'
   tool: HarnessId | undefined
   value: LaunchDraft
   onChange: (value: LaunchDraft) => void
@@ -41,11 +45,14 @@ export default function LaunchFields({
   proxies?: readonly { id: string; name: string }[] | null
   /** The machine's 3rd-party providers for the Provider field, or null while they load. */
   providers?: readonly ProviderChoice[] | null
+  /** Hide machine-specific provider/proxy selects when a template is not pinned to a machine. */
+  showMachineProfiles?: boolean
   /** Whether the session already has a conversation (used for tool-specific resume hints). */
   existingConversation?: boolean
   /** What an error said about one of these fields, until it is edited. */
   errorFor?: (field: ErrorField) => string | undefined
 }) {
+  const isTemplate = mode === 'template'
   const label = tool ? harnessLabel(tool) : 'the coding tool'
   const set = (change: Partial<LaunchDraft>) => onChange({ ...value, ...change })
   const invalid = (field: ErrorField) => (errorFor(field) ? true : undefined)
@@ -104,7 +111,7 @@ export default function LaunchFields({
               <span className="label">Model</span>
               <input
                 name="model"
-                maxLength={200}
+                maxLength={isTemplate ? 512 : 200}
                 spellCheck={false}
                 value={value.model}
                 onChange={event => set({ model: event.target.value })}
@@ -117,7 +124,7 @@ export default function LaunchFields({
               <span className="label">Max context window</span>
               <input
                 name="contextWindow"
-                maxLength={32}
+                maxLength={isTemplate ? 256 : 32}
                 spellCheck={false}
                 value={value.contextWindow}
                 onChange={event => set({ contextWindow: event.target.value })}
@@ -132,7 +139,7 @@ export default function LaunchFields({
               <span className="label">Reasoning effort</span>
               <input
                 name="reasoningEffort"
-                maxLength={64}
+                maxLength={isTemplate ? 256 : 64}
                 spellCheck={false}
                 value={value.reasoningEffort}
                 onChange={event => set({ reasoningEffort: event.target.value })}
@@ -145,7 +152,7 @@ export default function LaunchFields({
               <span className="label">Agent mode in Chat</span>
               <input
                 name="mode"
-                maxLength={200}
+                maxLength={isTemplate ? 512 : 200}
                 spellCheck={false}
                 value={value.mode}
                 onChange={event => set({ mode: event.target.value })}
@@ -203,9 +210,9 @@ export default function LaunchFields({
             <div className="env-row" key={variable.id}>
               <input
                 aria-label={`Variable ${index + 1} name`}
-                required
-                pattern="[A-Za-z_][A-Za-z0-9_]*"
-                maxLength={128}
+                required={!isTemplate}
+                pattern={isTemplate ? undefined : '[A-Za-z_][A-Za-z0-9_]*'}
+                maxLength={isTemplate ? 256 : 128}
                 placeholder="NAME"
                 spellCheck={false}
                 value={variable.name}
@@ -248,106 +255,110 @@ export default function LaunchFields({
           </button>
         </div>
       </details>
-      <label className="field" data-error-field="provider">
-        <span className="label">Provider</span>
-        <select
-          name="provider"
-          value={value.provider}
-          disabled={providers === null}
-          onChange={event => {
-            const nextId = event.target.value
-            set({ provider: nextId })
-            const nextProvider = (providers ?? []).find(provider => provider.id === nextId)
-            if (nextProvider && tool && providerModelWarning(nextProvider, tool, value.model)) {
-              setOpen(true)
-            }
-          }}
-          aria-invalid={invalid('provider')}
-        >
-          {providers === null ? (
-            <option value={value.provider}>
-              {value.provider ? 'Loading current provider…' : 'Loading providers…'}
-            </option>
-          ) : (
-            <>
-              <option value="">Default · {label}’s own provider</option>
-              {(providers ?? []).map(provider => {
-                const compatible = !tool || providerSupportsTool(provider.api, tool)
-                return (
-                  <option key={provider.id} value={provider.id} disabled={!compatible}>
-                    {provider.name} · {providerApiLabels[provider.api]}
-                    {provider.model ? ` · ${provider.model}` : ''}
-                    {compatible ? '' : ' (incompatible)'}
-                  </option>
-                )
-              })}
-              {value.provider && providers && !providers.some(provider => provider.id === value.provider) && (
-                <option value={value.provider}>A removed provider</option>
-              )}
-            </>
-          )}
-        </select>
-        <FieldMessage text={errorFor('provider')} />
-        {(() => {
-          if (providerWarning) return <small className="warning">{providerWarning}</small>
-          if (modelWarning) return <small className="warning">{modelWarning}</small>
-          if (providers === null) return <small>Loading 3rd-party providers from this machine…</small>
-          const protocolHint = tool ? `${toolProviderHint(tool)} ` : ''
-          const kimiResumeNote =
-            tool === 'kimi' && chosenProvider && existingConversation
-              ? ' Existing Kimi conversations keep their previous model until you start a new conversation or switch via /model.'
-              : ''
-          return (
-            <small>
-              {providers && providers.length === 0
-                ? `${protocolHint}No 3rd-party providers configured on this machine yet. Add one under Providers on the machine page.`
-                : chosenProvider
-                  ? effectiveModel
-                    ? `${label} uses this 3rd-party provider with ${value.model.trim() ? 'session' : 'default'} model ${effectiveModel}.${kimiResumeNote}`
-                    : `${label} uses this 3rd-party provider (no default model set; ${label} uses its own default unless Model is set above).${kimiResumeNote}`
-                  : value.provider
-                    ? `${label} uses this 3rd-party provider for this session.`
-                    : `${protocolHint}Currently using ${label}’s default provider.`}
-            </small>
-          )
-        })()}
-      </label>
-      <label className="field" data-error-field="proxy">
-        <span className="label">Proxy</span>
-        <select
-          name="proxy"
-          value={value.proxy}
-          disabled={proxies === null}
-          onChange={event => set({ proxy: event.target.value })}
-          aria-invalid={invalid('proxy')}
-        >
-          {proxies === null ? (
-            <option value={value.proxy}>{value.proxy ? 'Loading current proxy…' : 'Loading proxies…'}</option>
-          ) : (
-            <>
-              <option value="">No proxy · connect directly</option>
-              {(proxies ?? []).map(proxy => (
-                <option key={proxy.id} value={proxy.id}>
-                  {proxy.name}
+      {showMachineProfiles && (
+        <>
+          <label className="field" data-error-field="provider">
+            <span className="label">Provider</span>
+            <select
+              name="provider"
+              value={value.provider}
+              disabled={providers === null}
+              onChange={event => {
+                const nextId = event.target.value
+                set({ provider: nextId })
+                const nextProvider = (providers ?? []).find(provider => provider.id === nextId)
+                if (nextProvider && tool && providerModelWarning(nextProvider, tool, value.model)) {
+                  setOpen(true)
+                }
+              }}
+              aria-invalid={invalid('provider')}
+            >
+              {providers === null ? (
+                <option value={value.provider}>
+                  {value.provider ? 'Loading current provider…' : 'Loading providers…'}
                 </option>
-              ))}
-              {value.proxy && proxies && !proxies.some(proxy => proxy.id === value.proxy) && (
-                <option value={value.proxy}>A removed proxy</option>
+              ) : (
+                <>
+                  <option value="">Default · {label}’s own provider</option>
+                  {(providers ?? []).map(provider => {
+                    const compatible = !tool || providerSupportsTool(provider.api, tool)
+                    return (
+                      <option key={provider.id} value={provider.id} disabled={!compatible}>
+                        {provider.name} · {providerApiLabels[provider.api]}
+                        {provider.model ? ` · ${provider.model}` : ''}
+                        {compatible ? '' : ' (incompatible)'}
+                      </option>
+                    )
+                  })}
+                  {value.provider && providers && !providers.some(provider => provider.id === value.provider) && (
+                    <option value={value.provider}>A removed provider</option>
+                  )}
+                </>
               )}
-            </>
-          )}
-        </select>
-        <FieldMessage text={errorFor('proxy')} />
-        <small>
-          {proxies === null
-            ? 'Loading proxies from this machine…'
-            : proxies && proxies.length === 0
-              ? 'No proxies configured on this machine yet. Add one under Proxies on the machine page.'
-              : value.proxy
-                ? `${label} reaches the network through this proxy.`
-                : `${label} connects to the network directly.`}
-        </small>
-      </label>
+            </select>
+            <FieldMessage text={errorFor('provider')} />
+            {(() => {
+              if (providerWarning) return <small className="warning">{providerWarning}</small>
+              if (modelWarning) return <small className="warning">{modelWarning}</small>
+              if (providers === null) return <small>Loading 3rd-party providers from this machine…</small>
+              const protocolHint = tool ? `${toolProviderHint(tool)} ` : ''
+              const kimiResumeNote =
+                tool === 'kimi' && chosenProvider && existingConversation
+                  ? ' Existing Kimi conversations keep their previous model until you start a new conversation or switch via /model.'
+                  : ''
+              return (
+                <small>
+                  {providers && providers.length === 0
+                    ? `${protocolHint}No 3rd-party providers configured on this machine yet. Add one under Providers on the machine page.`
+                    : chosenProvider
+                      ? effectiveModel
+                        ? `${label} uses this 3rd-party provider with ${value.model.trim() ? 'session' : 'default'} model ${effectiveModel}.${kimiResumeNote}`
+                        : `${label} uses this 3rd-party provider (no default model set; ${label} uses its own default unless Model is set above).${kimiResumeNote}`
+                      : value.provider
+                        ? `${label} uses this 3rd-party provider for this session.`
+                        : `${protocolHint}Currently using ${label}’s default provider.`}
+                </small>
+              )
+            })()}
+          </label>
+          <label className="field" data-error-field="proxy">
+            <span className="label">Proxy</span>
+            <select
+              name="proxy"
+              value={value.proxy}
+              disabled={proxies === null}
+              onChange={event => set({ proxy: event.target.value })}
+              aria-invalid={invalid('proxy')}
+            >
+              {proxies === null ? (
+                <option value={value.proxy}>{value.proxy ? 'Loading current proxy…' : 'Loading proxies…'}</option>
+              ) : (
+                <>
+                  <option value="">No proxy · connect directly</option>
+                  {(proxies ?? []).map(proxy => (
+                    <option key={proxy.id} value={proxy.id}>
+                      {proxy.name}
+                    </option>
+                  ))}
+                  {value.proxy && proxies && !proxies.some(proxy => proxy.id === value.proxy) && (
+                    <option value={value.proxy}>A removed proxy</option>
+                  )}
+                </>
+              )}
+            </select>
+            <FieldMessage text={errorFor('proxy')} />
+            <small>
+              {proxies === null
+                ? 'Loading proxies from this machine…'
+                : proxies && proxies.length === 0
+                  ? 'No proxies configured on this machine yet. Add one under Proxies on the machine page.'
+                  : value.proxy
+                    ? `${label} reaches the network through this proxy.`
+                    : `${label} connects to the network directly.`}
+            </small>
+          </label>
+        </>
+      )}
     </>
   )
 }

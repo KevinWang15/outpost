@@ -2146,7 +2146,8 @@ impl Render for Workspace {
                     .children(self.picker_overlay(cx))
                     .children(self.session_todo_overlay(cx))
                     .children(self.session_info_overlay(cx))
-                    .children(self.pending_deliveries_overlay(cx)),
+                    .children(self.pending_deliveries_overlay(cx))
+                    .children(self.template_modal_overlay(cx)),
             )
             .child(self.context_menu_overlay(cx))
             .child(self.file_context_menu_overlay(cx))

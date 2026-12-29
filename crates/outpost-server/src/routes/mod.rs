@@ -9,6 +9,7 @@ pub mod enrollment;
 pub mod history;
 pub mod logs;
 pub mod sessions;
+pub mod templates;
 pub(crate) mod uploads;
 pub mod workspace;
 
@@ -43,6 +44,7 @@ pub(crate) fn workspace_routes() -> impl Iterator<Item = (&'static str, MethodRo
         workspace::routes(),
         desktop::workspace_routes(),
         sessions::routes(),
+        templates::routes(),
         uploads::routes(),
         chat::routes(),
         history::routes(),

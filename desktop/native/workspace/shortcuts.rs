@@ -234,6 +234,24 @@ impl Workspace {
             cx.stop_propagation();
             return;
         }
+        if self.page == Page::SessionForm && self.form.template_modal.is_some() {
+            if !m.control && !m.alt && !m.platform && !m.shift {
+                match key {
+                    "escape" => {
+                        self.close_template_modal(w, cx);
+                        w.prevent_default();
+                        cx.stop_propagation();
+                    }
+                    "enter" => {
+                        self.confirm_template_modal(w, cx);
+                        w.prevent_default();
+                        cx.stop_propagation();
+                    }
+                    _ => {}
+                }
+            }
+            return;
+        }
         if self.page == Page::SessionForm && self.form.any_open(cx) {
             if key == "escape" {
                 self.form.close_all(cx);

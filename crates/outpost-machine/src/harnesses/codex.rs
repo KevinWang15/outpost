@@ -879,11 +879,18 @@ impl Harness for CodexHarness {
             let mut env = BTreeMap::new();
             env.insert("OUTPOST_PROVIDER_API_KEY".into(), provider.api_key.clone());
 
+            // Disable ChatGPT remote Apps (`codex_apps`) on 3rd-party provider launches: if
+            // `CODEX_HOME/auth.json` has a ChatGPT login, Codex otherwise loads all remote App
+            // tools and dumps hundreds of tool schemas inline (~80-100K tokens on turn 1) for
+            // custom models without OpenAI's native deferred `tool_search`. Users can still
+            // opt back in per-session via `-c features.apps=true` in session Args.
             let mut args = vec![
                 "-c".into(),
                 format!("model_provider={}", toml_inline(&json!("outpost"))?),
                 "-c".into(),
                 format!("model_providers.outpost={}", toml_inline(&entry)?),
+                "-c".into(),
+                "features.apps=false".into(),
             ];
             if let Some(ref m) = model {
                 args.push("-c".into());
@@ -893,6 +900,7 @@ impl Harness for CodexHarness {
             let mut codex_cfg = json!({
                 "model_provider": "outpost",
                 "model_providers": { "outpost": entry },
+                "features": { "apps": false },
             });
             if let Some(ref m) = model
                 && let Some(obj) = codex_cfg.as_object_mut()

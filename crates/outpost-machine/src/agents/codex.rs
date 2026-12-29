@@ -318,6 +318,14 @@ fn parse_startup_config() -> CodexStartup {
         args.push("-c".into());
         args.push(format!("model_reasoning_effort={t}"));
     }
+    if let Some(features) = config_json.get("features").and_then(Value::as_object) {
+        for (k, v) in features {
+            if let Some(b) = v.as_bool() {
+                args.push("-c".into());
+                args.push(format!("features.{k}={b}"));
+            }
+        }
+    }
 
     CodexStartup { args, config_json, model_provider }
 }

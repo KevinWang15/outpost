@@ -614,6 +614,8 @@ mod context_window_tests {
         let fresh_cfg: Value = serde_json::from_str(&ctx_fresh_default.environment["CODEX_CONFIG"]).unwrap();
         assert_eq!(fresh_cfg["model_context_window"], 500_000);
         assert!(fresh_cfg.get("model_catalog_json").is_none());
+        assert!(fresh_cfg.get("features").is_none());
+        assert!(!fresh_args.iter().any(|a| a.starts_with("features.apps=")));
 
         // 3rd-party provider + custom model > 272K (even on fresh CODEX_HOME): emits content-hashed
         // model_catalog_json carrying Codex's embedded fallback system prompt.
@@ -636,9 +638,11 @@ mod context_window_tests {
 
         // Content-addressed: repeated launch (provider Chat path) writes the exact same hashed file (zero duplicates).
         let ds_launch = codex.provider(&ctx_custom, &ds_prov).await.unwrap();
+        assert!(ds_launch.args.windows(2).any(|w| w == ["-c", "features.apps=false"]), "{:?}", ds_launch.args);
         let ds_cfg: Value = serde_json::from_str(&ds_launch.chat_env["CODEX_CONFIG"]).unwrap();
         assert_eq!(ds_cfg["model_context_window"], 800_000);
         assert_eq!(ds_cfg["model_catalog_json"].as_str(), Some(catalog_path.as_str()));
+        assert_eq!(ds_cfg["features"]["apps"], false);
         let codex_provider_files: Vec<_> = std::fs::read_dir(tmp.path().join("state/providers/codex"))
             .unwrap()
             .flatten()

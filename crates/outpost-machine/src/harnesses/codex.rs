@@ -28,17 +28,29 @@ use std::path::{Path, PathBuf};
 pub struct CodexHarness;
 
 /// Codex's `model_info_from_slug` fallback sets `max_context_window = 272_000` for unknown models
-/// and clamps `-c model_context_window` to `max_context_window`. Anything higher requires a
-/// `model_catalog_json` entry raising `max_context_window`.
+/// and `with_config_overrides` clamps `-c model_context_window` against `max_context_window`.
+/// Anything higher therefore requires a `model_catalog_json` entry raising `max_context_window`.
 const CODEX_FALLBACK_MAX_CONTEXT_WINDOW: u64 = 272_000;
 
-const CODEX_CUSTOM_MODEL_BASE_INSTRUCTIONS: &str = "\
-You are a coding agent running in the Codex CLI, a terminal-based coding assistant. \
-You are expected to be precise, safe, and helpful.
-
-- Follow instructions in any AGENTS.md files whose scope includes the files you edit.
-- Use the provided shell and patch tools to inspect files, make targeted edits, and run tests or checks to verify your work.
-- Communicate concisely and directly, clearly stating assumptions, findings, and next steps.";
+/// Workaround for Codex CLI's `model_catalog_json` schema requirement:
+///
+/// Upstream Codex (`0.180.0`, `codex-rs/models-manager/src/model_info.rs`) hardcodes
+/// `max_context_window: Some(272_000)` inside `model_info_from_slug()` instead of `None`, so
+/// `-c model_context_window=<N>` cannot raise an unknown/custom model above 272K (`258K` usable).
+/// The only escape hatch Codex exposes is `-c model_catalog_json=<path>`, whose deserializer
+/// (`ModelsResponse`) strictly requires every model entry to provide `base_instructions` or
+/// `model_messages.instructions_template`, while Codex's own built-in fallback `prompt.md` is
+/// compiled into the `codex` binary via `include_str!` and not readable at runtime.
+///
+/// To avoid losing Codex's full coding-agent system prompt (`AGENTS.md` scoping, `update_plan`,
+/// `apply_patch`, shell guidelines) on new custom-model sessions with `context_window > 272_000`,
+/// we embed a copy of Codex CLI's Apache-2.0 `models-manager/prompt.md` here. User-configured
+/// `model_instructions_file` in `CODEX_HOME/config.toml` still overrides this automatically via
+/// Codex's `with_config_overrides()`.
+///
+/// Removal condition: drop this file and synthetic catalog generation once upstream Codex stops
+/// clamping `-c model_context_window` on `ModelOrigin::Synthetic` models (`max_context_window: None`).
+const CODEX_CUSTOM_MODEL_BASE_INSTRUCTIONS: &str = include_str!("codex_fallback_prompt.md");
 
 fn codex_home_for_launch(launch: &LaunchContext) -> PathBuf {
     if let Some(env_home) = launch
@@ -238,6 +250,7 @@ pub fn codex_model_catalog_override(launch: &LaunchContext) -> MachineResult<Opt
     let codex_home = codex_home_for_launch(launch);
     let target_model = target_codex_model(launch, &codex_home);
     let mut models = read_codex_cached_models(&codex_home);
+    let has_cache = !models.is_empty();
 
     let needs_override = match target_model.as_deref() {
         Some(slug) => {
@@ -265,7 +278,14 @@ pub fn codex_model_catalog_override(launch: &LaunchContext) -> MachineResult<Opt
                 } else {
                     false
                 }
-            } else if tokens > CODEX_FALLBACK_MAX_CONTEXT_WINDOW {
+            } else if tokens > CODEX_FALLBACK_MAX_CONTEXT_WINDOW
+                && (launch.provider.is_some() || has_cache)
+            {
+                // Only synthesize a fallback entry when using a 3rd-party provider or when
+                // `models_cache.json` exists and confirms `slug` is not a built-in OpenAI model.
+                // On a brand-new `CODEX_HOME` with default provider (`models_cache.json` absent),
+                // leave Codex on its compiled-in bundled OpenAI catalog (which already allows up
+                // to 872K and carries full OpenAI tool/prompt metadata).
                 models.push(synthetic_codex_model_info(slug, tokens));
                 true
             } else {

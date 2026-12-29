@@ -601,27 +601,44 @@ mod context_window_tests {
         assert!(!ctx_large.environment.contains_key("CLAUDE_CODE_AUTO_COMPACT_WINDOW"));
 
         // 2. Codex: Terminal -c model_context_window (+ content-hashed model_catalog_json when > 272K
-        //    or above cached max_context_window), Chat CODEX_CONFIG (with and without provider).
+        //    on custom models or above cached max_context_window), Chat CODEX_CONFIG (with and without provider).
         let codex = get_harness(HarnessId::Codex);
-        let mut ctx = make_ctx(tmp.path(), HarnessId::Codex, Some("DeepSeek-V4.1-Flash-1214"), Some(800_000), None);
-        let args = codex.settings(&ctx);
+
+        // Fresh CODEX_HOME (no models_cache.json) + default provider: do NOT synthesize a stub over
+        // Codex's compiled-in bundled OpenAI catalog.
+        let mut ctx_fresh_default = make_ctx(tmp.path(), HarnessId::Codex, Some("gpt-6.2-sol"), Some(500_000), None);
+        let fresh_args = codex.settings(&ctx_fresh_default);
+        assert!(fresh_args.windows(2).any(|w| w == ["-c", "model_context_window=500000"]), "{fresh_args:?}");
+        assert!(!fresh_args.iter().any(|a| a.starts_with("model_catalog_json=")), "{fresh_args:?}");
+        codex.configure_launch(&mut ctx_fresh_default, DriverKind::Chat).unwrap();
+        let fresh_cfg: Value = serde_json::from_str(&ctx_fresh_default.environment["CODEX_CONFIG"]).unwrap();
+        assert_eq!(fresh_cfg["model_context_window"], 500_000);
+        assert!(fresh_cfg.get("model_catalog_json").is_none());
+
+        // 3rd-party provider + custom model > 272K (even on fresh CODEX_HOME): emits content-hashed
+        // model_catalog_json carrying Codex's embedded fallback system prompt.
+        let ds_prov = sample_provider(ProviderApi::OpenAiResponses, Some("DeepSeek-V4.1-Flash-1214"));
+        let ctx_custom = make_ctx(tmp.path(), HarnessId::Codex, Some("DeepSeek-V4.1-Flash-1214"), Some(800_000), Some(ds_prov.clone()));
+        let args = codex.settings(&ctx_custom);
         assert!(args.windows(2).any(|w| w == ["-c", "model_context_window=800000"]), "{args:?}");
         let catalog_arg = args
             .iter()
             .find_map(|a| a.strip_prefix("model_catalog_json="))
-            .expect("expected model_catalog_json for custom model > 272k");
+            .expect("expected model_catalog_json for custom provider model > 272k");
         let catalog_path: String = serde_json::from_str(catalog_arg).unwrap();
         assert!(catalog_path.contains("model-catalog.") && catalog_path.ends_with(".json"), "{catalog_path}");
         let catalog_val: Value = serde_json::from_str(&std::fs::read_to_string(&catalog_path).unwrap()).unwrap();
         assert_eq!(catalog_val["models"][0]["slug"], "DeepSeek-V4.1-Flash-1214");
         assert_eq!(catalog_val["models"][0]["context_window"], 800_000);
         assert_eq!(catalog_val["models"][0]["max_context_window"], 800_000);
+        let tmpl = catalog_val["models"][0]["model_messages"]["instructions_template"].as_str().unwrap();
+        assert!(tmpl.contains("# AGENTS.md spec") && tmpl.contains("update_plan"), "missing full fallback prompt");
 
-        // Content-addressed: repeated launch writes the exact same hashed file (zero duplicates).
-        codex.configure_launch(&mut ctx, DriverKind::Chat).unwrap();
-        let cfg: Value = serde_json::from_str(&ctx.environment["CODEX_CONFIG"]).unwrap();
-        assert_eq!(cfg["model_context_window"], 800_000);
-        assert_eq!(cfg["model_catalog_json"].as_str(), Some(catalog_path.as_str()));
+        // Content-addressed: repeated launch (provider Chat path) writes the exact same hashed file (zero duplicates).
+        let ds_launch = codex.provider(&ctx_custom, &ds_prov).await.unwrap();
+        let ds_cfg: Value = serde_json::from_str(&ds_launch.chat_env["CODEX_CONFIG"]).unwrap();
+        assert_eq!(ds_cfg["model_context_window"], 800_000);
+        assert_eq!(ds_cfg["model_catalog_json"].as_str(), Some(catalog_path.as_str()));
         let codex_provider_files: Vec<_> = std::fs::read_dir(tmp.path().join("state/providers/codex"))
             .unwrap()
             .flatten()
@@ -629,12 +646,13 @@ mod context_window_tests {
         assert_eq!(codex_provider_files.len(), 1, "expected deduplicated single hashed catalog file");
 
         // Smaller overrides (<= 272k) on custom models do not need model_catalog_json.
-        let ctx_small = make_ctx(tmp.path(), HarnessId::Codex, Some("DeepSeek-V4.1-Flash-1214"), Some(200_000), None);
+        let ctx_small = make_ctx(tmp.path(), HarnessId::Codex, Some("DeepSeek-V4.1-Flash-1214"), Some(200_000), Some(ds_prov));
         let args_small = codex.settings(&ctx_small);
         assert!(args_small.windows(2).any(|w| w == ["-c", "model_context_window=200000"]), "{args_small:?}");
         assert!(!args_small.iter().any(|a| a.starts_with("model_catalog_json=")), "{args_small:?}");
 
-        // Cached built-in models: preserve cache & bump max_context_window only when exceeded.
+        // Cached built-in models: preserve cache, synthesize unknown slugs when cache confirms not built-in,
+        // and bump cached model max_context_window only when exceeded.
         let cached_home = tmp.path().join("codex-cached");
         std::fs::create_dir_all(&cached_home).unwrap();
         std::fs::write(
@@ -679,6 +697,13 @@ mod context_window_tests {
         let above_val: Value = serde_json::from_str(&std::fs::read_to_string(&above_cat).unwrap()).unwrap();
         assert_eq!(above_val["models"][0]["max_context_window"], 1_000_000);
         assert_eq!(above_val["models"][0]["model_messages"]["instructions_template"], "cached-prompt");
+
+        // Default provider with cache present + unknown slug > 272K -> synthesizes safely.
+        let mut ctx_cached_custom = make_ctx(tmp.path(), HarnessId::Codex, Some("custom-lab-model"), Some(800_000), None);
+        ctx_cached_custom.environment.insert("CODEX_HOME".into(), cached_home.to_string_lossy().into_owned());
+        codex.configure_launch(&mut ctx_cached_custom, DriverKind::Chat).unwrap();
+        let cached_custom_cfg: Value = serde_json::from_str(&ctx_cached_custom.environment["CODEX_CONFIG"]).unwrap();
+        assert!(cached_custom_cfg["model_catalog_json"].as_str().is_some_and(|p| p.ends_with(".json")));
 
         let prov = sample_provider(ProviderApi::OpenAiResponses, Some("gpt-5"));
         let ctx_prov = make_ctx(tmp.path(), HarnessId::Codex, None, Some(1_000_000), Some(prov.clone()));

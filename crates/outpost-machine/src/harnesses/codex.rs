@@ -10,8 +10,9 @@ use crate::harnesses::{
     hook_command, ChatLaunch, Harness, HistoryMessage, HistoryMessageKind, HistoryMessageRole,
     LaunchContext, LaunchMcpServer, NativeConversation, ProviderLaunch, StdioLaunchServer,
 };
+use crate::providers::write_hashed_provider_file;
 use crate::rpc::with_rpc;
-use crate::state::StateDir;
+use crate::state::{home_dir, StateDir};
 use crate::stores::{
     glob_confined, join_extracted_strings, timestamp_from_system_time, timestamp_from_value,
     visit_lines, Scan, ScanCache,
@@ -25,6 +26,284 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub struct CodexHarness;
+
+/// Codex's `model_info_from_slug` fallback sets `max_context_window = 272_000` for unknown models
+/// and clamps `-c model_context_window` to `max_context_window`. Anything higher requires a
+/// `model_catalog_json` entry raising `max_context_window`.
+const CODEX_FALLBACK_MAX_CONTEXT_WINDOW: u64 = 272_000;
+
+const CODEX_CUSTOM_MODEL_BASE_INSTRUCTIONS: &str = "\
+You are a coding agent running in the Codex CLI, a terminal-based coding assistant. \
+You are expected to be precise, safe, and helpful.
+
+- Follow instructions in any AGENTS.md files whose scope includes the files you edit.
+- Use the provided shell and patch tools to inspect files, make targeted edits, and run tests or checks to verify your work.
+- Communicate concisely and directly, clearly stating assumptions, findings, and next steps.";
+
+fn codex_home_for_launch(launch: &LaunchContext) -> PathBuf {
+    if let Some(env_home) = launch
+        .environment
+        .get("CODEX_HOME")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
+        return PathBuf::from(env_home);
+    }
+    let stored = launch.session.primary_storage_home();
+    if !stored.trim().is_empty() {
+        return PathBuf::from(stored);
+    }
+    home_dir().join(".codex")
+}
+
+/// Read top-level `model = "..."` from `CODEX_HOME/config.toml` (ignoring table sections).
+fn read_codex_config_model(codex_home: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(codex_home.join("config.toml")).ok()?;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if trimmed.starts_with('[') {
+            break;
+        }
+        let Some((key, rest)) = trimmed.split_once('=') else {
+            continue;
+        };
+        if key.trim() != "model" {
+            continue;
+        }
+        let val = rest.trim();
+        let unquoted = if let Some(inner) = val.strip_prefix('"') {
+            inner.split('"').next()
+        } else if let Some(inner) = val.strip_prefix('\'') {
+            inner.split('\'').next()
+        } else {
+            None
+        };
+        if let Some(m) = unquoted.map(str::trim).filter(|s| !s.is_empty()) {
+            return Some(m.to_owned());
+        }
+    }
+    None
+}
+
+fn target_codex_model(launch: &LaunchContext, codex_home: &Path) -> Option<String> {
+    launch
+        .session
+        .config
+        .launch
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            launch
+                .provider
+                .as_ref()
+                .and_then(|p| p.model.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        })
+        .or_else(|| read_codex_config_model(codex_home))
+}
+
+fn has_valid_catalog_instructions(entry: &Value) -> bool {
+    let has_base = entry
+        .get("base_instructions")
+        .and_then(Value::as_str)
+        .is_some();
+    let has_template = entry
+        .get("model_messages")
+        .and_then(Value::as_object)
+        .and_then(|m| m.get("instructions_template"))
+        .and_then(Value::as_str)
+        .is_some();
+    has_base || has_template
+}
+
+fn read_codex_cached_models(codex_home: &Path) -> Vec<Value> {
+    let Ok(raw) = std::fs::read_to_string(codex_home.join("models_cache.json")) else {
+        return Vec::new();
+    };
+    let Ok(parsed) = serde_json::from_str::<Value>(&raw) else {
+        return Vec::new();
+    };
+    let Some(models) = parsed.get("models").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    models
+        .iter()
+        .filter(|m| {
+            m.get("slug")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.is_empty())
+                && has_valid_catalog_instructions(m)
+        })
+        .cloned()
+        .collect()
+}
+
+fn find_model_by_longest_prefix(models: &[Value], slug: &str) -> Option<(usize, bool)> {
+    let mut best: Option<(usize, usize, bool)> = None;
+    for (idx, cand) in models.iter().enumerate() {
+        let Some(cslug) = cand.get("slug").and_then(Value::as_str) else {
+            continue;
+        };
+        if !slug.starts_with(cslug) {
+            continue;
+        }
+        let exact = slug == cslug;
+        let better = match best {
+            None => true,
+            Some((_, best_len, best_exact)) => {
+                (exact && !best_exact) || (exact == best_exact && cslug.len() > best_len)
+            }
+        };
+        if better {
+            best = Some((idx, cslug.len(), exact));
+        }
+    }
+    best.map(|(idx, _, exact)| (idx, exact))
+}
+
+/// Mirror Codex's `find_model_from_candidates` (exact/longest-prefix, then single `ns/slug` suffix).
+fn find_matching_cached_model(models: &[Value], slug: &str) -> Option<(usize, bool)> {
+    if let Some(found) = find_model_by_longest_prefix(models, slug) {
+        return Some(found);
+    }
+    let (ns, suffix) = slug.split_once('/')?;
+    if suffix.contains('/')
+        || ns.is_empty()
+        || !ns
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return None;
+    }
+    find_model_by_longest_prefix(models, suffix).map(|(idx, _)| (idx, false))
+}
+
+fn synthetic_codex_model_info(slug: &str, context_window: u64) -> Value {
+    json!({
+        "slug": slug,
+        "display_name": slug,
+        "description": Value::Null,
+        "default_reasoning_level": Value::Null,
+        "supported_reasoning_levels": [
+            { "effort": "minimal", "description": "Fast responses with minimal reasoning" },
+            { "effort": "low", "description": "Fast responses with lighter reasoning" },
+            { "effort": "medium", "description": "Balances speed and reasoning depth" },
+            { "effort": "high", "description": "Greater reasoning depth" },
+            { "effort": "xhigh", "description": "Extra high reasoning depth" },
+            { "effort": "max", "description": "Maximum reasoning depth" }
+        ],
+        "shell_type": "unified_exec",
+        "visibility": "list",
+        "supported_in_api": true,
+        "priority": 1,
+        "availability_nux": Value::Null,
+        "upgrade": Value::Null,
+        "model_messages": {
+            "instructions_template": CODEX_CUSTOM_MODEL_BASE_INSTRUCTIONS
+        },
+        "include_skills_usage_instructions": false,
+        "include_plugin_usage_instructions": false,
+        "include_apps_usage_instructions": false,
+        "supports_reasoning_summary_parameter": true,
+        "default_reasoning_summary": "auto",
+        "support_verbosity": false,
+        "default_verbosity": Value::Null,
+        "apply_patch_tool_type": Value::Null,
+        "web_search_tool_type": "text",
+        "truncation_policy": { "mode": "bytes", "limit": 10_000 },
+        "supports_image_detail_original": false,
+        "context_window": context_window,
+        "max_context_window": context_window,
+        "auto_compact_token_limit": Value::Null,
+        "effective_context_window_percent": 95,
+        "experimental_supported_tools": []
+    })
+}
+
+/// Generate a content-addressed `model_catalog_json` file under `~/.outpost/providers/codex/`
+/// whenever `context_window` would otherwise be clamped by Codex's `max_context_window`
+/// (e.g., `272_000` for custom/unknown models, or a cached model's smaller `max_context_window`).
+pub fn codex_model_catalog_override(launch: &LaunchContext) -> MachineResult<Option<PathBuf>> {
+    let Some(tokens) = launch.session.config.launch.context_window else {
+        return Ok(None);
+    };
+    let codex_home = codex_home_for_launch(launch);
+    let target_model = target_codex_model(launch, &codex_home);
+    let mut models = read_codex_cached_models(&codex_home);
+
+    let needs_override = match target_model.as_deref() {
+        Some(slug) => {
+            if let Some((idx, is_exact)) = find_matching_cached_model(&models, slug) {
+                let existing_cap = models[idx]
+                    .get("max_context_window")
+                    .and_then(Value::as_u64);
+                if existing_cap.is_some_and(|cap| cap < tokens) {
+                    if is_exact {
+                        if let Some(obj) = models[idx].as_object_mut() {
+                            obj.insert("context_window".into(), json!(tokens));
+                            obj.insert("max_context_window".into(), json!(tokens));
+                        }
+                    } else {
+                        let mut cloned = models[idx].clone();
+                        if let Some(obj) = cloned.as_object_mut() {
+                            obj.insert("slug".into(), json!(slug));
+                            obj.insert("display_name".into(), json!(slug));
+                            obj.insert("context_window".into(), json!(tokens));
+                            obj.insert("max_context_window".into(), json!(tokens));
+                        }
+                        models.push(cloned);
+                    }
+                    true
+                } else {
+                    false
+                }
+            } else if tokens > CODEX_FALLBACK_MAX_CONTEXT_WINDOW {
+                models.push(synthetic_codex_model_info(slug, tokens));
+                true
+            } else {
+                false
+            }
+        }
+        None => {
+            let mut bumped = false;
+            for entry in &mut models {
+                if entry
+                    .get("max_context_window")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|cap| cap < tokens)
+                    && let Some(obj) = entry.as_object_mut()
+                {
+                    obj.insert("max_context_window".into(), json!(tokens));
+                    bumped = true;
+                }
+            }
+            bumped
+        }
+    };
+
+    if !needs_override || models.is_empty() {
+        return Ok(None);
+    }
+
+    let content = serde_json::to_string(&json!({ "models": models }))?;
+    let path = write_hashed_provider_file(&launch.state, "codex", "model-catalog", "json", &content)?;
+    let abs = if path.is_absolute() {
+        path
+    } else {
+        std::env::current_dir()
+            .map(|d| d.join(&path))
+            .unwrap_or(path)
+    };
+    Ok(Some(abs))
+}
 
 /// Serialize a JSON-shaped value into Codex's `-c` inline TOML override syntax.
 pub fn toml_inline(value: &Value) -> MachineResult<String> {
@@ -505,6 +784,12 @@ impl Harness for CodexHarness {
                     .unwrap_or_default();
                 if let Some(tokens) = tokens {
                     obj.insert("model_context_window".into(), json!(tokens));
+                    if let Some(catalog_path) = codex_model_catalog_override(launch)? {
+                        obj.insert(
+                            "model_catalog_json".into(),
+                            json!(catalog_path.to_string_lossy().into_owned()),
+                        );
+                    }
                 }
                 if let Some(effort) = effort {
                     obj.insert("model_reasoning_effort".into(), json!(effort));
@@ -535,6 +820,14 @@ impl Harness for CodexHarness {
         if let Some(tokens) = launch.session.config.launch.context_window {
             out.push("-c".into());
             out.push(format!("model_context_window={tokens}"));
+            if let Ok(Some(catalog_path)) = codex_model_catalog_override(launch)
+                && let Ok(val) = toml_inline(&Value::String(
+                    catalog_path.to_string_lossy().into_owned(),
+                ))
+            {
+                out.push("-c".into());
+                out.push(format!("model_catalog_json={val}"));
+            }
         }
         if let Some(ref effort) = launch.session.config.launch.reasoning_effort {
             let mapped = map_reasoning_effort_for_harness(HarnessId::Codex, effort);
@@ -590,6 +883,12 @@ impl Harness for CodexHarness {
                 && let Some(obj) = codex_cfg.as_object_mut()
             {
                 obj.insert("model_context_window".into(), json!(tokens));
+                if let Some(catalog_path) = codex_model_catalog_override(launch)? {
+                    obj.insert(
+                        "model_catalog_json".into(),
+                        json!(catalog_path.to_string_lossy().into_owned()),
+                    );
+                }
             }
             if let Some(ref effort) = launch.session.config.launch.reasoning_effort
                 && let Some(obj) = codex_cfg.as_object_mut()

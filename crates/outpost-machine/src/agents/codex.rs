@@ -301,6 +301,15 @@ fn parse_startup_config() -> CodexStartup {
         args.push("-c".into());
         args.push(format!("model_context_window={tokens}"));
     }
+    if let Some(catalog_path) = config_json
+        .get("model_catalog_json")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        && let Ok(t) = toml_inline(&Value::String(catalog_path.to_owned()))
+    {
+        args.push("-c".into());
+        args.push(format!("model_catalog_json={t}"));
+    }
     if let Some(effort) = config_json
         .get("model_reasoning_effort")
         .and_then(Value::as_str)

@@ -600,20 +600,92 @@ mod context_window_tests {
         assert_eq!(ctx_large.environment.get("CLAUDE_CODE_MAX_CONTEXT_TOKENS").map(String::as_str), Some("2000000"));
         assert!(!ctx_large.environment.contains_key("CLAUDE_CODE_AUTO_COMPACT_WINDOW"));
 
-        // 2. Codex: Terminal -c model_context_window, Chat CODEX_CONFIG (with and without provider).
+        // 2. Codex: Terminal -c model_context_window (+ content-hashed model_catalog_json when > 272K
+        //    or above cached max_context_window), Chat CODEX_CONFIG (with and without provider).
         let codex = get_harness(HarnessId::Codex);
-        let mut ctx = make_ctx(tmp.path(), HarnessId::Codex, Some("o3"), Some(500_000), None);
+        let mut ctx = make_ctx(tmp.path(), HarnessId::Codex, Some("DeepSeek-V4.1-Flash-1214"), Some(800_000), None);
         let args = codex.settings(&ctx);
-        assert!(args.windows(2).any(|w| w == ["-c", "model_context_window=500000"]), "{args:?}");
+        assert!(args.windows(2).any(|w| w == ["-c", "model_context_window=800000"]), "{args:?}");
+        let catalog_arg = args
+            .iter()
+            .find_map(|a| a.strip_prefix("model_catalog_json="))
+            .expect("expected model_catalog_json for custom model > 272k");
+        let catalog_path: String = serde_json::from_str(catalog_arg).unwrap();
+        assert!(catalog_path.contains("model-catalog.") && catalog_path.ends_with(".json"), "{catalog_path}");
+        let catalog_val: Value = serde_json::from_str(&std::fs::read_to_string(&catalog_path).unwrap()).unwrap();
+        assert_eq!(catalog_val["models"][0]["slug"], "DeepSeek-V4.1-Flash-1214");
+        assert_eq!(catalog_val["models"][0]["context_window"], 800_000);
+        assert_eq!(catalog_val["models"][0]["max_context_window"], 800_000);
+
+        // Content-addressed: repeated launch writes the exact same hashed file (zero duplicates).
         codex.configure_launch(&mut ctx, DriverKind::Chat).unwrap();
         let cfg: Value = serde_json::from_str(&ctx.environment["CODEX_CONFIG"]).unwrap();
-        assert_eq!(cfg["model_context_window"], 500_000);
+        assert_eq!(cfg["model_context_window"], 800_000);
+        assert_eq!(cfg["model_catalog_json"].as_str(), Some(catalog_path.as_str()));
+        let codex_provider_files: Vec<_> = std::fs::read_dir(tmp.path().join("state/providers/codex"))
+            .unwrap()
+            .flatten()
+            .collect();
+        assert_eq!(codex_provider_files.len(), 1, "expected deduplicated single hashed catalog file");
+
+        // Smaller overrides (<= 272k) on custom models do not need model_catalog_json.
+        let ctx_small = make_ctx(tmp.path(), HarnessId::Codex, Some("DeepSeek-V4.1-Flash-1214"), Some(200_000), None);
+        let args_small = codex.settings(&ctx_small);
+        assert!(args_small.windows(2).any(|w| w == ["-c", "model_context_window=200000"]), "{args_small:?}");
+        assert!(!args_small.iter().any(|a| a.starts_with("model_catalog_json=")), "{args_small:?}");
+
+        // Cached built-in models: preserve cache & bump max_context_window only when exceeded.
+        let cached_home = tmp.path().join("codex-cached");
+        std::fs::create_dir_all(&cached_home).unwrap();
+        std::fs::write(
+            cached_home.join("models_cache.json"),
+            serde_json::to_string(&json!({
+                "models": [{
+                    "slug": "gpt-6.2-sol",
+                    "display_name": "GPT-6.2-Sol",
+                    "description": null,
+                    "supported_reasoning_levels": [],
+                    "shell_type": "unified_exec",
+                    "visibility": "list",
+                    "supported_in_api": true,
+                    "priority": 1,
+                    "availability_nux": null,
+                    "upgrade": null,
+                    "model_messages": { "instructions_template": "cached-prompt" },
+                    "support_verbosity": false,
+                    "default_verbosity": null,
+                    "apply_patch_tool_type": null,
+                    "truncation_policy": { "mode": "tokens", "limit": 10000 },
+                    "context_window": 500_000,
+                    "max_context_window": 872_000,
+                    "effective_context_window_percent": 95,
+                    "experimental_supported_tools": []
+                }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let mut ctx_within = make_ctx(tmp.path(), HarnessId::Codex, Some("gpt-6.2-sol"), Some(600_000), None);
+        ctx_within.environment.insert("CODEX_HOME".into(), cached_home.to_string_lossy().into_owned());
+        assert!(!codex.settings(&ctx_within).iter().any(|a| a.starts_with("model_catalog_json=")));
+
+        let mut ctx_above = make_ctx(tmp.path(), HarnessId::Codex, Some("gpt-6.2-sol"), Some(1_000_000), None);
+        ctx_above.environment.insert("CODEX_HOME".into(), cached_home.to_string_lossy().into_owned());
+        let above_args = codex.settings(&ctx_above);
+        let above_cat: String = serde_json::from_str(
+            above_args.iter().find_map(|a| a.strip_prefix("model_catalog_json=")).unwrap(),
+        )
+        .unwrap();
+        let above_val: Value = serde_json::from_str(&std::fs::read_to_string(&above_cat).unwrap()).unwrap();
+        assert_eq!(above_val["models"][0]["max_context_window"], 1_000_000);
+        assert_eq!(above_val["models"][0]["model_messages"]["instructions_template"], "cached-prompt");
 
         let prov = sample_provider(ProviderApi::OpenAiResponses, Some("gpt-5"));
         let ctx_prov = make_ctx(tmp.path(), HarnessId::Codex, None, Some(1_000_000), Some(prov.clone()));
         let prov_launch = codex.provider(&ctx_prov, &prov).await.unwrap();
         let prov_cfg: Value = serde_json::from_str(&prov_launch.chat_env["CODEX_CONFIG"]).unwrap();
         assert_eq!(prov_cfg["model_context_window"], 1_000_000);
+        assert!(prov_cfg["model_catalog_json"].as_str().is_some_and(|p| p.ends_with(".json")));
 
         // 3. Kimi: sets KIMI_MODEL_MAX_CONTEXT_SIZE in provider() and configure_launch().
         let kimi = get_harness(HarnessId::Kimi);

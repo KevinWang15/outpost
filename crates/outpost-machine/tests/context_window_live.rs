@@ -89,6 +89,141 @@ fn sample_provider(api: ProviderApi, model: Option<&str>) -> Provider {
 
 #[tokio::test]
 #[ignore]
+async fn live_verify_codex_context_window_override() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mock_port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let body = concat!(
+            "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"status\":\"in_progress\"}}\n\n",
+            "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"message\",\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}}\n\n",
+            "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"usage\":{\"input_tokens\":1000,\"output_tokens\":5,\"total_tokens\":1005}}}\n\n"
+        );
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else { break };
+            let resp = resp.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 65536];
+                let _ = sock.read(&mut buf).await;
+                let _ = sock.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+
+    let tmp = tempfile::tempdir().unwrap();
+    let codex = get_harness(HarnessId::Codex);
+    let base_env: BTreeMap<String, String> = std::env::vars().collect();
+
+    for (raw, expected_cfg, expected_usable, expect_catalog) in [
+        ("200K", 200_000u64, 190_000u64, false),
+        ("800K", 800_000u64, 760_000u64, true),
+    ] {
+        let tokens = parse_context_window(raw).unwrap();
+        let mut prov = sample_provider(ProviderApi::OpenAiResponses, Some("DeepSeek-V4.1-Flash-1214"));
+        prov.base_url = format!("http://127.0.0.1:{mock_port}/v1");
+        let mut ctx = make_ctx(
+            tmp.path(),
+            HarnessId::Codex,
+            Some("DeepSeek-V4.1-Flash-1214"),
+            Some(tokens),
+            Some(prov.clone()),
+        );
+        ctx.environment = base_env.clone();
+        let codex_home = tmp.path().join(format!("codex_only_{raw}"));
+        std::fs::create_dir_all(&codex_home).unwrap();
+        ctx.environment.insert("CODEX_HOME".into(), codex_home.to_string_lossy().into_owned());
+        let pl = codex.provider(&ctx, &prov).await.unwrap();
+        ctx.environment.extend(pl.env);
+        let settings_args = codex.settings(&ctx);
+        assert_eq!(
+            settings_args.iter().any(|a| a.starts_with("model_catalog_json=")),
+            expect_catalog,
+            "codex ({raw}) model_catalog_json presence mismatch: {settings_args:?}"
+        );
+        let mut args = vec!["app-server".to_owned()];
+        args.extend(settings_args);
+        args.extend(pl.args);
+
+        let mut child = Command::new("codex")
+            .args(&args)
+            .current_dir(tmp.path())
+            .env_clear()
+            .envs(&ctx.environment)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let mut reader = BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        stdin
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"outpost-test\",\"version\":\"1.0\"},\"capabilities\":{\"experimentalApi\":true}}}\n")
+            .await
+            .unwrap();
+        stdin.flush().await.unwrap();
+        for _ in 0..20 {
+            line.clear();
+            if reader.read_line(&mut line).await.unwrap() == 0 { break; }
+            if let Ok(v) = serde_json::from_str::<Value>(&line) && v.get("id").and_then(Value::as_u64) == Some(1) {
+                break;
+            }
+        }
+        stdin
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"config/read\",\"params\":{}}\n")
+            .await
+            .unwrap();
+        stdin.flush().await.unwrap();
+        let mut seen_cfg = None;
+        for _ in 0..20 {
+            line.clear();
+            if reader.read_line(&mut line).await.unwrap() == 0 { break; }
+            if let Ok(v) = serde_json::from_str::<Value>(&line) && v.get("id").and_then(Value::as_u64) == Some(2) {
+                seen_cfg = v["result"]["config"]["model_context_window"].as_u64();
+                break;
+            }
+        }
+        assert_eq!(seen_cfg, Some(expected_cfg));
+
+        let start_req = json!({"jsonrpc":"2.0","id":3,"method":"thread/start","params":{"cwd":tmp.path()}});
+        stdin.write_all(format!("{start_req}\n").as_bytes()).await.unwrap();
+        stdin.flush().await.unwrap();
+        let mut tid = None;
+        for _ in 0..30 {
+            line.clear();
+            if reader.read_line(&mut line).await.unwrap() == 0 { break; }
+            if let Ok(v) = serde_json::from_str::<Value>(&line) && v.get("id").and_then(Value::as_u64) == Some(3) {
+                tid = v["result"]["thread"]["id"].as_str().map(str::to_owned);
+                break;
+            }
+        }
+        let tid = tid.expect("thread/start returned thread id");
+        let turn_req = json!({"jsonrpc":"2.0","id":4,"method":"turn/start","params":{"threadId":tid,"input":[{"type":"text","text":"hi"}]}});
+        stdin.write_all(format!("{turn_req}\n").as_bytes()).await.unwrap();
+        stdin.flush().await.unwrap();
+        let mut seen_usable = None;
+        for _ in 0..60 {
+            line.clear();
+            if reader.read_line(&mut line).await.unwrap() == 0 { break; }
+            if let Ok(v) = serde_json::from_str::<Value>(&line)
+                && v.get("method").and_then(Value::as_str) == Some("thread/tokenUsage/updated")
+            {
+                seen_usable = v["params"]["tokenUsage"]["modelContextWindow"].as_u64();
+                break;
+            }
+        }
+        let _ = child.kill().await;
+        assert_eq!(seen_usable, Some(expected_usable), "codex ({raw}) effective modelContextWindow mismatch");
+        eprintln!("[PASS] Codex ({raw}) -> config={expected_cfg}, modelContextWindow={expected_usable}");
+    }
+}
+
+#[tokio::test]
+#[ignore]
 async fn live_verify_all_eight_harnesses_context_window() {
     let home = home_dir();
     let path_env = format!(
@@ -121,6 +256,12 @@ async fn live_verify_all_eight_harnesses_context_window() {
                 let n = hits.fetch_add(1, Ordering::SeqCst) + 1;
                 let cur_mode = mode.lock().await.clone();
                 let body = match cur_mode.as_str() {
+                    "codex_responses" => concat!(
+                        "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"status\":\"in_progress\"}}\n\n",
+                        "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"message\",\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}}\n\n",
+                        "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"usage\":{\"input_tokens\":1000,\"output_tokens\":5,\"total_tokens\":1005}}}\n\n"
+                    )
+                    .to_string(),
                     "anthropic" => concat!(
                         "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"my-custom-model\",\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\n",
                         "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
@@ -209,17 +350,32 @@ async fn live_verify_all_eight_harnesses_context_window() {
         eprintln!("[PASS] Claude ({raw}) -> modelUsage.contextWindow = {expected}");
     }
 
-    // === 2. CODEX (Terminal settings + app-server config/read) ===
+    // === 2. CODEX (custom model > 272k via model_catalog_json + live tokenUsage.modelContextWindow) ===
+    *mock_mode.lock().await = "codex_responses".into();
     let codex = get_harness(HarnessId::Codex);
-    for (raw, expected) in [("500K", 500_000u64), ("1m", 1_000_000u64)] {
+    for (raw, expected_cfg, expected_usable) in [
+        ("200K", 200_000u64, 190_000u64),
+        ("800K", 800_000u64, 760_000u64),
+    ] {
         let tokens = parse_context_window(raw).unwrap();
-        let mut ctx = make_ctx(tmp.path(), HarnessId::Codex, None, Some(tokens), None);
+        let mut prov = sample_provider(ProviderApi::OpenAiResponses, Some("DeepSeek-V4.1-Flash-1214"));
+        prov.base_url = format!("http://127.0.0.1:{mock_port}/v1");
+        let mut ctx = make_ctx(
+            tmp.path(),
+            HarnessId::Codex,
+            Some("DeepSeek-V4.1-Flash-1214"),
+            Some(tokens),
+            Some(prov.clone()),
+        );
         ctx.environment = base_env();
         let codex_home = tmp.path().join(format!("codex_{raw}"));
         std::fs::create_dir_all(&codex_home).unwrap();
         ctx.environment.insert("CODEX_HOME".into(), codex_home.to_string_lossy().into_owned());
+        let pl = codex.provider(&ctx, &prov).await.unwrap();
+        ctx.environment.extend(pl.env);
         let mut args = vec!["app-server".to_owned()];
         args.extend(codex.settings(&ctx));
+        args.extend(pl.args);
 
         let mut child = Command::new("codex")
             .args(&args)
@@ -235,7 +391,7 @@ async fn live_verify_all_eight_harnesses_context_window() {
         let mut reader = BufReader::new(child.stdout.take().unwrap());
         let mut line = String::new();
         stdin
-            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"outpost-test\",\"version\":\"1.0\"},\"capabilities\":{}}}\n")
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"outpost-test\",\"version\":\"1.0\"},\"capabilities\":{\"experimentalApi\":true}}}\n")
             .await
             .unwrap();
         stdin.flush().await.unwrap();
@@ -251,18 +407,51 @@ async fn live_verify_all_eight_harnesses_context_window() {
             .await
             .unwrap();
         stdin.flush().await.unwrap();
-        let mut seen = None;
+        let mut seen_cfg = None;
         for _ in 0..20 {
             line.clear();
             if reader.read_line(&mut line).await.unwrap() == 0 { break; }
             if let Ok(v) = serde_json::from_str::<Value>(&line) && v.get("id").and_then(Value::as_u64) == Some(2) {
-                seen = v["result"]["config"]["model_context_window"].as_u64();
+                seen_cfg = v["result"]["config"]["model_context_window"].as_u64();
+                break;
+            }
+        }
+        assert_eq!(seen_cfg, Some(expected_cfg), "codex ({raw}) config/read mismatch");
+
+        let start_req = json!({"jsonrpc":"2.0","id":3,"method":"thread/start","params":{"cwd":tmp.path()}});
+        stdin.write_all(format!("{start_req}\n").as_bytes()).await.unwrap();
+        stdin.flush().await.unwrap();
+        let mut thread_id = None;
+        for _ in 0..30 {
+            line.clear();
+            if reader.read_line(&mut line).await.unwrap() == 0 { break; }
+            if let Ok(v) = serde_json::from_str::<Value>(&line) && v.get("id").and_then(Value::as_u64) == Some(3) {
+                thread_id = v["result"]["thread"]["id"].as_str().map(str::to_owned);
+                break;
+            }
+        }
+        let tid = thread_id.expect("codex thread/start returned thread id");
+        let turn_req = json!({"jsonrpc":"2.0","id":4,"method":"turn/start","params":{"threadId":tid,"input":[{"type":"text","text":"hi"}]}});
+        stdin.write_all(format!("{turn_req}\n").as_bytes()).await.unwrap();
+        stdin.flush().await.unwrap();
+        let mut seen_usable = None;
+        for _ in 0..60 {
+            line.clear();
+            if reader.read_line(&mut line).await.unwrap() == 0 { break; }
+            if let Ok(v) = serde_json::from_str::<Value>(&line)
+                && v.get("method").and_then(Value::as_str) == Some("thread/tokenUsage/updated")
+            {
+                seen_usable = v["params"]["tokenUsage"]["modelContextWindow"].as_u64();
                 break;
             }
         }
         let _ = child.kill().await;
-        assert_eq!(seen, Some(expected), "codex ({raw}) model_context_window mismatch");
-        eprintln!("[PASS] Codex ({raw}) -> config/read model_context_window = {expected}");
+        assert_eq!(
+            seen_usable,
+            Some(expected_usable),
+            "codex ({raw}) effective modelContextWindow mismatch"
+        );
+        eprintln!("[PASS] Codex ({raw}) -> config={expected_cfg}, effective modelContextWindow={expected_usable}");
     }
 
     // === 3. KIMI CODE ===

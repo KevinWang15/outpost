@@ -281,6 +281,12 @@ impl Account {
             .key()
     }
 
+    pub fn alert_session_key(&self, alert: &activity::UrgentAlert) -> String {
+        alert
+            .session(&self.workspace.key, &self.workspace.credential.account.id)
+            .key()
+    }
+
     pub async fn watch(&self, tx: async_channel::Sender<Feed>) {
         #[cfg(target_family = "wasm")]
         if self.is_sample() {

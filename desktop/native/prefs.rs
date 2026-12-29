@@ -59,6 +59,7 @@ pub struct Preferences {
     pub sound: bool,
     pub image_paste_quality: ImagePasteQuality,
     pub notifications: NotificationLevel,
+    pub strong_notifications: bool,
     pub local_shell: Option<String>,
     pub scrollback_lines: usize,
     pub unlimited_scrollback: bool,
@@ -72,6 +73,7 @@ impl Default for Preferences {
             sound: true,
             image_paste_quality: ImagePasteQuality::Auto,
             notifications: NotificationLevel::Persistent,
+            strong_notifications: true,
             local_shell: None,
             scrollback_lines: DEFAULT_HISTORY,
             unlimited_scrollback: false,
@@ -91,6 +93,8 @@ struct WirePreferences {
     image_paste_quality: ImagePasteQuality,
     #[serde(default)]
     notifications: Option<NotificationLevel>,
+    #[serde(default)]
+    strong_notifications: Option<bool>,
     #[serde(default)]
     local_shell: Option<String>,
     #[serde(default)]
@@ -114,6 +118,7 @@ impl Preferences {
             sound: wire.sound.unwrap_or(true),
             image_paste_quality: wire.image_paste_quality,
             notifications: wire.notifications.unwrap_or_default(),
+            strong_notifications: wire.strong_notifications.unwrap_or(true),
             local_shell: wire.local_shell.filter(|s| !s.is_empty()),
             scrollback_lines: wire
                 .scrollback_lines
@@ -130,6 +135,7 @@ impl Preferences {
             "sound": self.sound,
             "imagePasteQuality": self.image_paste_quality,
             "notifications": self.notifications,
+            "strongNotifications": self.strong_notifications,
             "localShell": self.local_shell,
             "scrollbackLines": self.scrollback_lines,
             "unlimitedScrollback": self.unlimited_scrollback,
@@ -156,6 +162,7 @@ impl Preferences {
             "sound": self.sound,
             "imagePasteQuality": self.image_paste_quality,
             "notifications": self.notifications,
+            "strongNotifications": self.strong_notifications,
             "localShell": self.local_shell,
             "scrollbackLines": self.scrollback_lines,
             "unlimitedScrollback": self.unlimited_scrollback,
@@ -184,6 +191,7 @@ impl Preferences {
             || !self.sound
             || self.image_paste_quality != ImagePasteQuality::Auto
             || self.notifications != NotificationLevel::Persistent
+            || !self.strong_notifications
             || self.unlimited_scrollback
             || self.scrollback_lines != DEFAULT_HISTORY
     }
@@ -193,6 +201,7 @@ impl Preferences {
         self.sound = true;
         self.image_paste_quality = ImagePasteQuality::Auto;
         self.notifications = NotificationLevel::Persistent;
+        self.strong_notifications = true;
         self.scrollback_lines = DEFAULT_HISTORY;
         self.unlimited_scrollback = false;
     }

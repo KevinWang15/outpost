@@ -11,15 +11,17 @@ use crate::{
 };
 use gpui::{
     components::{
-        ANIM_NORMAL, ActivityState, NativeToastManager, NativeToastOptions, ToastItem, ToastPosition,
-        activity_badge,
+        ANIM_NORMAL, ActivityState, NativeToastManager, NativeToastOptions, ToastItem,
+        ToastPosition, UrgentAlertAction, UrgentAlertStyle as GpuiUrgentAlertStyle, activity_badge,
+        urgent_alert,
     },
     icons::{Icon, IconSize, LucideIcon},
     prelude::*,
     *,
 };
+use outpost_protocol::activity::UrgentAlertStyle;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::Path,
     time::Duration,
 };
@@ -28,6 +30,7 @@ const ALERT_WIDTH: f32 = 368.0;
 const ALERT_HEIGHT: f32 = 84.0;
 const TRANSIENT_DURATION: Duration = Duration::from_secs(8);
 const MAX_VISIBLE_ALERTS: usize = 5;
+const MAX_VISIBLE_URGENT_ALERTS: usize = 4;
 
 /// Where clicking an alert toast navigates.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,19 +64,36 @@ pub struct AlertPayload {
     pub signature: String,
 }
 
+/// Content and routing metadata for one strong, screen-interrupting agent alert (`alert_user`).
+#[derive(Clone, Debug)]
+pub struct StrongAlertPayload {
+    pub id: String,
+    pub style: UrgentAlertStyle,
+    pub title: String,
+    pub message: String,
+    pub metadata: Option<String>,
+    pub url: Option<String>,
+    pub action_label: Option<String>,
+    pub target: AlertTarget,
+}
+
 struct TrackedAlert {
     toast_id: u64,
     signature: String,
 }
 
-/// All floating toasts share one stack. Only agent alerts are tracked by session.
+/// Floating toasts use a bottom-right stack for normal agent alerts and a dedicated
+/// center / top-center manager for urgent `alert_user` notifications.
 pub struct AlertManager {
     manager: NativeToastManager,
+    urgent: NativeToastManager,
     by_key: HashMap<String, TrackedAlert>,
     by_id: HashMap<u64, String>,
     /// Last triggered signature per key so manually dismissing a toast does not re-pop
     /// on unrelated pane updates until the condition clears or a new alert occurs.
     last_sig: HashMap<String, String>,
+    /// Deduplication set for delivered urgent alert IDs so reconnects never replay alarms.
+    seen_urgent_ids: HashSet<String>,
     next_id: u64,
 }
 
@@ -104,11 +124,20 @@ impl AlertManager {
                 }
             }
         });
+        let urgent = NativeToastManager::new();
+        urgent
+            .position(ToastPosition::TopCenter)
+            .max_visible(MAX_VISIBLE_URGENT_ALERTS)
+            .auto_dismiss(None)
+            .margin(px(28.))
+            .gap(px(10.));
         cx.set_global(Self {
             manager,
+            urgent,
             by_key: HashMap::new(),
             by_id: HashMap::new(),
             last_sig: HashMap::new(),
+            seen_urgent_ids: HashSet::new(),
             next_id: 1,
         });
     }
@@ -118,6 +147,13 @@ impl AlertManager {
         let id = this.next_id;
         this.next_id = id.wrapping_add(1).max(1);
         (this.manager.clone(), id)
+    }
+
+    fn next_urgent_toast(cx: &mut App) -> (NativeToastManager, u64) {
+        let this = cx.global_mut::<Self>();
+        let id = this.next_id;
+        this.next_id = id.wrapping_add(1).max(1);
+        (this.urgent.clone(), id)
     }
 
     /// A save confirmation is temporary, silent, and independent of any pending agent alert.
@@ -266,6 +302,64 @@ impl AlertManager {
         }
     }
 
+    /// Surface a strong, persistent, non-activating urgent alert (from the `alert_user` MCP tool
+    /// or Settings preview). Punches through `Transient`/`Quiet`/`Off` regular notification levels
+    /// and is controlled by its own `prefs.strong_notifications` switch.
+    pub fn notify_strong(payload: StrongAlertPayload, prefs: &Preferences, cx: &mut App) {
+        Self::init(cx);
+        let is_preview = payload.target == AlertTarget::Preview;
+        if !prefs.strong_notifications && !is_preview {
+            return;
+        }
+        if !is_preview {
+            let this = cx.global_mut::<Self>();
+            if this.seen_urgent_ids.contains(&payload.id) {
+                return;
+            }
+            if this.seen_urgent_ids.len() >= 1_000 {
+                this.seen_urgent_ids.clear();
+            }
+            this.seen_urgent_ids.insert(payload.id.clone());
+        }
+
+        // Low-hanging cross-OS taskbar/dock attention without stealing typing focus.
+        if let Some(w) = workspace_windows(cx).into_iter().next() {
+            let _ = w.update(cx, |_, w, _| w.request_attention());
+        }
+
+        let gpui_style = to_gpui_urgent_style(payload.style);
+        let (urgent, toast_id) = Self::next_urgent_toast(cx);
+        let options = NativeToastOptions::new(gpui_style.recommended_window_size())
+            .position(gpui_style.default_position())
+            .draggable(true)
+            .auto_dismiss(None);
+        let manager_for_view = urgent.clone();
+        let style = payload.style;
+        let opened = urgent.push_view(
+            toast_id,
+            options,
+            move |_, cx| {
+                cx.new(|_| StrongAlertView {
+                    toast_id,
+                    style: gpui_style,
+                    title: payload.title.into(),
+                    message: payload.message.into(),
+                    metadata: payload.metadata.map(Into::into),
+                    url: payload.url,
+                    action_label: payload.action_label.map(Into::into),
+                    target: payload.target,
+                    manager: manager_for_view,
+                    copied_url: false,
+                    opened_url: false,
+                })
+            },
+            cx,
+        );
+        if opened.is_ok() && prefs.sound {
+            sound::play_urgent_alert(style);
+        }
+    }
+
     /// Clear any active toast AND reset deduplication for `key` (called when the user activates
     /// that pane or the agent resumes working/idle).
     pub fn clear_key(key: &str, cx: &mut App) {
@@ -282,8 +376,8 @@ impl AlertManager {
         manager.dismiss(tracked.toast_id, cx);
     }
 
-    /// Dismiss all open floating toast windows (e.g. on shutdown or switching level to Quiet/Off).
-    pub fn dismiss_all(cx: &mut App) {
+    /// Dismiss open regular bottom-right agent toasts (e.g. when switching normal level to Quiet/Off).
+    pub fn dismiss_agent_alerts(cx: &mut App) {
         if !cx.has_global::<Self>() {
             return;
         }
@@ -292,6 +386,29 @@ impl AlertManager {
         this.by_id.clear();
         let manager = this.manager.clone();
         manager.dismiss_all(cx);
+    }
+
+    /// Dismiss open strong urgent alerts (e.g. when toggling Urgent agent alerts off).
+    pub fn dismiss_strong_alerts(cx: &mut App) {
+        if !cx.has_global::<Self>() {
+            return;
+        }
+        let urgent = cx.global::<Self>().urgent.clone();
+        urgent.dismiss_all(cx);
+    }
+
+    /// Dismiss all open floating toast and urgent alert windows (e.g. on shutdown).
+    pub fn dismiss_all(cx: &mut App) {
+        if !cx.has_global::<Self>() {
+            return;
+        }
+        let this = cx.global_mut::<Self>();
+        this.by_key.clear();
+        this.by_id.clear();
+        let manager = this.manager.clone();
+        let urgent = this.urgent.clone();
+        manager.dismiss_all(cx);
+        urgent.dismiss_all(cx);
     }
 
     /// Returns whether a floating toast is currently visible for `key`.
@@ -304,11 +421,18 @@ impl AlertManager {
         })
     }
 
-    /// Returns the number of currently active floating alert toasts.
+    /// Returns the number of currently active regular floating alert toasts.
     #[cfg(feature = "ui-tests")]
     pub fn active_count(cx: &App) -> usize {
         cx.try_global::<Self>()
             .map_or(0, |this| this.manager.active_count())
+    }
+
+    /// Returns the number of currently active strong urgent alert popups.
+    #[cfg(feature = "ui-tests")]
+    pub fn urgent_active_count(cx: &App) -> usize {
+        cx.try_global::<Self>()
+            .map_or(0, |this| this.urgent.active_count())
     }
 
     fn activate_target(target: AlertTarget, cx: &mut App) {
@@ -524,5 +648,124 @@ impl Render for AgentAlertView {
                 Animation::new(ANIM_NORMAL).with_easing(ease_out_quint()),
                 |el, delta| el.opacity(delta),
             )
+    }
+}
+
+fn to_gpui_urgent_style(style: UrgentAlertStyle) -> GpuiUrgentAlertStyle {
+    match style {
+        UrgentAlertStyle::Incident => GpuiUrgentAlertStyle::Incident,
+        UrgentAlertStyle::Approval => GpuiUrgentAlertStyle::Approval,
+        UrgentAlertStyle::Warning => GpuiUrgentAlertStyle::Warning,
+        UrgentAlertStyle::Spotlight => GpuiUrgentAlertStyle::Spotlight,
+    }
+}
+
+pub(crate) struct StrongAlertView {
+    toast_id: u64,
+    style: GpuiUrgentAlertStyle,
+    title: SharedString,
+    message: SharedString,
+    metadata: Option<SharedString>,
+    url: Option<String>,
+    action_label: Option<SharedString>,
+    target: AlertTarget,
+    manager: NativeToastManager,
+    copied_url: bool,
+    opened_url: bool,
+}
+
+impl Render for StrongAlertView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let toast_id = self.toast_id;
+        let manager_dismiss = self.manager.clone();
+        let mut card = urgent_alert(
+            ("strong-alert", toast_id as usize),
+            self.style,
+            self.title.clone(),
+            self.message.clone(),
+        )
+        .on_dismiss(move |window, cx| {
+            manager_dismiss.detach(toast_id, cx);
+            window.remove_window();
+        });
+
+        if let Some(meta) = self.metadata.clone() {
+            card = card.metadata(meta);
+        }
+
+        let has_session_target = self.target != AlertTarget::Preview;
+        if let Some(url) = self.url.clone() {
+            let primary_label: SharedString = if self.opened_url {
+                self.action_label
+                    .as_ref()
+                    .map(|l| SharedString::from(format!("{l} · Opened")))
+                    .unwrap_or_else(|| SharedString::from("Opened link"))
+            } else {
+                self.action_label
+                    .clone()
+                    .unwrap_or_else(|| SharedString::from("Open link"))
+            };
+            let url_open = url.clone();
+            let this_open = cx.entity().downgrade();
+            card = card.primary_action(
+                UrgentAlertAction::new(primary_label, move |_, cx| {
+                    cx.open_url(&url_open);
+                    let _ = this_open.update(cx, |view, cx| {
+                        view.opened_url = true;
+                        cx.notify();
+                    });
+                })
+                .icon(LucideIcon::ExternalLink),
+            );
+
+            let copy_label = if self.copied_url {
+                "Copied!"
+            } else {
+                "Copy link"
+            };
+            let copy_icon = if self.copied_url {
+                LucideIcon::Check
+            } else {
+                LucideIcon::Copy
+            };
+            let url_copy = url;
+            let this_copy = cx.entity().downgrade();
+            card = card.secondary_action(
+                UrgentAlertAction::new(copy_label, move |_, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(url_copy.clone()));
+                    let _ = this_copy.update(cx, |view, cx| {
+                        view.copied_url = true;
+                        cx.notify();
+                    });
+                })
+                .icon(copy_icon),
+            );
+
+            if has_session_target {
+                let manager_jump = self.manager.clone();
+                let target = self.target.clone();
+                card = card.secondary_action(
+                    UrgentAlertAction::new("Open session", move |window, cx| {
+                        manager_jump.detach(toast_id, cx);
+                        window.remove_window();
+                        AlertManager::activate_target(target.clone(), cx);
+                    })
+                    .icon(LucideIcon::Terminal),
+                );
+            }
+        } else if has_session_target {
+            let manager_jump = self.manager.clone();
+            let target = self.target.clone();
+            card = card.primary_action(
+                UrgentAlertAction::new("Jump to session", move |window, cx| {
+                    manager_jump.detach(toast_id, cx);
+                    window.remove_window();
+                    AlertManager::activate_target(target.clone(), cx);
+                })
+                .icon(LucideIcon::Terminal),
+            );
+        }
+
+        card
     }
 }

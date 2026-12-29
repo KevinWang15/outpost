@@ -348,7 +348,7 @@ async fn desktop_events_sse(
                             if !desktop.active(&owner) {
                                 break;
                             }
-                            if ev.kind != LogKind::Agent || ev.event_type != "status" {
+                            if ev.kind != LogKind::Agent {
                                 continue;
                             }
                             let (Some(machine), Some(session)) = (ev.machine, ev.session) else {
@@ -358,19 +358,40 @@ async fn desktop_events_sse(
                                 Some(LogDetailValue::String(s)) => Some(s.clone()),
                                 _ => None,
                             };
-                            let payload = json!({
-                                "occurrenceId": ev.id,
-                                "blockedKind": detail_str("blockedKind"),
-                                "targetId": machine.id,
-                                "targetName": machine.name,
-                                "sessionId": session.id,
-                                "sessionName": session.name,
-                                "state": detail_str("state").unwrap_or_default(),
-                                "previous": detail_str("previous"),
-                                "detail": detail_str("detail"),
-                                "time": ev.time,
-                            });
-                            let sse_ev = Event::default().event("activity").data(payload.to_string());
+                            let sse_ev = match ev.event_type.as_str() {
+                                "status" => {
+                                    let payload = json!({
+                                        "occurrenceId": ev.id,
+                                        "blockedKind": detail_str("blockedKind"),
+                                        "targetId": machine.id,
+                                        "targetName": machine.name,
+                                        "sessionId": session.id,
+                                        "sessionName": session.name,
+                                        "state": detail_str("state").unwrap_or_default(),
+                                        "previous": detail_str("previous"),
+                                        "detail": detail_str("detail"),
+                                        "time": ev.time,
+                                    });
+                                    Event::default().event("activity").data(payload.to_string())
+                                }
+                                "alert" => {
+                                    let payload = json!({
+                                        "alertId": ev.id,
+                                        "targetId": machine.id,
+                                        "targetName": machine.name,
+                                        "sessionId": session.id,
+                                        "sessionName": session.name,
+                                        "style": detail_str("style").unwrap_or_else(|| "spotlight".into()),
+                                        "title": detail_str("title").unwrap_or_default(),
+                                        "message": detail_str("message").unwrap_or_default(),
+                                        "url": detail_str("url"),
+                                        "actionLabel": detail_str("actionLabel"),
+                                        "time": ev.time,
+                                    });
+                                    Event::default().event("alert").data(payload.to_string())
+                                }
+                                _ => continue,
+                            };
                             if tx.send(Ok(sse_ev)).await.is_err() {
                                 break;
                             }

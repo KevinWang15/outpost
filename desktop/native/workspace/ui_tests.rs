@@ -1886,6 +1886,148 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
         })?;
         test.run_until_parked();
         test.update(|cx| assert_eq!(AlertManager::active_count(cx), 0));
+
+        // Strong `alert_user` notifications: punch through Quiet/Off, stay persistent until
+        // dismissed, honor the dedicated `strong_notifications` toggle, deduplicate by ID,
+        // and place `incident` at Center while `approval` anchors at TopCenter.
+        {
+            use crate::alerts::{StrongAlertPayload, StrongAlertView};
+            use outpost_protocol::activity::UrgentAlertStyle;
+
+            let quiet_prefs = Preferences {
+                notifications: NotificationLevel::Off,
+                strong_notifications: true,
+                sound: false,
+                ..Default::default()
+            };
+            test.update(|cx| {
+                AlertManager::notify_strong(
+                    StrongAlertPayload {
+                        id: "urgent-approval-1".into(),
+                        style: UrgentAlertStyle::Approval,
+                        title: "Approve npm publish".into(),
+                        message: "Short-lived publish link expires in 3 minutes.".into(),
+                        metadata: Some("dev-box · release".into()),
+                        url: Some("https://www.npmjs.com/auth/approve".into()),
+                        action_label: Some("Approve now".into()),
+                        target: AlertTarget::Preview,
+                    },
+                    &quiet_prefs,
+                    cx,
+                );
+                AlertManager::notify_strong(
+                    StrongAlertPayload {
+                        id: "urgent-incident-1".into(),
+                        style: UrgentAlertStyle::Incident,
+                        title: "Production DB locked".into(),
+                        message: "Exclusive table lock detected on live cluster.".into(),
+                        metadata: Some("prod-box · db".into()),
+                        url: None,
+                        action_label: None,
+                        target: AlertTarget::Session {
+                            session_key: unopened_key.into(),
+                            origin: "https://example.com".into(),
+                            target_id: "machine".into(),
+                            session_id: "99999999-9999-4999-8999-999999999999".into(),
+                            name: "db".into(),
+                        },
+                    },
+                    &quiet_prefs,
+                    cx,
+                );
+                // Duplicate non-preview ID is ignored.
+                AlertManager::notify_strong(
+                    StrongAlertPayload {
+                        id: "urgent-incident-1".into(),
+                        style: UrgentAlertStyle::Incident,
+                        title: "Duplicate".into(),
+                        message: "Should not open a second window.".into(),
+                        metadata: None,
+                        url: None,
+                        action_label: None,
+                        target: AlertTarget::Session {
+                            session_key: unopened_key.into(),
+                            origin: "https://example.com".into(),
+                            target_id: "machine".into(),
+                            session_id: "99999999-9999-4999-8999-999999999999".into(),
+                            name: "db".into(),
+                        },
+                    },
+                    &quiet_prefs,
+                    cx,
+                );
+            });
+            test.run_until_parked();
+            test.update(|cx| assert_eq!(AlertManager::urgent_active_count(cx), 2));
+
+            // Draw both StrongAlertView windows and confirm persistence beyond 8 seconds.
+            let urgent_windows: Vec<_> = test.update(|cx| {
+                cx.windows()
+                    .into_iter()
+                    .filter(|w| w.downcast::<StrongAlertView>().is_some())
+                    .collect()
+            });
+            assert_eq!(urgent_windows.len(), 2);
+            for w in &urgent_windows {
+                test.update_window(*w, |_, win, cx| win.draw(cx).clear(cx))?;
+            }
+            test.advance_clock(Duration::from_secs(15));
+            test.run_until_parked();
+            test.update(|cx| assert_eq!(AlertManager::urgent_active_count(cx), 2));
+
+            // Setting regular NotificationLevel to Quiet keeps strong alerts open, while
+            // toggling `strong_notifications` off dismisses them and suppresses new ones.
+            test.update_window(remote_window.into(), |root, _, cx| {
+                root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                    s.prefs.notifications = NotificationLevel::Quiet;
+                    s.prefs.strong_notifications = true;
+                    s.apply_preferences(cx);
+                });
+            })?;
+            test.run_until_parked();
+            test.update(|cx| assert_eq!(AlertManager::urgent_active_count(cx), 2));
+
+            test.update_window(remote_window.into(), |root, _, cx| {
+                root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                    s.prefs.strong_notifications = false;
+                    s.apply_preferences(cx);
+                    s.prefs.notifications = NotificationLevel::Persistent;
+                    s.prefs.strong_notifications = true;
+                });
+            })?;
+            test.run_until_parked();
+            test.update(|cx| assert_eq!(AlertManager::urgent_active_count(cx), 0));
+
+            let disabled_prefs = Preferences {
+                strong_notifications: false,
+                sound: false,
+                ..Default::default()
+            };
+            test.update(|cx| {
+                AlertManager::notify_strong(
+                    StrongAlertPayload {
+                        id: "urgent-suppressed-1".into(),
+                        style: UrgentAlertStyle::Warning,
+                        title: "Suppressed".into(),
+                        message: "Must not open when strong_notifications is false.".into(),
+                        metadata: None,
+                        url: None,
+                        action_label: None,
+                        target: AlertTarget::Session {
+                            session_key: unopened_key.into(),
+                            origin: "https://example.com".into(),
+                            target_id: "machine".into(),
+                            session_id: "99999999-9999-4999-8999-999999999999".into(),
+                            name: "db".into(),
+                        },
+                    },
+                    &disabled_prefs,
+                    cx,
+                );
+            });
+            test.run_until_parked();
+            test.update(|cx| assert_eq!(AlertManager::urgent_active_count(cx), 0));
+        }
     }
     // A publication on a background tab must refresh that pane while Files is closed.
     test.update_window(remote_window.into(), |root, w, cx| {

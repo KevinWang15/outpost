@@ -1,5 +1,7 @@
 use super::*;
+use crate::alerts::StrongAlertPayload;
 use crate::prefs::{ImagePasteQuality, DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE};
+use outpost_protocol::activity::UrgentAlertStyle;
 
 const FONT_STEP: f32 = 0.5;
 const SCROLLBACK_PRESETS: [usize; 4] = [5_000, 10_000, 50_000, 100_000];
@@ -95,6 +97,7 @@ impl Workspace {
         let fontsize = self.prefs.font_size;
         let sound = self.prefs.sound;
         let notifications = self.prefs.notifications;
+        let strong_notifications = self.prefs.strong_notifications;
         let unlimited = self.prefs.unlimited_scrollback;
         let bounded = self.prefs.scrollback_lines;
         let profiles = &self.prefs.profiles;
@@ -437,6 +440,153 @@ impl Workspace {
                             }),
                         ),
                     ),
+            )
+            .child(card_divider())
+            .child(
+                col()
+                    .w_full()
+                    .gap(px(12.))
+                    .p(px(16.))
+                    .child(
+                        row()
+                            .w_full()
+                            .justify_between()
+                            .gap(px(16.))
+                            .child(
+                                row()
+                                    .flex_1()
+                                    .gap(px(12.))
+                                    .child(
+                                        div()
+                                            .size(px(32.))
+                                            .flex_none()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded(px(7.))
+                                            .bg(rgb(0x1b1b1b))
+                                            .border_1()
+                                            .border_color(rgb(0x282828))
+                                            .child(
+                                                lucide_icon(LucideIcon::Siren)
+                                                    .size(px(15.))
+                                                    .text_color(rgb(if strong_notifications {
+                                                        0xf87171
+                                                    } else {
+                                                        0x7a7a7a
+                                                    })),
+                                            ),
+                                    )
+                                    .child(setting_copy(
+                                        "Urgent agent alerts",
+                                        "Large persistent alerts with distinct sounds for time-sensitive incidents or expiring approvals. Bypasses Auto-dismiss and Sound & badge.",
+                                    )),
+                            )
+                            .child(
+                                switch("settings-strong-notifications-switch", strong_notifications)
+                                    .size(ComponentSize::Sm)
+                                    .on_change(cx.listener(|s, value: &bool, _, cx| {
+                                        s.prefs.strong_notifications = *value;
+                                        s.settings(cx);
+                                    })),
+                            ),
+                    )
+                    .when(strong_notifications, |d| {
+                        d.child(
+                            row()
+                                .w_full()
+                                .gap(px(6.))
+                                .children(UrgentAlertStyle::ALL.into_iter().map(|style| {
+                                    let (dot_hex, sample_title, sample_msg, sample_url, sample_cta) =
+                                        match style {
+                                            UrgentAlertStyle::Incident => (
+                                                0xef4444u32,
+                                                "Production migration blocked",
+                                                "Detected an exclusive lock on orders_prod that could trigger a production incident. Review before continuing.",
+                                                None,
+                                                None,
+                                            ),
+                                            UrgentAlertStyle::Approval => (
+                                                0xf59e0bu32,
+                                                "Approve npm publish within 5 min",
+                                                "outpost-cli@1.2.0 is waiting on browser 2FA approval before the publish token expires.",
+                                                Some("https://www.npmjs.com"),
+                                                Some("Approve npm publish"),
+                                            ),
+                                            UrgentAlertStyle::Warning => (
+                                                0xf97316u32,
+                                                "SSL certificate renewal failing",
+                                                "Edge certificate expires in 2 hours and the automated ACME challenge failed twice.",
+                                                None,
+                                                None,
+                                            ),
+                                            UrgentAlertStyle::Spotlight => (
+                                                0x6366f1u32,
+                                                "Release window closing soon",
+                                                "All integration checks passed; sign off now to catch the current deploy train.",
+                                                None,
+                                                None,
+                                            ),
+                                        };
+                                    let id = SharedString::from(format!(
+                                        "settings-strong-preview-{}",
+                                        style.as_str()
+                                    ));
+                                    div()
+                                        .id(id)
+                                        .flex_1()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .justify_center()
+                                        .gap(px(6.))
+                                        .px(px(8.))
+                                        .py(px(6.))
+                                        .rounded(px(7.))
+                                        .border_1()
+                                        .border_color(rgb(0x282828))
+                                        .bg(rgb(0x131313))
+                                        .text_size(px(11.5))
+                                        .text_color(rgb(0xd4d4d4))
+                                        .cursor_pointer()
+                                        .hover(|s| {
+                                            s.bg(rgb(0x202020))
+                                                .border_color(rgb(0x454545))
+                                                .text_color(rgb(0xffffff))
+                                        })
+                                        .on_click(cx.listener(move |s, _, _, cx| {
+                                            AlertManager::notify_strong(
+                                                StrongAlertPayload {
+                                                    id: format!(
+                                                        "preview:{}:{}",
+                                                        style.as_str(),
+                                                        std::time::SystemTime::now()
+                                                            .duration_since(std::time::UNIX_EPOCH)
+                                                            .map_or(0, |d| d.as_millis())
+                                                    ),
+                                                    style,
+                                                    title: sample_title.into(),
+                                                    message: sample_msg.into(),
+                                                    metadata: Some("Preview · Outpost Desktop".into()),
+                                                    url: sample_url.map(str::to_owned),
+                                                    action_label: sample_cta.map(str::to_owned),
+                                                    target: AlertTarget::Preview,
+                                                },
+                                                &s.prefs,
+                                                cx,
+                                            );
+                                        }))
+                                        .child(
+                                            div()
+                                                .size(px(7.))
+                                                .flex_none()
+                                                .rounded_full()
+                                                .bg(rgb(dot_hex)),
+                                        )
+                                        .child(format!("Preview {}", style.label()))
+                                })),
+                        )
+                    }),
             )
             .child(card_divider())
             .child(

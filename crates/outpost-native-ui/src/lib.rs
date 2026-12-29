@@ -2,6 +2,10 @@
 pub mod agent_mark;
 pub mod image_paste;
 pub const ATTENTION_BELL_WAV: &[u8] = include_bytes!("../assets/attention-bell.wav");
+pub const ALERT_INCIDENT_WAV: &[u8] = include_bytes!("../assets/alert-incident.wav");
+pub const ALERT_APPROVAL_WAV: &[u8] = include_bytes!("../assets/alert-approval.wav");
+pub const ALERT_WARNING_WAV: &[u8] = include_bytes!("../assets/alert-warning.wav");
+pub const ALERT_SPOTLIGHT_WAV: &[u8] = include_bytes!("../assets/alert-spotlight.wav");
 use gpui::{components::Theme, px, rgb, rgba};
 
 pub fn dark_theme(mono_font: &'static str) -> Theme {

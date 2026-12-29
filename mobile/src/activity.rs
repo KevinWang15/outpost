@@ -1,6 +1,6 @@
 //! Notification policy and reconciliation, with no GPUI dependencies.
 use outpost_client::activity::Status;
-use outpost_protocol::activity::ActivityState;
+use outpost_protocol::activity::{ActivityState, UrgentAlertStyle};
 use std::collections::{HashMap, VecDeque};
 
 #[derive(Clone, Copy, Default)]
@@ -40,6 +40,19 @@ pub struct Alert {
     pub occurrence: Option<String>,
 }
 
+#[derive(Clone, Debug)]
+pub struct UrgentBanner {
+    pub id: String,
+    pub key: String,
+    pub style: UrgentAlertStyle,
+    pub title: String,
+    pub message: String,
+    pub machine: String,
+    pub session_name: String,
+    pub url: Option<String>,
+    pub action_label: Option<String>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Presentation {
     Silent,
@@ -57,6 +70,7 @@ pub struct Activity {
     revision: u64,
     updated: HashMap<String, (u64, i64)>,
     queue: VecDeque<Alert>,
+    urgent_queue: VecDeque<UrgentBanner>,
 }
 
 impl Activity {
@@ -131,6 +145,26 @@ impl Activity {
 
     pub fn clear_alerts(&mut self) {
         self.queue.clear();
+        self.urgent_queue.clear();
+    }
+
+    pub fn push_urgent(&mut self, banner: UrgentBanner) -> bool {
+        if self.urgent_queue.iter().any(|item| item.id == banner.id) {
+            return false;
+        }
+        if self.urgent_queue.len() == 5 {
+            self.urgent_queue.pop_front();
+        }
+        self.urgent_queue.push_back(banner);
+        true
+    }
+
+    pub fn current_urgent(&self) -> Option<&UrgentBanner> {
+        self.urgent_queue.front()
+    }
+
+    pub fn dismiss_urgent(&mut self, id: &str) {
+        self.urgent_queue.retain(|item| item.id != id);
     }
 }
 

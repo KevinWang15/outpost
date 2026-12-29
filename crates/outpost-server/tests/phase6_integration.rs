@@ -843,6 +843,98 @@ async fn chat_ws_sqlite_channels_streaming_attachments_schedules_and_agent_tools
         )
         .await
         .unwrap();
+
+    // `alert_user` MCP tool: requires managed session, validates style & http(s) URL,
+    // persists to ActivityBus (live subscribers + Activity Log), and enforces rate limit.
+    assert!(
+        state
+            .chat
+            .call_agent_tool(
+                &owner,
+                None,
+                "alert_user",
+                json!({ "style": "incident", "title": "Nope", "message": "No session" }),
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        state
+            .chat
+            .call_agent_tool(
+                &owner,
+                Some(&caller_ref),
+                "alert_user",
+                json!({
+                    "style": "approval",
+                    "title": "Bad link",
+                    "message": "Should reject non-http URL",
+                    "url": "javascript:alert(1)"
+                }),
+            )
+            .await
+            .is_err()
+    );
+    let mut alert_rx = state.activity.subscribe(&owner.user_id);
+    let alerted = state
+        .chat
+        .call_agent_tool(
+            &owner,
+            Some(&caller_ref),
+            "alert_user",
+            json!({
+                "style": "approval",
+                "title": "Approve npm publish",
+                "message": "Expires in 3 minutes.",
+                "url": "https://www.npmjs.com/auth/approve",
+                "action_label": "Approve now"
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(alerted["alerted"], true);
+    assert_eq!(alerted["style"], "approval");
+    let live_ev = alert_rx.recv().await.unwrap();
+    assert_eq!(live_ev.event_type, "alert");
+    assert_eq!(
+        live_ev.details.get("url"),
+        Some(&outpost_protocol::logs::LogDetailValue::String(
+            "https://www.npmjs.com/auth/approve".into()
+        ))
+    );
+    // Rate limit: 4 alerts per 10 minutes per session (we already sent 1 above).
+    for i in 2..=4 {
+        state
+            .chat
+            .call_agent_tool(
+                &owner,
+                Some(&caller_ref),
+                "alert_user",
+                json!({
+                    "style": "warning",
+                    "title": format!("Urgent warning {i}"),
+                    "message": "Time-sensitive check."
+                }),
+            )
+            .await
+            .unwrap();
+    }
+    assert!(
+        state
+            .chat
+            .call_agent_tool(
+                &owner,
+                Some(&caller_ref),
+                "alert_user",
+                json!({
+                    "style": "incident",
+                    "title": "Rate-limited 5th alert",
+                    "message": "Should fail rate limit."
+                }),
+            )
+            .await
+            .is_err()
+    );
     assert_eq!(cancelled["cancelled"], true);
 
     #[cfg(unix)]

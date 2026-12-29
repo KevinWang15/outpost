@@ -96,6 +96,25 @@ impl Accounts {
                         }),
                     );
                 }
+                Feed::Alert {
+                    alert,
+                    timestamp_ms,
+                } => {
+                    let key = alert.session(&login.key, &login.credential.account.id).key();
+                    self.record_session_activity(&key, timestamp_ms as f64);
+                    self.outbox.emit(
+                        "urgentAlert",
+                        json!({
+                            "key": key, "alertId": alert.alert_id,
+                            "server": login.key, "accountId": login.credential.account.id,
+                            "targetId": alert.target_id, "targetName": alert.target_name,
+                            "sessionId": alert.session_id, "sessionName": alert.session_name,
+                            "style": alert.style, "title": alert.title, "message": alert.message,
+                            "url": alert.url, "actionLabel": alert.action_label,
+                            "timestampMs": timestamp_ms,
+                        }),
+                    );
+                }
             }
             std::future::ready(true)
         });

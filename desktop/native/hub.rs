@@ -1,11 +1,12 @@
 use crate::{
-    alerts::{AlertManager, AlertPayload, AlertTarget},
+    alerts::{AlertManager, AlertPayload, AlertTarget, StrongAlertPayload},
     bridge::Bridge,
     prefs::Preferences,
     service::ServiceEvent,
     workspace::Workspace,
 };
 use gpui::{components::ActivityState, *};
+use outpost_protocol::activity::UrgentAlertStyle;
 use serde_json::{Value, json};
 
 /// All windows share the same login store, connection registry and link handler.
@@ -88,6 +89,10 @@ impl Hub {
             }
             if kind == "sessionActivity" {
                 Self::handle_session_activity(e, &windows, cx);
+                return;
+            }
+            if kind == "urgentAlert" {
+                Self::handle_urgent_alert(e, cx);
                 return;
             }
         }
@@ -190,6 +195,67 @@ impl Hub {
                     name: name.to_owned(),
                 },
                 signature,
+            },
+            &prefs,
+            cx,
+        );
+    }
+
+    fn handle_urgent_alert(e: &Value, cx: &mut App) {
+        let Some(alert_id) = e["alertId"].as_str().filter(|s| !s.is_empty()) else {
+            return;
+        };
+        let Some(key) = e["key"].as_str().filter(|s| !s.is_empty()) else {
+            return;
+        };
+        let Some(title) = e["title"].as_str().filter(|s| !s.trim().is_empty()) else {
+            return;
+        };
+        let Some(message) = e["message"].as_str().filter(|s| !s.trim().is_empty()) else {
+            return;
+        };
+        let style = e["style"]
+            .as_str()
+            .and_then(UrgentAlertStyle::parse)
+            .unwrap_or(UrgentAlertStyle::Spotlight);
+        let origin = e["server"].as_str().unwrap_or("").to_owned();
+        let target_id = e["targetId"].as_str().unwrap_or("").to_owned();
+        let session_id = e["sessionId"].as_str().unwrap_or("").to_owned();
+        if origin.is_empty() || target_id.is_empty() || session_id.is_empty() {
+            return;
+        }
+        let target_name = e["targetName"].as_str().unwrap_or("");
+        let session_name = e["sessionName"].as_str().unwrap_or("Agent");
+        let metadata = if target_name.is_empty() {
+            Some(session_name.to_owned())
+        } else {
+            Some(format!("{target_name} · {session_name}"))
+        };
+        let url = e["url"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
+        let action_label = e["actionLabel"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let prefs = cx
+            .try_global::<Self>()
+            .and_then(|h| h.prefs.clone())
+            .unwrap_or_default();
+        AlertManager::notify_strong(
+            StrongAlertPayload {
+                id: alert_id.to_owned(),
+                style,
+                title: title.to_owned(),
+                message: message.to_owned(),
+                metadata,
+                url,
+                action_label,
+                target: AlertTarget::Session {
+                    session_key: key.to_owned(),
+                    origin,
+                    target_id,
+                    session_id,
+                    name: session_name.to_owned(),
+                },
             },
             &prefs,
             cx,

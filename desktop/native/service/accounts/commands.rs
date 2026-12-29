@@ -20,6 +20,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+fn default_strong_notifications() -> bool {
+    true
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", rename_all_fields = "camelCase")]
 enum Command {
@@ -61,6 +65,8 @@ enum Command {
         sound: bool,
         #[serde(default)]
         notifications: NotificationLevel,
+        #[serde(default = "default_strong_notifications")]
+        strong_notifications: bool,
         #[serde(default)]
         image_paste_quality: crate::prefs::ImagePasteQuality,
         scrollback_lines: f64,
@@ -297,11 +303,11 @@ impl Accounts {
             }
             Command::Reopen { session, slot, window } => self.reopen(&session, slot, window).await?,
             Command::OpenSession(request) => self.open_session(request).await?,
-            Command::Prefs { font_size, sound, notifications, image_paste_quality, scrollback_lines: lines, unlimited_scrollback, local_shell } => {
+            Command::Prefs { font_size, sound, notifications, strong_notifications, image_paste_quality, scrollback_lines: lines, unlimited_scrollback, local_shell } => {
                 let scrollback_lines =
                     scrollback_lines(lines).ok_or_else(|| ServiceError::new("Invalid terminal preferences."))?;
                 let prefs =
-                    Preferences { font_size, sound, notifications, image_paste_quality, scrollback_lines, unlimited_scrollback, local_shell };
+                    Preferences { font_size, sound, notifications, strong_notifications, image_paste_quality, scrollback_lines, unlimited_scrollback, local_shell };
                 self.prefs.set(prefs).await?;
                 self.panes().set_scrollback(self.prefs.scrollback());
                 self.emit_prefs();

@@ -33,6 +33,7 @@ pub struct Preferences {
     pub sound: bool,
     pub image_paste_quality: ImagePasteQuality,
     pub notifications: NotificationLevel,
+    pub strong_notifications: bool,
     pub scrollback_lines: u32,
     pub unlimited_scrollback: bool,
     /// The chosen shell profile's id, or null for the first.
@@ -46,6 +47,7 @@ impl Default for Preferences {
             sound: true,
             image_paste_quality: ImagePasteQuality::Auto,
             notifications: NotificationLevel::Persistent,
+            strong_notifications: true,
             scrollback_lines: 10_000,
             unlimited_scrollback: false,
             local_shell: None,
@@ -149,6 +151,7 @@ mod tests {
                 sound: false,
                 image_paste_quality: ImagePasteQuality::Auto,
                 notifications: NotificationLevel::Persistent,
+                strong_notifications: true,
                 scrollback_lines: 25000,
                 unlimited_scrollback: true,
                 local_shell: Some("bash".into())

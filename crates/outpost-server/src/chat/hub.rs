@@ -25,7 +25,10 @@ use crate::signed::{now_iso, now_ms, Signer};
 use dashmap::DashMap;
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
-use outpost_protocol::activity::ActivityState;
+use outpost_protocol::activity::{
+    ActivityState, MAX_URGENT_ALERT_ACTION_LABEL_CHARS, MAX_URGENT_ALERT_MESSAGE_CHARS,
+    MAX_URGENT_ALERT_TITLE_CHARS, MAX_URGENT_ALERT_URL_BYTES, UrgentAlertStyle,
+};
 use outpost_protocol::chat::{
     Channel, ChannelInput, ChannelMember, ChannelMessage, ChannelView, ChatEntry, ChatEntryBody,
     ChatHostRequest, ChatOrigin, ChatServerMessage, ChatSession, ChatTarget, Delivery,
@@ -77,6 +80,7 @@ pub fn is_chat_agent_tool(tool: &str) -> bool {
             | "schedule_task"
             | "list_schedules"
             | "cancel_schedule"
+            | "alert_user"
     )
 }
 
@@ -224,6 +228,7 @@ pub struct ChatHub {
     sending: Mutex<HashSet<String>>,
     sends_rate: Mutex<HashMap<String, Vec<i64>>>,
     starts_rate: Mutex<HashMap<String, Vec<i64>>>,
+    alerts_rate: Mutex<HashMap<String, Vec<i64>>>,
     terminal_work: Notify,
     schedule_ticking: AtomicBool,
     cancel: CancellationToken,
@@ -253,6 +258,7 @@ impl ChatHub {
             sending: Mutex::new(HashSet::new()),
             sends_rate: Mutex::new(HashMap::new()),
             starts_rate: Mutex::new(HashMap::new()),
+            alerts_rate: Mutex::new(HashMap::new()),
             terminal_work: Notify::new(),
             schedule_ticking: AtomicBool::new(false),
             cancel: CancellationToken::new(),
@@ -3635,6 +3641,140 @@ impl ChatHub {
                     .await
                     .map_err(|e| e.message)?;
                 Ok(json!({ "cancelled": true, "id": found.id, "name": found.name }))
+            }
+            "alert_user" => {
+                let raw_style = obj
+                    .get("style")
+                    .and_then(Value::as_str)
+                    .ok_or("Specify style: incident, approval, warning, or spotlight.")?;
+                let style = UrgentAlertStyle::parse(raw_style)
+                    .ok_or("style must be one of: incident, approval, warning, spotlight.")?;
+                let title: String = obj
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .map(|s| {
+                        s.chars()
+                            .map(|c| if c == '\r' || c == '\n' || c == '\t' { ' ' } else { c })
+                            .filter(|c| !c.is_control())
+                            .collect::<String>()
+                    })
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                    .ok_or("Give a short title for the alert.")?;
+                if title.chars().count() > MAX_URGENT_ALERT_TITLE_CHARS {
+                    return Err(format!(
+                        "Alert title must be at most {MAX_URGENT_ALERT_TITLE_CHARS} characters."
+                    ));
+                }
+                let message: String = obj
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .map(|s| {
+                        s.chars()
+                            .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+                            .collect::<String>()
+                    })
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                    .ok_or("Give a message explaining what needs immediate attention.")?;
+                if message.chars().count() > MAX_URGENT_ALERT_MESSAGE_CHARS {
+                    return Err(format!(
+                        "Alert message must be at most {MAX_URGENT_ALERT_MESSAGE_CHARS} characters."
+                    ));
+                }
+                let url = match obj.get("url") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(raw)) => {
+                        let trimmed = raw.trim();
+                        if trimmed.is_empty() {
+                            None
+                        } else if !outpost_protocol::validate::is_valid_http_url(
+                            trimmed,
+                            MAX_URGENT_ALERT_URL_BYTES,
+                        ) {
+                            return Err("url must be a valid http:// or https:// URL.".into());
+                        } else {
+                            Some(trimmed.to_owned())
+                        }
+                    }
+                    Some(_) => return Err("url must be an http:// or https:// string.".into()),
+                };
+                let action_label = match obj.get("action_label") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(raw)) => {
+                        let cleaned: String = raw
+                            .chars()
+                            .map(|c| if c == '\r' || c == '\n' || c == '\t' { ' ' } else { c })
+                            .filter(|c| !c.is_control())
+                            .collect();
+                        let trimmed = cleaned.trim();
+                        if trimmed.is_empty() {
+                            None
+                        } else if trimmed.chars().count() > MAX_URGENT_ALERT_ACTION_LABEL_CHARS {
+                            return Err(format!(
+                                "action_label must be at most {MAX_URGENT_ALERT_ACTION_LABEL_CHARS} characters."
+                            ));
+                        } else {
+                            Some(trimmed.to_owned())
+                        }
+                    }
+                    Some(_) => return Err("action_label must be a string.".into()),
+                };
+                if !self.allow_rate(&self.alerts_rate, caller_ref, 600_000, 4, true) {
+                    return Err(
+                        "Rate limit reached: at most 4 urgent alerts per 10 minutes per session."
+                            .into(),
+                    );
+                }
+                let (target_name, session_name) = {
+                    let g = acct.inner.lock();
+                    let tname = g
+                        .targets
+                        .iter()
+                        .find(|t| t.id == caller_ref.target_id)
+                        .map(|t| t.name.clone())
+                        .or_else(|| sender.as_ref().map(|s| s.target.clone()))
+                        .unwrap_or_else(|| caller_ref.target_id.clone());
+                    let sname = sender
+                        .as_ref()
+                        .map(|s| s.session.name.clone())
+                        .unwrap_or_else(|| caller_ref.session_id.clone());
+                    (tname, sname)
+                };
+                let level = match style {
+                    UrgentAlertStyle::Incident => LogLevel::Error,
+                    UrgentAlertStyle::Approval | UrgentAlertStyle::Warning => LogLevel::Warning,
+                    UrgentAlertStyle::Spotlight => LogLevel::Info,
+                };
+                let mut input = LogInput::info(
+                    LogKind::Agent,
+                    "alert",
+                    format!("[{}] {title}: {message}", style.label()),
+                )
+                .level(level)
+                .machine(caller_ref.target_id.clone(), target_name)
+                .session(caller_ref.session_id.clone(), session_name)
+                .detail("style", LogDetailValue::String(style.as_str().to_owned()))
+                .detail("title", LogDetailValue::String(title.clone()))
+                .detail("message", LogDetailValue::String(message.clone()));
+                if let Some(ref u) = url {
+                    input = input.detail("url", LogDetailValue::String(u.clone()));
+                    if let Some(ref lbl) = action_label {
+                        input = input.detail("actionLabel", LogDetailValue::String(lbl.clone()));
+                    }
+                }
+                let ev = self
+                    .activity
+                    .record_sync(&acct.owner(), input)
+                    .await
+                    .map_err(|e| e.message)?;
+                Ok(json!({
+                    "alerted": true,
+                    "id": ev.id,
+                    "style": style.as_str(),
+                    "title": title,
+                    "at": ev.time,
+                }))
             }
             _ => Err("Unknown Outpost tool.".into()),
         }

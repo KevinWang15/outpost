@@ -3,6 +3,64 @@
 use crate::validate::is_hex_lower;
 use serde::{Deserialize, Serialize};
 
+pub const MAX_URGENT_ALERT_TITLE_CHARS: usize = 120;
+pub const MAX_URGENT_ALERT_MESSAGE_CHARS: usize = 800;
+pub const MAX_URGENT_ALERT_URL_BYTES: usize = 2048;
+pub const MAX_URGENT_ALERT_ACTION_LABEL_CHARS: usize = 40;
+
+/// Visual & audio style for a strong, screen-interrupting user alert (`alert_user` MCP tool).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export))]
+#[serde(rename_all = "lowercase")]
+pub enum UrgentAlertStyle {
+    /// Critical production/outage/data-loss alert (crimson siren, center-screen).
+    Incident,
+    /// Time-sensitive approval or link action (e.g. `npm publish`, 2FA) (gold/amber, top-center).
+    Approval,
+    /// High-priority warning / deadline (orange pulse, top-center).
+    Warning,
+    /// Urgent callout spotlight (vibrant indigo/cyan, top-center).
+    Spotlight,
+}
+
+impl UrgentAlertStyle {
+    pub const ALL: [Self; 4] = [
+        Self::Incident,
+        Self::Approval,
+        Self::Warning,
+        Self::Spotlight,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Incident => "incident",
+            Self::Approval => "approval",
+            Self::Warning => "warning",
+            Self::Spotlight => "spotlight",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Incident => "Incident",
+            Self::Approval => "Approval",
+            Self::Warning => "Warning",
+            Self::Spotlight => "Spotlight",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "incident" => Some(Self::Incident),
+            "approval" => Some(Self::Approval),
+            "warning" => Some(Self::Warning),
+            "spotlight" => Some(Self::Spotlight),
+            _ => None,
+        }
+    }
+}
+
 /// What a `waiting` session needs from the user (OSC 7501 `kind`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]

@@ -1655,7 +1655,10 @@ impl Workspace {
             self.prefs.notifications,
             NotificationLevel::Quiet | NotificationLevel::Off
         ) {
-            AlertManager::dismiss_all(cx);
+            AlertManager::dismiss_agent_alerts(cx);
+        }
+        if !self.prefs.strong_notifications {
+            AlertManager::dismiss_strong_alerts(cx);
         }
         for p in self.panes.values() {
             p.update(cx, |p, cx| {

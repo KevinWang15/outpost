@@ -1,9 +1,9 @@
 //! Shared account subscriptions for foreground and local alerts. Never attach a pane to monitor a session.
 use super::connection::CLIENT;
 use super::*;
-use crate::activity::{Activity, Alert, Presentation};
-use outpost_client::activity::Feed;
-use outpost_protocol::activity::ActivityState;
+use crate::activity::{Activity, Alert, Presentation, UrgentBanner};
+use outpost_client::activity::{Feed, UrgentAlert};
+use outpost_protocol::activity::{ActivityState, UrgentAlertStyle};
 use web_time::Instant;
 
 #[derive(Default)]
@@ -69,6 +69,9 @@ impl Phone {
                                 timestamp_ms,
                                 alert,
                             }) => s.on_activity(&account, change, timestamp_ms, alert, cx),
+                            Some(Feed::Alert { alert, .. }) => {
+                                s.on_urgent_alert(&account, alert, cx)
+                            }
                         }
                         s.alerts.offline = !s.alerts.disconnected.is_empty();
                         cx.notify();
@@ -159,6 +162,67 @@ impl Phone {
         }
     }
 
+    fn on_urgent_alert(
+        &mut self,
+        account: &Account,
+        alert: UrgentAlert,
+        cx: &mut Context<Self>,
+    ) {
+        let key = account.alert_session_key(&alert);
+        let listed = self.catalogue.sessions.iter().any(|s| s.id == key);
+        let banner = UrgentBanner {
+            id: alert.alert_id,
+            key,
+            style: alert.style,
+            title: alert.title,
+            message: alert.message,
+            machine: alert.target_name,
+            session_name: alert.session_name,
+            url: alert.url,
+            action_label: alert.action_label,
+        };
+        let pushed = self.alerts.activity.push_urgent(banner);
+        if pushed {
+            let sound = self.alerts.activity.preferences.sound;
+            if !self.foreground {
+                self.notifications.show(ActivityState::Error, sound);
+            } else if sound && let Some(platform) = self.platform {
+                self.alerts.last_chime = Some(Instant::now());
+                (platform.chime)();
+            }
+        }
+        if self.foreground && !listed && self.servers.loading.is_none() {
+            self.load_catalogue(true, cx);
+        }
+    }
+
+    fn dismiss_urgent_alert(&mut self, cx: &mut Context<Self>) {
+        if let Some(alert) = self.alerts.activity.current_urgent() {
+            let id = alert.id.clone();
+            self.alerts.activity.dismiss_urgent(&id);
+        }
+        cx.notify();
+    }
+
+    fn open_urgent_alert(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(alert) = self.alerts.activity.current_urgent().cloned() else {
+            return;
+        };
+        let choice = self
+            .catalogue
+            .sessions
+            .iter()
+            .find(|v| v.id == alert.key)
+            .cloned();
+        self.alerts.activity.dismiss_urgent(&alert.id);
+        if let Some(choice) = choice {
+            self.open(choice, w, cx);
+        } else {
+            self.back(w, cx);
+            self.alerts.activity.needs_only = true;
+        }
+    }
+
     fn dismiss_alert(&mut self, cx: &mut Context<Self>) {
         self.alerts.deadline = None;
         if let Some(alert) = self.alerts.activity.current() {
@@ -197,6 +261,160 @@ impl Phone {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        if let Some(urgent) = self.alerts.activity.current_urgent().cloned() {
+            self.alerts.deadline = None;
+            let (accent, border, badge, icon) = match urgent.style {
+                UrgentAlertStyle::Incident => (
+                    rgb(0xef4444),
+                    rgb(0xdc2626),
+                    "INCIDENT",
+                    LucideIcon::Siren,
+                ),
+                UrgentAlertStyle::Approval => (
+                    rgb(0xf59e0b),
+                    rgb(0xd97706),
+                    "APPROVAL NEEDED",
+                    LucideIcon::ShieldCheck,
+                ),
+                UrgentAlertStyle::Warning => (
+                    rgb(0xf97316),
+                    rgb(0xea580c),
+                    "URGENT WARNING",
+                    LucideIcon::TriangleExclamationPoint,
+                ),
+                UrgentAlertStyle::Spotlight => (
+                    rgb(0x6366f1),
+                    rgb(0x4f46e5),
+                    "URGENT",
+                    LucideIcon::Sparkles,
+                ),
+            };
+            let source = if urgent.machine.is_empty() {
+                urgent.session_name.clone()
+            } else {
+                format!("{} · {}", urgent.machine, urgent.session_name)
+            };
+            let url_action = urgent.url.clone().map(|url| {
+                let label = urgent
+                    .action_label
+                    .clone()
+                    .unwrap_or_else(|| "Open link".into());
+                let fg = if urgent.style == UrgentAlertStyle::Approval {
+                    rgb(0x111111)
+                } else {
+                    rgb(0xffffff)
+                };
+                div()
+                    .id("open-urgent-url")
+                    .role(Role::Button)
+                    .px(px(10.))
+                    .py(px(5.))
+                    .rounded(px(8.))
+                    .bg(accent)
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(fg)
+                    .cursor_pointer()
+                    .on_click(move |_, _, cx| cx.open_url(&url))
+                    .child(label)
+            });
+
+            return Some(
+                div()
+                    .id("urgent-activity-banner")
+                    .absolute()
+                    .occlude()
+                    .top(top + px(4.))
+                    .left(left + px(6.))
+                    .right(right + px(6.))
+                    .rounded(px(14.))
+                    .border_2()
+                    .border_color(border)
+                    .bg(rgb(0x18181b))
+                    .p(px(12.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_start()
+                            .gap(px(10.))
+                            .child(
+                                div()
+                                    .id("open-urgent-alert")
+                                    .role(Role::Button)
+                                    .aria_label(format!("{badge}: {}", urgent.title))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .items_start()
+                                    .gap(px(10.))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|s, _, w, cx| s.open_urgent_alert(w, cx)))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .flex_shrink_0()
+                                            .size(px(36.))
+                                            .rounded(px(10.))
+                                            .bg(accent)
+                                            .child(lucide_icon(icon).size(px(20.)).color(rgb(
+                                                if urgent.style == UrgentAlertStyle::Approval {
+                                                    0x111111
+                                                } else {
+                                                    0xffffff
+                                                },
+                                            ))),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(3.))
+                                            .child(
+                                                div()
+                                                    .text_size(px(11.))
+                                                    .font_weight(FontWeight::BOLD)
+                                                    .text_color(accent)
+                                                    .truncate()
+                                                    .child(format!("{badge}  ·  {source}")),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(15.5))
+                                                    .font_weight(FontWeight::BOLD)
+                                                    .text_color(rgb(0xfafafa))
+                                                    .truncate()
+                                                    .child(urgent.title.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(13.))
+                                                    .text_color(rgb(0xd4d4d8))
+                                                    .child(urgent.message.clone()),
+                                            ),
+                                    ),
+                            )
+                            .child(self.button(
+                                "dismiss-urgent-alert",
+                                LucideIcon::X,
+                                "Dismiss urgent alert",
+                                |s, _, cx| s.dismiss_urgent_alert(cx),
+                                cx,
+                            )),
+                    )
+                    .when_some(url_action, |el, btn| {
+                        el.child(div().flex().items_center().gap(px(8.)).child(btn))
+                    })
+                    .into_any_element(),
+            );
+        }
+
         let Some(alert) = self.alerts.activity.current() else {
             self.alerts.deadline = None;
             return None;

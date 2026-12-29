@@ -884,6 +884,7 @@ async fn chat_ws_sqlite_channels_streaming_attachments_schedules_and_agent_tools
             "alert_user",
             json!({
                 "style": "approval",
+                "badge": "NPM PUBLISH",
                 "title": "Approve npm publish",
                 "message": "Expires in 3 minutes.",
                 "url": "https://www.npmjs.com/auth/approve",
@@ -896,6 +897,12 @@ async fn chat_ws_sqlite_channels_streaming_attachments_schedules_and_agent_tools
     assert_eq!(alerted["style"], "approval");
     let live_ev = alert_rx.recv().await.unwrap();
     assert_eq!(live_ev.event_type, "alert");
+    assert_eq!(
+        live_ev.details.get("badge"),
+        Some(&outpost_protocol::logs::LogDetailValue::String(
+            "NPM PUBLISH".into()
+        ))
+    );
     assert_eq!(
         live_ev.details.get("url"),
         Some(&outpost_protocol::logs::LogDetailValue::String(

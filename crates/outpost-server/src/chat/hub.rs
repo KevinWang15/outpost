@@ -26,8 +26,9 @@ use dashmap::DashMap;
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use outpost_protocol::activity::{
-    ActivityState, MAX_URGENT_ALERT_ACTION_LABEL_CHARS, MAX_URGENT_ALERT_MESSAGE_CHARS,
-    MAX_URGENT_ALERT_TITLE_CHARS, MAX_URGENT_ALERT_URL_BYTES, UrgentAlertStyle,
+    ActivityState, MAX_URGENT_ALERT_ACTION_LABEL_CHARS, MAX_URGENT_ALERT_BADGE_CHARS,
+    MAX_URGENT_ALERT_MESSAGE_CHARS, MAX_URGENT_ALERT_TITLE_CHARS, MAX_URGENT_ALERT_URL_BYTES,
+    UrgentAlertStyle,
 };
 use outpost_protocol::chat::{
     Channel, ChannelInput, ChannelMember, ChannelMessage, ChannelView, ChatEntry, ChatEntryBody,
@@ -3720,6 +3721,27 @@ impl ChatHub {
                     }
                     Some(_) => return Err("action_label must be a string.".into()),
                 };
+                let badge = match obj.get("badge") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(raw)) => {
+                        let cleaned: String = raw
+                            .chars()
+                            .map(|c| if c == '\r' || c == '\n' || c == '\t' { ' ' } else { c })
+                            .filter(|c| !c.is_control())
+                            .collect();
+                        let trimmed = cleaned.trim();
+                        if trimmed.is_empty() {
+                            None
+                        } else if trimmed.chars().count() > MAX_URGENT_ALERT_BADGE_CHARS {
+                            return Err(format!(
+                                "badge must be at most {MAX_URGENT_ALERT_BADGE_CHARS} characters."
+                            ));
+                        } else {
+                            Some(trimmed.to_owned())
+                        }
+                    }
+                    Some(_) => return Err("badge must be a string.".into()),
+                };
                 if !self.allow_rate(&self.alerts_rate, caller_ref, 600_000, 4, true) {
                     return Err(
                         "Rate limit reached: at most 4 urgent alerts per 10 minutes per session."
@@ -3757,6 +3779,9 @@ impl ChatHub {
                 .detail("style", LogDetailValue::String(style.as_str().to_owned()))
                 .detail("title", LogDetailValue::String(title.clone()))
                 .detail("message", LogDetailValue::String(message.clone()));
+                if let Some(ref b) = badge {
+                    input = input.detail("badge", LogDetailValue::String(b.clone()));
+                }
                 if let Some(ref u) = url {
                     input = input.detail("url", LogDetailValue::String(u.clone()));
                     if let Some(ref lbl) = action_label {

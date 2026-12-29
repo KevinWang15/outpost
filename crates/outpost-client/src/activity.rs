@@ -7,7 +7,7 @@ use crate::{
 use chrono::{DateTime, Utc};
 use futures_util::StreamExt;
 use outpost_protocol::activity::{
-    ActivityState, BlockedKind, MAX_URGENT_ALERT_ACTION_LABEL_CHARS,
+    ActivityState, BlockedKind, MAX_URGENT_ALERT_ACTION_LABEL_CHARS, MAX_URGENT_ALERT_BADGE_CHARS,
     MAX_URGENT_ALERT_MESSAGE_CHARS, MAX_URGENT_ALERT_TITLE_CHARS, MAX_URGENT_ALERT_URL_BYTES,
     SessionActivity, UrgentAlertStyle,
 };
@@ -100,6 +100,8 @@ pub struct UrgentAlert {
     pub session_id: String,
     pub session_name: String,
     pub style: UrgentAlertStyle,
+    #[serde(default)]
+    pub badge: Option<String>,
     pub title: String,
     pub message: String,
     #[serde(default)]
@@ -125,6 +127,11 @@ impl UrgentAlert {
             && valid_id(&self.session_id)
             && text(&self.target_name, 512)
             && text(&self.session_name, 512)
+            && self.badge.as_deref().is_none_or(|b| {
+                !b.trim().is_empty()
+                    && b.chars().count() <= MAX_URGENT_ALERT_BADGE_CHARS
+                    && !b.chars().any(|c| c.is_control())
+            })
             && !self.title.trim().is_empty()
             && self.title.chars().count() <= MAX_URGENT_ALERT_TITLE_CHARS
             && !self.title.chars().any(|c| c.is_control())
@@ -363,7 +370,7 @@ mod tests {
     #[test]
     fn handles_utf8_across_chunks_multiline_comments_and_invalid_records() {
         let mut decoder = Decoder::default();
-        let raw = ": heartbeat\n\nevent: activity\ndata: bad\n\nevent: activity\r\ndata: {\"targetId\":\"box\",\"targetName\":\"主机\",\r\ndata: \"sessionId\":\"a\",\"sessionName\":\"🍏\",\"time\":\"2026-12-13T01:02:03Z\",\"state\":\"waiting\",\"blockedKind\":\"permission\"}\r\n\r\nevent: alert\ndata: {\"alertId\":\"alert-1\",\"targetId\":\"box\",\"targetName\":\"主机\",\"sessionId\":\"a\",\"sessionName\":\"🍏\",\"style\":\"approval\",\"title\":\"Approve npm publish\",\"message\":\"Expires in 3 minutes\",\"url\":\"https://www.npmjs.com/auth/approve\",\"actionLabel\":\"Approve now\",\"time\":\"2026-12-13T01:02:03Z\"}\n\n";
+        let raw = ": heartbeat\n\nevent: activity\ndata: bad\n\nevent: activity\r\ndata: {\"targetId\":\"box\",\"targetName\":\"主机\",\r\ndata: \"sessionId\":\"a\",\"sessionName\":\"🍏\",\"time\":\"2026-12-13T01:02:03Z\",\"state\":\"waiting\",\"blockedKind\":\"permission\"}\r\n\r\nevent: alert\ndata: {\"alertId\":\"alert-1\",\"targetId\":\"box\",\"targetName\":\"主机\",\"sessionId\":\"a\",\"sessionName\":\"🍏\",\"style\":\"approval\",\"badge\":\"NPM PUBLISH\",\"title\":\"Approve npm publish\",\"message\":\"Expires in 3 minutes\",\"url\":\"https://www.npmjs.com/auth/approve\",\"actionLabel\":\"Approve now\",\"time\":\"2026-12-13T01:02:03Z\"}\n\n";
         let items: Vec<_> = raw
             .bytes()
             .filter_map(|b| decoder.push(b).unwrap())
@@ -379,6 +386,7 @@ mod tests {
         };
         assert_eq!(second.alert_id, "alert-1");
         assert_eq!(second.style, UrgentAlertStyle::Approval);
+        assert_eq!(second.badge.as_deref(), Some("NPM PUBLISH"));
         assert_eq!(second.action_label.as_deref(), Some("Approve now"));
         assert!((0..=MAX_EVENT).any(|_| decoder.push(b'x').is_err()));
     }
@@ -393,6 +401,7 @@ mod tests {
             session_id: "sess-1".into(),
             session_name: "Deploy".into(),
             style: UrgentAlertStyle::Incident,
+            badge: Some("PROD DB".into()),
             title: "Production DB locked".into(),
             message: "Migration blocked live traffic.".into(),
             url: url.map(str::to_owned),

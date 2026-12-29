@@ -174,6 +174,7 @@ impl Phone {
             id: alert.alert_id,
             key,
             style: alert.style,
+            badge: alert.badge,
             title: alert.title,
             message: alert.message,
             machine: alert.target_name,
@@ -263,7 +264,7 @@ impl Phone {
     ) -> Option<AnyElement> {
         if let Some(urgent) = self.alerts.activity.current_urgent().cloned() {
             self.alerts.deadline = None;
-            let (accent, border, badge, icon) = match urgent.style {
+            let (accent, border, default_badge, icon) = match urgent.style {
                 UrgentAlertStyle::Incident => (
                     rgb(0xef4444),
                     rgb(0xdc2626),
@@ -289,6 +290,11 @@ impl Phone {
                     LucideIcon::Sparkles,
                 ),
             };
+            let badge = urgent
+                .badge
+                .as_deref()
+                .map(|b| b.to_uppercase())
+                .unwrap_or_else(|| default_badge.to_owned());
             let source = if urgent.machine.is_empty() {
                 urgent.session_name.clone()
             } else {

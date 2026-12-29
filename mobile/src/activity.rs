@@ -45,6 +45,7 @@ pub struct UrgentBanner {
     pub id: String,
     pub key: String,
     pub style: UrgentAlertStyle,
+    pub badge: Option<String>,
     pub title: String,
     pub message: String,
     pub machine: String,

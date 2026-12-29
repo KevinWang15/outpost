@@ -565,6 +565,7 @@ impl Workspace {
                                                             .map_or(0, |d| d.as_millis())
                                                     ),
                                                     style,
+                                                    badge: None,
                                                     title: sample_title.into(),
                                                     message: sample_msg.into(),
                                                     metadata: Some("Preview · Outpost Desktop".into()),

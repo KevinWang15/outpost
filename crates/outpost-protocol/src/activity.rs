@@ -7,6 +7,7 @@ pub const MAX_URGENT_ALERT_TITLE_CHARS: usize = 120;
 pub const MAX_URGENT_ALERT_MESSAGE_CHARS: usize = 800;
 pub const MAX_URGENT_ALERT_URL_BYTES: usize = 2048;
 pub const MAX_URGENT_ALERT_ACTION_LABEL_CHARS: usize = 40;
+pub const MAX_URGENT_ALERT_BADGE_CHARS: usize = 24;
 
 /// Visual & audio style for a strong, screen-interrupting user alert (`alert_user` MCP tool).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

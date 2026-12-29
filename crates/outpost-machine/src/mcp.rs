@@ -346,6 +346,11 @@ fn tool_definitions(managed: bool) -> Vec<Value> {
                         "type": "string",
                         "maxLength": 40,
                         "description": "Optional short label for the URL action button (e.g. 'Approve npm publish'). Defaults to 'Open link' when url is set."
+                    },
+                    "badge": {
+                        "type": "string",
+                        "maxLength": 24,
+                        "description": "Optional short badge text overriding the default style pill (e.g. 'NPM PUBLISH', '2FA REQUIRED', 'PROD DB')."
                     }
                 },
                 "required": ["style", "title", "message"],

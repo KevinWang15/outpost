@@ -1905,6 +1905,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
                     StrongAlertPayload {
                         id: "urgent-approval-1".into(),
                         style: UrgentAlertStyle::Approval,
+                        badge: Some("NPM PUBLISH".into()),
                         title: "Approve npm publish".into(),
                         message: "Short-lived publish link expires in 3 minutes.".into(),
                         metadata: Some("dev-box · release".into()),
@@ -1919,6 +1920,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
                     StrongAlertPayload {
                         id: "urgent-incident-1".into(),
                         style: UrgentAlertStyle::Incident,
+                        badge: None,
                         title: "Production DB locked".into(),
                         message: "Exclusive table lock detected on live cluster.".into(),
                         metadata: Some("prod-box · db".into()),
@@ -1940,6 +1942,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
                     StrongAlertPayload {
                         id: "urgent-incident-1".into(),
                         style: UrgentAlertStyle::Incident,
+                        badge: None,
                         title: "Duplicate".into(),
                         message: "Should not open a second window.".into(),
                         metadata: None,
@@ -2008,6 +2011,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
                     StrongAlertPayload {
                         id: "urgent-suppressed-1".into(),
                         style: UrgentAlertStyle::Warning,
+                        badge: None,
                         title: "Suppressed".into(),
                         message: "Must not open when strong_notifications is false.".into(),
                         metadata: None,

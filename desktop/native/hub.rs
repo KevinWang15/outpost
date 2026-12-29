@@ -231,6 +231,11 @@ impl Hub {
         } else {
             Some(format!("{target_name} · {session_name}"))
         };
+        let badge = e["badge"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
         let url = e["url"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
         let action_label = e["actionLabel"]
             .as_str()
@@ -244,6 +249,7 @@ impl Hub {
             StrongAlertPayload {
                 id: alert_id.to_owned(),
                 style,
+                badge,
                 title: title.to_owned(),
                 message: message.to_owned(),
                 metadata,

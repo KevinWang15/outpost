@@ -69,6 +69,7 @@ pub struct AlertPayload {
 pub struct StrongAlertPayload {
     pub id: String,
     pub style: UrgentAlertStyle,
+    pub badge: Option<String>,
     pub title: String,
     pub message: String,
     pub metadata: Option<String>,
@@ -342,6 +343,7 @@ impl AlertManager {
                 cx.new(|_| StrongAlertView {
                     toast_id,
                     style: gpui_style,
+                    badge: payload.badge.map(|b| SharedString::from(b.to_uppercase())),
                     title: payload.title.into(),
                     message: payload.message.into(),
                     metadata: payload.metadata.map(Into::into),
@@ -663,6 +665,7 @@ fn to_gpui_urgent_style(style: UrgentAlertStyle) -> GpuiUrgentAlertStyle {
 pub(crate) struct StrongAlertView {
     toast_id: u64,
     style: GpuiUrgentAlertStyle,
+    badge: Option<SharedString>,
     title: SharedString,
     message: SharedString,
     metadata: Option<SharedString>,
@@ -689,6 +692,9 @@ impl Render for StrongAlertView {
             window.remove_window();
         });
 
+        if let Some(badge) = self.badge.clone() {
+            card = card.eyebrow(badge);
+        }
         if let Some(meta) = self.metadata.clone() {
             card = card.metadata(meta);
         }

@@ -382,6 +382,7 @@ async fn desktop_events_sse(
                                         "sessionId": session.id,
                                         "sessionName": session.name,
                                         "style": detail_str("style").unwrap_or_else(|| "spotlight".into()),
+                                        "badge": detail_str("badge"),
                                         "title": detail_str("title").unwrap_or_default(),
                                         "message": detail_str("message").unwrap_or_default(),
                                         "url": detail_str("url"),

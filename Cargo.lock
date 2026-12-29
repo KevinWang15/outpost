@@ -5478,6 +5478,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "outpost-history-manager"
+version = "1.1.10"
+dependencies = [
+ "anyhow",
+ "axum",
+ "directories",
+ "futures-util",
+ "jiff",
+ "outpost-machine",
+ "outpost-protocol",
+ "outpost-server",
+ "parking_lot",
+ "rayon",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlite-vec",
+ "tempfile",
+ "tokio",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+ "unicode-normalization",
+ "uuid",
+]
+
+[[package]]
 name = "outpost-machine"
 version = "1.1.10"
 dependencies = [

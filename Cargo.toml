@@ -5,6 +5,7 @@ members = [
     "crates/outpost-vt",
     "crates/outpost-machine",
     "crates/outpost-server",
+    "crates/outpost-history-manager",
     "crates/outpost-terminal-view",
     "crates/outpost-client",
     "crates/outpost-native-ui",

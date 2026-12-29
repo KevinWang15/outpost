@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="hm-token" content="__HM_CSRF_TOKEN__" />
+  <title>Outpost History Manager</title>
+  <link rel="stylesheet" href="/assets/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">OH</div>
+        <div>
+          <h1>Outpost History Manager</h1>
+          <p class="subtitle" id="scanMeta">Scanning native LLM transcripts &amp; semantic index…</p>
+        </div>
+      </div>
+
+      <div class="db-controls">
+        <label class="control-group">
+          <span>Semantic DB</span>
+          <div class="input-row">
+            <input id="dbPathInput" type="text" list="dbCandidates" placeholder="Path to history.sqlite (auto-detected if present)" />
+            <datalist id="dbCandidates"></datalist>
+            <button id="loadDbBtn" class="btn btn-secondary" type="button">Load</button>
+          </div>
+        </label>
+        <label class="control-group" id="machineControl" hidden>
+          <span>Machine</span>
+          <select id="machineSelect"></select>
+        </label>
+        <div class="topbar-actions">
+          <button id="gcBtn" class="btn btn-secondary" type="button" disabled title="Garbage-collect orphaned docs/chunks/vectors and VACUUM history.sqlite">
+            GC &amp; Vacuum DB
+          </button>
+          <button id="rescanBtn" class="btn btn-primary" type="button">Rescan</button>
+        </div>
+      </div>
+    </header>
+
+    <div id="warningBanner" class="banner banner-warn" hidden></div>
+    <div id="toastBanner" class="banner banner-ok" hidden></div>
+
+    <section class="summary-grid" id="summaryGrid">
+      <article class="kpi-card">
+        <div class="kpi-label">Disk Transcripts</div>
+        <div class="kpi-value" id="kpiDiskBytes">—</div>
+        <div class="kpi-sub" id="kpiDiskSub">Loading…</div>
+        <div class="tool-chips" id="toolChips"></div>
+      </article>
+
+      <article class="kpi-card">
+        <div class="kpi-label">Semantic Database</div>
+        <div class="kpi-value" id="kpiDbBytes">—</div>
+        <div class="kpi-sub" id="kpiDbSub">—</div>
+        <div class="kpi-meta" id="kpiDbModel">—</div>
+      </article>
+
+      <article class="kpi-card">
+        <div class="kpi-label">Semantic Index Coverage</div>
+        <div class="kpi-value" id="kpiCoveragePct">—</div>
+        <div class="progress-track"><div class="progress-fill" id="kpiCoverageBar"></div></div>
+        <div class="kpi-sub" id="kpiCoverageSub">—</div>
+      </article>
+
+      <article class="kpi-card">
+        <div class="kpi-label">DB Orphans &amp; Reclaimable</div>
+        <div class="kpi-value" id="kpiOrphans">—</div>
+        <div class="kpi-sub" id="kpiOrphansSub">—</div>
+        <div class="kpi-actions">
+          <button id="selectOrphansBtn" class="btn btn-ghost btn-xs" type="button" hidden>Select DB Orphans</button>
+        </div>
+      </article>
+    </section>
+
+    <main class="workspace">
+      <section class="tree-pane">
+        <div class="pane-header">
+          <div class="tabs" role="tablist">
+            <button id="tabFs" class="tab active" type="button" role="tab">
+              Filesystem Tree <span class="tab-badge" id="tabFsCount">0</span>
+            </button>
+            <button id="tabProject" class="tab" type="button" role="tab" title="Group conversations reliably by working directory (cwd), Outpost session timeline, and fork lineage">
+              By Project &amp; Lineage <span class="tab-badge" id="tabProjectCount">0</span>
+            </button>
+            <button id="tabDate" class="tab" type="button" role="tab" title="Group all conversations by Year-Month / Day across all harnesses">
+              By Date <span class="tab-badge" id="tabDateCount">0</span>
+            </button>
+            <button id="tabDbOnly" class="tab" type="button" role="tab">
+              DB-Only / Orphans <span class="tab-badge" id="tabDbOnlyCount">0</span>
+            </button>
+          </div>
+
+          <div class="tree-expand-btns">
+            <button id="expandAllBtn" class="btn btn-ghost btn-xs" type="button">Expand All</button>
+            <button id="collapseAllBtn" class="btn btn-ghost btn-xs" type="button">Collapse</button>
+          </div>
+        </div>
+
+        <div class="filter-bar">
+          <div class="search-combo">
+            <input id="searchInput" class="search-input" type="search" placeholder="Search path/cwd, or press Enter for full-text content recall (e.g. auth, &quot;oauth flow&quot;)…" />
+            <select id="searchRoleSelect" title="Which message roles to search inside history.sqlite">
+              <option value="conversation">Content: User + Assistant</option>
+              <option value="user">Content: User prompts only</option>
+              <option value="all">Content: All (incl. tool)</option>
+            </select>
+            <label class="inline-check" title="Match whole ASCII words (prevents e.g. 'cat' from matching 'catalog')">
+              <input id="searchWholeWordCheck" type="checkbox" checked />
+              <span>Exact word</span>
+            </label>
+            <label class="inline-check" title="Also recall conversations in the same Outpost session timeline or fork tree">
+              <input id="searchLineageCheck" type="checkbox" checked />
+              <span>+ Lineage</span>
+            </label>
+            <button id="contentSearchBtn" class="btn btn-primary" type="button">Search Content</button>
+          </div>
+          <select id="toolFilter">
+            <option value="">All harnesses</option>
+          </select>
+          <select id="statusFilter">
+            <option value="">All DB states</option>
+            <option value="indexed">Indexed (100%)</option>
+            <option value="partial">Partial</option>
+            <option value="text_only">Text only (pending embed)</option>
+            <option value="stale">Stale (disk changed)</option>
+            <option value="not_indexed">Not indexed</option>
+            <option value="db_orphan">DB orphan</option>
+            <option value="remote_machine">Remote machine</option>
+          </select>
+          <div class="date-filter-group" title="Filter conversations by latest activity date (e.g. Before 2026-10-01 shows everything older than October 2026)">
+            <label class="date-field">
+              <span>After</span>
+              <input id="dateAfterInput" type="date" />
+            </label>
+            <label class="date-field">
+              <span>Before</span>
+              <input id="dateBeforeInput" type="date" />
+            </label>
+            <button id="clearDateBtn" class="btn btn-ghost btn-xs" type="button" hidden title="Clear date filter">✕</button>
+          </div>
+          <select id="sortSelect">
+            <option value="disk_desc">Sort: Disk size ↓</option>
+            <option value="db_desc">Sort: DB size ↓</option>
+            <option value="hits_desc">Sort: Content hits ↓</option>
+            <option value="mod_desc">Sort: Modified (newest)</option>
+            <option value="mod_asc">Sort: Modified (oldest)</option>
+            <option value="name_asc">Sort: Name (A–Z)</option>
+          </select>
+        </div>
+
+        <div id="recallBanner" class="recall-banner" hidden>
+          <span id="recallBannerText"></span>
+          <div class="recall-banner-actions">
+            <button id="selectRecalledBtn" class="btn btn-secondary btn-xs" type="button">Select all matched</button>
+            <button id="clearRecallBtn" class="btn btn-ghost btn-xs" type="button">Clear filter</button>
+          </div>
+        </div>
+
+        <div class="quick-select-bar">
+          <span class="quick-label">Date filter:</span>
+          <button class="btn btn-ghost btn-xs" data-date-preset="old30" type="button">Older than 30d</button>
+          <button class="btn btn-ghost btn-xs" data-date-preset="old60" type="button">Older than 60d</button>
+          <button class="btn btn-ghost btn-xs" data-date-preset="old90" type="button">Older than 90d</button>
+          <span class="quick-sep">|</span>
+          <span class="quick-label">Quick select:</span>
+          <button class="btn btn-ghost btn-xs" data-quick="large50" type="button">&gt; 50 MiB</button>
+          <button class="btn btn-ghost btn-xs" data-quick="large10" type="button">&gt; 10 MiB</button>
+          <button class="btn btn-ghost btn-xs" data-quick="not_indexed" type="button">Not indexed</button>
+          <button class="btn btn-ghost btn-xs" data-quick="all_visible" type="button">All visible</button>
+          <button class="btn btn-ghost btn-xs" data-quick="clear" type="button">Clear</button>
+        </div>
+
+        <div class="tree-header-row">
+          <div class="col-name">Filesystem Path</div>
+          <div class="col-tool">Tool</div>
+          <div class="col-disk">Disk Size</div>
+          <div class="col-db">Semantic DB Status</div>
+          <div class="col-mod">Modified</div>
+        </div>
+
+        <div class="tree-scroll" id="treeContainer">
+          <div class="empty-state">Scanning…</div>
+        </div>
+
+        <div class="selection-bar" id="selectionBar" hidden>
+          <div class="selection-summary" id="selectionSummary">0 selected</div>
+          <div class="selection-actions">
+            <button id="clearSelectionBtn" class="btn btn-secondary" type="button">Clear</button>
+            <button id="reviewDeleteBtn" class="btn btn-danger" type="button">Review &amp; Delete Selected…</button>
+          </div>
+        </div>
+      </section>
+
+      <aside class="inspector-pane" id="inspectorPane">
+        <div class="inspector-empty" id="inspectorEmpty">
+          <h3>Inspector</h3>
+          <p>Click any directory or transcript file in the tree to inspect its disk footprint, semantic database indexing status, chunk/vector counts, and opening messages.</p>
+          <div class="legend">
+            <h4>Semantic DB Status Legend</h4>
+            <div><span class="pill pill-indexed">Indexed</span> In history.sqlite, checkpoint up to date, all semantic chunks embedded</div>
+            <div><span class="pill pill-partial">Partial</span> In history.sqlite, some chunks still pending embedding</div>
+            <div><span class="pill pill-text">Text only</span> Indexed in FTS5, 0 semantic vectors embedded yet</div>
+            <div><span class="pill pill-stale">Stale</span> Disk file changed since last checkpoint</div>
+            <div><span class="pill pill-none">Not indexed</span> On disk, not present in history.sqlite</div>
+            <div><span class="pill pill-orphan">DB orphan</span> In history.sqlite, disk file already deleted</div>
+          </div>
+        </div>
+        <div id="inspectorBody" hidden></div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Dry-run Delete Confirmation Modal -->
+  <div class="modal-backdrop" id="deleteModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="deleteModalTitle">
+      <div class="modal-header">
+        <h2 id="deleteModalTitle">Confirm Deletion</h2>
+        <button id="closeModalBtn" class="btn-icon" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="modal-options">
+          <label class="check-option">
+            <input id="optDeleteFs" type="checkbox" checked />
+            <span><strong>Delete from filesystem</strong> (includes fallback transcripts &amp; OpenCode DB rows so Outpost won't re-index)</span>
+          </label>
+          <label class="check-option">
+            <input id="optDeleteDb" type="checkbox" checked />
+            <span><strong>Delete from semantic database</strong> (sources, messages, and GC unreferenced documents, FTS5 chunks &amp; vec0 embeddings)</span>
+          </label>
+          <label class="check-option">
+            <input id="optVacuum" type="checkbox" />
+            <span><strong>Run SQLite VACUUM</strong> after delete to physically shrink history.sqlite (slow on multi-GB DBs — uncheck for fast batch deletes, then click <em>GC &amp; Vacuum</em> once at the end)</span>
+          </label>
+        </div>
+
+        <div id="deletePreviewBox" class="preview-box">Calculating exact impact…</div>
+      </div>
+      <div class="modal-footer">
+        <button id="cancelDeleteBtn" class="btn btn-secondary" type="button">Cancel</button>
+        <button id="confirmDeleteBtn" class="btn btn-danger" type="button">Permanently Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/assets/app.js"></script>
+</body>
+</html>

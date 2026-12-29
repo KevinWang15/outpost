@@ -1,0 +1,37 @@
+[package]
+name = "outpost-history-manager"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Standalone filesystem & semantic database manager for Outpost MCP session history"
+
+[[bin]]
+name = "outpost-history-manager"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+directories.workspace = true
+jiff.workspace = true
+outpost-machine = { path = "../outpost-machine" }
+outpost-protocol.workspace = true
+parking_lot.workspace = true
+rayon.workspace = true
+regex.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlite-vec.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal", "io-std", "io-util"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+unicode-normalization.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+futures-util.workspace = true
+outpost-server = { path = "../outpost-server" }
+tempfile.workspace = true
+tower.workspace = true

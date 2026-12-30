@@ -483,6 +483,24 @@ pub(crate) fn configure_terminal_colors(
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
+fn build_windows_launch_command(
+    executable: &Path,
+    base_args: &[String],
+    extra: &str,
+) -> Result<Vec<String>, String> {
+    let mut all_args = base_args.to_vec();
+    let trimmed = extra.trim();
+    if !trimmed.is_empty() {
+        all_args.extend(crate::state::split_windows_args(trimmed)?);
+    }
+    let (prog, argv) = crate::processes::platform_command(executable, &all_args);
+    let mut full = Vec::with_capacity(argv.len() + 1);
+    full.push(prog.to_string_lossy().into_owned());
+    full.extend(argv);
+    Ok(full)
+}
+
 pub async fn start_terminal(
     state: &StateDir,
     session: &StoredSession,
@@ -565,29 +583,12 @@ pub async fn start_terminal(
         if !launch.conversation.is_empty() {
             all_args.extend(adapter.resume(&launch.session, &launch.conversation));
         }
-        let extra = session.config.launch.args.trim();
-        if extra.is_empty() {
-            let (prog, argv) = crate::processes::platform_command(&launch.executable, &all_args);
-            let mut full = vec![prog.to_string_lossy().into_owned()];
-            full.extend(argv);
-            full
-        } else {
-            let (prog, argv) = crate::processes::platform_command(&launch.executable, &all_args);
-            let ps_quote = |s: &str| format!("'{}'", s.replace('\'', "''"));
-            let mut cmd_str = format!("& {}", ps_quote(&prog.to_string_lossy()));
-            for a in &argv {
-                cmd_str.push(' ');
-                cmd_str.push_str(&ps_quote(a));
-            }
-            cmd_str.push(' ');
-            cmd_str.push_str(extra);
-            vec![
-                "powershell.exe".into(),
-                "-NoProfile".into(),
-                "-Command".into(),
-                cmd_str,
-            ]
-        }
+        build_windows_launch_command(&launch.executable, &all_args, &session.config.launch.args)
+            .map_err(|err| {
+                MachineError::conflict(format!(
+                    "The session arguments are not valid shell syntax: {err}"
+                ))
+            })?
     };
 
     let config = TerminalServeConfig {
@@ -711,5 +712,41 @@ mod tests {
         env.insert("NO_COLOR".into(), "1".into());
         configure_terminal_colors(&mut env, true);
         assert_eq!(env["NO_COLOR"], "1");
+    }
+
+    #[test]
+    fn windows_launch_command_spawns_directly_without_powershell_mangling_json() {
+        let exe = Path::new(r"C:\Users\ke-wang\.local\bin\claude.exe");
+        let settings = r#"{"hooks":{"SessionStart":[{"hooks":[{"command":"\"C:\\Users\\ke-wang\\.outpost\\bin\\outpost-terminal.exe\" hook","timeout":2,"type":"command"}]}]}}"#;
+        let mcp = r#"{"mcpServers":{"outpost":{"command":"C:\\Users\\ke-wang\\.outpost\\bin\\outpost-terminal.exe","args":["mcp"]}}}"#;
+        let base = vec![
+            "--mcp-config".into(),
+            mcp.into(),
+            "--settings".into(),
+            settings.into(),
+            "--session-id".into(),
+            "e773b505-a840-4558-b3a8-5a879bc194a7".into(),
+        ];
+
+        let cmd = build_windows_launch_command(
+            exe,
+            &base,
+            r#"--dangerously-skip-permissions --add-dir "C:\Users\ke-wang\My Dir""#,
+        )
+        .unwrap();
+
+        assert_eq!(cmd[0], r"C:\Users\ke-wang\.local\bin\claude.exe");
+        assert!(!cmd[0].eq_ignore_ascii_case("powershell.exe"));
+        assert_eq!(cmd[2], mcp);
+        assert_eq!(cmd[4], settings);
+        assert_eq!(
+            &cmd[7..],
+            &[
+                "--dangerously-skip-permissions".to_string(),
+                "--add-dir".to_string(),
+                r"C:\Users\ke-wang\My Dir".to_string(),
+            ]
+        );
+        assert!(build_windows_launch_command(exe, &base, r#"--flag "unclosed"#).is_err());
     }
 }

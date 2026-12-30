@@ -586,7 +586,106 @@ pub fn is_executable_file(path: &Path) -> bool {
     }
 }
 
-/// Validate shell argument syntax (`bash -n` on Unix, PowerShell parser on Windows).
+/// Split a Windows CLI argument string into an argv vector without invoking PowerShell.
+///
+/// Uses Win32 `CommandLineToArgvW` backslash/double-quote rules (so unquoted and
+/// double-quoted Windows paths like `C:\Users\me\dev` and `"C:\My Dir"` keep literal
+/// backslashes) plus single-quoted literal strings (`'...'`, with `''` escaping a literal
+/// `'`, so JSON flags like `--settings '{"a":1}'` work verbatim).
+pub fn split_windows_args(args: &str) -> Result<Vec<String>, String> {
+    if args.contains('\0') {
+        return Err("Session arguments cannot contain NUL characters.".into());
+    }
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_token = false;
+    let mut chars = args.chars().peekable();
+
+    while let Some(c) = chars.next() {
+        if c.is_ascii_whitespace() {
+            if in_token {
+                out.push(std::mem::take(&mut cur));
+                in_token = false;
+            }
+            continue;
+        }
+        in_token = true;
+        match c {
+            '\'' => loop {
+                match chars.next() {
+                    Some('\'') => {
+                        if chars.peek() == Some(&'\'') {
+                            chars.next();
+                            cur.push('\'');
+                        } else {
+                            break;
+                        }
+                    }
+                    Some(ch) => cur.push(ch),
+                    None => return Err("Unclosed single quote in session arguments.".into()),
+                }
+            },
+            '"' => loop {
+                match chars.next() {
+                    Some('"') => break,
+                    Some('\\') => {
+                        let mut slashes = 1usize;
+                        while chars.peek() == Some(&'\\') {
+                            chars.next();
+                            slashes += 1;
+                        }
+                        if chars.peek() == Some(&'"') {
+                            for _ in 0..(slashes / 2) {
+                                cur.push('\\');
+                            }
+                            if slashes % 2 == 1 {
+                                chars.next();
+                                cur.push('"');
+                            } else {
+                                chars.next();
+                                break;
+                            }
+                        } else {
+                            for _ in 0..slashes {
+                                cur.push('\\');
+                            }
+                        }
+                    }
+                    Some(ch) => cur.push(ch),
+                    None => return Err("Unclosed double quote in session arguments.".into()),
+                }
+            },
+            '\\' => {
+                let mut slashes = 1usize;
+                while chars.peek() == Some(&'\\') {
+                    chars.next();
+                    slashes += 1;
+                }
+                if chars.peek() == Some(&'"') {
+                    for _ in 0..(slashes / 2) {
+                        cur.push('\\');
+                    }
+                    if slashes % 2 == 1 {
+                        chars.next();
+                        cur.push('"');
+                    }
+                } else {
+                    for _ in 0..slashes {
+                        cur.push('\\');
+                    }
+                }
+            }
+            other => cur.push(other),
+        }
+    }
+
+    if in_token {
+        out.push(cur);
+    }
+    Ok(out)
+}
+
+/// Validate shell argument syntax (`bash -n` on Unix, `split_windows_args` on Windows).
 pub enum ShellArgsProblem {
     MissingShell,
     SyntaxError(String),
@@ -616,19 +715,9 @@ pub fn validate_shell_args(args: &str, bash_override: Option<&Path>) -> Option<S
     #[cfg(windows)]
     {
         let _ = bash_override;
-        let out = std::process::Command::new("powershell.exe")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "$tokens=$null;$errors=$null;[void][Management.Automation.Language.Parser]::ParseInput('tool '+$env:OUTPOST_PARSE_ARGS,[ref]$tokens,[ref]$errors);if($errors.Count){exit 1}",
-            ])
-            .env("OUTPOST_PARSE_ARGS", args)
-            .output();
-        match out {
-            Ok(o) if o.status.success() => None,
-            _ => Some(ShellArgsProblem::SyntaxError("Invalid PowerShell arguments.".into())),
-        }
+        split_windows_args(args)
+            .err()
+            .map(ShellArgsProblem::SyntaxError)
     }
 }
 
@@ -691,5 +780,41 @@ mod tests {
         write_file_atomic(&target, b"hello", 0o600).unwrap();
         assert_eq!(fs::read(&target).unwrap(), b"hello");
         assert_eq!(shell_quote("a'b"), "'a'\\''b'");
+    }
+
+    #[test]
+    fn split_windows_args_handles_paths_quotes_json_and_errors() {
+        assert_eq!(split_windows_args("").unwrap(), Vec::<String>::new());
+        assert_eq!(split_windows_args("  \t\r\n ").unwrap(), Vec::<String>::new());
+        assert_eq!(
+            split_windows_args("--dangerously-skip-permissions").unwrap(),
+            vec!["--dangerously-skip-permissions"]
+        );
+        assert_eq!(
+            split_windows_args(r#"--add-dir C:\Users\ke-wang\dev --out "C:\Users\ke-wang\My Dir""#)
+                .unwrap(),
+            vec!["--add-dir", r"C:\Users\ke-wang\dev", "--out", r"C:\Users\ke-wang\My Dir"]
+        );
+        assert_eq!(
+            split_windows_args(r#"--dir "C:\My Dir\\" --json "{\"k\":\"v\"}""#).unwrap(),
+            vec!["--dir", r"C:\My Dir\", "--json", r#"{"k":"v"}"#]
+        );
+        assert_eq!(
+            split_windows_args(r#"--settings '{"hooks":{"a":"b\\c"}}' --msg 'it''s ok' '' """#)
+                .unwrap(),
+            vec!["--settings", r#"{"hooks":{"a":"b\\c"}}"#, "--msg", "it's ok", "", ""]
+        );
+        assert_eq!(
+            split_windows_args(r#"--model="claude opus" --raw='a b' foo=\"bar\" x=\\"y z""#)
+                .unwrap(),
+            vec!["--model=claude opus", "--raw=a b", r#"foo="bar""#, r"x=\y z"]
+        );
+        assert_eq!(split_windows_args("'''' '''a'").unwrap(), vec!["'", "'a"]);
+
+        assert!(split_windows_args(r#"--flag "unclosed"#).is_err());
+        assert!(split_windows_args(r#"--flag "unclosed\""#).is_err());
+        assert!(split_windows_args("--flag 'unclosed").is_err());
+        assert!(split_windows_args("--flag 'a''").is_err());
+        assert!(split_windows_args("--flag\0bad").is_err());
     }
 }

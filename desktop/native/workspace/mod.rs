@@ -2168,6 +2168,8 @@ impl Render for Workspace {
                         .child(draggable_toast(
                             ("notice", toast.token as usize),
                             div()
+                                .block()
+                                .max_w(px(420.))
                                 .px(px(10.))
                                 .py(px(5.))
                                 .rounded(px(6.))
@@ -2202,17 +2204,24 @@ impl Render for Workspace {
                 e.child(
                     row()
                         .id("status-error")
+                        .items_start()
                         .gap(px(8.))
                         .bg(rgb(0x2a1414))
                         .border_t_1()
                         .border_color(rgb(0x5c2626))
                         .px(px(12.))
+                        .py(px(6.))
                         .child(
-                            lucide_icon(LucideIcon::CircleExclamationPoint)
-                                .size(px(15.))
-                                .text_color(rgb(0xf87171)),
+                            div()
+                                .flex_none()
+                                .pt(px(2.))
+                                .child(
+                                    lucide_icon(LucideIcon::CircleExclamationPoint)
+                                        .size(px(15.))
+                                        .text_color(rgb(0xf87171)),
+                                ),
                         )
-                        .child(text(self.message.clone(), 13., 0xfecaca).flex_1())
+                        .child(text(self.message.clone(), 13., 0xfecaca).flex_1().min_w_0())
                         .child(icon("dismiss-message", LucideIcon::X, cx, |s, _, cx| {
                             s.message.clear();
                             cx.notify()

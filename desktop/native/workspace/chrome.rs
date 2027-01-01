@@ -10,6 +10,28 @@ const COMPACT_BAR_WIDTH: f32 = 760.;
 const CHROME_TOOLTIP_DELAY: Duration = Duration::from_millis(800);
 const TAB_TOOLTIP_DELAY: Duration = Duration::from_millis(650);
 
+#[cfg(feature = "ui-tests")]
+thread_local! {
+    static TAB_TOOLTIP_BOUNDS: std::cell::RefCell<
+        std::collections::HashMap<&'static str, Bounds<Pixels>>,
+    > = Default::default();
+}
+
+#[cfg(feature = "ui-tests")]
+fn record_tab_tooltip_bounds(key: &'static str) -> AnyElement {
+    canvas(
+        move |b, _, _| {
+            TAB_TOOLTIP_BOUNDS.with(|m| {
+                m.borrow_mut().insert(key, b);
+            });
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
+}
+
 struct TabTooltip {
     title: SharedString,
     status: SharedString,
@@ -58,10 +80,62 @@ impl Render for TabTooltip {
             format!("{} TODOs", self.todo_count)
         };
 
-        div()
+        let status_row = (!self.status.is_empty()).then(|| {
+            let row_el = div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .items_start()
+                .gap(px(5.))
+                .children(self.activity.map(|state| {
+                    div()
+                        .flex_none()
+                        .pt(px(2.))
+                        .child(panes::activity_state_badge(state, px(12.), true))
+                }))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(11.5))
+                        .text_color(fg.opacity(0.8))
+                        .line_clamp(6)
+                        .text_ellipsis()
+                        .child(self.status.clone()),
+                );
+            #[cfg(feature = "ui-tests")]
+            let row_el = row_el.relative().child(record_tab_tooltip_bounds("status"));
+            row_el
+        });
+
+        let footer_row = div()
+            .w_full()
             .flex()
-            .flex_col()
-            .gap(px(4.))
+            .flex_row()
+            .items_center()
+            .gap(px(6.))
+            .text_size(px(11.))
+            .text_color(fg.opacity(0.62))
+            .child(panes_label)
+            .child("·")
+            .child(
+                div()
+                    .when(self.todo_count > 0, |e| {
+                        e.text_color(fg.opacity(0.9))
+                            .font_weight(FontWeight::MEDIUM)
+                    })
+                    .child(todo_label),
+            );
+        #[cfg(feature = "ui-tests")]
+        let footer_row = footer_row
+            .relative()
+            .child(record_tab_tooltip_bounds("footer"));
+
+        // Block root clamps intrinsic width to `max_w` before laying out the
+        // inner column so multi-line status messages expand the card height
+        // instead of overlapping the footer or spilling past the bottom edge.
+        let card = div()
+            .block()
             .max_w(px(340.))
             .px(px(10.))
             .py(px(7.))
@@ -73,53 +147,24 @@ impl Render for TabTooltip {
             .when(theme.elevation_shadows, |el| el.shadow_md())
             .child(
                 div()
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(fg)
-                    .child(self.title.clone()),
-            )
-            .when(!self.status.is_empty(), |el| {
-                el.child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_start()
-                        .gap(px(5.))
-                        .children(self.activity.map(|state| {
-                            div()
-                                .flex_none()
-                                .pt(px(2.))
-                                .child(panes::activity_state_badge(state, px(12.), true))
-                        }))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(px(11.5))
-                                .text_color(fg.opacity(0.8))
-                                .child(self.status.clone()),
-                        ),
-                )
-            })
-            .child(
-                div()
+                    .w_full()
                     .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.))
-                    .text_size(px(11.))
-                    .text_color(fg.opacity(0.62))
-                    .child(panes_label)
-                    .child("·")
+                    .flex_col()
+                    .gap(px(4.))
                     .child(
                         div()
-                            .when(self.todo_count > 0, |e| {
-                                e.text_color(fg.opacity(0.9))
-                                    .font_weight(FontWeight::MEDIUM)
-                            })
-                            .child(todo_label),
-                    ),
-            )
+                            .min_w_0()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(fg)
+                            .child(self.title.clone()),
+                    )
+                    .children(status_row)
+                    .child(footer_row),
+            );
+        #[cfg(feature = "ui-tests")]
+        let card = card.relative().child(record_tab_tooltip_bounds("card"));
+        card
     }
 }
 
@@ -1534,6 +1579,179 @@ mod tests {
             test.capture_screenshot(window.into())?
                 .save(d.join("narrow-tab-tooltip.png"))?;
         }
+        Ok(())
+    }
+
+    #[cfg(feature = "ui-tests")]
+    #[core::prelude::v1::test]
+    fn tab_tooltip_wraps_long_error_without_overflow() -> anyhow::Result<()> {
+        use super::*;
+        use crate::prefs::ShellProfile;
+        let dir = std::env::var_os("OUTPOST_TAB_UI_SCREENSHOTS").map(std::path::PathBuf::from);
+        if let Some(ref d) = dir {
+            std::fs::create_dir_all(d)?;
+        }
+        let mut test = HeadlessAppContext::with_platform(
+            gpui_platform::current_platform(true).text_system(),
+            std::sync::Arc::new(gpui::icons::LucideAssetSource::new()),
+            gpui_platform::current_headless_renderer,
+        );
+        test.update(|cx| {
+            cx.set_reduce_motion(true);
+            crate::init(cx);
+            cx.set_global(crate::hub::Hub {
+                bridge: None,
+                prefs: Some(Preferences {
+                    sound: false,
+                    notifications: NotificationLevel::Off,
+                    profiles: vec![ShellProfile {
+                        id: "sh".into(),
+                        name: "Local shell".into(),
+                        executable: "/bin/sh".into(),
+                        args: vec![],
+                    }],
+                    ..Default::default()
+                }),
+                accounts: Value::Null,
+                error: String::new(),
+            });
+        });
+
+        let (bridge, _) = Bridge::recording();
+        let window = test.open_window(size(px(620.), px(260.)), |w, cx| {
+            cx.new(|cx| {
+                let mut ws = Workspace::new(false, w, cx);
+                ws.bridge = Some(bridge);
+                ws.traffic_lights = false;
+                ws
+            })
+        })?;
+
+        let draw = |test: &mut HeadlessAppContext| -> anyhow::Result<()> {
+            test.run_until_parked();
+            test.update_window(window.into(), |_, w, cx| {
+                w.draw(cx).clear(cx);
+            })?;
+            Ok(())
+        };
+
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                s.show(Page::Terminal, w, cx);
+                s.event(
+                    json!({
+                        "event": "opened",
+                        "pane": 1,
+                        "title": "folio-claude",
+                        "server": "http://127.0.0.1:6620",
+                        "tool": "claude",
+                        "sessionKey": "sess-err",
+                        "pendingPrompts": 0
+                    }),
+                    w,
+                    cx,
+                );
+                s.event(
+                    json!({
+                        "event": "connection",
+                        "pane": 1,
+                        "state": { "kind": "connected" }
+                    }),
+                    w,
+                    cx,
+                );
+                let p1 = *s.remote.get(&1).unwrap();
+                s.panes[&p1].update(cx, |p, _| {
+                    p.activity = "error".into();
+                    p.activity_detail = Some(
+                        "API Error: Unable to read managed policy settings, which may restrict the API providers this machine may use (allowedProviders). Contact your administrator."
+                            .into(),
+                    );
+                });
+                s.select(p1, w, cx);
+            });
+        })?;
+
+        TAB_TOOLTIP_BOUNDS.with(|m| m.borrow_mut().clear());
+        draw(&mut test)?;
+        test.update_window(window.into(), |_, w, cx| {
+            w.dispatch_event(
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position: point(px(90.), px(20.)),
+                    pressed_button: None,
+                    modifiers: Default::default(),
+                }),
+                cx,
+            );
+        })?;
+        draw(&mut test)?;
+        test.advance_clock(Duration::from_millis(700));
+        draw(&mut test)?;
+        if let Some(ref d) = dir {
+            test.capture_screenshot(window.into())?
+                .save(d.join("long-error-tab-tooltip.png"))?;
+        }
+
+        let bounds = TAB_TOOLTIP_BOUNDS.with(|m| m.borrow().clone());
+        let card = bounds["card"];
+        let status = bounds["status"];
+        let footer = bounds["footer"];
+        assert!(
+            card.size.width <= px(341.),
+            "long error tab tooltip must cap width at 340px: card={card:?}"
+        );
+        assert!(
+            status.size.height > px(40.),
+            "long error status must wrap across multiple lines: status={status:?}"
+        );
+        assert!(
+            footer.top() >= status.bottom() + px(3.),
+            "footer must sit below wrapped status without overlap: status={status:?}, footer={footer:?}"
+        );
+        assert!(
+            footer.bottom() <= card.bottom() - px(6.),
+            "footer must stay inside card padding without bottom overflow: card={card:?}, footer={footer:?}"
+        );
+
+        // Short status tooltip must still shrink-wrap snugly.
+        test.update_window(window.into(), |root, w, cx| {
+            root.downcast::<Workspace>().unwrap().update(cx, |s, cx| {
+                let p1 = *s.remote.get(&1).unwrap();
+                s.panes[&p1].update(cx, |p, _| {
+                    p.activity = "idle".into();
+                    p.activity_detail = None;
+                });
+            });
+            // Move away then back to rebuild the tooltip with short status.
+            w.dispatch_event(
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position: point(px(500.), px(200.)),
+                    pressed_button: None,
+                    modifiers: Default::default(),
+                }),
+                cx,
+            );
+        })?;
+        draw(&mut test)?;
+        TAB_TOOLTIP_BOUNDS.with(|m| m.borrow_mut().clear());
+        test.update_window(window.into(), |_, w, cx| {
+            w.dispatch_event(
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position: point(px(90.), px(20.)),
+                    pressed_button: None,
+                    modifiers: Default::default(),
+                }),
+                cx,
+            );
+        })?;
+        draw(&mut test)?;
+        test.advance_clock(Duration::from_millis(700));
+        draw(&mut test)?;
+        let short_card = TAB_TOOLTIP_BOUNDS.with(|m| m.borrow()["card"]);
+        assert!(
+            short_card.size.width < px(200.),
+            "short tab tooltip should shrink-wrap snugly: short_card={short_card:?}"
+        );
         Ok(())
     }
 }

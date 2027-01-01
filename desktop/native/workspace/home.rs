@@ -1076,6 +1076,7 @@ impl Workspace {
                             .child(status_indicator)
                             .child(
                                 col()
+                                    .flex_1()
                                     .min_w_0()
                                     .gap(px(2.))
                                     .child(

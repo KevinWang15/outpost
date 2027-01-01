@@ -3423,15 +3423,16 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             assert_eq!(ws.read(cx).current, 2);
             assert_eq!(ws.read(cx).tabs[2].id, tab_ids[2]);
 
-            // Split shortcuts open the split chooser menu first instead of spawning immediately.
+            // Split shortcuts open the split chooser menu centered inside the active pane
+            // instead of spawning immediately.
             let initial_pane = ws.read(cx).tabs[2].active;
             dispatch_key(w, cx, split_col.clone(), false);
             assert!(
                 matches!(
                     ws.read(cx).overlay,
-                    Some(OverlayMenu::Split(id, Axis::Across, _)) if id == initial_pane
+                    Some(OverlayMenu::Split(id, Axis::Across, _, true)) if id == initial_pane
                 ),
-                "split right shortcut must open split chooser menu for the active pane"
+                "split right shortcut must open centered split chooser menu for the active pane"
             );
             assert_eq!(ws.read(cx).tabs[2].active, initial_pane);
             // Escape cancels the split chooser without splitting.
@@ -3439,7 +3440,8 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             assert!(ws.read(cx).overlay.is_none());
             assert!(matches!(ws.read(cx).tabs[2].layout, Layout::Pane(id) if id == initial_pane));
 
-            // Re-open split right menu so we can select the local shell with the keyboard.
+            // Re-open split right menu; the first entry ("Local terminal") is pre-focused so
+            // immediate Enter activates it without an extra Down press.
             dispatch_key(w, cx, split_col.clone(), false);
             w.draw(cx).clear(cx);
         })?;
@@ -3448,7 +3450,6 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             let ws = root.downcast::<Workspace>().unwrap();
             let initial_pane = ws.read(cx).tabs[2].active;
             w.draw(cx).clear(cx);
-            w.dispatch_keystroke(Keystroke::parse("down").unwrap(), cx);
             let enter = Keystroke::parse("enter").unwrap();
             w.dispatch_keystroke(enter.clone(), cx);
             w.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke: enter }), cx);
@@ -3463,12 +3464,26 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
                 }
             ));
 
-            // Split down shortcut opens the split chooser for Axis::Down.
+            // Split down shortcut opens the centered split chooser for Axis::Down.
             dispatch_key(w, cx, split_row.clone(), false);
-            assert!(matches!(
-                ws.read(cx).overlay,
-                Some(OverlayMenu::Split(id, Axis::Down, _)) if id == second_pane
-            ));
+            let expected_center_x = ws
+                .read(cx)
+                .watches
+                .get(&second_pane)
+                .and_then(|(_, snap)| snap.bounds())
+                .filter(|b| b.size.width > px(1.))
+                .map(|b| b.left() + b.size.width * 0.5);
+            let overlay_now = ws.read(cx).overlay;
+            assert!(
+                matches!(
+                    overlay_now,
+                    Some(OverlayMenu::Split(id, Axis::Down, pos, true))
+                        if id == second_pane
+                            && expected_center_x
+                                .is_some_and(|cx_pos| (pos.x - cx_pos).abs() < px(1.))
+                ),
+                "unexpected overlay={overlay_now:?} second_pane={second_pane:?} expected_center_x={expected_center_x:?}"
+            );
             w.draw(cx).clear(cx);
         })?;
         test.run_until_parked();
@@ -3476,9 +3491,15 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             let ws = root.downcast::<Workspace>().unwrap();
             let second_pane = ws.read(cx).tabs[2].active;
             w.draw(cx).clear(cx);
-            w.dispatch_keystroke(Keystroke::parse("down").unwrap(), cx);
+            // Arrow-key rollover (Down -> Up -> Enter before arrow KeyUp) still commits cleanly.
+            let down = Keystroke::parse("down").unwrap();
+            let up = Keystroke::parse("up").unwrap();
             let enter = Keystroke::parse("enter").unwrap();
+            w.dispatch_keystroke(down.clone(), cx);
+            w.dispatch_keystroke(up.clone(), cx);
             w.dispatch_keystroke(enter.clone(), cx);
+            w.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke: up }), cx);
+            w.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke: down }), cx);
             w.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke: enter }), cx);
             let third_pane = ws.read(cx).tabs[2].active;
             assert_ne!(third_pane, second_pane);
@@ -3517,7 +3538,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             });
             assert_eq!(
                 ws.read(cx).overlay,
-                Some(OverlayMenu::Split(third_pane, Axis::Across, ctx_pos))
+                Some(OverlayMenu::Split(third_pane, Axis::Across, ctx_pos, false))
             );
             ws.update(cx, |s, cx| s.close_split_menu(w, cx));
             assert!(ws.read(cx).overlay.is_none());
@@ -3553,7 +3574,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             assert!(
                 matches!(
                     ws.read(cx).overlay,
-                    Some(OverlayMenu::Split(id, Axis::Across, _)) if id == third_pane
+                    Some(OverlayMenu::Split(id, Axis::Across, _, false)) if id == third_pane
                 ),
                 "left-clicking toolbar split button must open Axis::Across split menu"
             );
@@ -3561,7 +3582,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             assert!(
                 matches!(
                     ws.read(cx).overlay,
-                    Some(OverlayMenu::Split(id, Axis::Down, _)) if id == third_pane
+                    Some(OverlayMenu::Split(id, Axis::Down, _, false)) if id == third_pane
                 ),
                 "right-clicking toolbar split button while open must switch to Axis::Down"
             );
@@ -3573,7 +3594,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
 
             // Multi-profile split chooser lists all local profiles and opens the selected one.
             let alt_exe = if cfg!(windows) { "cmd.exe" } else { "/bin/sh" };
-            ws.update(cx, |s, cx| {
+            ws.update(cx, |s, _| {
                 s.prefs.profiles = vec![
                     crate::prefs::ShellProfile {
                         id: "primary".into(),
@@ -3588,8 +3609,8 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
                         args: vec![],
                     },
                 ];
-                s.open_split_menu(Some(third_pane), Axis::Across, None, w, cx);
             });
+            dispatch_key(w, cx, split_col.clone(), false);
             w.draw(cx).clear(cx);
         })?;
         test.run_until_parked();
@@ -3604,8 +3625,7 @@ pub fn exercise_workspace() -> anyhow::Result<()> {
             let third_pane = ws.read(cx).tabs[2].active;
             let alt_title = if cfg!(windows) { "cmd" } else { "sh" };
             w.draw(cx).clear(cx);
-            // Down twice picks the second profile ("Secondary Shell").
-            w.dispatch_keystroke(Keystroke::parse("down").unwrap(), cx);
+            // Primary Shell is pre-focused, so one Down picks the second profile ("Secondary Shell").
             w.dispatch_keystroke(Keystroke::parse("down").unwrap(), cx);
             let enter = Keystroke::parse("enter").unwrap();
             w.dispatch_keystroke(enter.clone(), cx);

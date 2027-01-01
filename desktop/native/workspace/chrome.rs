@@ -591,7 +591,7 @@ impl Workspace {
                 .into_any_element();
         }
         let open_axis = match self.overlay {
-            Some(OverlayMenu::Split(_, axis, _)) => Some(axis),
+            Some(OverlayMenu::Split(_, axis, _, _)) => Some(axis),
             _ => None,
         };
         let open = open_axis.is_some();

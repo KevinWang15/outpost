@@ -1131,22 +1131,28 @@ impl Workspace {
 
     pub(super) fn split_menu_overlay(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let active = match self.overlay {
-            Some(OverlayMenu::Split(id, axis, pos)) if self.panes.contains_key(&id) => {
-                Some((id, axis, pos))
+            Some(OverlayMenu::Split(id, axis, pos, centered)) if self.panes.contains_key(&id) => {
+                Some((id, axis, pos, centered))
             }
             _ => None,
         };
-        let active_overlay = active.map(|(id, axis, pos)| OverlayMenu::Split(id, axis, pos));
-        let position = active.map(|(_, _, pos)| pos);
+        let active_overlay =
+            active.map(|(id, axis, pos, centered)| OverlayMenu::Split(id, axis, pos, centered));
+        let position = active.map(|(_, _, pos, _)| pos);
+        let centered = active.is_some_and(|(_, _, _, centered)| centered);
         let mut menu = popup_menu("split-pane-menu", position)
             .min_width(px(240.))
+            .focus_first_item(centered)
             .on_close(cx.listener(move |s, _, _, cx| {
                 if s.overlay.is_some() && s.overlay == active_overlay {
                     s.overlay = None;
                     cx.notify();
                 }
             }));
-        if let Some((id, axis, _)) = active {
+        if centered {
+            menu = menu.anchor(gpui::Anchor::TopCenter);
+        }
+        if let Some((id, axis, _, _)) = active {
             menu = menu.entries(self.open_menu_entries(OpenTarget::Split(id, axis), cx));
         }
         menu

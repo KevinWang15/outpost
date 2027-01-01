@@ -86,7 +86,9 @@ enum OverlayMenu {
     Context(Id, Point<Pixels>),
     /// Context menu for the open file / image viewer.
     FileContext(Point<Pixels>),
-    Split(Id, Axis, Point<Pixels>),
+    /// Split chooser for a pane: target pane, axis, anchor point, and whether
+    /// to center on the anchor and pre-focus the first item (keyboard/menu open).
+    Split(Id, Axis, Point<Pixels>, bool),
     Tab(Id, Point<Pixels>),
     TabRename(Id),
     Files(Id),
@@ -1080,7 +1082,7 @@ impl Workspace {
         }
     }
 
-    fn split_menu_anchor(&self, pane: Id, axis: Axis, w: &Window, cx: &App) -> Point<Pixels> {
+    fn split_menu_anchor(&self, pane: Id, w: &Window, cx: &App) -> Point<Pixels> {
         let bounds = self
             .watches
             .get(&pane)
@@ -1088,16 +1090,13 @@ impl Workspace {
             .or_else(|| self.panes.get(&pane).map(|p| p.read(cx).bounds()))
             .filter(|b| b.size.width > px(1.) && b.size.height > px(1.));
         if let Some(b) = bounds {
-            match axis {
-                Axis::Across => point(b.left() + b.size.width * 0.5 + px(12.), b.top() + px(36.)),
-                Axis::Down => point(b.left() + px(24.), b.top() + b.size.height * 0.5 + px(12.)),
-            }
+            point(
+                b.left() + b.size.width * 0.5,
+                b.top() + (b.size.height * 0.35).clamp(px(24.), px(160.)),
+            )
         } else {
             let vp = w.viewport_size();
-            point(
-                (vp.width * 0.5 - px(120.)).max(px(16.)),
-                (vp.height * 0.25).max(px(56.)),
-            )
+            point(vp.width * 0.5, (vp.height * 0.25).max(px(56.)))
         }
     }
 
@@ -1115,13 +1114,14 @@ impl Workspace {
         else {
             return;
         };
-        let pos = position.unwrap_or_else(|| self.split_menu_anchor(target, axis, w, cx));
+        let centered = position.is_none();
+        let pos = position.unwrap_or_else(|| self.split_menu_anchor(target, w, cx));
         let already_splitting_target = self.page == Page::Terminal
-            && matches!(self.overlay, Some(OverlayMenu::Split(p, _, _)) if p == target);
+            && matches!(self.overlay, Some(OverlayMenu::Split(p, _, _, _)) if p == target);
         if !already_splitting_target {
             self.select(target, w, cx);
         }
-        self.overlay = Some(OverlayMenu::Split(target, axis, pos));
+        self.overlay = Some(OverlayMenu::Split(target, axis, pos, centered));
         cx.notify();
     }
 
@@ -1307,7 +1307,7 @@ impl Workspace {
                 Some(OverlayMenu::Tab(t, _) | OverlayMenu::TabRename(t)) if t == tab.id
             ) || matches!(
                 self.overlay,
-                Some(OverlayMenu::Split(p, _, _)) if tab.layout.contains(p)
+                Some(OverlayMenu::Split(p, _, _, _)) if tab.layout.contains(p)
             ) {
                 self.overlay = None;
             }
@@ -1476,7 +1476,7 @@ impl Workspace {
             Some(
                 OverlayMenu::Pane(p)
                     | OverlayMenu::Context(p, _)
-                    | OverlayMenu::Split(p, _, _)
+                    | OverlayMenu::Split(p, _, _, _)
                     | OverlayMenu::Files(p)
             ) if p == id
         ) {

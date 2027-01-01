@@ -1599,7 +1599,7 @@ textarea.code,
 }
 .table-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 124px minmax(140px, 206px) 112px 148px;
+  grid-template-columns: minmax(0, 1fr) 164px minmax(140px, 206px) 104px 148px;
   align-items: center;
   gap: 16px;
   min-height: 64px;
@@ -1691,14 +1691,19 @@ textarea.code,
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 24px;
-  padding: 0 9px;
+  min-height: 24px;
+  padding: 2px 9px;
   border: 1px solid transparent;
   border-radius: 20px;
   background: #f1f5f9;
   color: var(--text);
   font-size: 12px;
   font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+  > svg {
+    flex-shrink: 0;
+  }
   i {
     flex-shrink: 0;
     width: 6px;
@@ -2524,7 +2529,7 @@ textarea.code,
     flex-wrap: wrap;
   }
   .table-row {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr);
     .row-actions {
       grid-column: 1 / -1;
       justify-content: flex-end;

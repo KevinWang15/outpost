@@ -944,6 +944,18 @@ async fn chat_ws_sqlite_channels_streaming_attachments_schedules_and_agent_tools
     );
     assert_eq!(cancelled["cancelled"], true);
 
+    assert_eq!(lm["machines"][0]["id"], target_id);
+    Box::pin(verify_human_parity_mcp_tools(
+        &state,
+        &owner,
+        &target_id,
+        &session_id,
+        &caller_ref,
+        &work_dir,
+        &test_path,
+    ))
+    .await;
+
     #[cfg(unix)]
     verify_session_messaging(&state, &caller_ref, &machine_home, &work_dir, &fake_claude, &test_path).await;
 
@@ -951,6 +963,366 @@ async fn chat_ws_sqlite_channels_streaming_attachments_schedules_and_agent_tools
     let _ = connect_child.kill().await;
     state.close().await;
     let _ = server_handle.await;
+}
+
+async fn verify_human_parity_mcp_tools(
+    state: &AppState,
+    owner: &Owner,
+    target_id: &str,
+    session_id: &str,
+    caller_ref: &SessionRef,
+    work_dir: &Path,
+    test_path: &str,
+) {
+    use outpost_protocol::provider::{ProviderApi, ProviderInput};
+    use outpost_protocol::proxy::{ProxyInput, ProxyType};
+    use outpost_protocol::template::{SessionTemplateFields, SessionTemplateInput};
+    use outpost_protocol::validate::Patch;
+
+    let target_ctx = outpost_server::sessions::resolve_target(
+        &state.deployment,
+        &state.machines,
+        None,
+        owner,
+        target_id,
+    )
+    .await
+    .unwrap();
+    let saved_provider = state
+        .sessions
+        .save_provider(
+            &target_ctx,
+            &ProviderInput {
+                name: "Anthropic Corp".into(),
+                api: ProviderApi::Anthropic,
+                base_url: "https://anthropic.corp.example/v1".into(),
+                model: Some("claude-sonnet-4-6".into()),
+                skip_tls_verify: false,
+                api_key: Some("sk-ant-secret-key".into()),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    let saved_proxy = state
+        .sessions
+        .save_proxy(
+            &target_ctx,
+            &ProxyInput {
+                name: "Corp Proxy".into(),
+                kind: ProxyType::Http,
+                host: "127.0.0.1".into(),
+                port: 3128,
+                username: None,
+                password: Patch::Unchanged,
+                tls: false,
+                skip_tls_verify: false,
+                no_proxy: vec![],
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    let _saved_template = state
+        .deployment
+        .db
+        .create_session_template(
+            owner.user_id.clone(),
+            SessionTemplateInput {
+                name: "Claude YOLO".into(),
+                description: "Skip permissions for trusted local work".into(),
+                fields: SessionTemplateFields {
+                    target_id: Some(target_id.to_owned()),
+                    session_name: "{{ project | kebabCase }}".into(),
+                    tool: Some(HarnessId::Claude),
+                    root_dir: work_dir.to_string_lossy().into_owned(),
+                    instructions: "Work on {{ project }}".into(),
+                    args: "--dangerously-skip-permissions".into(),
+                    ..Default::default()
+                },
+            },
+        )
+        .await
+        .unwrap();
+
+    // `list_session_options` requires a managed Outpost session (not exposed in standalone SSH).
+    assert!(state
+        .chat
+        .call_agent_tool(
+            owner,
+            None,
+            "list_session_options",
+            json!({ "machine": "Chat Machine" }),
+        )
+        .await
+        .is_err());
+
+    let opts_managed = state
+        .chat
+        .call_agent_tool(
+            owner,
+            Some(caller_ref),
+            "list_session_options",
+            json!({
+                "machine": "Chat Machine",
+                "directory": work_dir.parent().unwrap().to_string_lossy(),
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(opts_managed["machineId"], target_id);
+    assert!(opts_managed["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p["id"] == saved_provider.id && p["name"] == "Anthropic Corp" && p.get("apiKey").is_none()));
+    assert!(opts_managed["proxies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p["id"] == saved_proxy.id && p["name"] == "Corp Proxy"));
+    assert!(opts_managed["templates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["name"] == "Claude YOLO" && t["variables"] == json!(["project"])));
+    assert!(opts_managed["directories"].as_array().is_some());
+
+    // `start_session` with full launch settings and no initial message (`created: true, started: false`).
+    let full_created = state
+        .chat
+        .call_agent_tool(
+            owner,
+            Some(caller_ref),
+            "start_session",
+            json!({
+                "name": "win-installer",
+                "machine": "Chat Machine",
+                "tool": "claude",
+                "directory": work_dir.to_string_lossy(),
+                "instructions": "Install silently and report logs",
+                "model": "claude-opus-4-6",
+                "context_window": "500k",
+                "reasoning_effort": "high",
+                "args": "--dangerously-skip-permissions",
+                "env": { "PATH": test_path, "OUTPOST_TEST_VAR": "yes" },
+                "mcp_servers": {
+                    "docs": { "type": "http", "url": "https://docs.example.com/mcp" }
+                },
+                "provider": "Anthropic Corp",
+                "proxy": "Corp Proxy",
+                "delivery": "manual"
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(full_created["created"], true);
+    assert_eq!(full_created["started"], false);
+    assert_eq!(full_created["delivery"], "manual");
+    assert_eq!(full_created["config"]["args"], "--dangerously-skip-permissions");
+    assert_eq!(full_created["config"]["model"], "claude-opus-4-6");
+    assert_eq!(full_created["config"]["contextWindow"], 500_000);
+    assert_eq!(full_created["config"]["reasoningEffort"], "high");
+    assert_eq!(full_created["config"]["provider"], saved_provider.id);
+    assert_eq!(full_created["config"]["providerName"], "Anthropic Corp");
+    assert_eq!(full_created["config"]["proxy"], saved_proxy.id);
+    assert_eq!(full_created["config"]["proxyName"], "Corp Proxy");
+    assert_eq!(full_created["config"]["env"]["OUTPOST_TEST_VAR"], "yes");
+    assert!(full_created["config"]["mcpServers"]["docs"].is_object());
+    let start_cmd = full_created["startCommand"].as_str().unwrap();
+    assert!(start_cmd.contains("--dangerously-skip-permissions"), "{start_cmd}");
+    assert!(start_cmd.contains("--model claude-opus-4-6"), "{start_cmd}");
+    assert!(start_cmd.contains("--effort high"), "{start_cmd}");
+
+    // `list_sessions` and `read_session` expose args, model, delivery, and full config.
+    let listed = state
+        .chat
+        .call_agent_tool(owner, Some(caller_ref), "list_sessions", json!({}))
+        .await
+        .unwrap();
+    let entry = listed["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "win-installer")
+        .unwrap();
+    assert_eq!(entry["args"], "--dangerously-skip-permissions");
+    assert_eq!(entry["model"], "claude-opus-4-6");
+    assert_eq!(entry["delivery"], "manual");
+
+    let read_full = state
+        .chat
+        .call_agent_tool(
+            owner,
+            Some(caller_ref),
+            "read_session",
+            json!({ "session": "win-installer" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(read_full["config"]["args"], "--dangerously-skip-permissions");
+    assert_eq!(read_full["config"]["providerName"], "Anthropic Corp");
+    assert_eq!(read_full["config"]["proxyName"], "Corp Proxy");
+    assert!(read_full["startCommand"].as_str().unwrap().contains("--dangerously-skip-permissions"));
+
+    // Template missing required Liquid variables returns a clear error.
+    let missing_vars = state
+        .chat
+        .call_agent_tool(
+            owner,
+            Some(caller_ref),
+            "start_session",
+            json!({ "template": "Claude YOLO" }),
+        )
+        .await
+        .unwrap_err();
+    assert!(missing_vars.contains("project"), "{missing_vars}");
+
+    // Template + template_variables renders Liquid fields & lets explicit args override.
+    let from_template = state
+        .chat
+        .call_agent_tool(
+            owner,
+            Some(caller_ref),
+            "start_session",
+            json!({
+                "template": "Claude YOLO",
+                "template_variables": { "project": "Folio Desktop" },
+                "model": "sonnet",
+                "env": { "PATH": test_path }
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(from_template["name"], "folio-desktop");
+    assert_eq!(from_template["config"]["args"], "--dangerously-skip-permissions");
+    assert_eq!(from_template["config"]["instructions"], "Work on Folio Desktop");
+    assert_eq!(from_template["config"]["model"], "sonnet");
+
+    // `copy_from` inherits launch settings and same-machine directory, while allowing explicit overrides.
+    let copied = state
+        .chat
+        .call_agent_tool(
+            owner,
+            Some(caller_ref),
+            "start_session",
+            json!({
+                "name": "win-installer-copy",
+                "copy_from": "win-installer",
+                "proxy": ""
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(copied["directory"], full_created["directory"]);
+    assert_eq!(copied["config"]["args"], "--dangerously-skip-permissions");
+    assert_eq!(copied["config"]["provider"], saved_provider.id);
+    assert!(copied["config"]["proxy"].is_null());
+
+    // `fork_from` inherits settings on the target machine.
+    let forked = state
+        .chat
+        .call_agent_tool(
+            owner,
+            Some(caller_ref),
+            "start_session",
+            json!({
+                "name": "folio-desktop-fork",
+                "fork_from": "folio-desktop"
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(forked["config"]["args"], "--dangerously-skip-permissions");
+    assert_eq!(forked["config"]["model"], "sonnet");
+
+    // `update_session` treats `null` fields as omitted (no accidental wipe), edits flags,
+    // clears optional fields with "", and supports `restart: true`.
+    let updated = state
+        .chat
+        .call_agent_tool(
+            owner,
+            Some(caller_ref),
+            "update_session",
+            json!({
+                "session": "folio-desktop",
+                "name": null,
+                "env": null,
+                "provider": null,
+                "args": "--dangerously-skip-permissions --verbose",
+                "model": "",
+                "reasoning_effort": "xhigh",
+                "delivery": "auto",
+                "restart": true
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated["updated"], true);
+    assert_eq!(updated["restarted"], true);
+    assert_eq!(updated["name"], "folio-desktop");
+    assert_eq!(updated["config"]["env"]["PATH"], test_path);
+    assert_eq!(updated["config"]["args"], "--dangerously-skip-permissions --verbose");
+    assert!(updated["config"]["model"].is_null());
+    assert_eq!(updated["config"]["reasoningEffort"], "xhigh");
+
+    // Safety guards: cannot restart, stop, new_conversation, or delete the calling session itself.
+    for (tool_name, args) in [
+        ("update_session", json!({ "session": session_id, "args": "--verbose", "restart": true })),
+        ("stop_session", json!({ "session": session_id })),
+        ("new_conversation", json!({ "session": session_id })),
+        ("delete_session", json!({ "session": session_id })),
+    ] {
+        assert!(
+            state
+                .chat
+                .call_agent_tool(owner, Some(caller_ref), tool_name, args)
+                .await
+                .is_err(),
+            "{tool_name} must reject self"
+        );
+    }
+
+    // `stop_session`, `new_conversation`, and `delete_session` on peer sessions.
+    let stopped = state
+        .chat
+        .call_agent_tool(
+            owner,
+            Some(caller_ref),
+            "stop_session",
+            json!({ "session": "folio-desktop" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stopped["stopped"], true);
+
+    let fresh_conv = state
+        .chat
+        .call_agent_tool(
+            owner,
+            Some(caller_ref),
+            "new_conversation",
+            json!({ "session": "folio-desktop" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(fresh_conv["started"], true);
+
+    for name in ["win-installer", "folio-desktop", "win-installer-copy", "folio-desktop-fork"] {
+        let deleted = state
+            .chat
+            .call_agent_tool(
+                owner,
+                Some(caller_ref),
+                "delete_session",
+                json!({ "session": name }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(deleted["deleted"], true);
+    }
+    state.sessions.remove_provider(&target_ctx, &saved_provider.id).await.unwrap();
+    state.sessions.remove_proxy(&target_ctx, &saved_proxy.id).await.unwrap();
 }
 
 #[cfg(unix)]

@@ -24,7 +24,7 @@ pub const CHAT_MAX_HOPS: u32 = 6;
 pub const CHAT_MAX_CHAIN: u32 = 12;
 pub const CHAT_SENDS_PER_MINUTE: usize = 20;
 pub const CHAT_THREAD_HOPS: u32 = 6;
-pub const CHAT_SESSION_STARTS_PER_HOUR: usize = 5;
+pub const CHAT_SESSION_STARTS_PER_HOUR: usize = 15;
 pub const CHAT_PAGE_SIZE: usize = 100;
 
 pub const JOURNAL_MAX_ENTRIES: usize = 20_000;

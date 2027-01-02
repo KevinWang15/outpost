@@ -975,11 +975,54 @@ async fn mcp_server_managed_and_standalone_plus_local_times_and_cli() {
         .collect();
     assert_eq!(replies.len(), 3);
     assert_eq!(replies[0]["result"]["protocolVersion"], "2025-06-18");
-    assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 16);
+    let managed_tools = replies[1]["result"]["tools"].as_array().unwrap();
+    let managed_names: Vec<&str> = managed_tools
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert!(managed_names.contains(&"publish_file"));
+    assert!(managed_names.contains(&"list_session_options"));
+    assert!(managed_names.contains(&"start_session"));
+    assert!(managed_names.contains(&"update_session"));
+    assert!(managed_names.contains(&"stop_session"));
+    assert!(managed_names.contains(&"new_conversation"));
+    assert!(managed_names.contains(&"delete_session"));
+    let start_schema = managed_tools
+        .iter()
+        .find(|t| t["name"] == "start_session")
+        .unwrap()["inputSchema"]["properties"]
+        .as_object()
+        .unwrap();
+    for key in [
+        "name",
+        "message",
+        "machine",
+        "tool",
+        "directory",
+        "create_directory",
+        "template",
+        "template_variables",
+        "fork_from",
+        "fork_branch",
+        "copy_from",
+        "instructions",
+        "model",
+        "context_window",
+        "reasoning_effort",
+        "mode",
+        "args",
+        "env",
+        "mcp_servers",
+        "provider",
+        "proxy",
+        "delivery",
+    ] {
+        assert!(start_schema.contains_key(key), "start_session missing schema field {key}");
+    }
     assert_eq!(replies[2]["result"]["structuredContent"]["stored"], true);
     assert_eq!(replies[2]["result"]["structuredContent"]["file"]["name"], "report.txt");
 
-    // 4) Spawn `outpost-terminal mcp` in standalone SSH mode -> 7 read-only tools only!
+    // 4) Spawn `outpost-terminal mcp` in standalone SSH mode -> read-only tools only!
     let mut mcp_ssh = Command::new(bin_path())
         .arg("mcp")
         .env_remove("OUTPOST_SESSION_ID")
@@ -1014,7 +1057,14 @@ async fn mcp_server_managed_and_standalone_plus_local_times_and_cli() {
     assert_eq!(ssh_tools.len(), 7);
     assert!(!ssh_tools.contains(&"publish_file"));
     assert!(!ssh_tools.contains(&"message_session"));
+    assert!(!ssh_tools.contains(&"list_session_options"));
+    assert!(!ssh_tools.contains(&"start_session"));
+    assert!(!ssh_tools.contains(&"update_session"));
+    assert!(!ssh_tools.contains(&"stop_session"));
+    assert!(!ssh_tools.contains(&"new_conversation"));
+    assert!(!ssh_tools.contains(&"delete_session"));
     assert!(ssh_tools.contains(&"search_history"));
+    assert!(ssh_tools.contains(&"list_machines"));
     assert!(ssh_tools.contains(&"list_sessions"));
 
     // 5) CLI: `outpost new --yes --json`, `outpost ls --json`, and `outpost attach` OSC 7770!

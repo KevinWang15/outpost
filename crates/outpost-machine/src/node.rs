@@ -165,7 +165,7 @@ impl NodeState {
             args,
         })
         .await;
-        match tokio::time::timeout(Duration::from_secs(90), rx).await {
+        match tokio::time::timeout(Duration::from_secs(135), rx).await {
             Ok(Ok(res)) => res,
             Ok(Err(_)) => Err("Outpost connection closed.".into()),
             Err(_) => {
@@ -370,13 +370,23 @@ where
 
 async fn handle_agent_ipc(node: Arc<NodeState>, stream: crate::ipc::IpcStream) {
     let (rd, mut wr) = tokio::io::split(stream);
-    let mut reader = BufReader::new(rd.take(65 * 1024));
+    let max_bytes = crate::mcp::MAX_AGENT_IPC_BYTES;
+    let mut reader = BufReader::new(rd.take((max_bytes + 1) as u64));
     let mut line = String::new();
     let read_res = tokio::time::timeout(Duration::from_secs(90), reader.read_line(&mut line)).await;
     let Ok(Ok(n)) = read_res else {
         return;
     };
-    if n == 0 || line.len() > 64 * 1024 {
+    if n == 0 {
+        return;
+    }
+    if line.len() > max_bytes {
+        let reply = json!({ "ok": false, "message": "Outpost tool call is too large." });
+        if let Ok(mut out) = serde_json::to_vec(&reply) {
+            out.push(b'\n');
+            let _ = wr.write_all(&out).await;
+            let _ = wr.shutdown().await;
+        }
         return;
     }
 

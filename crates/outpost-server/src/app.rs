@@ -270,6 +270,8 @@ impl AppState {
         let chat = ChatHub::new(
             deployment.clone(),
             machines.clone(),
+            software.clone(),
+            broker.clone(),
             activity.clone(),
             multiplex_dir.clone(),
         );

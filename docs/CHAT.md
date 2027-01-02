@@ -170,17 +170,27 @@ messages stay in the transcript. A successful machine inventory also cleans up
 sessions deleted outside the server. An unavailable machine keeps its members.
 
 **Session messages.** Outpost's MCP server (`crates/outpost-machine/src/mcp.rs`) serves
-`list_machines`, `list_sessions`, `message_session`, `read_session`,
-`start_session`, `post_to_channel`, `fetch_file`, the schedule tools and the
-history tools to every session, in Chat or in a terminal. The MCP process reads the
-machine's current enrollment and sends the caller's session ID and
-request through its node to the server's Chat hub. The recipient works in its
-own terminal (or chat for chat-only tools, or if already running in chat); in a
-terminal, the message is typed in when the agent is idle and the user has no
-draft. Manual delivery waits for **Deliver now**. The final message returns to
-the sender as a new turn. A thread allows 6 messages. `start_session` creates
-the recipient first: it starts in its own terminal (or chat for chat-only tools)
-with the message, and the activity log records which session started it.
+`list_machines`, `list_session_options`, `list_sessions`, `message_session`,
+`read_session`, `start_session`, `update_session`, `stop_session`,
+`new_conversation`, `delete_session`, `post_to_channel`, `fetch_file`,
+`alert_user`, the schedule tools and the history tools to every session, in Chat
+or in a terminal. The MCP process reads the machine's current enrollment and sends
+the caller's session ID and request through its node to the server's Chat hub.
+`list_session_options` discovers installed coding tools, configured providers and
+proxies (without secrets), saved session templates (with Liquid variables), and
+optional directory suggestions. `start_session` has full human-user parity (custom
+CLI `args` such as `--dangerously-skip-permissions`, `model`, `context_window`,
+`reasoning_effort`, `mode`, `instructions`, `env`, `mcp_servers`, `provider`,
+`proxy`, `delivery`, `template`/`template_variables`, `fork_from`/`fork_branch`,
+`copy_from`, and optional first `message`), and `update_session` / `stop_session` /
+`new_conversation` / `delete_session` manage peer sessions while blocking
+self-termination. The recipient works in its own terminal (or chat for chat-only
+tools, or if already running in chat); in a terminal, the message is typed in when
+the agent is idle and the user has no draft. Manual delivery waits for **Deliver
+now**. The final message returns to the sender as a new turn. A thread allows 6
+messages. `start_session` creates the recipient first: when given a message, it
+starts in its own terminal (or chat for chat-only tools) with the message, and the
+activity log records which session started it.
 
 **Under failures.** The server uses the delivery ID to correlate acknowledgements,
 journal events and terminal receipts. A late event cannot reopen a completed or

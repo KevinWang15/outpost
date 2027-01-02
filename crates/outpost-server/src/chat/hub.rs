@@ -4,8 +4,7 @@
 //! - Channels (`@mention`/`@everyone` routing, draft-key dedup, hop/chain limits, streaming file copy)
 //! - Deliveries (`chat` + `terminal` state machine, 2s terminal poller, startup crash recovery)
 //! - Schedules (one-shot + IANA-zoned cron via `outpost_protocol::cron`, 20s ticker)
-//! - Agent MCP tools (`list_machines`, `list_sessions`, `message_session`, `read_session`,
-//!   `start_session`, `post_to_channel`, `fetch_file`, `schedule_task`, `list_schedules`, `cancel_schedule`)
+//! - Agent MCP tools live in [`crate::chat::agent_tools`]
 
 use crate::activity_bus::{ActivityBus, LogInput};
 use crate::auth::{Deployment, Owner};
@@ -13,23 +12,18 @@ use crate::chat::files::ChannelFiles;
 use crate::chat::links::{ChatLink, LinkEvent};
 use crate::chat::store::ChatStore;
 use crate::chat::transcript::{
-    channel_prompt, digest_journal, reply_prompt, reply_text, schedule_prompt, session_prompt,
-    summary, turn_files,
+    channel_prompt, reply_prompt, reply_text, schedule_prompt, summary, turn_files,
 };
 use crate::error::{ServerError, ServerResult};
 use crate::machines::Machines;
-use crate::sessions::{
-    log_session_created, resolve_target, SessionClient, SessionFileClient,
-};
+use crate::sessions::{resolve_target, SessionClient, SessionFileClient};
 use crate::signed::{now_iso, now_ms, Signer};
+use crate::software::SoftwareClient;
+use crate::terminal::TerminalBroker;
 use dashmap::DashMap;
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
-use outpost_protocol::activity::{
-    ActivityState, MAX_URGENT_ALERT_ACTION_LABEL_CHARS, MAX_URGENT_ALERT_BADGE_CHARS,
-    MAX_URGENT_ALERT_MESSAGE_CHARS, MAX_URGENT_ALERT_TITLE_CHARS, MAX_URGENT_ALERT_URL_BYTES,
-    UrgentAlertStyle,
-};
+use outpost_protocol::activity::ActivityState;
 use outpost_protocol::chat::{
     Channel, ChannelInput, ChannelMember, ChannelMessage, ChannelView, ChatEntry, ChatEntryBody,
     ChatHostRequest, ChatOrigin, ChatServerMessage, ChatSession, ChatTarget, Delivery,
@@ -38,18 +32,16 @@ use outpost_protocol::chat::{
     ScheduleLastRun, ScheduleWhen, SessionRef, CHAT_MAX_CHAIN, CHAT_MAX_CHANNELS, CHAT_MAX_FILES,
     CHAT_MAX_HOPS, CHAT_MAX_MEMBERS, CHAT_MAX_SCHEDULES, CHAT_MAX_SCHEDULE_PROMPT,
     CHAT_MAX_SESSION_SCHEDULES, CHAT_MAX_TEXT, CHAT_MIN_SESSION_SCHEDULE_MINUTES, CHAT_PAGE_SIZE,
-    CHAT_SENDS_PER_MINUTE, CHAT_SESSION_STARTS_PER_HOUR, CHAT_THREAD_HOPS,
 };
 use outpost_protocol::cron::{
-    cron_matches, next_schedule_run, parse_cron, schedule_slot_key, shortest_gap_minutes,
-    valid_time_zone,
+    cron_matches, parse_cron, schedule_slot_key, shortest_gap_minutes, valid_time_zone,
 };
 use outpost_protocol::files::SessionFile;
-use outpost_protocol::harness::{DriverKind, HarnessId};
+use outpost_protocol::harness::DriverKind;
 use outpost_protocol::logs::{LogDetailValue, LogKind, LogLevel};
 use outpost_protocol::machine::{TerminalDeliverReply, TerminalDelivery, TerminalDeliveryState};
 use outpost_protocol::mentions::{assign_handles, parse_mentions, HandleSubject};
-use outpost_protocol::session::{DeliveryMode, Session, SessionInput, SessionStatus};
+use outpost_protocol::session::{Session, SessionStatus};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -67,23 +59,6 @@ const STALE_MS: i64 = 60_000;
 const REFRESH_CONCURRENCY: usize = 3;
 const FILE_GRANT_LIFETIME_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const YEAR_MS: i64 = 366 * 24 * 60 * 60 * 1000;
-
-pub fn is_chat_agent_tool(tool: &str) -> bool {
-    matches!(
-        tool,
-        "list_machines"
-            | "list_sessions"
-            | "message_session"
-            | "read_session"
-            | "start_session"
-            | "post_to_channel"
-            | "fetch_file"
-            | "schedule_task"
-            | "list_schedules"
-            | "cancel_schedule"
-            | "alert_user"
-    )
-}
 
 pub struct ChatTokens {
     signer: Signer,
@@ -130,18 +105,18 @@ pub fn link_key(user_id: &str, r: &SessionRef) -> String {
     format!("{user_id}/{}", r.key())
 }
 
-fn delivery_ref(d: &Delivery) -> SessionRef {
+pub(super) fn delivery_ref(d: &Delivery) -> SessionRef {
     SessionRef { target_id: d.target_id.clone(), session_id: d.session_id.clone() }
 }
 
-struct AccountInner {
+pub(super) struct AccountInner {
     owner: Owner,
     clients: HashMap<u64, mpsc::Sender<ChatServerMessage>>,
     sessions: HashMap<String, Vec<Session>>,
     errors: HashMap<String, String>,
     machines: HashMap<String, String>,
-    view: Vec<ChatSession>,
-    targets: Vec<ChatTarget>,
+    pub(super) view: Vec<ChatSession>,
+    pub(super) targets: Vec<ChatTarget>,
     refreshed_at_ms: i64,
     refreshing: bool,
     deleted_during_refresh: HashSet<String>,
@@ -152,7 +127,7 @@ struct AccountInner {
 pub struct AccountState {
     pub user_id: String,
     pub files: ChannelFiles,
-    inner: Mutex<AccountInner>,
+    pub(super) inner: Mutex<AccountInner>,
 }
 
 impl AccountState {
@@ -217,6 +192,8 @@ pub struct AttachSnapshot {
 pub struct ChatHub {
     pub deployment: Arc<Deployment>,
     pub machines: Arc<Machines>,
+    pub software: Arc<SoftwareClient>,
+    pub broker: Arc<TerminalBroker>,
     pub sessions_client: SessionClient,
     pub files_client: SessionFileClient,
     pub activity: Arc<ActivityBus>,
@@ -224,12 +201,12 @@ pub struct ChatHub {
     pub tokens: ChatTokens,
     pub multiplex_dir: Option<PathBuf>,
     accounts: DashMap<String, Arc<AccountState>>,
-    links: DashMap<String, Arc<ChatLink>>,
+    pub(super) links: DashMap<String, Arc<ChatLink>>,
     next_client_id: AtomicU64,
     sending: Mutex<HashSet<String>>,
-    sends_rate: Mutex<HashMap<String, Vec<i64>>>,
-    starts_rate: Mutex<HashMap<String, Vec<i64>>>,
-    alerts_rate: Mutex<HashMap<String, Vec<i64>>>,
+    pub(super) sends_rate: Mutex<HashMap<String, Vec<i64>>>,
+    pub(super) starts_rate: Mutex<HashMap<String, Vec<i64>>>,
+    pub(super) alerts_rate: Mutex<HashMap<String, Vec<i64>>>,
     terminal_work: Notify,
     schedule_ticking: AtomicBool,
     cancel: CancellationToken,
@@ -239,6 +216,8 @@ impl ChatHub {
     pub fn new(
         deployment: Arc<Deployment>,
         machines: Arc<Machines>,
+        software: Arc<SoftwareClient>,
+        broker: Arc<TerminalBroker>,
         activity: Arc<ActivityBus>,
         multiplex_dir: Option<PathBuf>,
     ) -> Arc<Self> {
@@ -247,6 +226,8 @@ impl ChatHub {
         Arc::new(Self {
             deployment,
             machines,
+            software,
+            broker,
             sessions_client: SessionClient,
             files_client: SessionFileClient,
             activity,
@@ -1370,7 +1351,7 @@ impl ChatHub {
         acct.files.read_bounded(channel_id, file_id, limit).await
     }
 
-    async fn route_channel_message(
+    pub(super) async fn route_channel_message(
         self: &Arc<Self>,
         acct: &Arc<AccountState>,
         channel: &Channel,
@@ -1631,7 +1612,7 @@ impl ChatHub {
     // Deliveries (Chat + Terminal state machine)
     // --------------------------------------------------------------------------------------------
 
-    async fn add_delivery(&self, acct: &AccountState, delivery: &Delivery) -> ServerResult<()> {
+    pub(super) async fn add_delivery(&self, acct: &AccountState, delivery: &Delivery) -> ServerResult<()> {
         self.store.insert_delivery(&acct.user_id, delivery).await?;
         acct.broadcast(ChatServerMessage::Delivery { delivery: delivery.clone() });
         Ok(())
@@ -1773,7 +1754,7 @@ impl ChatHub {
         self.activity.record(&acct.owner(), input);
     }
 
-    fn dispatch(self: &Arc<Self>, acct: &Arc<AccountState>, delivery: Delivery) {
+    pub(super) fn dispatch(self: &Arc<Self>, acct: &Arc<AccountState>, delivery: Delivery) {
         if self.cancel.is_cancelled() || !not_stopped(&delivery) {
             return;
         }
@@ -2582,7 +2563,7 @@ impl ChatHub {
             .await
     }
 
-    async fn save_schedule_inner(
+    pub(super) async fn save_schedule_inner(
         self: &Arc<Self>,
         acct: &Arc<AccountState>,
         input: ScheduleInput,
@@ -2729,7 +2710,7 @@ impl ChatHub {
             .await
     }
 
-    async fn remove_schedule_inner(
+    pub(super) async fn remove_schedule_inner(
         &self,
         acct: &AccountState,
         schedule_id: &str,
@@ -2893,966 +2874,9 @@ impl ChatHub {
         self.schedule_ticking.store(false, Ordering::SeqCst);
     }
 
-    // --------------------------------------------------------------------------------------------
-    // Agent MCP Tools (all 10 workspace/chat orchestration tools)
-    // --------------------------------------------------------------------------------------------
-
-    fn allow_rate(&self, map: &Mutex<HashMap<String, Vec<i64>>>, r: &SessionRef, window_ms: i64, max: usize, record: bool) -> bool {
-        let mut g = map.lock();
-        let now = now_ms();
-        let cutoff = now - window_ms;
-        g.retain(|_, times| {
-            times.retain(|&t| t > cutoff);
-            !times.is_empty()
-        });
-        let key = r.key();
-        let entry = g.entry(key).or_default();
-        if entry.len() >= max {
-            return false;
-        }
-        if record {
-            entry.push(now);
-        }
-        true
-    }
-
-    async fn running_origin(&self, acct: &AccountState, r: &SessionRef) -> Option<ChatOrigin> {
-        if let Some(link) = self.links.get(&link_key(&acct.user_id, r)) {
-            let entries = link.journal_entries();
-            let ended: HashSet<&str> = entries
-                .iter()
-                .filter_map(|e| match &e.body {
-                    ChatEntryBody::Ended { turn, .. } => Some(turn.as_str()),
-                    _ => None,
-                })
-                .collect();
-            if let Some(started_turn) = entries.iter().rev().find_map(|e| match &e.body {
-                ChatEntryBody::Started { turn } if !ended.contains(turn.as_str()) => {
-                    Some(turn.as_str())
-                }
-                _ => None,
-            }) && let Some(origin) = entries.iter().find_map(|e| match &e.body {
-                ChatEntryBody::Queued { turn, origin, .. } if turn == started_turn => {
-                    Some(origin.clone())
-                }
-                _ => None,
-            }) {
-                return Some(origin);
-            }
-        }
-        let list = self.store.active_deliveries(&acct.user_id).await.ok()?;
-        list.into_iter()
-            .find(|d| {
-                d.via == Some(DeliveryVia::Terminal)
-                    && d.state == DeliveryState::Running
-                    && delivery_ref(d).key() == r.key()
-            })
-            .and_then(|d| d.origin)
-    }
-
-    async fn next_thread(&self, acct: &AccountState, r: &SessionRef) -> Result<(String, u32), String> {
-        let origin = self.running_origin(acct, r).await;
-        let thread_id = match origin {
-            Some(ChatOrigin::Session { thread_id, .. })
-            | Some(ChatOrigin::Reply { thread_id, .. }) => thread_id,
-            _ => Uuid::new_v4().to_string(),
-        };
-        let hop = self
-            .store
-            .bump_thread_hop(&acct.user_id, &thread_id, CHAT_THREAD_HOPS)
-            .await
-            .map_err(|e| e.message)?
-            .ok_or_else(|| {
-                "This conversation between sessions reached its limit. Report back to the user instead.".to_owned()
-            })?;
-        Ok((thread_id, hop))
-    }
-
-    fn resolve_named_session(&self, acct: &AccountState, wanted: Option<&str>) -> Result<ChatSession, String> {
-        let raw = wanted.map(str::trim).filter(|s| !s.is_empty()).ok_or("Name a session.")?;
-        let key = raw.trim_start_matches('@').to_ascii_lowercase();
-        let g = acct.inner.lock();
-        let matches: Vec<ChatSession> = g
-            .view
-            .iter()
-            .filter(|s| s.handle == key || s.session.name.to_ascii_lowercase() == key)
-            .cloned()
-            .collect();
-        if matches.is_empty() {
-            return Err(format!("No session named {raw}. Call list_sessions to see the names."));
-        }
-        if matches.len() > 1 {
-            let handles = matches
-                .iter()
-                .map(|s| format!("@{}", s.handle))
-                .collect::<Vec<_>>()
-                .join(", ");
-            return Err(format!("Several sessions are named {raw}; use one of: {handles}."));
-        }
-        Ok(matches.into_iter().next().unwrap())
-    }
-
-    fn resolve_named_machine(&self, acct: &AccountState, wanted: Option<&str>) -> Result<String, String> {
-        let raw = wanted.map(str::trim).filter(|s| !s.is_empty()).ok_or("Name a machine.")?;
-        let key = raw.to_ascii_lowercase();
-        let g = acct.inner.lock();
-        let matches: Vec<&ChatTarget> = g
-            .targets
-            .iter()
-            .filter(|t| t.id == raw || t.name.to_ascii_lowercase() == key)
-            .collect();
-        if matches.len() != 1 {
-            return Err(if matches.len() > 1 {
-                format!("Several machines are named {raw}. Use a machine ID.")
-            } else {
-                format!("No machine named {raw}. Call list_machines to see them.")
-            });
-        }
-        if let Some(ref err) = matches[0].error {
-            return Err(format!("{} is not reachable: {err}", matches[0].name));
-        }
-        Ok(matches[0].id.clone())
-    }
-
-    async fn view_session_link(
-        self: &Arc<Self>,
-        acct: &Arc<AccountState>,
-        session: &ChatSession,
-    ) -> Result<Option<Arc<ChatLink>>, String> {
-        let r = SessionRef {
-            target_id: session.target_id.clone(),
-            session_id: session.session.id.clone(),
-        };
-        let link = self
-            .link(&acct.owner(), &r)
-            .await
-            .map_err(|e| e.message)?;
-        let _subscription = link.subscribe();
-        link.ensure(false);
-        match link.wait_live(Duration::from_secs(20)).await {
-            Ok(_) => Ok(Some(link)),
-            Err(_) if link.state() == LinkState::Stopped => Ok(None),
-            Err(error) => Err(format!("@{}: {error}", session.handle)),
-        }
-    }
-
-    pub async fn call_agent_tool(
-        self: &Arc<Self>,
-        owner: &Owner,
-        caller_ref: Option<&SessionRef>,
-        tool: &str,
-        args: Value,
-    ) -> Result<Value, String> {
-        let acct = self.account(owner);
-        self.fresh(&acct).await.map_err(|e| e.message)?;
-        let obj = args.as_object().cloned().unwrap_or_default();
-
-        match tool {
-            "list_machines" => {
-                let g = acct.inner.lock();
-                let machines: Vec<Value> = g
-                    .targets
-                    .iter()
-                    .map(|t| {
-                        let count = g.view.iter().filter(|s| s.target_id == t.id).count();
-                        let mut m = serde_json::Map::new();
-                        m.insert("machine".into(), Value::String(t.name.clone()));
-                        m.insert("sessions".into(), json!(count));
-                        m.insert("reachable".into(), Value::Bool(t.error.is_none()));
-                        if let Some(ref p) = t.error {
-                            m.insert("problem".into(), Value::String(p.clone()));
-                        }
-                        Value::Object(m)
-                    })
-                    .collect();
-                return Ok(json!({ "machines": machines }));
-            }
-            "list_sessions" => {
-                let sessions_out: Vec<Value> = {
-                    let g = acct.inner.lock();
-                    g.view
-                        .iter()
-                        .filter(|s| match caller_ref {
-                            Some(c) => s.target_id != c.target_id || s.session.id != c.session_id,
-                            None => true,
-                        })
-                        .map(|s| {
-                            json!({
-                                "handle": format!("@{}", s.handle),
-                                "id": s.session.id,
-                                "name": s.session.name,
-                                "tool": s.session.tool,
-                                "machine": s.target,
-                                "directory": s.session.root_dir,
-                                "activity": s.session.activity.state,
-                                "runningIn": s.session.driver,
-                            })
-                        })
-                        .collect()
-                };
-                let channels: Vec<String> = if let Some(c) = caller_ref {
-                    self.store
-                        .list_channels(&acct.user_id)
-                        .await
-                        .unwrap_or_default()
-                        .into_iter()
-                        .filter(|ch| {
-                            ch.members.iter().any(|m| {
-                                m.target_id == c.target_id && m.session_id == c.session_id
-                            })
-                        })
-                        .map(|ch| format!("#{}", ch.name))
-                        .collect()
-                } else {
-                    Vec::new()
-                };
-                return Ok(json!({ "sessions": sessions_out, "channels": channels }));
-            }
-            _ => {}
-        }
-
-        let Some(caller_ref) = caller_ref else {
-            return Err("This tool requires a managed Outpost session.".into());
-        };
-        let sender = acct.find_session(caller_ref);
-
-        match tool {
-            "message_session" => {
-                let message = obj
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.trim().is_empty())
-                    .ok_or("Write a message.")?;
-                if message.len() > CHAT_MAX_TEXT {
-                    return Err("The message is too long.".into());
-                }
-                let recipient = self.resolve_named_session(
-                    &acct,
-                    obj.get("session").and_then(Value::as_str),
-                )?;
-                if recipient.target_id == caller_ref.target_id
-                    && recipient.session.id == caller_ref.session_id
-                {
-                    return Err("That is this session.".into());
-                }
-                if !self.allow_rate(&self.sends_rate, caller_ref, 60_000, CHAT_SENDS_PER_MINUTE, true) {
-                    return Err("Too many messages this minute. Wait, or report back to the user.".into());
-                }
-                let (thread_id, hop) = self.next_thread(&acct, caller_ref).await?;
-                self.send_session_message(
-                    &acct,
-                    caller_ref,
-                    sender.as_ref(),
-                    &SessionRef {
-                        target_id: recipient.target_id.clone(),
-                        session_id: recipient.session.id.clone(),
-                    },
-                    thread_id,
-                    hop,
-                    message,
-                )
-                .await
-                .map_err(|e| e.message)?;
-                let via_terminal = recipient.session.driver == Some(DriverKind::Terminal)
-                    || (recipient.session.driver.is_none()
-                        && recipient.session.tool.supports_terminal());
-                let note = if via_terminal && recipient.session.delivery == DeliveryMode::Manual {
-                    "That session takes messages when its user delivers them. The reply arrives here as a new message."
-                } else {
-                    "The reply arrives here later as a new message."
-                };
-                Ok(json!({
-                    "sent": true,
-                    "to": format!("@{}", recipient.handle),
-                    "note": note,
-                }))
-            }
-            "read_session" => {
-                let count = match obj.get("turns") {
-                    None => 3usize,
-                    Some(v) => {
-                        let n = v.as_u64().ok_or("turns is a whole number from 1 to 10.")?;
-                        if !(1..=10).contains(&n) {
-                            return Err("turns is a whole number from 1 to 10.".into());
-                        }
-                        n as usize
-                    }
-                };
-                let session = self.resolve_named_session(
-                    &acct,
-                    obj.get("session").and_then(Value::as_str),
-                )?;
-                let mut out = serde_json::Map::new();
-                out.insert("session".into(), Value::String(format!("@{}", session.handle)));
-                out.insert("id".into(), Value::String(session.session.id.clone()));
-                out.insert("name".into(), Value::String(session.session.name.clone()));
-                out.insert("tool".into(), json!(session.session.tool));
-                out.insert("machine".into(), Value::String(session.target.clone()));
-                out.insert("directory".into(), Value::String(session.session.root_dir.clone()));
-
-                let Some(link) = self.view_session_link(&acct, &session).await? else {
-                    out.insert("running".into(), Value::Bool(false));
-                    out.insert(
-                        "note".into(),
-                        Value::String(format!(
-                            "@{} is stopped. Its earlier conversations are in search_history and read_context with sessionId {}.",
-                            session.handle, session.session.id
-                        )),
-                    );
-                    return Ok(Value::Object(out));
-                };
-                let entries = link.journal_entries();
-                let act = link
-                    .info()
-                    .map(|i| i.activity.state)
-                    .unwrap_or(session.session.activity.state);
-                let dig = digest_journal(&entries, count);
-                out.insert("running".into(), Value::Bool(true));
-                out.insert("activity".into(), json!(act));
-                out.insert("runningIn".into(), json!(session.session.driver));
-                if let Some(dmap) = dig.as_object() {
-                    for (k, v) in dmap {
-                        out.insert(k.clone(), v.clone());
-                    }
-                }
-                Ok(Value::Object(out))
-            }
-            "start_session" => {
-                let message = obj
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.trim().is_empty())
-                    .ok_or("Write the first message.")?;
-                if message.len() > CHAT_MAX_TEXT {
-                    return Err("The message is too long.".into());
-                }
-                let target_id = match obj.get("machine").and_then(Value::as_str) {
-                    None => caller_ref.target_id.clone(),
-                    Some(m) => self.resolve_named_machine(&acct, Some(m))?,
-                };
-                let harness: HarnessId = match obj.get("tool") {
-                    Some(v) => serde_json::from_value(v.clone()).map_err(|_| {
-                        format!(
-                            "tool is one of {}.",
-                            HarnessId::ALL
-                                .iter()
-                                .map(|h| h.as_str())
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        )
-                    })?,
-                    None => sender
-                        .as_ref()
-                        .map(|s| s.session.tool)
-                        .ok_or("Specify tool.")?,
-                };
-                let root_dir = match obj.get("directory").and_then(Value::as_str) {
-                    Some(d) => d.to_owned(),
-                    None if target_id == caller_ref.target_id => sender
-                        .as_ref()
-                        .map(|s| s.session.root_dir.clone())
-                        .ok_or("Give the directory on that machine.")?,
-                    None => return Err("Give the directory on that machine.".into()),
-                };
-                let name = obj
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .ok_or("Name the session.")?
-                    .to_owned();
-                let mut input = SessionInput {
-                    name,
-                    root_dir,
-                    tool: harness,
-                    create_directory: obj.get("create_directory").and_then(Value::as_bool),
-                    instructions: obj
-                        .get("instructions")
-                        .and_then(Value::as_str)
-                        .map(ToOwned::to_owned),
-                    model: None,
-                    context_window: None,
-                    reasoning_effort: None,
-                    mode: None,
-                    mcp_servers: None,
-                    args: None,
-                    env: None,
-                    proxy: None,
-                    provider: None,
-                    fork: None,
-                };
-                if input.create_directory != Some(true) {
-                    input.create_directory = None;
-                }
-                input
-                    .validate()
-                    .map_err(|e| format!("The session settings are not valid: {}", e.message))?;
-
-                if !self.allow_rate(
-                    &self.starts_rate,
-                    caller_ref,
-                    3_600_000,
-                    CHAT_SESSION_STARTS_PER_HOUR,
-                    false,
-                ) {
-                    return Err(format!(
-                        "This session started {CHAT_SESSION_STARTS_PER_HOUR} sessions in the last hour. Message an existing one instead."
-                    ));
-                }
-                if !self.allow_rate(&self.sends_rate, caller_ref, 60_000, CHAT_SENDS_PER_MINUTE, true) {
-                    return Err("Too many messages this minute. Wait, or report back to the user.".into());
-                }
-                let (thread_id, hop) = self.next_thread(&acct, caller_ref).await?;
-                let ctx = resolve_target(
-                    &self.deployment,
-                    &self.machines,
-                    self.multiplex_dir.clone(),
-                    owner,
-                    &target_id,
-                )
-                .await
-                .map_err(|e| e.message)?;
-                let created = self
-                    .sessions_client
-                    .create(&ctx, &input, None)
-                    .await
-                    .map_err(|e| e.message)?;
-                let by = sender
-                    .as_ref()
-                    .map(|s| format!("@{}", s.handle))
-                    .unwrap_or_else(|| "a session".into());
-                log_session_created(&self.activity, &ctx, &created, None, None, Some(&by));
-                self.allow_rate(
-                    &self.starts_rate,
-                    caller_ref,
-                    3_600_000,
-                    CHAT_SESSION_STARTS_PER_HOUR,
-                    true,
-                );
-                let _ = self.refresh(&acct).await;
-                let created_ref = SessionRef {
-                    target_id: target_id.clone(),
-                    session_id: created.id.clone(),
-                };
-                let created_view = acct.find_session(&created_ref);
-                self.send_session_message(
-                    &acct,
-                    caller_ref,
-                    sender.as_ref(),
-                    &created_ref,
-                    thread_id,
-                    hop,
-                    message,
-                )
-                .await
-                .map_err(|e| e.message)?;
-                let note = if created.tool.supports_terminal() {
-                    "It works on the message in its own terminal, and its reply arrives here later as a new message. Follow it with read_session; the user sees it with their other sessions."
-                } else {
-                    "It works on the message in its own chat, and its reply arrives here later as a new message. Follow it with read_session; the user sees it with their other sessions."
-                };
-                Ok(json!({
-                    "started": true,
-                    "session": created_view.as_ref().map(|s| format!("@{}", s.handle)).unwrap_or_else(|| created.name.clone()),
-                    "id": created.id,
-                    "name": created.name,
-                    "tool": created.tool,
-                    "machine": acct.machine_name(&target_id),
-                    "directory": created.root_dir,
-                    "note": note,
-                }))
-            }
-            "post_to_channel" => {
-                let message = obj
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.trim().is_empty())
-                    .ok_or("Write a message.")?;
-                if message.len() > CHAT_MAX_TEXT {
-                    return Err("The message is too long.".into());
-                }
-                let raw_name = obj
-                    .get("channel")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .trim()
-                    .trim_start_matches('#')
-                    .to_ascii_lowercase();
-                let channels = self
-                    .store
-                    .list_channels(&acct.user_id)
-                    .await
-                    .map_err(|e| e.message)?;
-                let channel = channels.into_iter().find(|ch| {
-                    ch.name.to_ascii_lowercase() == raw_name
-                        && ch.members.iter().any(|m| {
-                            m.target_id == caller_ref.target_id
-                                && m.session_id == caller_ref.session_id
-                        })
-                });
-                let Some(channel) = channel else {
-                    return Err(format!(
-                        "This session is not in #{}. list_sessions shows its channels.",
-                        if raw_name.is_empty() { "?" } else { &raw_name }
-                    ));
-                };
-                let member = channel
-                    .members
-                    .iter()
-                    .find(|m| {
-                        m.target_id == caller_ref.target_id
-                            && m.session_id == caller_ref.session_id
-                    })
-                    .cloned()
-                    .unwrap();
-                if !self.allow_rate(&self.sends_rate, caller_ref, 60_000, CHAT_SENDS_PER_MINUTE, true) {
-                    return Err("Too many messages this minute. Wait, or report back to the user.".into());
-                }
-                let origin = self.running_origin(&acct, caller_ref).await;
-                let running_source = self
-                    .store
-                    .active_deliveries(&acct.user_id)
-                    .await
-                    .unwrap_or_default()
-                    .into_iter()
-                    .find(|d| {
-                        not_stopped(d)
-                            && matches!(&d.source, DeliverySource::Channel { channel_id, .. } if channel_id == &channel.id)
-                            && delivery_ref(d).key() == caller_ref.key()
-                    })
-                    .and_then(|d| match d.source {
-                        DeliverySource::Channel { root, hop, .. } => Some((root, hop)),
-                        _ => None,
-                    });
-                let id = Uuid::new_v4().to_string();
-                let known: Vec<String> = channel.members.iter().map(|m| m.handle.clone()).collect();
-                let found = parse_mentions(message, &known);
-                let mentions = if found.everyone { known } else { found.handles };
-                let (root, hop) = match running_source {
-                    Some((r, h)) => (r, h + 1),
-                    None => (id.clone(), if origin.is_some() { 1 } else { 0 }),
-                };
-                let msg = ChannelMessage {
-                    id,
-                    channel_id: channel.id.clone(),
-                    at: now_iso(),
-                    author: MessageAuthor::Session {
-                        target_id: member.target_id.clone(),
-                        session_id: member.session_id.clone(),
-                        name: member.name.clone(),
-                        handle: member.handle.clone(),
-                    },
-                    text: message.trim().to_owned(),
-                    mentions,
-                    root,
-                    hop,
-                    turn: None,
-                    key: None,
-                    files: Vec::new(),
-                };
-                self.store
-                    .append_message_dedup(&msg)
-                    .await
-                    .map_err(|e| e.message)?;
-                acct.broadcast(ChatServerMessage::Message { message: msg.clone() });
-                self.route_channel_message(&acct, &channel, &msg, Some(caller_ref))
-                    .await;
-                Ok(json!({ "posted": true, "channel": format!("#{}", channel.name) }))
-            }
-            "fetch_file" => {
-                let src_sess = self.resolve_named_session(
-                    &acct,
-                    obj.get("session").and_then(Value::as_str),
-                )?;
-                let wanted = obj
-                    .get("file")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .ok_or("Name the file or give its ID.")?;
-                let src_ctx = resolve_target(
-                    &self.deployment,
-                    &self.machines,
-                    self.multiplex_dir.clone(),
-                    owner,
-                    &src_sess.target_id,
-                )
-                .await
-                .map_err(|e| e.message)?;
-                let files = self
-                    .files_client
-                    .list(&src_ctx, &src_sess.session.id, None)
-                    .await
-                    .map_err(|e| e.message)?;
-                let file = files
-                    .iter()
-                    .find(|f| f.id == wanted)
-                    .or_else(|| files.iter().rev().find(|f| f.name == wanted))
-                    .cloned();
-                let Some(file) = file else {
-                    let names = files
-                        .iter()
-                        .map(|f| f.name.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    return Err(format!(
-                        "@{} has no file {wanted}. Its files: {}.",
-                        src_sess.handle,
-                        if names.is_empty() { "none" } else { &names }
-                    ));
-                };
-                let (meta, stream) = self
-                    .files_client
-                    .open_read_stream(&src_ctx, &src_sess.session.id, &file.id, None)
-                    .await
-                    .map_err(|e| e.message)?;
-                let dest_ctx = resolve_target(
-                    &self.deployment,
-                    &self.machines,
-                    self.multiplex_dir.clone(),
-                    owner,
-                    &caller_ref.target_id,
-                )
-                .await
-                .map_err(|e| e.message)?;
-                let stored = self
-                    .files_client
-                    .receive_stream(
-                        &dest_ctx,
-                        &caller_ref.session_id,
-                        &file.name,
-                        meta.size,
-                        stream,
-                        None,
-                    )
-                    .await
-                    .map_err(|e| e.message)?;
-                Ok(json!({
-                    "stored": true,
-                    "file": stored,
-                    "from": format!("@{}", src_sess.handle),
-                }))
-            }
-            "schedule_task" => {
-                let name = obj
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty() && s.chars().count() <= 80)
-                    .ok_or("Name the schedule in one line of at most 80 characters.")?
-                    .to_owned();
-                let message = obj
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.trim().is_empty())
-                    .ok_or("Write the message to send.")?
-                    .to_owned();
-                if message.len() > CHAT_MAX_SCHEDULE_PROMPT {
-                    return Err("The message is too long.".into());
-                }
-                let when = parse_agent_schedule_when(&obj)?;
-                if !self.allow_rate(&self.sends_rate, caller_ref, 60_000, CHAT_SENDS_PER_MINUTE, true) {
-                    return Err("Too many messages this minute. Wait, or report back to the user.".into());
-                }
-                let sched = self
-                    .save_schedule_inner(
-                        &acct,
-                        ScheduleInput {
-                            id: None,
-                            name,
-                            target_id: caller_ref.target_id.clone(),
-                            session_id: caller_ref.session_id.clone(),
-                            prompt: message,
-                            when,
-                            enabled: true,
-                        },
-                        ScheduleCreator::Session,
-                    )
-                    .await
-                    .map_err(|e| e.message)?;
-                let mut out = schedule_agent_view(&sched);
-                if let Some(m) = out.as_object_mut() {
-                    m.insert("scheduled".into(), Value::Bool(true));
-                    m.insert("now".into(), Value::String(now_iso()));
-                    m.insert(
-                        "note".into(),
-                        Value::String(
-                            "Outpost sends the message to this session then, as a new turn. The user sees it under Schedules in Chat.".into(),
-                        ),
-                    );
-                }
-                Ok(out)
-            }
-            "list_schedules" => {
-                let (list, _) = self
-                    .store
-                    .list_schedules(&acct.user_id)
-                    .await
-                    .map_err(|e| e.message)?;
-                let mine: Vec<Value> = list
-                    .iter()
-                    .filter(|s| {
-                        s.target_id == caller_ref.target_id && s.session_id == caller_ref.session_id
-                    })
-                    .map(schedule_agent_view)
-                    .collect();
-                Ok(json!({ "now": now_iso(), "schedules": mine }))
-            }
-            "cancel_schedule" => {
-                let wanted = obj
-                    .get("schedule")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .ok_or("Name the schedule or give its ID.")?;
-                let (list, _) = self
-                    .store
-                    .list_schedules(&acct.user_id)
-                    .await
-                    .map_err(|e| e.message)?;
-                let mine: Vec<Schedule> = list
-                    .into_iter()
-                    .filter(|s| {
-                        s.target_id == caller_ref.target_id && s.session_id == caller_ref.session_id
-                    })
-                    .collect();
-                let named: Vec<&Schedule> = mine
-                    .iter()
-                    .filter(|s| s.name.eq_ignore_ascii_case(wanted))
-                    .collect();
-                let found = mine
-                    .iter()
-                    .find(|s| s.id == wanted)
-                    .or_else(|| if named.len() == 1 { Some(named[0]) } else { None })
-                    .cloned();
-                let Some(found) = found else {
-                    return Err(if !named.is_empty() {
-                        format!("Several schedules are named {wanted}; use an ID from list_schedules.")
-                    } else {
-                        format!("This session has no schedule {wanted}. list_schedules shows them.")
-                    });
-                };
-                if found.created_by != ScheduleCreator::Session {
-                    return Err(format!(
-                        "The user set up {}. Ask them to change it in Chat.",
-                        found.name
-                    ));
-                }
-                self.remove_schedule_inner(&acct, &found.id, ScheduleCreator::Session)
-                    .await
-                    .map_err(|e| e.message)?;
-                Ok(json!({ "cancelled": true, "id": found.id, "name": found.name }))
-            }
-            "alert_user" => {
-                let raw_style = obj
-                    .get("style")
-                    .and_then(Value::as_str)
-                    .ok_or("Specify style: incident, approval, warning, or spotlight.")?;
-                let style = UrgentAlertStyle::parse(raw_style)
-                    .ok_or("style must be one of: incident, approval, warning, spotlight.")?;
-                let title: String = obj
-                    .get("title")
-                    .and_then(Value::as_str)
-                    .map(|s| {
-                        s.chars()
-                            .map(|c| if c == '\r' || c == '\n' || c == '\t' { ' ' } else { c })
-                            .filter(|c| !c.is_control())
-                            .collect::<String>()
-                    })
-                    .map(|s| s.trim().to_owned())
-                    .filter(|s| !s.is_empty())
-                    .ok_or("Give a short title for the alert.")?;
-                if title.chars().count() > MAX_URGENT_ALERT_TITLE_CHARS {
-                    return Err(format!(
-                        "Alert title must be at most {MAX_URGENT_ALERT_TITLE_CHARS} characters."
-                    ));
-                }
-                let message: String = obj
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .map(|s| {
-                        s.chars()
-                            .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
-                            .collect::<String>()
-                    })
-                    .map(|s| s.trim().to_owned())
-                    .filter(|s| !s.is_empty())
-                    .ok_or("Give a message explaining what needs immediate attention.")?;
-                if message.chars().count() > MAX_URGENT_ALERT_MESSAGE_CHARS {
-                    return Err(format!(
-                        "Alert message must be at most {MAX_URGENT_ALERT_MESSAGE_CHARS} characters."
-                    ));
-                }
-                let url = match obj.get("url") {
-                    None | Some(Value::Null) => None,
-                    Some(Value::String(raw)) => {
-                        let trimmed = raw.trim();
-                        if trimmed.is_empty() {
-                            None
-                        } else if !outpost_protocol::validate::is_valid_http_url(
-                            trimmed,
-                            MAX_URGENT_ALERT_URL_BYTES,
-                        ) {
-                            return Err("url must be a valid http:// or https:// URL.".into());
-                        } else {
-                            Some(trimmed.to_owned())
-                        }
-                    }
-                    Some(_) => return Err("url must be an http:// or https:// string.".into()),
-                };
-                let action_label = match obj.get("action_label") {
-                    None | Some(Value::Null) => None,
-                    Some(Value::String(raw)) => {
-                        let cleaned: String = raw
-                            .chars()
-                            .map(|c| if c == '\r' || c == '\n' || c == '\t' { ' ' } else { c })
-                            .filter(|c| !c.is_control())
-                            .collect();
-                        let trimmed = cleaned.trim();
-                        if trimmed.is_empty() {
-                            None
-                        } else if trimmed.chars().count() > MAX_URGENT_ALERT_ACTION_LABEL_CHARS {
-                            return Err(format!(
-                                "action_label must be at most {MAX_URGENT_ALERT_ACTION_LABEL_CHARS} characters."
-                            ));
-                        } else {
-                            Some(trimmed.to_owned())
-                        }
-                    }
-                    Some(_) => return Err("action_label must be a string.".into()),
-                };
-                let badge = match obj.get("badge") {
-                    None | Some(Value::Null) => None,
-                    Some(Value::String(raw)) => {
-                        let cleaned: String = raw
-                            .chars()
-                            .map(|c| if c == '\r' || c == '\n' || c == '\t' { ' ' } else { c })
-                            .filter(|c| !c.is_control())
-                            .collect();
-                        let trimmed = cleaned.trim();
-                        if trimmed.is_empty() {
-                            None
-                        } else if trimmed.chars().count() > MAX_URGENT_ALERT_BADGE_CHARS {
-                            return Err(format!(
-                                "badge must be at most {MAX_URGENT_ALERT_BADGE_CHARS} characters."
-                            ));
-                        } else {
-                            Some(trimmed.to_owned())
-                        }
-                    }
-                    Some(_) => return Err("badge must be a string.".into()),
-                };
-                if !self.allow_rate(&self.alerts_rate, caller_ref, 600_000, 4, true) {
-                    return Err(
-                        "Rate limit reached: at most 4 urgent alerts per 10 minutes per session."
-                            .into(),
-                    );
-                }
-                let (target_name, session_name) = {
-                    let g = acct.inner.lock();
-                    let tname = g
-                        .targets
-                        .iter()
-                        .find(|t| t.id == caller_ref.target_id)
-                        .map(|t| t.name.clone())
-                        .or_else(|| sender.as_ref().map(|s| s.target.clone()))
-                        .unwrap_or_else(|| caller_ref.target_id.clone());
-                    let sname = sender
-                        .as_ref()
-                        .map(|s| s.session.name.clone())
-                        .unwrap_or_else(|| caller_ref.session_id.clone());
-                    (tname, sname)
-                };
-                let level = match style {
-                    UrgentAlertStyle::Incident => LogLevel::Error,
-                    UrgentAlertStyle::Approval | UrgentAlertStyle::Warning => LogLevel::Warning,
-                    UrgentAlertStyle::Spotlight => LogLevel::Info,
-                };
-                let mut input = LogInput::info(
-                    LogKind::Agent,
-                    "alert",
-                    format!("[{}] {title}: {message}", style.label()),
-                )
-                .level(level)
-                .machine(caller_ref.target_id.clone(), target_name)
-                .session(caller_ref.session_id.clone(), session_name)
-                .detail("style", LogDetailValue::String(style.as_str().to_owned()))
-                .detail("title", LogDetailValue::String(title.clone()))
-                .detail("message", LogDetailValue::String(message.clone()));
-                if let Some(ref b) = badge {
-                    input = input.detail("badge", LogDetailValue::String(b.clone()));
-                }
-                if let Some(ref u) = url {
-                    input = input.detail("url", LogDetailValue::String(u.clone()));
-                    if let Some(ref lbl) = action_label {
-                        input = input.detail("actionLabel", LogDetailValue::String(lbl.clone()));
-                    }
-                }
-                let ev = self
-                    .activity
-                    .record_sync(&acct.owner(), input)
-                    .await
-                    .map_err(|e| e.message)?;
-                Ok(json!({
-                    "alerted": true,
-                    "id": ev.id,
-                    "style": style.as_str(),
-                    "title": title,
-                    "at": ev.time,
-                }))
-            }
-            _ => Err("Unknown Outpost tool.".into()),
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    async fn send_session_message(
-        self: &Arc<Self>,
-        acct: &Arc<AccountState>,
-        caller_ref: &SessionRef,
-        sender: Option<&ChatSession>,
-        recipient: &SessionRef,
-        thread_id: String,
-        hop: u32,
-        text: &str,
-    ) -> ServerResult<()> {
-        let from_name = sender
-            .map(|s| s.session.name.clone())
-            .unwrap_or_else(|| "session".into());
-        let from_handle = sender
-            .map(|s| s.handle.clone())
-            .unwrap_or_else(|| "session".into());
-        let delivery = new_delivery(
-            recipient,
-            DeliverySource::Session {
-                thread_id: thread_id.clone(),
-                hop,
-                from: ChannelMember {
-                    target_id: caller_ref.target_id.clone(),
-                    session_id: caller_ref.session_id.clone(),
-                    name: from_name.clone(),
-                    handle: from_handle.clone(),
-                },
-                reply: false,
-            },
-            Some(session_prompt(&from_handle, text)),
-            Some(ChatOrigin::Session {
-                from: OriginPeer {
-                    target_id: caller_ref.target_id.clone(),
-                    session_id: caller_ref.session_id.clone(),
-                    name: from_name,
-                },
-                thread_id,
-                summary: summary(text),
-            }),
-        );
-        self.add_delivery(acct, &delivery).await?;
-        self.dispatch(acct, delivery);
-        Ok(())
-    }
 }
 
-fn new_delivery(
+pub(super) fn new_delivery(
     r: &SessionRef,
     source: DeliverySource,
     prompt: Option<String>,
@@ -4003,88 +3027,6 @@ fn schedule_is_due(schedule: &Schedule, now: Timestamp) -> bool {
         ScheduleWhen::Repeat { .. } => false,
     }
 }
-
-fn parse_agent_schedule_when(obj: &serde_json::Map<String, Value>) -> Result<ScheduleWhen, String> {
-    let mut given = Vec::new();
-    for k in ["delay_minutes", "at", "cron"] {
-        if obj.contains_key(k) {
-            given.push(k);
-        }
-    }
-    if given.len() != 1 {
-        return Err("Give exactly one of delay_minutes, at or cron.".into());
-    }
-    if obj.contains_key("time_zone") && given[0] != "cron" {
-        return Err("time_zone applies only to cron.".into());
-    }
-    match given[0] {
-        "delay_minutes" => {
-            let delay = obj
-                .get("delay_minutes")
-                .and_then(Value::as_i64)
-                .filter(|&d| d >= 1)
-                .ok_or("delay_minutes is a whole number of minutes, at least 1.")?;
-            if delay > 366 * 24 * 60 {
-                return Err("Choose a time within a year.".into());
-            }
-            let ts = Timestamp::from_millisecond(now_ms() + delay * 60_000)
-                .map_err(|_| "Invalid delay_minutes.".to_owned())?;
-            Ok(ScheduleWhen::Once { at: ts.to_string() })
-        }
-        "at" => {
-            let at = obj
-                .get("at")
-                .and_then(Value::as_str)
-                .ok_or("at is an ISO 8601 date and time with its offset, e.g. 2026-12-01T09:00:00+01:00.")?;
-            let ts: Timestamp = at
-                .parse()
-                .map_err(|_| "at is an ISO 8601 date and time with its offset, e.g. 2026-12-01T09:00:00+01:00.")?;
-            Ok(ScheduleWhen::Once { at: ts.to_string() })
-        }
-        _ => {
-            let cron = obj
-                .get("cron")
-                .and_then(Value::as_str)
-                .ok_or("cron is a five-field cron expression and time_zone an IANA time zone.")?
-                .trim()
-                .to_owned();
-            let time_zone = match obj.get("time_zone") {
-                None => "UTC".to_owned(),
-                Some(v) => v
-                    .as_str()
-                    .ok_or("cron is a five-field cron expression and time_zone an IANA time zone.")?
-                    .to_owned(),
-            };
-            Ok(ScheduleWhen::Repeat { cron, time_zone })
-        }
-    }
-}
-
-fn schedule_agent_view(schedule: &Schedule) -> Value {
-    let when_text = match &schedule.when {
-        ScheduleWhen::Once { at } => format!("once, at {at}"),
-        ScheduleWhen::Repeat { cron, time_zone } => format!("{cron} in {time_zone}"),
-    };
-    let next = if schedule.enabled {
-        next_schedule_run(&schedule.when, Timestamp::now())
-            .ok()
-            .flatten()
-            .map(|t| t.to_string())
-    } else {
-        None
-    };
-    json!({
-        "id": schedule.id,
-        "name": schedule.name,
-        "message": summary(&schedule.prompt),
-        "when": when_text,
-        "next": next,
-        "enabled": schedule.enabled,
-        "setUpBy": if schedule.created_by == ScheduleCreator::Session { "this session" } else { "the user" },
-        "lastRun": schedule.last_run,
-    })
-}
-
 
 
 #[cfg(test)]

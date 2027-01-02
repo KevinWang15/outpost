@@ -5395,7 +5395,7 @@ dependencies = [
 
 [[package]]
 name = "outpost-android"
-version = "1.1.12"
+version = "1.1.13"
 dependencies = [
  "android_logger",
  "async-channel",
@@ -5409,7 +5409,7 @@ dependencies = [
 
 [[package]]
 name = "outpost-client"
-version = "1.1.12"
+version = "1.1.13"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -5442,7 +5442,7 @@ dependencies = [
 
 [[package]]
 name = "outpost-desktop"
-version = "1.1.12"
+version = "1.1.13"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -5479,7 +5479,7 @@ dependencies = [
 
 [[package]]
 name = "outpost-history-manager"
-version = "1.1.12"
+version = "1.1.13"
 dependencies = [
  "anyhow",
  "axum",
@@ -5508,7 +5508,7 @@ dependencies = [
 
 [[package]]
 name = "outpost-machine"
-version = "1.1.12"
+version = "1.1.13"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5550,7 +5550,7 @@ dependencies = [
 
 [[package]]
 name = "outpost-mobile"
-version = "1.1.12"
+version = "1.1.13"
 dependencies = [
  "alacritty_terminal",
  "async-channel",
@@ -5583,7 +5583,7 @@ dependencies = [
 
 [[package]]
 name = "outpost-native-ui"
-version = "1.1.12"
+version = "1.1.13"
 dependencies = [
  "anyhow",
  "gpui",
@@ -5597,7 +5597,7 @@ dependencies = [
 
 [[package]]
 name = "outpost-protocol"
-version = "1.1.12"
+version = "1.1.13"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -5613,7 +5613,7 @@ dependencies = [
 
 [[package]]
 name = "outpost-server"
-version = "1.1.12"
+version = "1.1.13"
 dependencies = [
  "anyhow",
  "axum",
@@ -5675,7 +5675,7 @@ dependencies = [
 
 [[package]]
 name = "outpost-terminal-view"
-version = "1.1.12"
+version = "1.1.13"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -5687,7 +5687,7 @@ dependencies = [
 
 [[package]]
 name = "outpost-vt"
-version = "1.1.12"
+version = "1.1.13"
 dependencies = [
  "alacritty_terminal",
  "anyhow",

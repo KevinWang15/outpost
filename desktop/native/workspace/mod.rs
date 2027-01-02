@@ -2159,6 +2159,7 @@ impl Render for Workspace {
             .children(self.drag_overlay(w))
             .children(self.file_viewer(cx))
             .when_some(visible_toast, |e, toast| {
+                let toast_max_w = (w.viewport_size().width - px(28.)).clamp(px(140.), px(420.));
                 e.child(
                     div()
                         .id("toast")
@@ -2169,7 +2170,7 @@ impl Render for Workspace {
                             ("notice", toast.token as usize),
                             div()
                                 .block()
-                                .max_w(px(420.))
+                                .max_w(toast_max_w)
                                 .px(px(10.))
                                 .py(px(5.))
                                 .rounded(px(6.))

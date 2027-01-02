@@ -41,7 +41,7 @@ struct TabTooltip {
 }
 
 impl TabTooltip {
-    fn new(
+    fn view(
         title: impl Into<SharedString>,
         status: impl Into<SharedString>,
         activity: Option<ActivityState>,
@@ -876,7 +876,7 @@ impl Workspace {
                     let tip_title: SharedString = title.clone().into();
                     let tip_status: SharedString = status_tip.into();
                     e.tooltip(move |w, cx| {
-                        TabTooltip::new(
+                        TabTooltip::view(
                             tip_title.clone(),
                             tip_status.clone(),
                             activity,
